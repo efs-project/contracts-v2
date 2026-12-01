@@ -50,11 +50,69 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**This release IS a re-vendor point: the guard release** (items 60 to 70, against `04526b1`, the SDK's current pin).
-Re-vendor `release/`, `artifacts/`, `deploy/plan.json`, `gas/model.json`, `schemas/`, `test/snapshots/abi/` (two
-snapshots changed: `ILedgerViews`, `ILedgerCommitments`), `vectors/layout.json` (unchanged) and `test/vectors/`
-(`floor-plan.json` changed) together, and re-pin every value of "The identity table (this release against `04526b1`)".
-What a consumer must change, as one list:
+**This release IS a re-vendor point: the Swarm release** (items 71 to 78, against `19891fe`, the guard release).
+Re-vendor `release/`, `artifacts/` (one unit changed: `EfsWeb3Content.json`), `deploy/plan.json`, `schemas/` (the
+release schema names `constants.files.locator`) and `test/vectors/` (one new file, `locators.json`; the others are
+byte-identical) together, and re-pin the values that moved in "The identity table (this release against `19891fe`)".
+`gas/model.json`, `test/snapshots/abi/` and `vectors/layout.json` did not change, and neither did any contract but the
+gateway's content server. What a consumer must change, as one list:
+
+- **Two addresses moved, and nothing else that is deployed** (item 78). `EfsWeb3Content` is
+  `0x185F202Da31CFc4194aa159de4646D5Df06881F1` and `EfsWeb3Gateway` is `0x012d9f8301561D51fD513077A1B8b8ab7F62181E` on the fixture Realm (`readers.web3Gateway` in
+  `efs-deployment.json`: its `address`, `content`, `urlBase` and `seedUrl`). The ledger proxy, the realm id and
+  origin, both execution sets, every Type id, the index, the stores and the five listed readers are the guard
+  release's.
+- **A location's `307` has a new header set** (item 71). Exactly, in this order: `x-efs-record`, `x-efs-descriptor`,
+  `x-efs-sha256`, `x-efs-length`, `Location`, then `x-efs-media-type` only when the location declares one, then
+  `x-efs-withdrawn: 1` only when the location is withdrawn. **A 307 has no `Content-Type` any more.** A client that
+  read `Content-Type` on a redirect reads `x-efs-media-type`, and falls back to the name's extension itself when
+  there is none.
+- **Cap the download from the redirect** (item 71). `x-efs-length` is the file's length in bytes (the location
+  record's word 4, decimal, up to 2^64 − 1: parse it as a big integer). A client that follows `Location` to a Swarm,
+  IPFS or Arweave gateway stops at that many bytes and then checks `x-efs-sha256`. The two `eth_call`s the SDK made
+  to learn the length (`LedgerReads.record`, then `bodyWords(descriptor, 4, 1)`) are no longer needed for a file
+  reached through the gateway.
+- **`x-efs-descriptor`** (item 71) is the id of the record the revision names: the `files-external/1` record on a
+  307, the `files-content/1` record on a 200 (directly after `x-efs-record`). An inline file has none. A client that
+  indexed a 200's headers by position reads them by name: every header after `x-efs-record` moved one place.
+- **A withdrawn location** (item 72). `x-efs-withdrawn: 1` means the location's publisher took it back and nobody
+  has published it again. It does NOT mean the bytes are wrong. Show the file; try the location last; verify by the
+  sha256 as always. The header goes away when anyone publishes the same location again.
+- **The seed has a fourth file, and its version is `efs-fixture-seed/5`** (item 73). `docs/kite.txt`: 73 bytes at
+  `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/` (a real public upload), media type
+  `text/plain; charset=utf-8`, file subject `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f`, location record `0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf`. `docs/` lists four entries
+  (`readme.txt`, `big.bin`, `remote.txt`, `kite.txt`), the fixture principal's nonce after the seed is 7, and the
+  counts are 33 / 20 / 9 / 7 (admissions / records / bindings / publications; were 27 / 17 / 7 / 6). The ids of the first
+  three files did not move. A test that pinned three rows, six publications or `efs-fixture-seed/4` changes.
+- **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 55 locators). Run every case through the
+  SDK's locator code. By `class`:
+  `accepted` (28): the reader accepts `locator`; the writer, given `locator`, writes `canonical`.
+  `refused` (11): refused before a plan is built, with `ruleCode` (5 or 6), so it is never an on-chain revert.
+  `never-publish` (16): **the chain admits it (`ruleCode` 0) and the SDK's writer refuses it anyway**, with its
+  own reason; `note` says why. The first of them is the 128-digit encrypted Swarm reference, which carries its
+  decryption key: an SDK never builds such a location and a client never shows one.
+- **One spelling of a media type** (item 75). `locators.json` `media` has 16 spellings with the chain's code
+  and the canonical form an SDK writes (`mediaConvention.rule`). `text/html;charset=utf-8` is admitted and is
+  another record than `text/html; charset=utf-8`; an SDK writes only the second.
+- **The manifest** (item 76). `release.json` `constants.files.locator` is `{ maxLength: 2048, spec, vectors,
+  convention: "efs/locators/1" }`, and `vectors` has the new key `test/vectors/locators.json`. Read the bound from
+  there, never from a typed constant.
+
+What did not change: the kernel, the index, the registry, every rule and the validator, every reader but the content
+server; the layout id, the hot ABI ids, both store ABI ids, the status vocabulary id, the limits profile id, every
+Type id, every ABI and selector, every error; the ledger proxy, the realm id and origin, the domain separator, both
+execution sets; `gas/model.json` (every row, every bound); `release/errors.json`; every other vectors file; the
+gateway's own code (`EfsWeb3Gateway`'s source is unchanged: only its address and its two immutables that name the
+content server moved); the URL grammar, every status code and every refusal body; what a 200 serves, apart from the
+one added header.
+
+### The guard release's consumer list (the SDK's earlier re-vendor, against `04526b1`)
+
+The guard release (items 60 to 70) was a re-vendor point too; a consumer already on `19891fe` has done this list. It
+compares against `04526b1` ("The identity table of the guard release"). Then: re-vendor `release/`, `artifacts/`,
+`deploy/plan.json`, `gas/model.json`, `schemas/`, `test/snapshots/abi/` (two snapshots changed: `ILedgerViews`,
+`ILedgerCommitments`), `vectors/layout.json` (unchanged) and `test/vectors/` (`floor-plan.json` changed) together.
+What a consumer had to change, as one list:
 
 - **The Realm has the read-set guard** (items 60, 68): capability b0 is on in the fixture's live set, which is
   **revision 2**. `release/efs-deployment.json` `activation` describes that live set (same shape; `revision` 2,
@@ -547,38 +605,27 @@ Newly done in the list release (items 49 to 59):
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
-- **Swarm as a carrier: the release-moving items** (found by the 2026-12-01 Swarm audit and its two reviews,
-  docs/LARGE-FILES.md "Carriers"; accepted by the integration owner to ride the next release, or a small release of
-  their own if that one is not ready when the SDK's and the client's Swarm work is).
-  (1) **The gateway's 307, one content-server release** (`EfsWeb3Content`; its address, the gateway's and the release
-  digest move). Today a redirect carries five headers: `Content-Type` (guessed from the NAME's extension, never the
-  declared media type, so the two can disagree: `ens.pdf` answers `application/pdf` beside
-  `x-efs-media-type: text/plain`), `x-efs-record` (the revision), `x-efs-sha256`, `Location` and
-  `x-efs-media-type`. Add `x-efs-length` (the record's word 4), so a client that follows the redirect to a Swarm,
-  IPFS or Arweave gateway can cap the download and check the size before it hashes; add `x-efs-descriptor` (the
-  location record's id, which a client otherwise reaches only by two `eth_call`s, never by URL); decide whether a
-  307 keeps `Content-Type`; raise `MAX_HEADERS` (7: with both new headers a 307 and the fullest 200 reach it, and
-  one more is a 500) and pin the header counts in tests; decide what a location whose publisher withdrew it answers
-  (today a plain 307). Until then a client reads the length from the record: `x-efs-record` names the revision,
-  whose last word names the descriptor (`LedgerReads.record`, then `bodyWords(descriptor, 4, 1)`).
-  (2) **The fixture seeds no Swarm file.** Its one external file (`docs/remote.txt`) has a `web3://` locator. Seed a
-  `bzz://` location too, so the SDK and the client read one on every local chain. This moves `deploy/plan.json`,
-  `release/efs-deployment.json`, `release/expected.json` and `gas/report.json`, and `tools/efs-fixture.mjs` reads the
-  seed's files by position.
-  (3) **Shared locator vectors.** `test/vectors/locators.json` in three classes: accepted, refused, and "admitted on
-  chain, never written by an SDK" (the 128-digit encrypted Swarm reference first; also a missing authority,
-  userinfo, a `0x` prefix, dot segments and a malformed escape, all admitted by the rule), each with the rule's code
-  and its `efs/locators/1` spelling, generated and checked like `media.json`. It needs a JS twin of the locator law
-  (`filesExternalBody` in `tools/deploy-plan.mjs` checks only the media type), a `vectors` entry in `release.json`,
-  and the locator bound (2,048, a private constant of the rule) in the manifest beside `mediaType.maxLength`.
-  (4) **A comment.** `src/lib/EfsFiles.sol` (`externalBody`) names `ar://` and `ipfs://` and not `bzz://`; fix it in
-  that release (no id moves, the source hash does).
-  Not release-moving, and open: **encrypted bytes at an external location.** The rules admit a `files-content/1`
-  descriptor with the remote carrier and cipher 1 beside `files-external/1` locations of the same ciphertext
-  sha256, but no reader or gateway interprets the pair, and a redirect carries no `x-efs-cipher`. And **a
-  `web3://`-only client cannot list a file's other locations** (the gateway never reads the index); a digest link
-  would need a link-grammar ruling, and a `Link:` header cannot carry a locator (`>`, `,`, `;` and `"` are admitted
-  locator bytes; `Location` is safe only because its value is the whole field).
+- **Swarm as a carrier: what stays open** (the four release-moving items of the 2026-12-01 Swarm audit are done:
+  the Swarm release, items 71 to 78).
+  (1) **Encrypted bytes at an external location.** The rules admit a `files-content/1` descriptor with the remote
+  carrier and cipher 1 beside `files-external/1` locations of the same ciphertext sha256, but no reader or gateway
+  interprets the pair, and a redirect carries no `x-efs-cipher` (the gateway answers a remote-only descriptor 404).
+  `files-external/1` has no words for a cipher, and nothing can be appended to it (docs/LARGE-FILES.md "Where this
+  stops"). Until a reader exists, private bytes are encrypted before upload and the location's length and sha256 are
+  the ciphertext's.
+  (2) **A `web3://`-only client cannot list a file's other locations.** The gateway never reads the index, so the
+  locations that share a sha256 (the digest list) are reachable only through `IndexReads`. A digest link would need
+  a link-grammar ruling, and a `Link:` header cannot carry a locator (`>`, `,`, `;` and `"` are admitted locator
+  bytes; `Location` is safe only because its value is the whole field).
+  (3) **Shared test defaults still use `ar://`.** The gateway harness's default location
+  (`test/harness/doubles/Web3GatewayHarness.sol` `LOCATOR`), `test/profiles/FilesMediaType.t.sol` and the external
+  bodies of `test/vectors/media.json` are Arweave locators. Swarm has its own tests, vectors and seed file since
+  this release; the defaults were left alone so that `media.json`'s record ids did not move. Change them with the
+  next release that moves those ids anyway.
+  (4) **A gateway URL of a shape the text does not give away.** `efs/locators/1` reads an https URL whose path
+  starts `/bzz/<reference>` or `/ipfs/<CID>` as a gateway URL and gives it the carrier's own spelling
+  (`test/vectors/locators.json`). A subdomain gateway or an Arweave gateway URL is an ordinary https URL to the
+  vectors; only the SDK that knows it holds one can write the native form.
 - **An unexplained receipt timeout in CI (recorded so a second occurrence is matched to this one).** `check` on
   `2fecec0`, run 45902367913, attempt 1: `tools/test/fixture-gas-cap.test.mjs` failed with viem's 180 s
   `WaitForTransactionReceiptTimeoutError` for transaction `0x72a7b49d…53fe`, about 8 s into a test that takes 15 to 16 s;
@@ -2157,8 +2204,8 @@ guarded with b0 and unguarded without), `test/unit/Harness.t.sol` (the digest ke
 gained an overridable `_capabilities()`; `GasModel.t.sol` and `FloorPlan.t.sol` run with b0 on, the fixture's live
 set.
 
-**70. Identities of this release** (items 60 to 69 together, against `04526b1`, the commit the SDK is pinned to; every
-value is in the table below). **Source changed in two contracts:** `LedgerIngress` (the guard's snapshot and the
+**70. Identities of the guard release** (items 60 to 69 together, against `04526b1`, the commit the SDK was pinned to;
+every value is in the table below). **Source changed in two contracts:** `LedgerIngress` (the guard's snapshot and the
 product bound) and `LedgerViews` (`headSnapshots`); in `artifacts/` exactly `LedgerIngress.json` and
 `LedgerViews.json`. **Moved:** the release digest, the plan hash, the execution set (now the live set of revision 2;
 the genesis set is new beside it), the limits profile id (`maxReadSetPositions` 128), the index obligations and
@@ -2175,18 +2222,18 @@ implementation, `KeysView`, the work model, every read bound, `vectors/layout.js
 and the seed (`efs-fixture-seed/4`, root `0xf7547aa6…c037`). Sizes of the two contracts whose code changed (runtime
 bytes; budget 19,660 B): `LedgerIngress` 18,955 → 19,027 B (633 left), `LedgerViews` 18,575 → 18,867 B (793 left).
 
-### The identity table (this release against `04526b1`)
+### The identity table of the guard release (against `04526b1`)
 
 Read from `release/release.json`, `deploy/plan.json` and the sample `release/efs-deployment.json` (default fixture
-configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of this release, against the same files at
-`04526b1` (`git show 04526b1:<file>`), the commit the SDK is pinned to. The ABI ids are computed from
+configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of the guard release (`19891fe`), against the
+same files at `04526b1` (`git show 04526b1:<file>`), the commit the SDK was pinned to then. The ABI ids are computed from
 `test/snapshots/abi/` with `tools/abi-id.mjs`; none moved (`pnpm abi:check`), and the test id `efs/ledger-hot/2:test`
 is `0x79a1dd51f600e8d16b964d895a4b415cde8c0a3ba9abe66846842a2f12cbcce0`, unchanged. Addresses are the fixture Realm's;
 on any other `(chainId, realmSalt)` recompute them with `tools/deploy-plan.mjs`. A "runtime" that moved without a
 source change is an embedded address (immutables are part of the runtime codehash). No read bound moved: prague and
 amsterdam limitEntries, maxRows and pageTimesLens are `245, 150, 768 / 416 / 688 / 408`.
 
-| pin | this release | moved against `04526b1` |
+| pin | the guard release | moved against `04526b1` |
 |---|---|---|
 | release digest (`sha256(release/release.json)`) | `0xed89411182376bfc42455720f900dadaaef8a8dbeae7538bf9ebca1618c1bcca` | yes (was `0xe6972acb…8612`) |
 | plan hash | `0xec19c449dad7977ff221a770e397ce03c579360a02279d40e026788554511db2` | yes (was `0x2206022b…e509`) |
@@ -2227,6 +2274,262 @@ amsterdam limitEntries, maxRows and pageTimesLens are `245, 150, 768 / 416 / 688
 | `KeysView` (address, runtime codehash) | `0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F / 0xaede6581bd6c30cad13acfdab4ccf0792e45c4e1686c453545d4559831201ab3` | no |
 | seed version | `efs-fixture-seed/4` | no |
 | seed root directory record | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037` | no |
+
+### The Swarm release (against `19891fe`)
+
+One piece: a file kept on Swarm (or any other carrier) can be fetched safely from the gateway's redirect alone, is
+present on every local chain, and has shared vectors that say which locators an SDK writes, reads and refuses. The
+four release-moving items of the 2026-12-01 Swarm audit (docs/LARGE-FILES.md "Carriers"). Items 71 to 78. One
+contract's code changed (`EfsWeb3Content`); the kernel, the index, the registry, the rules and the other readers did
+not, and no row of `gas/model.json` moved.
+
+**71. The gateway's redirect** (`EfsWeb3Content`; docs/LARGE-FILES.md "The gateway as built"). A file whose revision
+names a `files-external/1` record answers `307` with an empty body and exactly these headers, in this order:
+
+| # | Header | Value | Present |
+|---|---|---|---|
+| 1 | `x-efs-record` | the revision record's id (as before) | always |
+| 2 | `x-efs-descriptor` | the id of the `files-external/1` record the revision names, `0x` and 64 hex digits | always (new) |
+| 3 | `x-efs-sha256` | the record's word 5 (as before) | always |
+| 4 | `x-efs-length` | the record's word 4, the file's length in bytes, in decimal as `Content-Length` is written | always (new) |
+| 5 | `Location` | the locator, byte for byte (as before) | always |
+| 6 | `x-efs-media-type` | the declared media type (as before) | only when declared |
+| 7 | `x-efs-withdrawn` | `1` | only when withdrawn (new; item 72) |
+
+- **No `Content-Type` on a 307.** It was guessed from the NAME's extension, never from the declared media type, so
+  the two could disagree (`ens.pdf` answered `application/pdf` beside `x-efs-media-type: text/plain`); and a redirect
+  has no body to type.
+- **`x-efs-length` is not `Content-Length`**: the response's own body is empty. It is the author's claim, like the
+  sha256, and can be as large as 2^64 − 1.
+- **A 200 that serves a `files-content/1` descriptor** carries `x-efs-descriptor` (that record's id) directly after
+  `x-efs-record`. Nothing else in a 200 changed. An inline file has no descriptor and no such header.
+- **The header counts are exact.** The content server holds at most seven headers (`MAX_HEADERS`): an inline 200 has
+  3; a descriptor's 200 has 5 to 7 (`Content-Type`, `x-efs-record`, `x-efs-descriptor`, `X-Content-Type-Options`,
+  `Content-Length`, `x-efs-sha256`, `x-efs-cipher`); a 307 has 5 to 7. The gateway adds `web3-next-chunk` in an
+  array of its own, one longer than the server's answer, so the fullest response has 8. Each count and order is
+  pinned in `test/periphery/EfsWeb3Gateway.t.sol`.
+- **Sizes** (runtime bytes; budget 19,660 B): `EfsWeb3Content` 8,961 → 9,371 B (10,289 left).
+  `EfsWeb3Gateway`'s source is unchanged: 15,565 B (4,095 left).
+- The object link and the revision link of the same file answer the same headers, and so does a direct call to
+  `EfsWeb3Content.serveRevision`.
+
+**72. A withdrawn location still redirects, and says so.** When the location record has no live occurrence
+(`recordHeader(descriptor).occurrences == 0`: its publisher sent a `WITHDRAW` and nobody has published the same
+record since) the 307 carries `x-efs-withdrawn: 1` as its last header. Everything else in the response is what it
+was.
+
+- It means the publisher no longer vouches for the location. It does not mean the bytes are wrong: a Swarm batch may
+  have run out, or the publisher may have moved the file. The bytes at the locator still verify against
+  `x-efs-sha256` or they do not.
+- A client may use the location, verified as always, and ranks it last.
+- It is a fact about the record, not about the revision: any revision that names the record carries it, and anyone
+  who publishes the same location again (a new occurrence, the same record id) takes it away.
+- A `files-content/1` descriptor is not marked: its bytes are on the chain and a withdrawal erases nothing.
+
+**73. The seed has a Swarm file (`efs-fixture-seed/5`).** A new step **G22.swarm**, directly after `G22.remote` and
+the last step of the plan (79 → 80 steps), creates `docs/kite.txt`:
+
+| | |
+|---|---|
+| bytes | `A paper kite crosses a blue sky. Swarm public retrieval test, 2026-12-01.` (73 UTF-8 bytes, no trailing newline) |
+| sha256 | `0x1bdd22dd7688533e8d72d1634e70c3540273cb84ffc7c61c12620e59fd7f944c` |
+| locator | `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/` (a real public upload of those bytes; the canonical `efs/locators/1` spelling) |
+| media type | `text/plain; charset=utf-8` |
+| file subject | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f` |
+| HEAD record (`files-root/1`, form 1) | `0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a` |
+| location record (`files-external/1`) | `0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` |
+| name record | `0x9ec952160c9478bbd20df436c86c30af846cff9c5689ae40240df4b3ff331347` |
+| the empty-bytes sentinel it references | `0xbf5a2dbc18a9610675e00c4fad0055677102632721f9d2f87d3c1ae3ea2fcb52` (the one `G22.remote` published) |
+
+- The step is six actions: PUBLISH the location, CREATE, PUBLISH the revision, PUBLISH the name, BIND HEAD, BIND
+  FOLDER. It does not publish the sentinel again: a location references an existing record.
+- The fixture never fetches the locator. `verify` checks the record word by word and the gateway's 307 header by
+  header, for `remote.txt` and for `kite.txt` alike.
+- `release/expected.json`: `files` has four entries; counts 33 / 20 / 9 / 7 (were 27 / 17 / 7 / 6); 9 heads (were
+  7); 16 records (were 13; the sentinel is listed once). `release/efs-deployment.json`:
+  `seed.files` and `capabilities.seedFiles` have the fourth file, `capabilities.filesSeed` is `efs-fixture-seed/5`.
+- The ids of the root, `docs/`, `readme.txt`, `big.bin` and `remote.txt` did not move.
+- The version moved because a consumer can observe the change: a listing of `docs/` has four rows.
+
+**74. Locator vectors** (`test/vectors/locators.json`, `efs/vectors/locators/1`; `tools/locator-vectors.mjs`;
+sha256 `0x9078f4d7fe8342985646d5affcc853634fece69d8b063301f5b5864d2e8f844a`). 55 locators, each `{ label, locator, locatorHex, length, ruleCode, class, canonical,
+note }` (`locator` is left out when it has a byte that does not print).
+
+- `ruleCode` is `FilesExternalContentRule`'s: 0 admitted, 5 the length (outside 1..2,048), 6 the grammar.
+- `class` is one of three. **`accepted`** (28): the rule admits it and an SDK may read it; `canonical` is the one
+  spelling an SDK writes for that location (`efs/locators/1`), equal to `locator` when it already is. **`refused`**
+  (11): the rule refuses it; `canonical` is null. **`never-publish`** (16): the rule ADMITS it and an SDK
+  refuses to write it; `canonical` is null and `note` says why.
+- The never-publish cases: the 128-digit encrypted Swarm reference (bare, with a slash, with a path, with `0x`,
+  behind an https gateway: it carries its decryption key); an ENS name, `ipns://`, an ArNS name and a `web3://` name
+  (pointers their owners move); userinfo and a port; a missing authority; dot segments, plain and escaped; a
+  malformed and a truncated escape; a `web3://` URL with no chain id.
+- Decided from the convention's words, and stated in each note: a `0x`-prefixed 64-digit reference is `accepted`
+  (canonical without the prefix); an https URL whose path starts `/bzz/<reference>` or `/ipfs/<CID>` is `accepted`
+  with the carrier's own spelling as its canonical form; a CIDv0 is `accepted` with its CIDv1 in base32 (dag-pb,
+  sha2-256, the same multihash).
+- `rule` states the law and the bound; `convention` the `efs/locators/1` rules and the three classes; `encoding` the
+  whole `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the
+  seed's `docs/kite.txt` (its record id is the seed's, which the generator checks).
+- Every class and canonical spelling is stated twice: in the generator's table and by `locatorSpelling`, a reference
+  implementation of the convention. The generator fails when they disagree, when a canonical spelling is not admitted
+  and when it is not its own canonical spelling.
+- `tools/deploy-plan.mjs` gained the law's JS twin, `locatorRefusal(hex)` (0, 5 or 6), and `filesExternalBody` now
+  refuses a locator the law refuses.
+- `test/profiles/FilesLocatorVectors.t.sol` asserts every code against the real rule, that every canonical spelling
+  is admitted, that every never-publish case IS admitted on chain, and that each encoded body hashes to its record
+  id under the release Type id and is accepted by the rule.
+
+**75. One spelling of a media type.** The chain never normalizes a media type, so every admitted spelling other than
+the canonical one is admitted and never written by an SDK, and two spellings are two records. The canonical form
+(`mediaTypeCanonical` in `tools/deploy-plan.mjs`; `locators.json` `mediaConvention`):
+
+- the type and subtype in lowercase;
+- each parameter written `; name=value`: one space after the `;`, none around the `=`, the NAME in lowercase, the
+  VALUE as given (a quoted string keeps its case and its quotes);
+- an empty parameter is dropped; a parameter that is not `name=value` is kept as given.
+
+`locators.json` `media` has 16 spellings, each `{ label, media, mediaHex, ruleCode, grammarCode, canonical,
+note }`. `ruleCode` is the code `files-external/1` gives the spelling as its media tail (0, 8 or 9) and `grammarCode`
+is `FilesProfile.mediaTypeRefusal`'s (0 to 6). `canonical` is computed, never typed, and always admitted.
+`Text/HTML` is refused by the chain (9; grammar 2) and its canonical form is `text/html`: an SDK lowercases before it
+builds the plan. The existing `test/vectors/media.json` did not change.
+
+**76. The manifest and the schema.** `release.json` `constants.files.locator` is `{ "maxLength": 2048, "spec":
+"docs/LARGE-FILES.md \"Carriers\"", "vectors": "test/vectors/locators.json", "convention": "efs/locators/1" }`,
+beside `mediaType`; `vectors` lists `test/vectors/locators.json` with its sha256; `pnpm release` writes the file and
+`pnpm release:check` compares it byte for byte, as it does `media.json`. `schemas/efs-contracts-release-1.schema.json`
+requires `constants.files.locator`. The rule's bound is a private constant, so it is not parsed from the source: the
+tools take 2,048 from one place (`LOCATOR_MAX` in `tools/deploy-plan.mjs`), `FilesLocatorVectors.t.sol` holds the
+number to the rule (that many bytes admitted, one more refused) and `tools/test/locator-vectors.test.mjs` holds the
+manifest and the vectors to it.
+
+**77. Tests** (no consumer change). `test/periphery/EfsWeb3Gateway.t.sol`: the header count and order of a 307 with
+a media type (6), without one (5), of a withdrawn location (7; 6 without a media type; the mark gone again after a
+second publisher's occurrence), of the fullest descriptor 200 (a declared media type, a cipher, not the last chunk:
+8) and of an inline 200 (3); `x-efs-length` against the record's word 4 for 0, 4,294,967,301 and 2^64 − 1;
+`x-efs-descriptor` against the descriptor's id on a 307 and on a 200; the locator byte for byte on every carrier, as
+before. `EfsWeb3GatewayLinks.t.sol`: the same headers by object link, by revision link and by a direct call.
+`test/profiles/FilesLocatorVectors.t.sol` (item 74). `tools/test/locator-vectors.test.mjs`: the law's twin against a
+second statement of the law (listed cases and 20,000 generated strings), the media canonical forms against values
+typed in the test, the CIDv0 conversion against two known pairs, and the committed vectors, plan, seed and sample
+documents against each other.
+
+**78. Identities of this release** (items 71 to 77 together, against `19891fe`; every value is in the table below).
+**Source changed in one contract:** `EfsWeb3Content`; in `artifacts/` exactly `EfsWeb3Content.json`. Two comments
+changed with it (`IWeb3Content.sol`, `EfsFiles.sol`): their source hashes in `release.json` `files` moved and no
+bytecode did. **Moved:** `EfsWeb3Content`'s address and code; `EfsWeb3Gateway`'s address and runtime codehash (its
+constructor takes the content server's address, and its `CONTENT` and `CONTENT_CODEHASH` immutables name it; its
+compiled code is unchanged); the plan hash (`0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c`, was `0xec19c449…1db2`), `deploy/plan.json`, the release digest
+(`0x335d07db78fe3f9a575003c2fa91919950aa525d0c490668225cf839dc045922`, was `0xed894111…bcca`), `release/efs-deployment.json` and `release/expected.json`; the seed version and
+counts; `gas/report.json` (the fixture's receipts). New: `test/vectors/locators.json`. **Not moved:** every other
+address (deployment is by CREATE2 from each unit's own initcode, so a unit moves only when its code or a constructor
+argument does: nothing but the gateway takes the content server's address), so the ledger proxy, the registry proxy,
+the realm id and origin, the domain separator, the stores, the index and its manifest hash and obligations, the five
+listed readers and `KeysView`; both execution sets; the limits profile id; the layout id; the hot ABI ids (release
+`0xf37d24d0…9856`); both store ABI ids; the status vocabulary id; every Type id, rule and descriptor; every ABI
+snapshot (`pnpm abi:check`); `gas/model.json`; `release/errors.json`; `vectors/layout.json`; `test/vectors/ids.json`,
+`media.json`, `names.json`, `numbers.json`, `topics.json` and `floor-plan.json`; the seed's root and its first three
+files.
+
+### The identity table (this release against `19891fe`)
+
+Read from `release/release.json`, `deploy/plan.json` and the sample `release/expected.json` (default fixture
+configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of this release, against the same files at
+`19891fe` (`git show 19891fe:<file>`), the guard release. Addresses are the fixture Realm's; on any other `(chainId,
+realmSalt)` recompute them with `tools/deploy-plan.mjs`. A "runtime" that moved without a source change is an
+embedded address (immutables are part of the runtime codehash). Every unit of the release is listed, moved or not.
+
+| pin | this release | moved against `19891fe` |
+|---|---|---|
+| release digest (`sha256(release/release.json)`) | `0x335d07db78fe3f9a575003c2fa91919950aa525d0c490668225cf839dc045922` | yes (was `0xed894111…bcca`) |
+| plan hash | `0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c` | yes (was `0xec19c449…1db2`) |
+| execution set (the live set: revision 2, capability b0) | `0xbc587f0e8bdade1b5516745f0f8239dd4d03d5de6c91834adbf0239c3c5c3b75` | no |
+| genesis execution set (revision 1, `genesisActivation`) | `0x35a597817b42e89d6a623602c1bdb98b23e8dd3fb2ad2b836b0c50a579139854` | no |
+| index obligations | `0xa1a5dfec37dfe755a73488047be84fa82d692c9edf822bf1fc14e72c918740b9` | no |
+| index manifest hash | `0xfc9d3bb351c59d20629a8076b4075167b6945c28e93de93ae87f44f6527c4ecb` | no |
+| layout id | `0xc59a1669be13ef347b3e85757f16896d2f324b1bdbc062719a24496e7173b212` | no |
+| ABI id `efs/ledger-hot/2` | `0xf37d24d0ced96ce84fa2a8dd011fc0594eec8f33e3212c27762b76fc9e469856` | no |
+| store ABI ids (posting / bitmap) | `0x420c69c26d04ae5ba1cacc694d440d5257b35567851f953775e889406066128a / 0x2d01560e82c334b2278e6228309ae5d2129bc4d82e60e7111ee8b9276987ba36` | no |
+| status vocabulary id | `0xd873af00e96f1b685c8cf256f1c6cdd79cc546a37704b0b913b514bfdb690f87` | no |
+| limits profile id | `0xb52ff16cc1562ad12f4db14bdf87874da17a06b33eb927deb9ee890a2bd21183` | no |
+| realm id | `0xb0bc374c748b3d12d43bfecd806fb3eec7e08007eda33037fcc7865cb1ed1d0e` | no |
+| realm origin | `0x04508ea4199508f841063fe9dbb142d2439899aff51bd89d101ada6422aa6d65` | no |
+| domain separator | `0xdd27eb3c16b33a736b2cc85dae41c65a49a71c4cf49d79b6f0c71ebaeaeb42f9` | no |
+| ledger proxy | `0xBfe0D63fe8bEe7e225ed521756f9AA15f68e03C5` | no |
+| registry proxy | `0x2286f131F684819b6D779f40C0C77f647aC0074D` | no |
+| `gas/model.json` sha256 | `0x8c054dccd8b7995b359e286bb0ad5165eea22b47ef9cc3ac5fcbc4952bce08fa` | no |
+| `release/errors.json` sha256 | `0x6f74cddca908d1110cce98dc57ee46473b799c5092efb84c85f67c90fe951500` | no |
+| `vectors/layout.json` sha256 | `0xfaf24b138bff4c623dafae929f45239458d909812d64ad0a436e5670bb9607e8` | no |
+| `test/vectors/ids.json` sha256 | `0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1` | no |
+| `test/vectors/floor-plan.json` sha256 | `0x5d397bc30e5b51b063b94d9037756755d02ff585ce7069b0db8db58611471431` | no |
+| `test/vectors/media.json` sha256 | `0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206` | no |
+| `test/vectors/names.json` sha256 | `0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70` | no |
+| `test/vectors/numbers.json` sha256 | `0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf` | no |
+| `test/vectors/topics.json` sha256 | `0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692` | no |
+| `test/vectors/locators.json` sha256 | `0x9078f4d7fe8342985646d5affcc853634fece69d8b063301f5b5864d2e8f844a` | new |
+| Type id `files-root/1` | `0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c` | no |
+| Type id `files-child/1` | `0xac734de0aa9841fab3eb4903db9ac72ff7fcdb722838b85978106322acf04120` | no |
+| Type id `files-directory/1` | `0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba` | no |
+| Type id `files-name/3` | `0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d` | no |
+| Type id `files-bytes/1` | `0x9e6efb2374eb521d6f32e828be5cfc1b801c3d139bd0d65fe20c03123bb938f0` | no |
+| Type id `files-content/1` | `0xca1cd7e79576ec700b74d301e12f0ada3c15fe92727cfd1ca6853dda1bbb5dfe` | no |
+| Type id `files-external/1` | `0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386` | no |
+| Type id `directory-alias/1` | `0x0c48b987487897968c6b3688da60e3c6db8e645aac2b481b3a1cc36789aecb61` | no |
+| Type id `realm-notice/1` | `0xc9efe343865f6f02915f75a1793e2a303b257cbe4bbd4a128ab936cc18cf5c24` | no |
+| Type id `files-span/1` | `0xda1abbbbdcaac315756b708a21cb7bcab21bdca7ddcf994eca8597d20fa2debd` | no |
+| Type id `topic-word/1` | `0xe742938125784d985d5eab20872be5045976e9fc0807804f173ece59a3fb3859` | no |
+| Type id `topic/1` | `0x275a99cc5a7334c2ffd88257784015ec18f18ec8ffcd6b3e12233e5e3f67bfde` | no |
+| Type id `text/1` | `0x0b71fa4391f889f8a5c5b80499ad7b3921ec96111ed99aa0d60410a3bdb26a06` | no |
+| `LedgerIngress` (address, runtime codehash) | `0x30C74eB10B83bd40e4D579aD1053D4c81dB32D58 / 0x66e46be64c258da040dbf8f001a6cf34e623dd9b4fb98f75826da782da7c041f` | no |
+| `LedgerApply` (address, runtime codehash) | `0x4Eb1ab68E26a13a5aFB7dc4866eEAd6d6eA88343 / 0x7d788fac98935e8c48d36d9e4886246093bef0a0eb20d445a7d28db275637669` | no |
+| `LedgerControl` (address, runtime codehash) | `0xE7535F4D849a37e6b2ade25e7220737722016B5d / 0xe8684aee2878a85db878cbec8af8fde38ffb3ceb66a865e8c6816d0def6ec106` | no |
+| `LedgerCore` (address, runtime codehash) | `0x16aCCC3Ff676bC80F566b139f6bC14B9F8F72692 / 0x0806060003db340a491efa65ea562c16f379aaad7db350797bcdcb89cbc0b5a1` | no |
+| `LedgerReads` (address, runtime codehash) | `0x76E3Fb2DF9cbce48C4819b2C51c17216668E9366 / 0x7aafb133b4b1b130b239da67027f7de118918861850b94584b68c101e0b71657` | no |
+| `LedgerViews` (address, runtime codehash) | `0x54d177c72277283a97f5c7A11ceD8b948B30D4cB / 0x24642309b6289562d6d0803dcf2c7ac29e44489a6f735fcbbb0673d56a2a16e7` | no |
+| `DescriptorStore` (address, runtime codehash) | `0xdD13148b5d7cbFdE29C52a1D3C9D22e969BDE71c / 0x96d412de94866a8ce21410434df2a38eb4e3573169f024ddf9669887df72f5dc` | no |
+| `IndexReplayDecoder` (address, runtime codehash) | `0x5fdA1ac334D046E3666FceBe45dBd3F5DaFdd3f4 / 0xf183f5c83d76686f23bc41f8f4e6f6f06447adc54da83f5f2751128ebf00dd03` | no |
+| `ReaderDirectory` (address, runtime codehash) | `0x77865D8B084589021D9695865475cBED4fc16c31 / 0xb929f9e1714d97a570f12cf66daeeff6f06cfb10b373c1a1b22cc51238c31b5f` | no |
+| `TypeRegistry` (address, runtime codehash) | `0x0A5eFCc70026787b94bf6872A8148CA1A29C08C9 / 0xa7e9307a6ef01411f232895f1ae4a5f40b095b5c8da8788a259ffc06846178d3` | no |
+| `RealmGenesis` (address, runtime codehash) | `0x1B23A4045B88604c813FB7a61Ea3763669987457 / 0x38095a53568bfa1e1f7408baa49c8fe96cfd532e6a7ba681c5fa6dd9b7529528` | no |
+| `RealmController` (address, runtime codehash) | `0x96d683FE78383A574AB78bD1322A9cED48E0E898 / 0x9bca8d252c52e02d86801d7058f2957da7d5d26be3fb7c706433c4ab6610d157` | no |
+| `PostingStore` (address, runtime codehash) | `0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9 / 0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5` | no |
+| `BitmapStore` (address, runtime codehash) | `0x058644673E3eb00D6B6773A5EA66e4b261b29a5F / 0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084` | no |
+| `IndexReads` (address, runtime codehash) | `0xCd1C862AFeFF0b07f118C6b99d621952EEb9Aa69 / 0x37a201ce8653b36c8acf45713046d295b3c403b3d27fcebad988bced6f67368a` | no |
+| `RealmIndex` (address, runtime codehash) | `0x37A793109EAa3767947def459CA11FDa4eF1D568 / 0x3dd317e6d4dfe7c8a46895f0bfb8e551129e8863f30548c156b69d0725391b92` | no |
+| `FilesFinalValidator` (address, runtime codehash) | `0x5232Bb9c585F8d992d80dA5f477371bFEe49182B / 0xeb744b64ca0d1d994bc0a1b260382c55b768b53fbbc55ba7bbac9fa7e1cb1619` | no |
+| `FilesRootRule` (address, runtime codehash) | `0xd65df37B79581dEdC752ECDf3325bD91e54c561E / 0xcb7ba484cea9625fa2a8cbc35f81b312a1c936f2c69339e325fa5c4a7b5a9f39` | no |
+| `FilesChildRule` (address, runtime codehash) | `0x4d670A2Ef8915ccb1347b6BcC01C1efd073fB6A8 / 0x38d96ac3bc562bdc7adf3708808ab74c2420b46a2df59af8107e4e952f90f9d4` | no |
+| `FilesDirectoryRule` (address, runtime codehash) | `0x5A266C0a5428e3caDe9F4c5a8B830DCBDf478615 / 0xaea9d912818cd9f49a7b8426807494ca91551040ec499ec6dfaec6e40ad6bfd2` | no |
+| `FilesNameRule` (address, runtime codehash) | `0x0558440B6fb7A98665c3Ff1b2eDC4830C135aE7F / 0x80c8f4aa1066d240d09f1c110c60a94cdbf16e157d5f5721116e00077d169308` | no |
+| `FilesBytesRule` (address, runtime codehash) | `0xdD9AE013bf2CCaf784626D70bcab5Be307b07e40 / 0x26b7e1529674fd83c36fbe5ccc9dab915a2f1821d853c707a2cd187e68066d2c` | no |
+| `FilesContentRule` (address, runtime codehash) | `0x24a5E41C539FB0e1FF5924239fE23D3bF86De11E / 0x9989c5027fc25da8bceb23b0b5dab216bb1f33c2f8b8fd5d04bc8485bcc712a9` | no |
+| `FilesExternalContentRule` (address, runtime codehash) | `0x9A0B471E27F1CDC8478E214c301aA6Aa4F189FaF / 0x637f6861202f82a7432588841d9a5544375dac5d0e77710db9b7b986f7f06f55` | no |
+| `DirectoryAliasRule` (address, runtime codehash) | `0x60B6B7611961E258dC8FF63b37830281Ce0F4bDa / 0xc10493df425c8ccfa89ee4f6948a0a85bacc0426127510fa337562fe68ddb667` | no |
+| `RealmNoticeRule` (address, runtime codehash) | `0xB0be8d1E04D0B5D5268C05a6330c3254d6e5df34 / 0x52b5a16a788796687ec4607ff1ef59c4d99140c5eea9f583e8239b9d79b0ddcc` | no |
+| `RefuseAllPolicy` (address, runtime codehash) | `0xeba0FBaa0F4bE2a8444C994783120094fFe2BBB1 / 0xefcebe5a8ee27ed2e419e3753d17a6ad67a87fe257797ad10652bd3bc44b2a44` | no |
+| `TransparentUpgradeableProxy` (address, runtime codehash) | `0xBfe0D63fe8bEe7e225ed521756f9AA15f68e03C5 / 0x63a4ca1c06a88336a85eee37080f91b5a96b8792eade6945233c5ce60c3f1664` | no |
+| `ProxyAdmin` (address, runtime codehash) | `0x7b58aB6F3717cFbC99A6AD4a21c5Ea79E6ee2eEd / 0xf32a01cd7613147ce1fce81b16c52ddeb9377c8a9ec26c61cbfca5f1251752b2` | no |
+| `LensReader` (address, runtime codehash) | `0x76aC4EaEF8dC01614C1Bc7c1D4882927D9593a13 / 0xe273b886d1b079ecf6a3ce28f209ae6fde6d11ab17d82936ef4d7f21205ff4c3` | no |
+| `FilesPageReader` (address, runtime codehash) | `0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf / 0xcace635ef5e5086d1fb867cbed954ecb1d4e40ef23bed0b3b6351df8cc8da48f` | no |
+| `TopicMineReader` (address, runtime codehash) | `0x6DaF20f45f52bd80e81399C6626F1d59F4CBaA38 / 0x7e75f416febaa61b200e90163c81dee5c49a45a53cf9e3a7e43ce08f674740ee` | no |
+| `TopicEveryoneReader` (address, runtime codehash) | `0x7d97EA09063231DE65FC6375A0DE76A4d375Cd98 / 0xffd8db4d768751309a0356e518cc5ca1a577000aae6d256d17c3459cee066187` | no |
+| `TopicLookupReader` (address, runtime codehash) | `0x06d4E948c027Df63c93A6C8e534897b09a77aE20 / 0x32ae3d9d1ec674143b91b9ec62a2672bd226a910452dc9ecb0a5a2511b623555` | no |
+| `FilesSpanRule` (address, runtime codehash) | `0x248C3f75c03d525c1813e6dCeDFAd10E2193a8b7 / 0x15a6e10285c6953d9157a023a600f567b5cd2dfb807070c85517f6774fb8e5f6` | no |
+| `KeysView` (address, runtime codehash) | `0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F / 0xaede6581bd6c30cad13acfdab4ccf0792e45c4e1686c453545d4559831201ab3` | no |
+| `EfsWeb3Content` (address, runtime codehash) | `0x185F202Da31CFc4194aa159de4646D5Df06881F1 / 0x4fa72b62fd3b0d3272297b475de0a636d2ec5099959aaa26f2e8d938055619ea` | yes, address and runtime (source changed) (was `0xdC98b289…167C / 0x15cb80fe…ca5b`) |
+| `EfsWeb3Gateway` (address, runtime codehash) | `0x012d9f8301561D51fD513077A1B8b8ab7F62181E / 0x3a949bc084fbb0803329d6463c79d7a6af914a40124dde6e2595467380c15354` | yes, address and runtime (was `0x3B1Bf7B9…44cc / 0x38168801…820d`) |
+| `TopicWordRule` (address, runtime codehash) | `0x131C5d9fEf6aa4477bFBDD3EdDf4B4D3F9F21450 / 0xee656292391d6fd99176abf04a8875989c323535087836c801e6a24d15c7edac` | no |
+| `TopicRule` (address, runtime codehash) | `0x7fb25Cdd0840Fcd5dB5b6eFE32cC80A99336aeda / 0x6c3de3abe7422d0f0150b084e5a14ea4918c75f7f681ba9da0424f2460b6d69a` | no |
+| `TextRule` (address, runtime codehash) | `0xD10088139D60Be3faB03FD3012F3706C3Ac69485 / 0xb839d97202882243312d2792eebda9be94bb272490e3d652c73f2a1a9a0661a5` | no |
+| seed version | `efs-fixture-seed/5` | yes (was `efs-fixture-seed/4`) |
+| seed root directory record | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037` | no |
+| seed counts (admissions / records / bindings / publications) | `33 / 20 / 9 / 7` | yes (was `27 / 17 / 7 / 6`) |
+| seed file `readme.txt` (subject / HEAD record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6` | no |
+| seed file `big.bin` (subject / HEAD record) | `0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e / 0xebc3a9818efbd7ddc6404e9631df1e819575aa221e4ee32ee7d32b8ce1a70953` | no |
+| seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
+| seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | new |
+| plan steps | `80` | yes (was `79`) |
 
 ## The fixture: many instances at once
 
@@ -2314,7 +2617,7 @@ leased in state `failed`.
   "readers": { "ledgerReads": "0x…", "ledgerViews": "0x…", "readerDirectory": "0x…", "lensReader": "0x…", "filesPageReader": "0x…", "keysView": "0x50dE…757F", "web3Gateway": "0x38Bd…bC4a", "web3Content": "0x…" },
   "root": { "directoryRecordId": "0xf754…c037", "principalId": "0x…f39f…2266" },
   "seed": {
-    "version": "efs-fixture-seed/4", "root": { "…": "as above" },
+    "version": "efs-fixture-seed/5", "root": { "…": "as above" },
     "folder": { "name": "docs", "directoryRecordId": "0xbc58…0443" },
     "file": { "name": "readme.txt", "subjectId": "0xb77c…4065", "headRecordId": "0xbd3d…9e8d", "headRevision": 1 },
     "files": [
@@ -2322,16 +2625,18 @@ leased in state `failed`.
       { "name": "big.bin", "subjectId": "0xe160…c12e", "headRecordId": "0x006b…0105", "headRevision": 1, "form": 1, "length": 20000, "sha256": "0xda46…efc9",
         "contentRecordId": "0x9109…5ad4", "spanRootId": "0x26e1…bc67", "chunkCount": 3, "spanCount": 2, "chunkPayload": 8160, "publications": 2 },
       { "name": "remote.txt", "subjectId": "0xf9ad…8385", "headRecordId": "0x2938…fa77", "headRevision": 1, "form": 1, "length": 51, "sha256": "0xf380…a9cc",
-        "externalRecordId": "0x7854…3c9b", "sentinelRecordId": "0xbf5a…cb52", "locator": "web3://0x0000000000000000000000000000000000000000:31337/remote.txt" }
+        "externalRecordId": "0x7854…3c9b", "sentinelRecordId": "0xbf5a…cb52", "locator": "web3://0x0000000000000000000000000000000000000000:31337/remote.txt" },
+      { "name": "kite.txt", "subjectId": "0x38fa…881f", "headRecordId": "0x08b3…6d1a", "headRevision": 1, "form": 1, "length": 73, "sha256": "0x1bdd…944c",
+        "externalRecordId": "0x02f8…3acf", "sentinelRecordId": "0xbf5a…cb52", "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/", "media": "text/plain; charset=utf-8" }
     ]
   },
   "typeIds": { "files-root/1": "0x…", "…": "one per Files Type" },
   "signerCapable": true,
-  "capabilities": { "filesSeed": "efs-fixture-seed/4", "filesTypes": 13, "seedFiles": ["readme.txt", "big.bin", "remote.txt"], "largeFiles": true, "externalLocations": true, "keysView": true, "web3Gateway": true, "readers": ["efs/reader/lens/1", "efs/reader/files-page/1", "efs/reader/topic-mine/1", "efs/reader/topic-everyone/1", "efs/reader/topic-lookup/1"], "signerCapable": true, "unlockedAccounts": 10, "hardfork": "prague" },
+  "capabilities": { "filesSeed": "efs-fixture-seed/5", "filesTypes": 13, "seedFiles": ["readme.txt", "big.bin", "remote.txt", "kite.txt"], "largeFiles": true, "externalLocations": true, "keysView": true, "web3Gateway": true, "readers": ["efs/reader/lens/1", "efs/reader/files-page/1", "efs/reader/topic-mine/1", "efs/reader/topic-everyone/1", "efs/reader/topic-lookup/1"], "signerCapable": true, "unlockedAccounts": 10, "hardfork": "prague" },
   "ttl": 900, "startedAt": "…", "expiresAt": "…",
   "planHash": "0xf5cb…9904", "plan": null, "checkout": "/path/to/checkout", "artifacts": "/path/to/out", "artifactsMode": "forge",
   "registryHome": "<home>", "lease": "<home>/leases/<name>.json", "releaseWritten": null,
-  "verified": { "skipped": false, "ok": true, "checks": 567, "failures": 0, "ms": 694, "coldPin": { "calls": 9, "envelopes": 2 } }
+  "verified": { "skipped": false, "ok": true, "checks": 673, "failures": 0, "ms": 694, "coldPin": { "calls": 9, "envelopes": 2 } }
 }
 ```
 
@@ -2572,14 +2877,15 @@ equal; see HARNESS-BUG below).
 | `tools/release.mjs` | Writes `release/release.json`, `release/errors.json` and `artifacts/`. |
 | `tools/gas-report.mjs` | Writes `gas/report.json`. |
 | `script/Genesis.s.sol` | Simulation only, never broadcast. `profile(address key)` deploys the thirteen rules, `RefuseAllPolicy` and `FilesFinalValidator` (six Type ids: name, directory, root, child, topic, topic-word) through the factory in forge's EVM and returns `FilesTypes`' and `TopicTypes`' descriptors and ids. `release.mjs` requires the JS twin to match it byte for byte. |
-| `deploy/plan.json` | `efs-deploy-plan/1`: 79 steps (F0, G1–G20 with thirteen G10 rules and G11 blobs, G20b the activation of revision 2 with the guard capability, R0–R4, thirteen G21 registrations, R5a and R5 the `web3://` gateway's content server and entry point, R6–R11 the three topic readers and their listings, and the six seed publications G22.root, G22.folder, G22.file, G22.big.0–1, G22.remote), each with kind, contract, address, initcode hash, constructor arguments, runtime codehash, calldata hash and post-check, plus the predicted addresses, realm ids, the live activation set (`activation`, revision 2) and the genesis one (`genesisActivation`), each with `expectedExecutionSet`, the index manifest, the thirteen Type ids and descriptors, the seed and `planHash`. |
-| `release/release.json` | `efs-contracts-release/1` (design §13). It records the source commit, tree and dirty count; toolchain pins (`bytecode_hash = "none"`, CBOR trailer kept); the build platform; double-build reproducibility (36/36 units with identical runtime and creation code across `out/` and `out/release-ast`); sha256 of all 90 source files the units compile from; and, per unit, `runtimeHash` (immutables zero), `deployedBytecodeHash` (planned immutables), `initcodeHash`, `initcodeWithArgsHash`, address, named immutable offsets (empty for every `profiles/` contract, which is asserted), sizes and budgets. It also covers the profile (thirteen Types with shape, descriptor, ruleId, instance, blob and declaration signature; `RefuseAllPolicy`; the index manifest, families, units, digest specs, work model and stores), `limits`, `layoutId`, `hotAbiId` and its preimage, the readers (addresses, codehashes, kind labels, facets), `statusVocabularyId`, store ABI ids, index profile ids, `constants` (action kinds, capability bits, the three purpose ids with their preimages, the Status and Coverage codes, and the Files form, carrier, hash, alias and target-kind codes with the chunk payload: all parsed from the Solidity sources, so a consumer never types a protocol string), the consumer pragma floor, privileged roles, the error-catalog pointer and hash, the ABI pointers and the vector hashes. Digest = `sha256(file)`. |
+| `deploy/plan.json` | `efs-deploy-plan/1`: 80 steps (F0, G1–G20 with thirteen G10 rules and G11 blobs, G20b the activation of revision 2 with the guard capability, R0–R4, thirteen G21 registrations, R5a and R5 the `web3://` gateway's content server and entry point, R6–R11 the three topic readers and their listings, and the seven seed publications G22.root, G22.folder, G22.file, G22.big.0–1, G22.remote, G22.swarm), each with kind, contract, address, initcode hash, constructor arguments, runtime codehash, calldata hash and post-check, plus the predicted addresses, realm ids, the live activation set (`activation`, revision 2) and the genesis one (`genesisActivation`), each with `expectedExecutionSet`, the index manifest, the thirteen Type ids and descriptors, the seed and `planHash`. |
+| `release/release.json` | `efs-contracts-release/1` (design §13). It records the source commit, tree and dirty count; toolchain pins (`bytecode_hash = "none"`, CBOR trailer kept); the build platform; double-build reproducibility (36/36 units with identical runtime and creation code across `out/` and `out/release-ast`); sha256 of all 90 source files the units compile from; and, per unit, `runtimeHash` (immutables zero), `deployedBytecodeHash` (planned immutables), `initcodeHash`, `initcodeWithArgsHash`, address, named immutable offsets (empty for every `profiles/` contract, which is asserted), sizes and budgets. It also covers the profile (thirteen Types with shape, descriptor, ruleId, instance, blob and declaration signature; `RefuseAllPolicy`; the index manifest, families, units, digest specs, work model and stores), `limits`, `layoutId`, `hotAbiId` and its preimage, the readers (addresses, codehashes, kind labels, facets), `statusVocabularyId`, store ABI ids, index profile ids, `constants` (action kinds, capability bits, the three purpose ids with their preimages, the Status and Coverage codes, and the Files form, carrier, hash, alias and target-kind codes with the chunk payload: all parsed from the Solidity sources, so a consumer never types a protocol string; and the media-type and locator bounds with their vectors, `constants.files.mediaType` and `constants.files.locator`), the consumer pragma floor, privileged roles, the error-catalog pointer and hash, the ABI pointers and the vector hashes. Digest = `sha256(file)`. |
 | `test/vectors/media.json` | `efs/vectors/media/1`, written by `tools/release.mjs` (or alone by `node tools/media-vectors.mjs`) and compared byte for byte by `release:check`: `files-content/1` and `files-external/1` bodies with their inputs, release Type ids and record ids, and about forty media strings with the grammar's code and each rule's refusal code (`docs/LARGE-FILES.md` "Media types"). `test/profiles/FilesMediaType.t.sol` asserts it against the rules, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
+| `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 55 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
 | `test/vectors/topics.json` | `efs/vectors/topics/1`, written by `tools/release.mjs` (or alone by `node tools/topic-vectors.mjs`) and compared byte for byte by `release:check`: the `topic-word/1` and `text/1` verdicts with their codes, the refused code point table (`TopicProfile.REFUSED`), path ids for 1, 2, 3 and 64 words, `PROPERTY` keys, the purposes and the `EfsTopics` builder encodings, for the release Type ids. `test/profiles/TopicVectors.t.sol` asserts every vector. |
 | `release/errors.json` | `efs-errors/1`: 107 file-level errors from `src/`, each with selector, signature, args, source, retry class (the first word of the trailing comment; required, the generator refuses an error without one) and meaning (the rest of that comment, else the `///` lines above the error). Every selector in `test/snapshots/abi/Errors.json` is reproduced. |
 | `artifacts/<Unit>.json` | `efs-artifact/1` per deployable unit: ABI, method identifiers, creation and runtime bytecode, named immutable offsets. `LedgerCore.json`'s ABI is the union of the kernel ABI with the events and errors of `LedgerApply`, `LedgerIngress` and `LedgerControl`. Interface ABIs are not copied: `abi.interfaces` points at `test/snapshots/abi/` (tools/abi-snapshot.mjs), and storage layouts at `test/snapshots/layout/`. |
 | `release/efs-deployment.json` | `efs-deployment/1` (design §13). It records the release digest, plan hash, chain id, `realmId`/`realmOrigin`/`realmSalt`, the factory and how it was deployed, the genesis address, nonces and tx/block, the live activation (`activation`: revision 2, execution set, tx, full set) and the genesis one (`genesisActivation`: revision 1, execution set, tx, capabilities), the layout and hot-ABI ids, the profile id, limits and `limitsProfileId`, the domain separator and `noticePrincipal`. It covers the controller (owner, pending owner, frozen); both proxies (live implementation slot, ERC-1967 admin, `ProxyAdmin.owner()`, the `_admin` immutable offsets, the initializer calldata); every contract with address, runtime hash, step and tx; the index (generation, manifest, obligations, stores, families, units, digest specs, work model); the Type ids and profile rows; privileged roles; the readers (`LedgerReads`, `LedgerViews`, `ReaderDirectory`, and `LensReader`/`FilesPageReader`/`TopicPageReader`/`TopicLookupReader` with address, runtime codehash, kind, bound ledger, facets, layout and, for the page reader, the three Type ids (for the topic lookup reader, the two topic Type ids), plus the directory's listing rows as read back from chain); the seed (version and the three transactions with their actions and bodies); `root {directoryRecordId, principalId}` (a folder is a record, never a subject); `defaultLensPrincipals`; the actors; an RPC hint; and the evidence grade `local-fixture`. |
-| `release/expected.json` | `efs-fixture-expected/1`: the seed's post-checks (root, folder, the three files with their ids, lengths, sha256 and, for big.bin and remote.txt, the descriptor, span-root and sentinel ids; counts 27 admissions / 17 records / 7 bindings / 6 publications; seven heads; thirteen records; catalog count 13). |
+| `release/expected.json` | `efs-fixture-expected/1`: the seed's post-checks (root, folder, the four files with their ids, lengths, sha256 and, for big.bin, remote.txt and kite.txt, the descriptor, span-root and sentinel ids; counts 33 admissions / 20 records / 9 bindings / 7 publications; nine heads; sixteen records, the sentinel the two locations share listed once; catalog count 13). |
 | `<home>/instances/<name>/` | One instance's runtime state (never tracked): `anvil.pid`, `anvil.log`, `fixture.json` (rpc, pid, ttl, factory method, signing, RPC method counts, the journal of all 79 transactions with hash, block and gasUsed, and the two read estimates), its own `efs-deployment.json` and `expected.json`, and `up.json`. `release/efs-deployment.json` and `release/expected.json` are the committed sample, written only by `up --write-release`. |
 | `artifacts/index.json` | `efs-artifacts-index/1`: `layoutId`, `hotAbiId`, the unit list; lets `artifacts/` deploy alone. |
 | `gas/report.json` | `efs-gas-report/1` (below). |
@@ -2589,7 +2895,7 @@ equal; see HARNESS-BUG below).
 
 ## What `verify` reproduces
 
-567 checks against the chain, recomputed from `out/` (and `release/release.json`'s immutable names when the AST
+673 checks against the chain, recomputed from `out/` (and `release/release.json`'s immutable names when the AST
 build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested and fails.
 
 1. **Documents.** `planHash` (recomputed, and equal to `deploy/plan.json`), the ledger address, the execution set, the
@@ -2609,7 +2915,7 @@ build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested 
    row's `ComponentSet` (`LedgerReads.revisionAt`) equals it too. `domainSeparator` and `limitsProfileId` equal
    `describe()`.
 7. **The index.** `manifestHash()` equals the offline manifest hash; `replayReadiness()` is ready, with families and
-   units equal to the plan; `progress().lastProcessed` equals 27; `digestSpecCount` is 1 for `files-content/1` and for
+   units equal to the plan; `progress().lastProcessed` equals 33; `digestSpecCount` is 1 for `files-content/1` and for
    `files-external/1`. **The index prices like the release** (group `pricing`): `workModel()` read at the index address
    is compared field by field (every field of the ABI's `WorkModel`, formula 3's 32: `formulaVersion`, the three rows,
    `surchargePurpose` and the surcharge rows included) with the deploy plan's work model,
@@ -2622,17 +2928,17 @@ build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested 
 8. **The thirteen Types.** The catalog equals the offline id set. For each Type, `typeInfo` mandatory, ruleId, shape and
    blob; `descriptorBytes` equals the JS descriptor; `refTypes`; `declaration` (key and installed); and the published
    id.
-9. **The seed.** Thirteen record headers, seven heads (state, revision, target), the three file subjects created,
+9. **The seed.** Sixteen record headers, nine heads (state, revision, target), the four file subjects created,
    each folder (the root and `docs/`) a 64-byte `files-directory/1` record whose word 0 is the fixture principal and
-   which is not a subject, the fixture principal's nonce of 6 (one per publication), the root scope (1 entry, 1 live) and the `docs/` scope (3, 3).
+   which is not a subject, the fixture principal's nonce of 7 (one per publication), the root scope (1 entry, 1 live) and the `docs/` scope (4, 4).
    For each file, from its HEAD revision through `LedgerReads.record`: `readme.txt` (form 0) has the expected length
    and sha256; `big.bin` (form 1) names its `files-content/1` record (carrier 2, the span root, length, sha256, the
    media length word and the media bytes), and
    its span tree is re-assembled node by node (each chunk against its own word-0 sha256, each span against its
-   length) into 20,000 bytes with the descriptor's sha256, 3 chunks and 2 spans; `remote.txt` (form 1) names its
-   `files-external/1` record (the empty sentinel, version 2, carrier 2, sha256, length, the locator and the media
-   type byte for byte),
-   and the sentinel is the empty `files-bytes/1` record. `KeysView` reproduces the readme's subject, root record,
+   length) into 20,000 bytes with the descriptor's sha256, 3 chunks and 2 spans; `remote.txt` and `kite.txt` (form 1)
+   each name their `files-external/1` record (the empty sentinel, version 2, carrier 2, sha256, length, the locator
+   and the media type byte for byte: a `web3://` locator and a Swarm `bzz://` one),
+   and the sentinel both reference is the empty `files-bytes/1` record. `KeysView` reproduces the readme's subject, root record,
    HEAD binding key and the `docs/` scope key.
 10. **The readers.** `LensReader`'s `ledger()`, `VIEWS`, `READS` and `layoutId()`; `FilesPageReader`'s `LEDGER`,
     `VIEWS`, `READS`, `LAYOUT`, `NAME_TYPE`, `ROOT_TYPE` and `CHILD_TYPE`. For each kind label, the directory's
@@ -2640,8 +2946,8 @@ build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested 
     profile, and the deployment document must list it. `TopicMineReader`'s, `TopicEveryoneReader`'s and
     `TopicLookupReader`'s `LEDGER`, `VIEWS`, `READS` and `LAYOUT` (and the lookup reader's `TOPIC_TYPE` and
     `WORD_TYPE`) equal the plan's, and all three are listed under their kinds. One page of `docs/` through `listDirectory` must be PRESENT
-    and `COMPLETE` with exactly three rows in bind order (`readme.txt`, `big.bin`, `remote.txt`, each → its file
-    subject, HEAD → its root record). `LedgerReads.record`
+    and `COMPLETE` with exactly four rows in bind order (`readme.txt`, `big.bin`, `remote.txt`, `kite.txt`, each →
+    its file subject, HEAD → its root record). `LedgerReads.record`
     of that root record must return PRESENT with the right Type, word 0 and body.
 11. **The `web3://` gateway.** `resolveMode()` is `"5219"`, the gateway's nine immutables (`ledger`, `READS`,
     `VIEWS`, `PAGER`, `CONTENT`, `CONTENT_CODEHASH`, `layoutId`, `ROOT_DIRECTORY`, `DIRECTORY_TYPE`) and the content
@@ -2652,8 +2958,13 @@ build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested 
     default lens and with `?lens=<fixture account>` (same bytes, sha256, `text/plain` from the extension, no
     `X-Content-Type-Options`);
     `docs/big.bin` chunk by chunk following `web3-next-chunk` until the header is absent (three chunks, 20,000 bytes,
-    the seed's sha256, each with the declared `Content-Type: application/octet-stream` and `nosniff`);
-    `docs/remote.txt` as `307` with the seed's locator and `x-efs-media-type`; `docs` as a complete JSON listing of the three files; `404` and `416` for a missing
+    the seed's sha256, each with the declared `Content-Type: application/octet-stream`, `nosniff` and
+    `x-efs-descriptor` naming the content record);
+    `docs/remote.txt` and `docs/kite.txt` each as a `307` with an empty body and exactly `x-efs-record`,
+    `x-efs-descriptor`, `x-efs-sha256`, `x-efs-length`, `Location`, `x-efs-media-type`, in that order, each value
+    the seed's (the revision, the location record, the sha256, the length in decimal, the locator byte for byte, the
+    media type), with no `Content-Type` and no `x-efs-withdrawn`; the Swarm file's text is 73 bytes with the sha256
+    its record states; `docs` as a complete JSON listing of the four files; `404` and `416` for a missing
     name and an offset at the end; the sample file by its object link `/~efs/o/<subject id>` (its creator's HEAD)
     and by its revision link `/~efs/v/<root record id>`, both `200` with the sample bytes and `x-efs-record` the root
     record; `docs/big.bin` by its object link and by its revision link, chunk by chunk (three chunks, the seed's
@@ -2963,8 +3274,9 @@ cost), `<label> frame gas` and, under amsterdam, `<label> frame state gas`. Thes
 **Read rows** (`reads` in the report; prague). `eth_estimateGas` on the fixture includes the 21,000 intrinsic and
 calldata cost, and each read is one `eth_call`:
 
-- `FilesPageReader.listDirectory`, one page of `docs/` (now three rows; limit 32, one principal, unbound basis,
-  F_NAME | F_HEADER | F_KIND): 560,160 gas, 548 B calldata, 1,856 B returndata.
+- `FilesPageReader.listDirectory`, one page of `docs/` (now four rows; limit 32, one principal, unbound basis,
+  F_NAME | F_HEADER | F_KIND): 704,258 gas, 548 B calldata, 2,240 B returndata (three rows before the Swarm release:
+  560,993 gas and 1,856 B).
 - `LedgerReads.record` of `readme.txt`'s root record: 91,620 gas, 68 B calldata, 576 B returndata.
 
 The 1,000-entry filtered folder comes from `test/readers/LargeDirectory.t.sol`, whose `console2.log` lines `forge test
@@ -2979,12 +3291,13 @@ The 1,000-entry filtered folder comes from `test/readers/LargeDirectory.t.sol`, 
 
 The prototype needed 199 calls.
 
-The report also carries 26 supplementary recipe steps and the fixture's 79 transaction receipts, which are prague
-only and include intrinsic cost:
+The report also carries 26 supplementary recipe steps and the fixture's 81 transaction receipts (the factory's
+funding and the plan's 80 steps), which are prague only and include intrinsic cost:
 
 - Genesis code deposit: 45.44M over 30 transactions (the thirteen rules included).
-- Readers and views (R0–R11, 13 transactions): 24.02M (`KeysView`, `LensReader`, `FilesPageReader`, the content
-  server and the gateway, the three topic readers and the five listings).
+- Readers and views (R0–R11, 13 transactions): 24.28M (`KeysView`, `LensReader`, `FilesPageReader`, the content
+  server and the gateway, the three topic readers and the five listings; the content server's deposit is 2.10M since
+  the Swarm release, 2.01M before).
 - The thirteen descriptor blobs: 2.10M.
 - **Genesis activation: 4.10M**, against the design estimate of ≈ 1.1–1.9M (a finding, not a failure). Most of it is
   `CodeScan` walking every unit of the set; when the fast walk meets a byte that reads as a forbidden opcode before
@@ -2992,8 +3305,9 @@ only and include intrinsic cost:
   again from pc 0, so a unit's constants decide whether it pays a second walk (3.02M before the tag release, which
   added units and code to the set).
 - `registerDescribed`: 0.24–0.28M each (design ≈ 0.30M).
-- Seed: root 0.66M, folder 1.32M, `readme.txt` 1.68M; `big.bin` 12.57M (two 8 KB chunks, 16,384 body bytes) +
-  5.81M (the last chunk, two spans, the descriptor, the revision, the name and both binds); `remote.txt` 2.37M.
+- Seed: root 0.66M, folder 1.31M, `readme.txt` 1.70M; `big.bin` 12.56M (two 8 KB chunks, 16,384 body bytes) +
+  5.84M (the last chunk, two spans, the descriptor, the revision, the name and both binds); `remote.txt` 2.40M (the
+  sentinel, the location and the file); `kite.txt` 2.18M (the location and the file: the sentinel exists).
 
 ## KERNEL-BUG
 
@@ -3056,17 +3370,22 @@ Where §8.2/§13 and the code disagree. The code is followed in every case.
     `acceptanceProfileOf`) and recorded in `efs-deployment.json` `seed.transactions` and `expected.json`.
 13. **Placement of `release.json`.** `schemas/` named no path, so the manifest is `release/release.json`. The six
     schemas are new, unreviewed drafts.
-14. **Seed (`efs-fixture-seed/3`).** The root, `docs/`, and three files in `docs/`: `readme.txt` (form 0, the bytes
+14. **Seed (`efs-fixture-seed/5`).** The root, `docs/`, and four files in `docs/`: `readme.txt` (form 0, the bytes
     inline after `abi.encode(file, 0)`), `big.bin` (20,000 deterministic bytes, word i = keccak256(abi.encode(
     keccak256("efs-fixture/big.bin"), i)), chunked by `efs/chunking/1` into 8,160-byte chunks, chunks in order then
     spans in post-order, a `files-content/1` carrier-2 descriptor declaring `application/octet-stream`, a form-1
     revision; split by `EfsFiles.split`'s
-    greedy rule under 64 actions / 16,384 body bytes into two publications) and `remote.txt` (the empty
+    greedy rule under 64 actions / 16,384 body bytes into two publications), `remote.txt` (the empty
     `files-bytes/1` sentinel, a `files-external/1` record with locator
     `web3://0x0000000000000000000000000000000000000000:31337/remote.txt`, media type `text/plain; charset=utf-8` and
-    the length and sha256 of a 51-byte text, a form-1 revision). `readme.txt` is inline and has no descriptor, so no
-    media type: the gateway's extension fallback. Version 3 (was 2) because the seed's descriptor bodies now carry
-    media types a consumer can observe (`Content-Type`, `X-Content-Type-Options`, `x-efs-media-type`). It produces 29 admissions, **17 records**, 7 bindings and 6 publications (CREATE leaves
+    the length and sha256 of a 51-byte text, a form-1 revision) and `kite.txt` (a `files-external/1` record with the
+    Swarm locator `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/`, the same media type and
+    the length and sha256 of a 73-byte text really uploaded there, a form-1 revision; it references the sentinel
+    `remote.txt`'s step published). `readme.txt` is inline and has no descriptor, so no
+    media type: the gateway's extension fallback. Version 3 (was 2) because the seed's descriptor bodies carry
+    media types a consumer can observe (`Content-Type`, `X-Content-Type-Options`, `x-efs-media-type`); version 4
+    because a folder is its creator's record, with no seed subject; version 5 because `docs/` has a fourth entry. It
+    produces 33 admissions, **20 records**, 9 bindings and 7 publications (CREATE leaves
     are subjects, not records). The JS seed encoder mirrors `EfsFiles` (`chunk`, `split`, `storeContent`,
     `createFileRef`, `externalBody`).
 

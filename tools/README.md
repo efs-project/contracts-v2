@@ -57,6 +57,22 @@ for byte, and `test/profiles/FilesMediaType.t.sol` asserts every vector against 
 `node tools/media-vectors.mjs` writes it alone from the current build. The Type ids are the release's, so the file
 changes whenever a Files rule's code does.
 
+## locator-vectors.mjs
+
+Locator vectors for `files-external/1` (`test/vectors/locators.json`, `efs/vectors/locators/1`; docs/LARGE-FILES.md
+"One spelling per location"): about fifty locators, each with the rule's refusal code, one of three classes
+(`accepted`, `refused`, and `never-publish`: admitted on chain, never written by an SDK, the 128-digit encrypted Swarm
+reference first) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the media
+type's canonical form for a list of spellings; and the encoded bodies, Type id and record ids of the canonical
+Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt`. Computed in JS (viem; the locator law is
+`locatorRefusal` in `deploy-plan.mjs`, written from the rule's NatSpec, and the media canonical form is
+`mediaTypeCanonical` there). Every class and canonical spelling is stated twice, in the table and by `locatorSpelling`
+(a reference implementation of the convention), and the generator fails when they disagree. `pnpm release` writes
+the file, `pnpm release:check` compares it byte for byte, `test/profiles/FilesLocatorVectors.t.sol` asserts every code
+against the real `FilesExternalContentRule`, and `tools/test/locator-vectors.test.mjs` tests the twin, the canonical
+forms and the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs`
+writes the file alone from the current build.
+
 ## gas-plan.mjs
 
 The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "The floor and the planning rule"): a
@@ -145,7 +161,7 @@ The deployment and release surface the SDK consumes (design §13), documented st
 `artifacts/` from the identity build; `pnpm plan` computes `deploy/plan.json` offline (every address, initcode hash
 and post-check). `pnpm fixture:up -- --json` starts a **named instance**: it leases a free port in the machine-wide
 registry (`$EFS_FIXTURE_HOME`, else `~/.local/state/efs/fixtures`), starts its own anvil under a TTL watchdog, runs the
-plan with locally signed transactions, registers the thirteen Types (ten Files, three Topics), seeds the root, a folder and three files (inline, a chunked large file, an external locator), runs every
+plan with locally signed transactions, registers the thirteen Types (ten Files, three Topics), seeds the root, a folder and four files (inline, a chunked large file, a `web3://` location and a Swarm `bzz://` location), runs every
 verify check, and prints one JSON object with its name, port, RPC URL, addresses and seed ids. Any number of instances,
 from any number of checkouts, run at once; each keeps its pid, log, journal and documents in its own state directory,
 never in a tracked file. `pnpm fixture:verify -- --name N` re-derives every address, runtime, `describe()` field,
