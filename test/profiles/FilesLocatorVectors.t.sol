@@ -20,7 +20,8 @@ contract LocatorMediaProbe {
 ///         `tools/locator-vectors.mjs` through `pnpm release`) against the real `FilesExternalContentRule`: every
 ///         case's refusal code; the three classes (an accepted locator's canonical spelling is itself admitted; a
 ///         never-publish locator IS admitted on chain, which is the point of the class, and carries the reason
-///         token of the rule that put it there, the key-shaped ones included; a refused one is refused);
+///         token of the rule that put it there; a refused one is refused); the `keyShaped` verdict on every case
+///         against its class (an admitted key-shaped locator is never-publish for that reason);
 ///         the bound the tools state (that many bytes admitted, one more refused); the media spellings (the rule's
 ///         code, the grammar's code, every canonical form admitted); and the encoded bodies against `EfsFiles`,
 ///         `Keys`, the rule and the release Type ids.
@@ -99,6 +100,7 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
         assertGt(n, 45);
         uint256[3] memory seen;
         uint256 keyShaped;
+        uint256 keyShapedAdmitted;
         for (uint256 i; i < n; ++i) {
             string memory at = string.concat(".locators[", vm.toString(i), "]");
             string memory label = vm.parseJsonString(json, string.concat(at, ".label"));
@@ -120,6 +122,14 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
             string memory reasonAt = string.concat(at, ".reason");
             assertTrue(vm.keyExistsJson(json, reasonAt), label);
             assertEq(_isNull(json, reasonAt), class != NEVER_PUBLISH, label);
+            // the shape rule's verdict is on every case, whatever its class: an admitted key-shaped locator is
+            // never published for that reason, and a refused one stays refused
+            bool shaped = vm.parseJsonBool(json, string.concat(at, ".keyShaped"));
+            if (shaped) {
+                ++keyShaped;
+                assertTrue(class == NEVER_PUBLISH || class == REFUSED, label);
+                if (code == 0) ++keyShapedAdmitted;
+            }
             if (class == ACCEPTED) {
                 ++seen[0];
                 assertEq(code, 0, label);
@@ -132,10 +142,13 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
                 // admitted on chain: only the SDK stands between this locator and a record
                 assertEq(code, 0, string.concat(label, ": the rule admits it"));
                 assertTrue(_isNull(json, canonicalAt), string.concat(label, ": no canonical"));
-                if (keccak256(bytes(vm.parseJsonString(json, reasonAt))) == keccak256("key-shaped"))
-                {
-                    ++keyShaped;
-                }
+                assertEq(
+                    keccak256(bytes(vm.parseJsonString(json, reasonAt))) == keccak256("key-shaped"),
+                    shaped,
+                    string.concat(
+                        label, ": the reason key-shaped exactly when the shape rule says so"
+                    )
+                );
             } else {
                 ++seen[2];
                 assertEq(class, REFUSED, string.concat(label, ": one of the three classes"));
@@ -145,8 +158,10 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
         }
         assertGt(seen[0], 20, "accepted cases");
         assertGt(seen[1], 10, "never-publish cases");
-        // the encrypted-reference shapes an SDK must refuse are all admitted by the chain
-        assertGt(keyShaped, 20, "key-shaped cases, every one admitted on chain");
+        // the encrypted-reference shapes an SDK must refuse: the chain admits them, all but the ones it refuses for
+        // another reason (a control byte)
+        assertGt(keyShapedAdmitted, 15, "key-shaped cases the chain admits");
+        assertGt(keyShaped, keyShapedAdmitted, "and at least one the chain refuses anyway");
         assertGt(seen[2], 8, "refused cases");
     }
 

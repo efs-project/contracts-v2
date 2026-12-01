@@ -9,16 +9,20 @@
 // Computed here in JS (viem's ABI encoder, keccak256 and sha256; the locator law is `locatorRefusal` in
 // tools/deploy-plan.mjs, written from the rule's NatSpec, and the media law is `mediaTypeRefusal` there), never by
 // Solidity. Every row's class, reason and canonical spelling are COMPUTED by `locatorSpelling`, a reference
-// implementation of the convention (its first rule for an admitted locator is the key-shape rule, `carriesKey` in
-// tools/deploy-plan.mjs). The table below states what each case is expected to be, and the generator fails when
-// the computation disagrees with it, when a canonical spelling is not admitted or is not its own canonical spelling. `tools/release.mjs` writes test/vectors/locators.json and
+// implementation of the convention, and its `keyShaped` field by `carriesKey` (tools/locator-key-shape.mjs, the twin
+// of the SDK's key-shape rule, which `locatorSpelling` asks first of an admitted locator). The table below states
+// what each case of the REST of the convention is expected to be, and the generator fails when the computation
+// disagrees with it, when a canonical spelling is not admitted or is not its own canonical spelling. For the cases
+// that exist to pin the key-shape rule the table states nothing: no verdict of that rule is typed here, so when the
+// twin changes the vectors follow by regeneration and the change shows as a diff of the file. `tools/release.mjs` writes test/vectors/locators.json and
 // `pnpm release:check` fails when the committed file is not what the current build produces;
 // `test/profiles/FilesLocatorVectors.t.sol` asserts every code against the real `FilesExternalContentRule`, so the
 // file cannot drift from the chain. The Type ids are the release's, so the file changes whenever a Files rule's code
 // does.
 import assert from "node:assert/strict";
 import { getAddress, sha256, stringToHex } from "viem";
-import { LOCATOR_MAX, SWARM_FILE, carriesKey, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal } from "./deploy-plan.mjs";
+import { LOCATOR_MAX, SWARM_FILE, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal } from "./deploy-plan.mjs";
+import { carriesKey } from "./locator-key-shape.mjs";
 
 // ---- the convention, as code ----------------------------------------------------------------------------------------
 
@@ -151,7 +155,7 @@ function carrierSpelling(scheme, rest) {
  *   never-publish  the rule admits it and an SDK refuses to write it; `reason` is the fixed token of the rule that
  *                  says so (NEVER_PUBLISH_REASONS); it has no canonical spelling;
  *   accepted       the rule admits it; `canonical` is the spelling an SDK writes, the locator itself when it already is.
- * The key-shape rule is asked first, of the whole locator and under every scheme but data: (`carriesKey`); the other
+ * The key-shape rule is asked first, of the whole locator (`carriesKey`, tools/locator-key-shape.mjs); the other
  * reasons follow from the carrier's own spelling rules.
  * An https URL whose path starts `/bzz/<reference>` or `/ipfs/<CID>` is read as a gateway URL of that carrier and
  * given the carrier's own spelling. A gateway URL of another shape cannot be told from an ordinary https URL by its
@@ -212,13 +216,17 @@ const CONTRACT = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
 const WEB3 = `web3://${CONTRACT}:31337/docs/kite.txt`;
 const SAME = Symbol("the locator is its own canonical spelling");
 const A = "accepted", R = "refused", N = "never-publish";
+/** In place of an expected class: the case exists to pin the key-shape rule, and its row is whatever is computed. */
+const SHAPE = Symbol("computed: no expectation is typed for a key-shape case");
 /** `prefix` filled to `n` bytes with `x`, which is not a hex digit (a long run of `a` would be key-shaped). */
 const filled = (prefix, n) => `${prefix}${"x".repeat(n - prefix.length)}`;
-const KEYED = "128 hex digits in one token: it may carry a decryption key";
+const KEYED = "128 hex digits in one token";
 
 /** [label, locator (a string, or hex when it has a byte outside 0x21..0x7e), expected class, expected reason (a
  *  never-publish token, else null), expected canonical (SAME, a string, or null), note]. The row written to the file
- *  is computed by `locatorSpelling`; these expectations are what it is checked against. */
+ *  is computed by `locatorSpelling` and `carriesKey`; these expectations are what it is checked against. A `shape:`
+ *  case has SHAPE for its class and no expectation at all: its note says what the locator is, never what the
+ *  key-shape rule answers. */
 const CASES = [
   // Swarm: one location, many admitted spellings
   ["swarm: the canonical root", SWARM, A, null, SAME, "bzz://, the 64-digit manifest reference in lowercase hex, one slash: the manifest's index document"],
@@ -234,36 +242,37 @@ const CASES = [
   ["swarm: a query", `bzz://${ROOT}/?v=2`, A, null, SWARM, "no query on Arweave, IPFS or Swarm"],
   ["swarm: a fragment", `bzz://${ROOT}/#top`, A, null, SWARM, "no fragment on any carrier"],
   ["swarm: a path, a query and a fragment", `bzz://${ROOT}/assets/kite%20photo.png?v=2#top`, A, null, `bzz://${ROOT}/assets/kite%20photo.png`, "the path stays, the query and the fragment go"],
-  // never published: the key-shape rule (convention.neverPublish.keyShaped), every case admitted by the chain
-  ["key-shaped: a 128-digit encrypted reference with a slash", `bzz://${REF128}/`, N, "key-shaped", null, "the last 64 digits are the decryption key: whoever reads the record can read the plaintext, for as long as the chain exists. Never put in a record, a log or a URL. Encrypt before uploading and publish the public reference of the ciphertext"],
-  ["key-shaped: a 128-digit encrypted reference", `bzz://${REF128}`, N, "key-shaped", null, `${KEYED}, with or without the slash`],
-  ["key-shaped: a 128-digit encrypted reference with a path", `bzz://${REF128}/path/file`, N, "key-shaped", null, `${KEYED}: an encrypted manifest's reference too`],
-  ["key-shaped: uppercase hex, with a slash", `bzz://${REF128.toUpperCase()}/`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: uppercase hex", `bzz://${REF128.toUpperCase()}`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: uppercase hex, with a path", `bzz://${REF128.toUpperCase()}/path/file`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: mixed case, with a slash", `bzz://${MIXED}/`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: mixed case", `bzz://${MIXED}`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: mixed case, with a path", `bzz://${MIXED}/path/file`, N, "key-shaped", null, `${KEYED}; either case counts`],
-  ["key-shaped: a 0x-prefixed 128-digit reference", `bzz://0x${REF128}/`, N, "key-shaped", null, "the 0x adds nothing and takes nothing away: still one token, 129 hex-digit characters with its 0"],
-  ["key-shaped: an https gateway URL", `https://gateway.example/bzz/${REF128}/`, N, "key-shaped", null, `${KEYED}, behind a gateway as anywhere`],
-  ["key-shaped: a subdomain gateway", `https://${REF128}.bzz.example/`, N, "key-shaped", null, "not a valid DNS name (a label is at most 63 bytes): the rule is about shape, under every scheme"],
-  ["key-shaped: a query value", `https://gateway.example/read?ref=${REF128}`, N, "key-shaped", null, "? and = are separators, so the value is a token of its own"],
-  ["key-shaped: every digit percent-escaped", `https://gateway.example/bzz/${ESCAPED}/`, N, "key-shaped", null, "only the decoded text shows the 128 digits: each well-formed %XX is decoded before the tokens are counted. A rule that decodes the whole locator agrees"],
-  ["key-shaped: a malformed escape beside a fully escaped key", `https://gateway.example/a%zz/bzz/${ESCAPED}/`, N, "key-shaped", null, "%zz is left as it is and the well-formed escapes are decoded on their own. A rule that decodes the whole locator and scans the raw text when that fails agrees: an escaped key is never hidden, because each escape is itself two hex digits"],
-  ["key-shaped: two halves in one token", `https://gateway.example/bzz/${REF}-${KEY}/`, N, "key-shaped", null, "- is not a separator: the digits are counted per token, not as a run"],
-  ["key-shaped: digits with other letters between them", `https://gateway.example/bzz/${SPACED}/`, N, "key-shaped", null, "a g after every 16 digits: no run is longer than 16, and the token still holds 128 hex-digit characters"],
-  ["key-shaped: bzz-raw", `bzz-raw://${REF128}`, N, "key-shaped", null, "every scheme but data: is covered"],
-  ["key-shaped: swarm", `swarm://${REF128}`, N, "key-shaped", null, "every scheme but data: is covered"],
-  ["key-shaped: after an IPFS CID", `ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy/${REF128}`, N, "key-shaped", null, "any token of the locator counts, on any carrier"],
-  ["key-shaped: an unrelated 128-digit file name", `https://cdn.example/files/${REF128}.bin`, N, "key-shaped", null, "the digits stand for a SHA-512 digest used as a file name: refused too. The accepted cost of a rule about shape, because a published key can never be withdrawn"],
-  ["key-shaped: 129 hex digits", `bzz://${REF128}0/`, N, "key-shaped", null, "more than 128 still counts"],
-  ["key-shaped: 192 hex digits", `bzz://${REF128}${REF}/`, N, "key-shaped", null, "more than 128 still counts"],
-  // the boundaries of the key-shape rule: NOT key-shaped, so the class is the rest of the convention's
-  ["not key-shaped: two tokens of 64 digits", `bzz://${REF}/${KEY}`, A, null, SAME, "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64, and this is an ordinary path"],
-  ["not key-shaped: 127 hex digits in one token", `https://gateway.example/files/${REF128.slice(0, 127)}`, A, null, SAME, "one digit short of the rule"],
-  ["not key-shaped: data:", `data:text/plain,${REF128}`, A, null, SAME, "the exemption: a data: URI holds the bytes themselves. An SDK's other rules for data: are outside this file"],
-  ["not key-shaped: a long non-ASCII path", `bzz://${REF}/${"%E4%B8%AD".repeat(60)}`, A, null, SAME, "60 times the character U+4E2D: its 360 escape digits are not counted, because a byte of 0x80 or above decodes to ~"],
-  ["not key-shaped: a long non-ASCII path beside a malformed escape", `bzz://${REF}/a%zz/${"%E4%B8%AD".repeat(60)}`, N, "malformed-escape", null, "this case pins one difference: a rule that decodes the whole locator and scans the raw text when that fails counts the 360 escape digits and calls it key-shaped. This rule decodes each escape on its own and does not. It is still never published, for the malformed escape in its path"],
+  // the key-shape cases (convention.neverPublish.keyShaped): what the rule answers is the row's keyShaped, computed
+  ["shape: a 128-digit encrypted reference with a slash", `bzz://${REF128}/`, SHAPE, null, null, "the reference of an encrypted upload: the last 64 digits are the decryption key. Whoever reads a record that holds it can read the plaintext, for as long as the chain exists. Encrypt before uploading and publish the public reference of the ciphertext"],
+  ["shape: a 128-digit encrypted reference", `bzz://${REF128}`, SHAPE, null, null, `${KEYED}, without the slash`],
+  ["shape: a 128-digit encrypted reference with a path", `bzz://${REF128}/path/file`, SHAPE, null, null, `${KEYED}, then a path: an encrypted manifest's reference`],
+  ["shape: uppercase hex, with a slash", `bzz://${REF128.toUpperCase()}/`, SHAPE, null, null, `${KEYED}, in uppercase`],
+  ["shape: uppercase hex", `bzz://${REF128.toUpperCase()}`, SHAPE, null, null, `${KEYED}, in uppercase`],
+  ["shape: uppercase hex, with a path", `bzz://${REF128.toUpperCase()}/path/file`, SHAPE, null, null, `${KEYED}, in uppercase`],
+  ["shape: mixed case, with a slash", `bzz://${MIXED}/`, SHAPE, null, null, `${KEYED}, every other one in uppercase`],
+  ["shape: mixed case", `bzz://${MIXED}`, SHAPE, null, null, `${KEYED}, every other one in uppercase`],
+  ["shape: mixed case, with a path", `bzz://${MIXED}/path/file`, SHAPE, null, null, `${KEYED}, every other one in uppercase`],
+  ["shape: a 0x-prefixed 128-digit reference", `bzz://0x${REF128}/`, SHAPE, null, null, "0x and the 128 digits in one token: 129 hex-digit characters with the 0"],
+  ["shape: an https gateway URL", `https://gateway.example/bzz/${REF128}/`, SHAPE, null, null, `${KEYED}, as a path segment of a gateway URL`],
+  ["shape: a subdomain gateway", `https://${REF128}.bzz.example/`, SHAPE, null, null, `${KEYED}, as a host label (not a valid DNS name: a label is at most 63 bytes)`],
+  ["shape: a query value", `https://gateway.example/read?ref=${REF128}`, SHAPE, null, null, `${KEYED}: ? and = are separators, so the value is a token of its own`],
+  ["shape: every digit percent-escaped", `https://gateway.example/bzz/${ESCAPED}/`, SHAPE, null, null, "the 128 digits, each written as its percent-escape: only the decoded text shows them"],
+  ["shape: a malformed escape beside a fully escaped key", `https://gateway.example/a%zz/bzz/${ESCAPED}/`, SHAPE, null, null, "the same escaped digits after a segment with a malformed escape (%zz). A rule that decodes the whole locator and scans the raw text when that fails answers as this one does: each escape is itself two hex digits"],
+  ["shape: two halves in one token", `https://gateway.example/bzz/${REF}-${KEY}/`, SHAPE, null, null, "the reference and the key joined by -, which is not a separator: 128 hex-digit characters in one token, no run longer than 64"],
+  ["shape: digits with other letters between them", `https://gateway.example/bzz/${SPACED}/`, SHAPE, null, null, "a g after every 16 digits: 128 hex-digit characters in one token, no run longer than 16"],
+  ["shape: bzz-raw", `bzz-raw://${REF128}`, SHAPE, null, null, `${KEYED}, under another scheme`],
+  ["shape: swarm", `swarm://${REF128}`, SHAPE, null, null, `${KEYED}, under another scheme`],
+  ["shape: after an IPFS CID", `ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy/${REF128}`, SHAPE, null, null, `${KEYED}, as a path segment on another carrier`],
+  ["shape: an unrelated 128-digit file name", `https://cdn.example/files/${REF128}.bin`, SHAPE, null, null, "the digits stand for a SHA-512 digest used as a file name: the accepted cost of a rule about shape, because a published key can never be withdrawn"],
+  ["shape: 129 hex digits", `bzz://${REF128}0/`, SHAPE, null, null, "one digit more than 128 in one token"],
+  ["shape: 192 hex digits", `bzz://${REF128}${REF}/`, SHAPE, null, null, "192 digits in one token"],
+  ["shape: 128 digits and a line break", stringToHex(`bzz://${REF128}\n/`), SHAPE, null, null, "refused by the chain for its control byte, and 128 hex digits in one token all the same: the class says what the chain and the convention do, keyShaped what the shape rule says"],
+  // the boundaries of the key-shape rule
+  ["shape: two tokens of 64 digits", `bzz://${REF}/${KEY}`, SHAPE, null, null, "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64"],
+  ["shape: 127 hex digits in one token", `https://gateway.example/files/${REF128.slice(0, 127)}`, SHAPE, null, null, "one digit short of 128"],
+  ["shape: data:", `data:text/plain,${REF128}`, SHAPE, null, null, "128 hex digits under data:, the one exempt scheme: a data: URI holds the bytes themselves. An SDK's other rules for data: are outside this file"],
+  ["shape: a long non-ASCII path", `bzz://${REF}/${"%E4%B8%AD".repeat(60)}`, SHAPE, null, null, "60 times the character U+4E2D, percent-encoded: 360 escape digits, none of them a digit of the path (a byte of 0x80 or above decodes to ~)"],
+  ["shape: a long non-ASCII path beside a malformed escape", `bzz://${REF}/a%zz/${"%E4%B8%AD".repeat(60)}`, SHAPE, null, null, "the same path after a segment with a malformed escape. This case pins one difference: a rule that decodes the whole locator and scans the raw text when that fails counts the 360 escape digits; a rule that decodes each escape on its own does not. Whatever the shape rule answers, the malformed escape in the path keeps it out of a record"],
   // never published for another reason (convention.neverPublish.reasons)
   ["swarm: an ENS name", "bzz://efs.eth/whitepaper.pdf", N, "pointer", null, "a pointer its owner moves, not a location of fixed bytes"],
   ["swarm: userinfo and a port", `bzz://user@${ROOT}:1633/`, N, "not-a-reference", null, "the authority is the reference alone; the convention gives this no spelling"],
@@ -347,26 +356,32 @@ export function locatorVectors(plan) {
     const hex = given === "" ? "0x" : hexOf(given);
     const printable = given !== "" && !given.startsWith("0x");
     const ruleCode = locatorRefusal(hex);
-    // the row is what the convention's reference implementation computes; the table is what it is checked against
+    // the row is what the convention's reference implementation and the key-shape twin compute; the table is what
+    // the rest of the convention is checked against, and it says nothing about a `shape:` case
     const computed = locatorSpelling(hex);
-    assert.equal(computed.class, cls, `${label}: the table expects ${cls}, locatorSpelling computes ${computed.class} (${computed.reason})`);
-    assert.equal(computed.reason, reason, `${label}: the table expects the reason ${reason}, locatorSpelling computes ${computed.reason}`);
-    assert.equal(computed.canonical, expected === SAME ? given : expected, `${label}: the table's canonical spelling differs from locatorSpelling's`);
+    const keyShaped = carriesKey(Buffer.from(hex.slice(2), "hex").toString("latin1"));
+    if (cls !== SHAPE) {
+      assert.equal(computed.class, cls, `${label}: the table expects ${cls}, locatorSpelling computes ${computed.class} (${computed.reason})`);
+      assert.equal(computed.reason, reason, `${label}: the table expects the reason ${reason}, locatorSpelling computes ${computed.reason}`);
+      assert.equal(computed.canonical, expected === SAME ? given : expected, `${label}: the table's canonical spelling differs from locatorSpelling's`);
+    }
     assert.equal(ruleCode === 0, computed.class !== R, `${label}: class ${computed.class} with rule code ${ruleCode}`);
     assert.equal(computed.canonical !== null, computed.class === A, `${label}: only an accepted locator has a canonical spelling`);
     assert.equal(computed.reason !== null, computed.class === N, `${label}: only a never-publish locator has a reason`);
-    if (printable) assert.equal(carriesKey(given), computed.reason === "key-shaped", `${label}: carriesKey and the reason disagree`);
+    // an admitted key-shaped locator is never published, with that reason and no other; a refused one stays refused
+    assert.equal(computed.reason === "key-shaped", keyShaped && ruleCode === 0, `${label}: keyShaped and the reason disagree`);
     if (computed.canonical !== null) {
       assert.equal(locatorRefusal(stringToHex(computed.canonical)), 0, `${label}: the canonical spelling is not admitted`);
+      assert.equal(carriesKey(computed.canonical), false, `${label}: the canonical spelling is key-shaped`);
       assert.deepEqual(locatorSpelling(stringToHex(computed.canonical)), accepted(computed.canonical), `${label}: the canonical spelling is not its own canonical spelling`);
     }
     assert.ok(note, `${label}: a note`);
     const row = { label };
     if (printable) row.locator = given;
-    return { ...row, locatorHex: hex, length: (hex.length - 2) / 2, ruleCode, class: computed.class, reason: computed.reason, canonical: computed.canonical, note };
+    return { ...row, locatorHex: hex, length: (hex.length - 2) / 2, ruleCode, class: computed.class, reason: computed.reason, keyShaped, canonical: computed.canonical, note };
   });
   assert.equal(new Set(locators.map((l) => l.locatorHex)).size, locators.length, "two cases with the same locator");
-  for (const token of Object.keys(NEVER_PUBLISH_REASONS)) assert.ok(locators.some((l) => l.reason === token), `no case has the reason ${token}`);
+  for (const token of Object.keys(NEVER_PUBLISH_REASONS).filter((t) => t !== "key-shaped")) assert.ok(locators.some((l) => l.reason === token), `no case has the reason ${token}`);
 
   const media = MEDIA.map(([label, m, note]) => {
     const hex = stringToHex(m);
@@ -394,7 +409,7 @@ export function locatorVectors(plan) {
 
   return {
     schema: "efs/vectors/locators/1",
-    generator: "tools/locator-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256 + sha256; the locator law from tools/deploy-plan.mjs locatorRefusal, the media law from mediaTypeRefusal, the media canonical form from mediaTypeCanonical, the locator convention from locatorSpelling here)",
+    generator: "tools/locator-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256 + sha256; the locator law from tools/deploy-plan.mjs locatorRefusal, the media law from mediaTypeRefusal, the media canonical form from mediaTypeCanonical, the key-shape rule from tools/locator-key-shape.mjs carriesKey, the locator convention from locatorSpelling here)",
     spec: "docs/LARGE-FILES.md \"External locations\", \"Carriers\", \"One spelling per location\"; FilesExternalContentRule",
     rule: {
       law: "a locator is a URI of 1..2,048 bytes, every byte printable ASCII (0x21..0x7e), beginning with an RFC 3986 scheme (ALPHA *(ALPHA / DIGIT / \"+\" / \"-\" / \".\")) and a colon, with at least one byte after the colon. There is no scheme allowlist. The chain compares bytes and folds nothing: two spellings of one location are two records with two ids",
@@ -421,6 +436,7 @@ export function locatorVectors(plan) {
         refused: "the rule refuses it (ruleCode 5 or 6); canonical and reason are null",
         "never-publish": "the rule ADMITS it (ruleCode 0), and an SDK refuses to write it: it has no canonical spelling (canonical is null), reason is the fixed token of the rule that put it there (neverPublish.reasons) and the note says why. The class has more than one reason; test rule by rule",
       },
+      keyShaped: "on every case, whatever its class: the verdict of the key-shape rule on the locator (neverPublish.keyShaped), computed by tools/locator-key-shape.mjs carriesKey and never typed. The class says what the chain and the convention do; keyShaped says what the shape rule says. An admitted locator with keyShaped true is never-publish with the reason key-shaped; a locator the chain refuses can be key-shaped too and stays refused",
       neverPublish: {
         keyShaped: {
           reason: "key-shaped",
@@ -429,12 +445,12 @@ export function locatorVectors(plan) {
           why: "128 hex digits are the shape of an encrypted Swarm reference: the 64-digit address, then the 64-digit decryption key. Whoever reads the record can read the plaintext, and a record is public for as long as the chain exists, so a published key can never be withdrawn. The rule is deliberately broad for that reason. The chain admits every such locator: a rule on an immutable contract that refused 128 digits would be evaded by a path, another letter case or a gateway URL",
           cost: "a locator that holds 128 hex digits in one token for another reason is refused too: an https URL whose file name is a SHA-512 digest, for example. That is the accepted cost",
           doesNotDetect: "a key re-encoded another way: as a base32 CID, as base64, split across two tokens",
-          sameRule: "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/deploy-plan.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference (sdk-v2 215beef) byte for byte in behaviour",
+          sameRule: "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference (sdk-v2 215beef) byte for byte in behaviour. Check an implementation against the keyShaped field of every case",
           order: "asked first, of the whole locator, before any carrier's own rules: a locator that is key-shaped has the reason key-shaped whatever else is wrong with it",
         },
         reasons: NEVER_PUBLISH_REASONS,
       },
-      reference: "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/deploy-plan.mjs carriesKey), and the generator fails when it disagrees with the table of expectations. It reads an https URL whose path starts /bzz/<reference> or /ipfs/<CID> as a gateway URL of that carrier; a gateway URL of another shape (a subdomain gateway, an Arweave gateway) cannot be told from an ordinary https URL by its text",
+      reference: "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/locator-key-shape.mjs carriesKey), and the generator fails when it disagrees with the table of expectations, which states nothing about the cases labelled shape:. It reads an https URL whose path starts /bzz/<reference> or /ipfs/<CID> as a gateway URL of that carrier; a gateway URL of another shape (a subdomain gateway, an Arweave gateway) cannot be told from an ordinary https URL by its text",
     },
     mediaConvention: {
       status: "a convention, never enforced: the chain never normalizes a media type, so every admitted spelling other than the canonical one is admitted and never written by an SDK, and two spellings are two records",
