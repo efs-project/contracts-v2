@@ -71,6 +71,76 @@ is trivially evaded and cannot anticipate new schemes; this is the v1 ruling of 
 over. `length` is bounded by `2^64 − 1`. No remote proof is taken at admission; readers verify the sha256. The media
 type is the same field as `files-content/1`'s, checked by the same function.
 
+## Carriers: Arweave, IPFS, Swarm, `web3://`, https
+
+A carrier is a network that keeps bytes off this chain. EFS treats them all the same way: a location on any of them
+is one `files-external/1` record, the file's identity is the descriptor's sha256 and length, and the carrier's own
+reference is only where to look. No carrier is preferred by the rule, the kernel, the digest list or the gateway,
+and a carrier that does not exist yet needs no change to any of them.
+
+| Carrier | Locator | What the carrier's reference commits to | The bytes stay available while | A reader does |
+|---|---|---|---|---|
+| Arweave | `ar://<transaction id>` | a signed transaction, not the bytes alone | the network's endowment pays (paid once) | fetch, then check length and sha256 |
+| IPFS | `ipfs://<CID>[/<path>]` | a tree over the bytes; the CID changes with the chunking | some node pins them | fetch, then check length and sha256 |
+| Swarm | `bzz://<reference>/[<path>]` | a manifest: the file's name and media type as well as a tree over its chunks | a postage batch that stamped the chunks has balance (rent; the batch contract lets anyone top one up) | fetch, then check length and sha256 |
+| Ethereum | `web3://<contract>:<chainId>/<path>` | nothing: the contract answers what it answers | the chain keeps the contract | call, then check length and sha256 |
+| the web | `https://<host>/<path>` | nothing | the host serves it | fetch, then check length and sha256 |
+
+**One file, several carriers.** Every location of the same bytes carries the same sha256 in word 5, so the digest
+list finds them together (`Keys.digestList(algorithm, sha256)`, family 15), whoever published each one. A publisher who wants a file
+on Swarm and on IPFS publishes two records; a reader uses whichever answers. A file's revision names ONE descriptor,
+and that is what its path serves; the other locations are found by the digest, never through the path. Measured in
+`test/integration/FilesLargeFiles.t.sol` (Arweave, IPFS and Swarm locations of one sha256 from two authors) and
+`test/periphery/EfsWeb3Gateway.t.sol`.
+
+**Why the sha256 is the identity and the carrier's reference is not.** A Swarm reference is the address of a
+manifest, which records the file's name and media type beside its chunks, so the same bytes uploaded under another
+name have another reference (and an encrypted upload has a new key each time). An IPFS CID changes with the chunker.
+An Arweave id is a transaction. Only the sha256 of the bytes is the same on every carrier, which is what lets one
+file live on several of them and lets anyone add a location for bytes they did not publish.
+
+**A location written by someone else needs no trust for a whole read, and all of it for a partial one.** After a
+whole-file read the reader checks the sha256, so it does not matter who wrote the locator. A read of a range, or a
+stream checked chunk by chunk against the carrier's own reference (a Swarm chunk tree, an IPFS block tree), proves
+only that the bytes are what that reference names: it trusts whoever wrote the location. A reader that seeks before
+it has the whole file uses a location named by the file's own author, or says the bytes are not yet checked.
+
+### Swarm locators
+
+- **A public root**: `bzz://<64 hex digits>/`. The reference is a manifest's address; the trailing slash is the
+  manifest's default file. This is the form to publish.
+- **A file inside a collection**: `bzz://<64 hex digits>/<path>`, each segment percent-encoded (RFC 3986). A space, a
+  non-ASCII byte or a control byte is refused by the general locator law (code 6), never by a Swarm rule.
+- **A feed.** A feed manifest's reference looks exactly like a root and the chain cannot tell them apart. A feed is a
+  pointer its owner moves, so the bytes behind it change while the descriptor's sha256 does not: once the feed
+  moves, the location stops verifying and a reader treats it as gone. EFS has its own way to change a file (a new
+  revision at the HEAD), so a descriptor names a root, not a feed.
+- **An ENS name** (`bzz://name.eth/<path>`) is a pointer its owner moves, with the same consequence.
+- **An encrypted reference is 128 hex digits: the address, then the decryption key.** The string is a capability:
+  whoever holds it can read the plaintext, and a record is public for as long as the chain exists. It must never be
+  put in a record, a log, a diagnostic or a URL. The rule admits it, because the rule cannot know what the digits
+  mean and a rule that refused 128 digits would be evaded by a path, a letter in another case or an https gateway
+  URL (the reasoning of ADR-0056). **The SDK refuses to build such a location and a client never shows one.** For
+  private bytes, encrypt before uploading and publish the public reference of the ciphertext; `files-content/1`'s
+  cipher words describe the encryption for on-chain bytes.
+- **Rent, not permanence.** Nothing on chain says how long a Swarm location will answer. A location that stops
+  answering is not wrong and is not removed: the record still says where the bytes were, and the same bytes can be
+  given a new location by anyone.
+
+### One spelling per location (`efs/locators/1`, a convention, never enforced)
+
+The chain compares locators byte for byte and folds nothing: `bzz://<ref>` and `bzz://<ref>/` are two records with
+two ids, and so are `BZZ://…` and a reference in capitals. So that the same location always gives the same record
+id (and is stored once), an SDK writes one spelling:
+
+- the scheme in lowercase;
+- Swarm: `bzz://`, the 64-digit reference in lowercase hex, `/`, then the optional path; never a 128-digit
+  reference, a feed or an ENS name;
+- IPFS: `ipfs://`, a CIDv1 in lowercase base32 (`bafy…`), then the optional path;
+- Arweave: `ar://` and the 43-character transaction id exactly as issued (base64url is case-sensitive).
+
+A reader accepts any admitted spelling. Like `efs/chunking/1`, this is what SDKs write, not what the rule checks.
+
 ## Media types
 
 Every content descriptor says what its bytes are: a MIME media type string (RFC 6838 `type/subtype` with optional

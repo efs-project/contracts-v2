@@ -219,6 +219,50 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         );
     }
 
+    /// Swarm, IPFS and Arweave locations are served alike (docs/LARGE-FILES.md "Carriers"): the gateway reads no
+    /// scheme and returns the locator byte for byte, a path, a query and a fragment included.
+    function test_a_location_on_any_carrier_is_a_307_with_its_locator_byte_for_byte() public {
+        string[6] memory names =
+            ["kite.txt", "site.html", "feed.bin", "ens.pdf", "cid.bin", "upper.bin"];
+        bytes[6] memory locators = [
+            bytes("bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/"),
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/kite%20photo.png?v=2#top",
+            "bzz://4c8f6e1c0f2b5d3a9e7b1a6d8c4f2e0b7a5d3c1e9f8b6a4d2c0e8f6a4b2d0c1e/",
+            "bzz://efs.eth/whitepaper.pdf",
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
+            "BZZ://B09360F92E680471745D7E399F514C590B07609D741203F78AC021F03B4CDC9A"
+        ];
+        for (uint256 i; i < names.length; ++i) {
+            _location(names[i], locators[i], "text/plain; charset=utf-8");
+            Res memory res = _status(_u(P, string.concat("/", names[i])), 307);
+            assertEq(res.body.length, 0);
+            _headerEq(res, "Location", string(locators[i]));
+            _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+            _headerEq(res, "x-efs-media-type", "text/plain; charset=utf-8");
+        }
+    }
+
+    /// A file names ONE descriptor. Another location of the same bytes, published by anyone, is found through the
+    /// digest list (`FilesLargeFiles.t.sol`) and never changes what the file's path redirects to.
+    function test_another_location_of_the_same_bytes_does_not_change_the_redirect() public {
+        Res memory before = _status(_u(P, "/ext.bin"), 307);
+        Action[] memory a = new Action[](1);
+        bytes[] memory b = new bytes[](1);
+        bytes memory sentinel = EfsFiles.bytesBody("");
+        b[0] = EfsFiles.externalBody(
+            Keys.record(t.bytes_, sentinel),
+            1234,
+            sha256("remote bytes"),
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+            EXT_MEDIA
+        );
+        a[0] = EfsFiles.publish(t.external_, b[0]);
+        _exec(a, b);
+        Res memory afterwards = _status(_u(P, "/ext.bin"), 307);
+        _headerEq(afterwards, "Location", string(LOCATOR));
+        assertEq(keccak256(abi.encode(afterwards.headers)), keccak256(abi.encode(before.headers)));
+    }
+
     /// A one-chunk file (carrier 0) named `name` holding `payload`, with media type `media`.
     function _declared(string memory name, bytes memory payload, bytes memory media) internal {
         bytes memory chunk = EfsFiles.bytesBody(payload);

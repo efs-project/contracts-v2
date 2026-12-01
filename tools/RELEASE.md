@@ -547,6 +547,19 @@ Newly done in the list release (items 49 to 59):
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
+- **Swarm as a carrier: three release-moving items** (found by the 2026-12-01 Swarm audit, docs/LARGE-FILES.md
+  "Carriers"; accepted by the integration owner to ride the next release, or a small release of their own if that
+  one is not ready when the SDK's and the client's Swarm work is).
+  (1) **The gateway's 307 does not say how long the file is.** A `files-external/1` record carries the length (word
+  4), but the redirect carries only `Location`, `x-efs-sha256`, `x-efs-record` and `x-efs-media-type`, so a client
+  that follows it to a Swarm, IPFS or Arweave gateway cannot cap the download or check the size before it hashes.
+  Add `x-efs-length` to the 307 (`EfsWeb3Content`; its address, the gateway's and the release digest move). Until
+  then a client reads the length from the record (`x-efs-record` names the revision, which names the descriptor).
+  (2) **The fixture seeds no Swarm file.** Its one external file (`docs/remote.txt`) has a `web3://` locator. Seed a
+  `bzz://` location too, so the SDK and the client read one on every local chain (`deploy/plan.json` moves).
+  (3) **Shared locator vectors.** `test/vectors/locators.json` in three classes: accepted, refused, and "admitted on
+  chain, refused by the SDK and never published" (the 128-digit encrypted Swarm reference), each with the rule's
+  code and the `efs/locators/1` spelling, generated and checked like `media.json`.
 - **An unexplained receipt timeout in CI (recorded so a second occurrence is matched to this one).** `check` on
   `2fecec0`, run 45902367913, attempt 1: `tools/test/fixture-gas-cap.test.mjs` failed with viem's 180 s
   `WaitForTransactionReceiptTimeoutError` for transaction `0x72a7b49d…53fe`, about 8 s into a test that takes 15 to 16 s;

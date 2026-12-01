@@ -82,6 +82,44 @@ contract FilesExternalRuleTest is FilesUnitBase {
         _uri("a:\"#$%&'()*+,-./0123456789:;<=>?@[\\]^_`{|}~", 0);
     }
 
+    /// Swarm (docs/LARGE-FILES.md "Carriers"). The rule reads no scheme, so every `bzz://` form is admitted; which
+    /// of them an author should publish is the SDK's rule, never the chain's.
+    function test_swarm_locators_are_admitted_in_every_form() public {
+        string memory ref = "b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a";
+        // a public manifest root: the recommended spelling ends with a slash, and the bare form is admitted too
+        _uri(bytes(string.concat("bzz://", ref, "/")), 0);
+        _uri(bytes(string.concat("bzz://", ref)), 0);
+        // a file inside a collection, an escaped name, a query and a fragment
+        _uri(bytes(string.concat("bzz://", ref, "/index.html")), 0);
+        _uri(bytes(string.concat("bzz://", ref, "/assets/img/kite%20photo.png")), 0);
+        _uri(bytes(string.concat("bzz://", ref, "/docs/a.txt?download=1#top")), 0);
+        // a feed manifest's reference has the shape of a root: the chain cannot tell a pointer that moves from one
+        // that never does. The descriptor's sha256 is what stays fixed; a feed that moved no longer verifies.
+        _uri("bzz://4c8f6e1c0f2b5d3a9e7b1a6d8c4f2e0b7a5d3c1e9f8b6a4d2c0e8f6a4b2d0c1e/", 0);
+        // an ENS name in place of the reference
+        _uri("bzz://efs.eth/whitepaper.pdf", 0);
+        // case is not folded: these are admitted, and each is a different record from its lowercase spelling
+        _uri(bytes(string.concat("BZZ://", ref, "/")), 0);
+        _uri("bzz://B09360F92E680471745D7E399F514C590B07609D741203F78AC021F03B4CDC9A/", 0);
+        // an ENCRYPTED reference is 128 hex digits: the address and then the decryption key. It is a capability:
+        // whoever holds the string can read the plaintext, and a record is public for ever. The rule admits it
+        // because it cannot know what the digits mean (the same key hides as easily in a path, in another case or
+        // behind an https gateway URL); the SDK refuses to build it and a client never shows it.
+        _uri(bytes(string.concat("bzz://", ref, ref)), 0);
+        _uri(bytes(string.concat("bzz://", ref, ref, "/")), 0);
+        // a locator is not length-checked against any carrier's reference size
+        _uri("bzz://b09360f9/", 0);
+    }
+
+    function test_swarm_locators_are_refused_only_by_the_general_law() public {
+        string memory ref = "b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a";
+        _uri(bytes(string.concat("bzz://", ref, "/a b.txt")), 6); // a raw space: escape it
+        _uri(bytes(string.concat("bzz://", ref, "/caf", string(hex"c3a9"), ".txt")), 6); // raw UTF-8: escape it
+        _uri(bytes.concat("bzz://", bytes(ref), "/", hex"0a"), 6); // a newline
+        _uri("bzz:", 6); // nothing after the colon
+        _uri(bytes(string.concat(" bzz://", ref, "/")), 6); // a leading space
+    }
+
     function test_locator_lengths_and_word_boundaries() public {
         // every length across the first three words (the printable check runs a word at a time)
         for (uint256 n = 3; n <= 97; ++n) {

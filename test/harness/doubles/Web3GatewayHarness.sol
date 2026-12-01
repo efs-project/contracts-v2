@@ -176,12 +176,20 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
         internal
         returns (bytes32 descriptor)
     {
+        return _location(name, LOCATOR, media);
+    }
+
+    /// The same for any locator: a form-1 file named `name` whose one location is `locator`.
+    function _location(string memory name, bytes memory locator, bytes memory media)
+        internal
+        returns (bytes32 descriptor)
+    {
         Action[] memory a = new Action[](2);
         bytes[] memory b = new bytes[](2);
         b[0] = EfsFiles.bytesBody("");
         a[0] = EfsFiles.publish(t.bytes_, b[0]);
         b[1] = EfsFiles.externalBody(
-            Keys.record(t.bytes_, b[0]), 1234, sha256("remote bytes"), LOCATOR, media
+            Keys.record(t.bytes_, b[0]), 1234, sha256("remote bytes"), locator, media
         );
         a[1] = EfsFiles.publish(t.external_, b[1]);
         descriptor = Keys.record(t.external_, b[1]);

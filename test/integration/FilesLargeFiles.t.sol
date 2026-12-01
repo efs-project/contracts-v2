@@ -234,6 +234,91 @@ contract FilesLargeFilesTest is FilesRecipesBase {
         assertEq(length, 224 + locator.length);
     }
 
+    /// One sha256 at Arweave, IPFS and Swarm (docs/LARGE-FILES.md "Carriers"): every location of the same bytes is a
+    /// `files-external/1` record, all of them are found together through the digest list whoever published them,
+    /// and each locator reads back byte for byte. The chain never folds a locator: the same Swarm root spelled
+    /// without its trailing slash is another record, which is why the SDK writes one spelling per carrier.
+    function test_one_digest_is_found_at_arweave_ipfs_and_swarm() public {
+        bytes memory payload = "the same bytes, kept in three places";
+        bytes32 digest = sha256(payload);
+        bytes[4] memory locators = [
+            bytes("ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U"),
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a"
+        ];
+        bytes memory media = "text/plain; charset=utf-8";
+
+        // the author: the empty sentinel, then the Arweave and IPFS locations
+        Action[] memory a = new Action[](3);
+        bytes[] memory b = new bytes[](3);
+        (a[0], b[0]) = _publish(T_BYTES, EfsFiles.bytesBody(""));
+        bytes32 sentinel = _id(T_BYTES, b[0]);
+        bytes32[4] memory ids;
+        for (uint256 i; i < 2; ++i) {
+            (a[1 + i], b[1 + i]) = _publish(
+                T_EXTERNAL,
+                EfsFiles.externalBody(sentinel, payload.length, digest, locators[i], media)
+            );
+            ids[i] = _id(T_EXTERNAL, b[1 + i]);
+        }
+        _exec("recipe sentinel + two external locations", a, b);
+
+        // anyone else: the Swarm location of the same bytes, naming the sentinel that already exists
+        address other = makeAddr("a second publisher");
+        a = new Action[](1);
+        b = new bytes[](1);
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, payload.length, digest, locators[2], media)
+        );
+        ids[2] = _id(T_EXTERNAL, b[0]);
+        _execAs(other, a, b);
+
+        bytes32 value = keccak256(abi.encode(bytes32(uint256(SHA256)), digest));
+        (uint64 count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 3, "three locations of one sha256");
+
+        // the same Swarm root without the slash: admitted, and a fourth record
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, payload.length, digest, locators[3], media)
+        );
+        ids[3] = _id(T_EXTERNAL, b[0]);
+        assertTrue(ids[3] != ids[2], "another spelling is another record id");
+        _execAs(other, a, b);
+        (count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 4);
+
+        // found in admission order; every record carries the digest, the length and its own locator
+        uint64[] memory entries;
+        (, entries,) =
+            r.g.index.postingSliceOf(FamilyId.wrap(F_DIGEST), TypeId.wrap(0), 0, value, 0, 8);
+        assertEq(entries.length, 4);
+        for (uint256 i; i < 4; ++i) {
+            (Status st, RecordHeader memory h, bytes memory body,) =
+                reads.record(address(r.ledger), ids[i]);
+            assertEq(uint8(st), uint8(Status.PRESENT));
+            assertEq(h.typeId, typeIds[T_EXTERNAL]);
+            assertEq(entries[i], h.firstAdmission, "the digest list is in admission order");
+            assertEq(body.length, 224 + locators[i].length + media.length);
+            bytes32 length;
+            bytes32 sha;
+            uint256 locatorLength;
+            assembly ("memory-safe") {
+                length := mload(add(body, 160))
+                sha := mload(add(body, 192))
+                locatorLength := mload(add(body, 224))
+            }
+            assertEq(uint256(length), payload.length);
+            assertEq(sha, digest);
+            assertEq(locatorLength, locators[i].length);
+            bytes memory locator = new bytes(locatorLength);
+            for (uint256 k; k < locatorLength; ++k) {
+                locator[k] = body[224 + k];
+            }
+            assertEq(locator, locators[i], "the locator, byte for byte");
+        }
+    }
+
     // ---- a large file end to end -------------------------------------------------------------------------------
 
     function test_large_file_chunked_published_bound_and_read_back() public {
