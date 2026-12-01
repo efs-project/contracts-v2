@@ -3,7 +3,8 @@
 // auxiliary AST build in out/release-ast (immutable names; its bytecode must equal out/'s, the double-build check)
 // and the chain-free plan facts of tools/deploy-plan.mjs. It also writes release/errors.json (the error catalog),
 // artifacts/<Unit>.json (ABI union, bytecode, immutables, method identifiers), test/vectors/media.json (the
-// media-type vectors of tools/media-vectors.mjs for the release Type ids), test/vectors/numbers.json (the binding
+// media-type vectors of tools/media-vectors.mjs for the release Type ids), test/vectors/locators.json (the locator
+// vectors of tools/locator-vectors.mjs for the release Type ids and the seed), test/vectors/numbers.json (the binding
 // number vectors of tools/number-vectors.mjs), test/vectors/topics.json (the Topics vectors of
 // tools/topic-vectors.mjs) and test/vectors/names.json (the file name vectors of tools/name-vectors.mjs) and cross-checks the JS Files and Topics twin against the Solidity FilesTypes and
 // TopicTypes through `forge script script/Genesis.s.sol --sig "profile(address)"`.
@@ -11,7 +12,7 @@
 //   node tools/release.mjs [--skip-script 1] [--check 1]
 //
 // `--check 1` writes nothing: it regenerates every document in memory and fails when a committed file differs
-// (release/errors.json, artifacts/*.json, test/vectors/media.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json and deploy/plan.json byte for byte; release/release.json without the facts
+// (release/errors.json, artifacts/*.json, test/vectors/media.json, test/vectors/locators.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json and deploy/plan.json byte for byte; release/release.json without the facts
 // of the machine and the moment: source commit, forge and node versions, build platform, the double-build count and
 // the script cross-check record). CI runs it after the suites, so a push whose snapshot is stale against its own
 // sources cannot merge. Without an AST build (CI) the immutable names are the manifest's and their offsets are checked
@@ -26,12 +27,13 @@ import { arch, platform, release as osRelease } from "node:os";
 import { join, relative } from "node:path";
 import { keccak256, toFunctionSelector } from "viem";
 import { mediaVectors } from "./media-vectors.mjs";
+import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
 import { planVectors } from "./gas-plan.mjs";
 import { ABI_IDS, idFromSnapshot } from "./abi-id.mjs";
-import { ARTIFACTS_MODE, AST_OUT, GLAMSTERDAM_FLOOR, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
+import { ARTIFACTS_MODE, AST_OUT, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-script", "check"]);
 const CHECK = !!o.check && o.check !== "0";
@@ -159,6 +161,8 @@ emit("artifacts/index.json", toJSON({ schema: "efs-artifacts-index/1", layoutId:
 
 // ---- test/vectors/media.json: media-type encodings and grammar verdicts for the release Type ids -------------------
 emit("test/vectors/media.json", toJSON(mediaVectors(plan)));
+// ---- test/vectors/locators.json: the locator law's verdicts, the efs/locators/1 spellings and encoded locations -----
+emit("test/vectors/locators.json", toJSON(locatorVectors(plan)));
 // ---- test/vectors/numbers.json: the binding number's shape law, signed numbers and builder encodings ---------------
 emit("test/vectors/numbers.json", toJSON(numberVectors()));
 // ---- test/vectors/topics.json: the Topics grammars, refused code points, path ids, property keys and builders -----
@@ -229,6 +233,9 @@ const constants = {
     contentVersion: 1, externalVersion: 2,
     chunking: { id: "efs/chunking/1", chunkPayload: efsFiles.CHUNK_PAYLOAD, spec: "docs/LARGE-FILES.md" },
     mediaType: { maxLength: filesProfile.MEDIA_MAX, empty: "unknown", spec: "docs/LARGE-FILES.md \"Media types\"", vectors: "test/vectors/media.json" },
+    // the rule's bound is a private constant, so it is not parsed: tools/deploy-plan.mjs LOCATOR_MAX, which
+    // test/profiles/FilesLocatorVectors.t.sol holds to the rule's behaviour (that many bytes admitted, one more refused)
+    locator: { maxLength: LOCATOR_MAX, spec: "docs/LARGE-FILES.md \"Carriers\"", vectors: "test/vectors/locators.json", convention: "efs/locators/1" },
   },
   topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refusedClasses: pick(topicProfile, "CLASS_"), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
@@ -237,6 +244,7 @@ assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
 assert.deepEqual(constants.files.form, { INLINE: 0, CONTENT: 1 });
 assert.deepEqual(constants.files.contentCarrier, { INLINE: 0, REMOTE: 1, SPAN: 2 });
 assert.equal(constants.files.chunking.chunkPayload, 8160);
+assert.equal(constants.files.locator.maxLength, 2048);
 assert.deepEqual(constants.topics.refusedClasses, { C1: 1, BIDI: 2, INVISIBLE: 3, JOINER: 4, NONCHARACTER: 5, WHITESPACE: 6 });
 assert.equal(constants.topics.wordMax, 255);
 assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? constants.purposes.FOLDER.id, "Purpose.FOLDER != the validator unit's purpose filter");
@@ -354,7 +362,7 @@ const manifest = {
   privilegedRoles: { controllerOwner: plan.owner, proxyAdminsOwner: "the Realm's RealmController", steward: null, note: "the fixture key owns the controller; administrator power is total before freeze (SECURITY.md)" },
   errors: { path: "release/errors.json", sha256: sha256(Buffer.from(generated.get("release/errors.json"))), count: Object.keys(errors).length },
   abi: { interfaces: "test/snapshots/abi/", units: "artifacts/" },
-  vectors: Object.fromEntries(["vectors/layout.json", "test/vectors/ids.json", "test/vectors/media.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"].map((p) => [p, sha256(generated.has(p) ? Buffer.from(generated.get(p)) : readFileSync(join(root, p)))])),
+  vectors: Object.fromEntries(["vectors/layout.json", "test/vectors/ids.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"].map((p) => [p, sha256(generated.has(p) ? Buffer.from(generated.get(p)) : readFileSync(join(root, p)))])),
   dependencyRoot: null,
   deployPlan: { path: "deploy/plan.json", genesis: plan.addresses.genesis, factory: plan.factory },
 };
@@ -381,7 +389,7 @@ if (CHECK) {
     console.error(`release: the committed snapshot does not match this build (${drift.length}):\n  ${drift.join("\n  ")}\nRegenerate it in the same push: forge build, the AST build, \`pnpm run release\`, \`pnpm run plan\` (tools/RELEASE.md).`);
     process.exit(1);
   }
-  console.log(`release: the committed snapshot matches this build (${generated.size} documents: release/, artifacts/, deploy/plan.json, test/vectors/media.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json${scriptCheck.ran ? "; FilesTypes/TopicTypes twin == forge script" : ""})`);
+  console.log(`release: the committed snapshot matches this build (${generated.size} documents: release/, artifacts/, deploy/plan.json, test/vectors/media.json, test/vectors/locators.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json${scriptCheck.ran ? "; FilesTypes/TopicTypes twin == forge script" : ""})`);
   process.exit(0);
 }
 const digest = sha256(readFileSync(join(root, "release/release.json")));
