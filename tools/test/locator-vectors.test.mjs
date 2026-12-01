@@ -53,14 +53,24 @@ test("filesExternalBody refuses a locator the law refuses", () => {
 });
 
 test("mediaTypeCanonical: the SDK's one spelling, case by case", () => {
+  // the v2 SDK's own cases (sdk-v2 main 69fd1f6, packages/sdk/test/media.test.ts), then this file's
   for (const [given, want] of [
-    ["text/html; charset=utf-8", "text/html; charset=utf-8"],
     ["text/html;charset=utf-8", "text/html; charset=utf-8"],
+    ["text/html; charset=utf-8", "text/html; charset=utf-8"],
+    ["text/html;   CHARSET=utf-8  ", "text/html; charset=utf-8"],
+    ["text/plain;", "text/plain"],
+    ["text/plain;;a=b;", "text/plain; a=b"],
+    ['video/mp4;Codecs="avc1.42E01E, mp4a.40.2"', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'],
+    ['text/plain; a="x;y"; B=c', 'text/plain; a="x;y"; b=c'],
+    ['text/plain; a="x\\"y";b=c', 'text/plain; a="x\\"y"; b=c'],
+    ["text/plain; Weird", "text/plain; Weird"],
+    ['text/plain; a="unterminated', 'text/plain; a="unterminated'],
+    ["text/plain; a = b", "text/plain; a = b"],
+    ["a/b" + ";x=y".repeat(63), "a/b" + ";x=y".repeat(63)],
     ["text/html;  charset=utf-8", "text/html; charset=utf-8"],
     ["text/html; Charset=utf-8", "text/html; charset=utf-8"],
-    ["text/html; charset = utf-8", "text/html; charset=utf-8"],
+    ["text/html;charset=utf-8; a = b", "text/html;charset=utf-8; a = b"],
     ["text/html; charset=UTF-8", "text/html; charset=UTF-8"],
-    ["text/plain;", "text/plain"],
     ["text/html; charset=utf-8;", "text/html; charset=utf-8"],
     ['video/mp4; codecs="avc1.42E01E, mp4a.40.2"', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'],
     ['text/plain; title="a;b"; Format=flowed', 'text/plain; title="a;b"; format=flowed'],
@@ -75,6 +85,8 @@ test("mediaTypeCanonical: the SDK's one spelling, case by case", () => {
     assert.equal(mediaTypeCanonical(want), want, `${JSON.stringify(want)} is its own canonical form`);
     assert.equal(mediaTypeRefusal(stringToHex(want)), 0, `${JSON.stringify(want)} is admitted`);
   }
+  // an SDK refuses what the grammar refuses even with its type lowercased: no canonical form
+  for (const refused of ["text /html", "text", "text/html; charset=utf-8\n", "/html"]) assert.equal(mediaTypeCanonical(refused), null, JSON.stringify(refused));
   // every one of these is in the vectors, with the form computed there
   for (const m of vectors.media) assert.equal(m.canonical, mediaTypeCanonical(m.media), m.label);
   assert.equal(mediaTypeRefusal(stringToHex("Text/HTML")), 2, "the chain refuses an uppercase type");

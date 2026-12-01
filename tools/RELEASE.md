@@ -107,7 +107,7 @@ gateway's content server. What a consumer must change, as one list:
 - **A tab or a line break inside a locator is refused on write**, key-shaped or not: a URL parser deletes it, so
   the stored string would not be the URL that is fetched. The chain refuses such a locator anyway (`ruleCode` 6),
   so the three cases (`https://files.example/a<TAB or LF or CR>b.bin`) are class `refused`.
-- **One spelling of a media type** (item 75). `locators.json` `media` has 16 spellings with the chain's code
+- **One spelling of a media type** (item 75). `locators.json` `media` has 24 spellings with the chain's code
   and the canonical form an SDK writes (`mediaConvention.rule`). `text/html;charset=utf-8` is admitted and is
   another record than `text/html; charset=utf-8`; an SDK writes only the second.
 - **The manifest** (item 76). `release.json` `constants.files.locator` is `{ maxLength: 2048, spec, vectors,
@@ -2452,12 +2452,17 @@ has a byte that does not print, and for the empty locator).
 the canonical one is admitted and never written by an SDK, and two spellings are two records. The canonical form
 (`mediaTypeCanonical` in `tools/deploy-plan.mjs`; `locators.json` `mediaConvention`):
 
-- the type and subtype in lowercase;
-- each parameter written `; name=value`: one space after the `;`, none around the `=`, the NAME in lowercase, the
-  VALUE as given (a quoted string keeps its case and its quotes);
-- an empty parameter is dropped; a parameter that is not `name=value` is kept as given.
+- the type and subtype in lowercase (A-Z only; if the grammar still refuses the string, an SDK refuses it);
+- when EVERY parameter is `name=value` (the name a token, the value a token or a quoted string, no space around
+  the `=`): each written `; name=value`, one space after the `;`, the NAME in lowercase, the VALUE exactly as given (a
+  quoted string keeps its case and its quotes), spaces around a parameter trimmed, an empty parameter dropped;
+- when any parameter is anything else (a bare word, `a = b`, an unterminated quote): the WHOLE parameter list is
+  kept exactly as given;
+- when the one form would pass 255 bytes: the spelling as given is kept.
 
-`locators.json` `media` has 16 spellings, each `{ label, media, mediaHex, ruleCode, grammarCode, canonical,
+This is the twin of the v2 SDK's `normalizeMediaType` (sdk-v2 main `69fd1f6`), which is what writes.
+
+`locators.json` `media` has 24 spellings, each `{ label, media, mediaHex, ruleCode, grammarCode, canonical,
 note }`. `ruleCode` is the code `files-external/1` gives the spelling as its media tail (0, 8 or 9) and `grammarCode`
 is `FilesProfile.mediaTypeRefusal`'s (0 to 6). `canonical` is computed, never typed, and always admitted.
 `Text/HTML` is refused by the chain (9; grammar 2) and its canonical form is `text/html`: an SDK lowercases before it

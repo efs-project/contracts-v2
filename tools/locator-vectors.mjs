@@ -348,15 +348,23 @@ const MEDIA = [
   ["the canonical form", "text/html; charset=utf-8", "its own canonical form: one space after ';', none around '='"],
   ["no space after ';'", "text/html;charset=utf-8", "admitted, never written by an SDK: the chain does not normalize, so this and the canonical form are two records"],
   ["two spaces after ';'", "text/html;  charset=utf-8", "admitted (every byte after the first ';' in 0x20..0x7e), never written by an SDK"],
+  ["spaces before a name and after a value", "text/html;   CHARSET=utf-8  ", "spaces and tabs around a parameter are trimmed; the name is lowercased"],
   ["an uppercase parameter name", "text/html; Charset=utf-8", "the parameter's name is lowercased, its value kept"],
-  ["spaces around '='", "text/html; charset = utf-8", "no space around '='"],
+  ["spaces around '='", "text/plain; a = b", "its own canonical form: with a space around '=' this is not name=value (RFC 9110 allows none), so the whole parameter list is kept exactly as given; the writer guesses nothing"],
+  ["spaces around '=' beside a well-formed parameter", "text/html;charset=utf-8; a = b", "its own canonical form: one parameter that is not name=value keeps the WHOLE list as given, the well-formed one included"],
   ["an uppercase parameter value", "text/html; charset=UTF-8", "its own canonical form: a value is kept as given, so this and charset=utf-8 are two records"],
   ["an empty parameter", "text/plain;", "an empty parameter is dropped"],
   ["an empty parameter after another", "text/html; charset=utf-8;", "an empty parameter is dropped"],
+  ["empty parameters around one", "text/plain;;a=b;", "empty parameters are dropped"],
   ["a quoted value", 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', "its own canonical form: a quoted value keeps its case, its spaces and its quotes"],
+  ["a quoted value, an uppercase name", 'video/mp4;Codecs="avc1.42E01E, mp4a.40.2"', "the name is lowercased; the quoted value is kept"],
   ["a ';' inside a quoted value", 'text/plain; title="a;b"; Format=flowed', "a ';' inside quotes does not end the parameter"],
-  ["a parameter that is not name=value", "text/plain; flowed", "its own canonical form: kept as given"],
+  ["an escaped quote inside a quoted value", 'text/plain; a="x\\"y";b=c', "a backslash escapes the next character inside quotes"],
+  ["a parameter that is not name=value", "text/plain; flowed", "its own canonical form: kept exactly as given"],
+  ["a parameter that is not name=value, uppercase", "text/plain; Weird", "its own canonical form: kept exactly as given, its case too"],
+  ["an unterminated quote", 'text/plain; a="unterminated', "its own canonical form: the whole parameter list is kept as given"],
   ["two parameters, neither spaced", "multipart/mixed;boundary=AaB03x;Charset=UTF-8", "each parameter is written '; name=value'"],
+  ["255 bytes that the one spelling would lengthen", "a/b" + ";x=y".repeat(63), "its own canonical form: the one spelling adds a space after each ';' and would be 318 bytes, past the 255-byte bound, so the admitted spelling as given is kept"],
   ["no parameters", "image/png", "its own canonical form"],
   ["empty", "", "unknown media type: the empty string is admitted and is its own canonical form"],
   ["uppercase type and subtype", "Text/HTML", "REFUSED by the chain, which never lowercases: an SDK lowercases the type and subtype before it builds the plan"],
@@ -409,6 +417,7 @@ export function locatorVectors(plan) {
   const media = MEDIA.map(([label, m, note]) => {
     const hex = stringToHex(m);
     const canonical = mediaTypeCanonical(m);
+    assert.notEqual(canonical, null, `${label}: an SDK refuses this spelling, so it has no canonical form (not a vector)`);
     assert.equal(mediaTypeRefusal(stringToHex(canonical)), 0, `${label}: the canonical form is not admitted`);
     assert.equal(mediaTypeCanonical(canonical), canonical, `${label}: the canonical form is not its own canonical form`);
     return { label, media: m, mediaHex: hex, ruleCode: externalMediaCode(hex), grammarCode: mediaTypeRefusal(hex), canonical, note };
@@ -479,7 +488,7 @@ export function locatorVectors(plan) {
     },
     mediaConvention: {
       status: "a convention, never enforced: the chain never normalizes a media type, so every admitted spelling other than the canonical one is admitted and never written by an SDK, and two spellings are two records",
-      rule: "the type and subtype in lowercase; each parameter written \"; name=value\" (one space after the \";\", none around the \"=\"), the parameter's NAME in lowercase and its VALUE as given (a quoted string keeps its case and its quotes); an empty parameter is dropped; a parameter that is not name=value is kept as given",
+      rule: "the twin of the v2 SDK's normalizeMediaType (sdk-v2 main 69fd1f6), which is what writes. (1) The type and subtype, everything before the first \";\", with A-Z lowercased and nothing else changed; if the chain's grammar refuses that string an SDK refuses it and it has no canonical form. (2) The parameters are split at each \";\" outside a quoted string. When EVERY non-empty parameter is name=value, the name an RFC 9110 token and the value a token or a quoted string, with no space around the \"=\", each is written \"; name=value\": one space after the \";\", the NAME in lowercase, the VALUE exactly as given (a quoted string keeps its quotes, its case and its spaces), spaces and tabs around a parameter trimmed, an empty parameter dropped. (3) When any parameter is anything else (a bare word, spaces around the \"=\", an unterminated quote), the WHOLE parameter list is kept exactly as given: the writer guesses nothing. (4) When the one spelling would pass 255 bytes, the spelling of step 1 is kept",
       ruleCode: "the E_FILES_REFUSED code files-external/1 gives the spelling as its media tail: 0 admitted, 8 longer than 255 bytes, 9 not a media type",
       grammarCode: "FilesProfile.mediaTypeRefusal for the same bytes (0 admitted, 1..6 as test/vectors/media.json grammar.grammarCodes)",
       canonical: "tools/deploy-plan.mjs mediaTypeCanonical of the spelling, computed, never typed; always admitted. An SDK canonicalizes, then refuses what the grammar refuses",

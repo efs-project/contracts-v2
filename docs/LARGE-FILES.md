@@ -323,10 +323,14 @@ files-external/1  [bytesRef, version, carrier, hashAlg, length, sha256, locatorL
   revert. The chain never normalizes: `Text/HTML` is refused, not lowercased.
 - **One spelling per media type** (a convention, never enforced, like `efs/locators/1`). The chain compares bytes,
   so `text/html;charset=utf-8` and `text/html; charset=utf-8` are both admitted and are two records. An SDK writes
-  one form: the type and subtype in lowercase; each parameter written `; name=value` (one space after the `;`, none
-  around the `=`), the parameter's name in lowercase and its value as given (a quoted string keeps its case and its
-  quotes); an empty parameter is dropped; a parameter that is not `name=value` is kept as given. So `text/plain;`
-  is written `text/plain`, and `text/html; Charset=UTF-8` is written `text/html; charset=UTF-8`. The JS twin is
+  one form, the one the SDK's `normalizeMediaType` writes: the type and subtype in lowercase; then, when every
+  parameter is `name=value` (the name a token, the value a token or a quoted string, no space around the `=`), each
+  parameter written `; name=value` with one space after the `;`, the name in lowercase and the value exactly as given
+  (a quoted string keeps its case and its quotes), and an empty parameter dropped. When any parameter is anything
+  else (a bare word, `a = b`, an unterminated quote) the whole parameter list is kept exactly as given: the writer
+  guesses nothing. When the one form would pass 255 bytes the spelling as given is kept. So `text/plain;` is written
+  `text/plain`, `text/html; Charset=UTF-8` is written `text/html; charset=UTF-8`, and `text/plain; a = b` stays as
+  it is. The JS twin is
   `mediaTypeCanonical` in `tools/deploy-plan.mjs`; `test/vectors/locators.json` `media` has the spellings, each with
   the chain's code and its canonical form.
 - **Refusal codes.** `files-content/1`: 2 the body is shorter than 320 bytes, 11 the media tail is longer than 255

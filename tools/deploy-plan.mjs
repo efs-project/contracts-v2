@@ -854,36 +854,53 @@ export function mediaTypeRefusal(hex) {
   return 0;
 }
 /** The one spelling of a media type an SDK writes (docs/LARGE-FILES.md "Media types"; a convention, never enforced:
- *  the chain compares bytes and normalizes nothing, so two spellings are two records). A string in, a string out:
- *  the type and subtype in lowercase; each parameter written `; name=value` (one space after the `;`, none around
- *  the `=`), its NAME in lowercase and its VALUE as given (a quoted string keeps its case, its spaces and its
- *  quotes); an empty parameter is dropped; a parameter that is not `name=value` is kept as given after `; `.
- *  Parameters are split at each `;` outside a quoted string, and a name is an RFC 9110 token. The result is not
- *  checked here: `mediaTypeRefusal` says whether the chain admits it. */
-export function mediaTypeCanonical(media) {
-  const semi = media.indexOf(";");
-  const head = (semi < 0 ? media : media.slice(0, semi)).trim().toLowerCase();
-  if (semi < 0) return head;
+ *  the chain compares bytes and normalizes nothing, so two spellings are two records). The twin of the v2 SDK's
+ *  `normalizeMediaType` (sdk-v2 main 69fd1f6, packages/sdk/src/files/media.ts), which is what writes. A string in;
+ *  the string an SDK stores out, or null when the SDK refuses it (the chain's grammar refuses it even with its type
+ *  and subtype lowercased). The rule, in order:
+ *    1. the type and subtype (everything before the first `;`) with A-Z lowercased, nothing else changed;
+ *    2. if the grammar refuses that string, there is no spelling: null;
+ *    3. the parameters are split at each `;` outside a quoted string. When EVERY non-empty parameter is `name=value`
+ *       with `name` an RFC 9110 token and `value` a token or a quoted string (no space around the `=`), each is
+ *       written `; name=value`, its NAME lowercased and its VALUE exactly as given (a quoted string keeps its quotes,
+ *       its case and its spaces), spaces and tabs around a parameter trimmed, an empty parameter dropped;
+ *    4. when any parameter is anything else (`flowed`, `a = b`, an unterminated quote), the WHOLE parameter list is
+ *       kept exactly as given: the writer guesses nothing;
+ *    5. when the one spelling would pass 255 bytes (it adds a space after each `;`), the spelling of step 1 is kept. */
+const MEDIA_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const MEDIA_PARAM = new RegExp(`^(${MEDIA_TOKEN})=(${MEDIA_TOKEN}|"(?:[^"\\\\]|\\\\.)*")$`);
+function mediaParametersCanonical(rest) {
   const parts = [];
-  let part = "";
+  let cur = "";
   let quoted = false;
-  const rest = media.slice(semi + 1);
   for (let i = 0; i < rest.length; i++) {
     const c = rest[i];
-    if (quoted && c === "\\" && i + 1 < rest.length) { part += c + rest[++i]; continue; }
+    if (quoted && c === "\\" && i + 1 < rest.length) { cur += c + rest[++i]; continue; }
     if (c === '"') quoted = !quoted;
-    if (c === ";" && !quoted) { parts.push(part); part = ""; continue; }
-    part += c;
+    if (c === ";" && !quoted) { parts.push(cur); cur = ""; } else cur += c;
   }
-  parts.push(part);
-  const out = [];
-  for (const raw of parts) {
-    const p = raw.trim();
-    if (p === "") continue;
-    const m = p.match(/^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\s*=\s*([\s\S]*)$/);
-    out.push(m ? `${m[1].toLowerCase()}=${m[2]}` : p);
+  if (quoted) return null;
+  parts.push(cur);
+  let out = "";
+  for (const p of parts) {
+    const t = p.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (t === "") continue;
+    const m = MEDIA_PARAM.exec(t);
+    if (!m) return null;
+    out += `; ${m[1].toLowerCase()}=${m[2]}`;
   }
-  return [head, ...out].join("; ");
+  return out;
+}
+export function mediaTypeCanonical(media) {
+  const semi = media.indexOf(";");
+  const head = semi === -1 ? media : media.slice(0, semi);
+  const tail = media.slice(head.length);
+  const lowered = head.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const asGiven = lowered + tail;
+  if (mediaTypeRefusal(stringToHex(asGiven)) !== 0) return null;
+  const params = tail === "" ? "" : mediaParametersCanonical(tail.slice(1));
+  const one = params === null ? asGiven : lowered + params;
+  return mediaTypeRefusal(stringToHex(one)) === 0 ? one : asGiven;
 }
 /** `files-directory/1` (EfsFiles.directoryBody): abi.encode(creatorPrincipal, salt), 64 bytes; FilesDirectoryRule
  *  admits it only from the creator principal and with a nonzero salt. */
