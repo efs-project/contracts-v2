@@ -60,17 +60,20 @@ changes whenever a Files rule's code does.
 ## locator-vectors.mjs
 
 Locator vectors for `files-external/1` (`test/vectors/locators.json`, `efs/vectors/locators/1`; docs/LARGE-FILES.md
-"One spelling per location"): about fifty locators, each with the rule's refusal code, one of three classes
-(`accepted`, `refused`, and `never-publish`: admitted on chain, never written by an SDK, the 128-digit encrypted Swarm
-reference first) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the media
+"One spelling per location"): eighty locators, each with the rule's refusal code, one of three classes
+(`accepted`, `refused`, and `never-publish`: admitted on chain, never written by an SDK, with the `reason` token of
+the rule that says so) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the
+key-shape rule of an encrypted Swarm reference (`carriesKey` in `deploy-plan.mjs`, the twin of the SDK's
+`carriesEncryptedReference`) with the cases that pin it; the media
 type's canonical form for a list of spellings; and the encoded bodies, Type id and record ids of the canonical
 Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt`. Computed in JS (viem; the locator law is
 `locatorRefusal` in `deploy-plan.mjs`, written from the rule's NatSpec, and the media canonical form is
-`mediaTypeCanonical` there). Every class and canonical spelling is stated twice, in the table and by `locatorSpelling`
-(a reference implementation of the convention), and the generator fails when they disagree. `pnpm release` writes
+`mediaTypeCanonical` there). Every row's class, reason and canonical spelling are computed by `locatorSpelling` (a
+reference implementation of the convention) and checked against the table of expectations; the generator fails
+when they disagree. `pnpm release` writes
 the file, `pnpm release:check` compares it byte for byte, `test/profiles/FilesLocatorVectors.t.sol` asserts every code
 against the real `FilesExternalContentRule`, and `tools/test/locator-vectors.test.mjs` tests the twin, the canonical
-forms and the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs`
+forms, `carriesKey` on every vector and the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs`
 writes the file alone from the current build.
 
 ## gas-plan.mjs
