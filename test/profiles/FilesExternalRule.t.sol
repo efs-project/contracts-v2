@@ -68,7 +68,7 @@ contract FilesExternalRuleTest is FilesUnitBase {
         _uri(bytes(AR), 0);
         _uri("ipfs://QmYwAPJzv5CZsnAzt8auVZRnGi2C2ZWfQ7eFMbB7xq4GoH/hello.txt", 0);
         _uri("ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi", 0);
-        _uri("bzz://2477cc8584cc61091b5cc084cdcdb45bf3c6210c263b0143f030cf7d750e894d", 0);
+        _uri("bzz://2477cc8584cc61091b5cc084cdcdb45bf3c6210c263b0143f030cf7d750e894d/", 0);
         _uri("web3://0x5a985f13345e820aa9618826b85f74c3986e1463:1/path/index.html", 0);
         _uri("https://example.org/a?b=c#d", 0);
         _uri("data:text/plain,hi", 0);
@@ -109,6 +109,29 @@ contract FilesExternalRuleTest is FilesUnitBase {
         _uri(bytes(string.concat("bzz://", ref, ref, "/")), 0);
         // a locator is not length-checked against any carrier's reference size
         _uri("bzz://b09360f9/", 0);
+        // nor parsed as a URI: every one of these is admitted, and each belongs to the SDK's "never written" class
+        _uri("bzz:x", 0); // no authority
+        _uri("bzz:/x", 0);
+        _uri(bytes(string.concat("bzz:///", ref)), 0); // an empty authority
+        _uri(bytes(string.concat("bzz://user@", ref, ":1633/x")), 0); // userinfo and a port
+        _uri(bytes(string.concat("bzz://", ref, "/a/../b/./c")), 0); // dot segments are not removed
+        _uri(bytes(string.concat("bzz://", ref, "/%zz")), 0); // a malformed escape
+        _uri(bytes(string.concat("bzz://", ref, "/trailing%")), 0);
+        _uri(bytes(string.concat("bzz://0x", ref, "/")), 0); // a 0x prefix (Bee would read it as a name)
+    }
+
+    /// The 2,048-byte bound holds for a Swarm locator with a long path as for any other: 71 bytes of root, then
+    /// 1,977 path bytes.
+    function test_a_swarm_locator_at_the_length_bound() public {
+        bytes memory root =
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/";
+        assertEq(root.length, 71);
+        bytes memory path = new bytes(1_977);
+        for (uint256 i; i < path.length; ++i) {
+            path[i] = i % 64 == 63 ? bytes1("/") : bytes1("a");
+        }
+        _uri(bytes.concat(root, path), 0);
+        _uri(bytes.concat(root, path, "a"), 5); // 2,049 bytes
     }
 
     function test_swarm_locators_are_refused_only_by_the_general_law() public {
@@ -245,8 +268,9 @@ contract FilesExternalRuleTest is FilesUnitBase {
 
     function testFuzz_prefixed_locators_match_the_reference(bytes memory tail, uint8 mode) public {
         // mostly printable inputs, so the scheme and colon branches are reached
-        bytes memory head =
-            mode % 3 == 0 ? bytes("web3:") : mode % 3 == 1 ? bytes("x+1.-") : bytes("");
+        bytes memory head = mode % 4 == 0
+            ? bytes("web3:")
+            : mode % 4 == 1 ? bytes("x+1.-") : mode % 4 == 2 ? bytes("bzz://") : bytes("");
         bytes memory uri = bytes.concat(head, tail);
         for (uint256 i; i < uri.length; ++i) {
             if (mode & 0x80 != 0) uri[i] = bytes1(uint8(0x21 + uint8(uri[i]) % 0x5e));

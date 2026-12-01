@@ -1511,7 +1511,7 @@ Purposes `HEAD`, `FOLDER`, `TAG`, `PROPERTY`, `SAME` and `BROADER` are closure c
 | update | edit recipe with CAS on HEAD | stale plan refused whole; nonce intact |
 | reload and recover | `publicationAt` at a finalized block hash + `LedgerViews.publication` | `COMMITTED` in 2 calls; lost response classified in 2 calls (`publicationAt`, header) as `COMMITTED` / `NOT_COMMITTED_PROVEN` / `UNKNOWN`; exact retry after an activation, a policy activation, an index replacement and after the deadline → `AlreadyAdmitted` |
 | tiny external Solidity consumer | `examples/NativeApp.sol`: registers a NATIVE Type at its deterministic instance, publishes, binds, reads back, reverts its own state on `E_REJECTED` | atomicity both directions; forwarding writer becomes the author; proxy-hosted app; two composing apps |
-| then: a reference to bytes on Arweave, IPFS, Swarm or any other carrier (docs/LARGE-FILES.md "Carriers") | `files-external/1` (§12.1; S1b, inside C2) with its gen-1 `DigestSpec` | 1 call per descriptor read; `coverageOfDigest(sha256)` `COMPLETE`; `occurrencesOf`/digest lookup finds the file by sha256 whether its bytes are inline (`files-content/1`) or external |
+| then: a reference to bytes on Arweave, IPFS, Swarm or any other carrier (docs/LARGE-FILES.md "Carriers"; the "AR/IPFS row" of earlier reviews) | `files-external/1` (§12.1; S1b, inside C2) with its gen-1 `DigestSpec` | 1 call per descriptor read; `coverageOfDigest(sha256)` `COMPLETE`; `occurrencesOf`/digest lookup finds the file by sha256 whether its bytes are inline (`files-content/1`) or external |
 | two-author Lens fallback | `LensReader` ordered principals | `headsAt` 64 principals in one call |
 | tags | the topic Types, the tag subject law, homes, the text Type and the three statement purposes (§12.5; docs/TAG-DESIGN.md §12 step 2); the first-statement lists (step 3b, §10.2); the topic readers and the gateway's home start (step 4, §5.13, §11) | `TopicMeasure.t.sol` rows on both schedules; `test/vectors/topics.json` |
 | populated upgrade (behavior 5) | the C2 subset of §16.4 | seed the Files fixture; activate a new `LedgerCore` with a new ingress/apply pin; the `StateDigest` outside the migration scope is unchanged; directory and file reads are identical through both readers before and after; a bound stale plan is refused with its nonce intact; a new write lands; the pre-upgrade publication retried → `AlreadyAdmitted` |
@@ -1521,7 +1521,7 @@ Purposes `HEAD`, `FOLDER`, `TAG`, `PROPERTY`, `SAME` and `BROADER` are closure c
 
 ### 12.4 Deferred from M1 and why
 
-Signed lanes and guards (S2); ERC-1271 (S2b); `PlanV1` tiers; stateful rules (b4); import (S4); codec-2 specs; `ROSTER` writes; `BodyStore`; stage-then-commit (b9); substring search; the lease library and the six-command fixture CLI. AR/IPFS references are **not** deferred: `files-external/1` is an S1b Type.
+Signed lanes and guards (S2); ERC-1271 (S2b); `PlanV1` tiers; stateful rules (b4); import (S4); codec-2 specs; `ROSTER` writes; `BodyStore`; stage-then-commit (b9); substring search; the lease library and the six-command fixture CLI. References to bytes on an external carrier (Arweave, IPFS, Swarm; docs/LARGE-FILES.md "Carriers") are **not** deferred: `files-external/1` is an S1b Type.
 
 ### 12.5 Topics, homes and statements about things (docs/TAG-DESIGN.md §1–§3, §8)
 
