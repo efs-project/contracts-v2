@@ -58,7 +58,8 @@ byte-identical) together, and re-pin the values that moved in "The identity tabl
 gateway's content server. What a consumer must change, as one list:
 
 - **Two addresses moved, and nothing else that is deployed** (item 78). `EfsWeb3Content` is
-  `0x185F202Da31CFc4194aa159de4646D5Df06881F1` and `EfsWeb3Gateway` is `0x012d9f8301561D51fD513077A1B8b8ab7F62181E` on the fixture Realm (`readers.web3Gateway` in
+  `0x185F202Da31CFc4194aa159de4646D5Df06881F1` and `EfsWeb3Gateway` is
+  `0x012d9f8301561D51fD513077A1B8b8ab7F62181E` on the fixture Realm (`readers.web3Gateway` in
   `efs-deployment.json`: its `address`, `content`, `urlBase` and `seedUrl`). The ledger proxy, the realm id and
   origin, both execution sets, every Type id, the index, the stores and the five listed readers are the guard
   release's.
@@ -69,9 +70,9 @@ gateway's content server. What a consumer must change, as one list:
   there is none.
 - **Cap the download from the redirect** (item 71). `x-efs-length` is the file's length in bytes (the location
   record's word 4, decimal, up to 2^64 − 1: parse it as a big integer). A client that follows `Location` to a Swarm,
-  IPFS or Arweave gateway stops at that many bytes and then checks `x-efs-sha256`. The two `eth_call`s the SDK made
-  to learn the length (`LedgerReads.record`, then `bodyWords(descriptor, 4, 1)`) are no longer needed for a file
-  reached through the gateway.
+  IPFS or Arweave gateway stops at that many bytes and then checks `x-efs-sha256`. The two reads a client needed
+  before to learn the length (`LedgerReads.record` of the revision, then `bodyWords(descriptor, 4, 1)`) are no
+  longer needed for a file reached through the gateway.
 - **`x-efs-descriptor`** (item 71) is the id of the record the revision names: the `files-external/1` record on a
   307, the `files-content/1` record on a 200 (directly after `x-efs-record`). An inline file has none. A client that
   indexed a 200's headers by position reads them by name: every header after `x-efs-record` moved one place.
@@ -80,9 +81,11 @@ gateway's content server. What a consumer must change, as one list:
   sha256 as always. The header goes away when anyone publishes the same location again.
 - **The seed has a fourth file, and its version is `efs-fixture-seed/5`** (item 73). `docs/kite.txt`: 73 bytes at
   `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/` (a real public upload), media type
-  `text/plain; charset=utf-8`, file subject `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f`, location record `0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf`. `docs/` lists four entries
-  (`readme.txt`, `big.bin`, `remote.txt`, `kite.txt`), the fixture principal's nonce after the seed is 7, and the
-  counts are 33 / 20 / 9 / 7 (admissions / records / bindings / publications; were 27 / 17 / 7 / 6). The ids of the first
+  `text/plain; charset=utf-8`, file subject
+  `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f`, location record
+  `0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf`. `docs/` lists four entries (`readme.txt`,
+  `big.bin`, `remote.txt`, `kite.txt`), the fixture principal's nonce after the seed is 7, and the counts are
+  33 / 20 / 9 / 7 (admissions / records / bindings / publications; were 27 / 17 / 7 / 6). The ids of the first
   three files did not move. A test that pinned three rows, six publications or `efs-fixture-seed/4` changes.
 - **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 55 locators). Run every case through the
   SDK's locator code. By `class`:
@@ -2352,8 +2355,9 @@ the last step of the plan (79 → 80 steps), creates `docs/kite.txt`:
 - The version moved because a consumer can observe the change: a listing of `docs/` has four rows.
 
 **74. Locator vectors** (`test/vectors/locators.json`, `efs/vectors/locators/1`; `tools/locator-vectors.mjs`;
-sha256 `0x9078f4d7fe8342985646d5affcc853634fece69d8b063301f5b5864d2e8f844a`). 55 locators, each `{ label, locator, locatorHex, length, ruleCode, class, canonical,
-note }` (`locator` is left out when it has a byte that does not print).
+sha256 `0x9078f4d7fe8342985646d5affcc853634fece69d8b063301f5b5864d2e8f844a`). 55 locators, each `{ label,
+locator, locatorHex, length, ruleCode, class, canonical, note }` (`locator` is left out when it has a byte that
+does not print, and for the empty locator).
 
 - `ruleCode` is `FilesExternalContentRule`'s: 0 admitted, 5 the length (outside 1..2,048), 6 the grammar.
 - `class` is one of three. **`accepted`** (28): the rule admits it and an SDK may read it; `canonical` is the one
@@ -2417,12 +2421,15 @@ documents against each other.
 
 **78. Identities of this release** (items 71 to 77 together, against `19891fe`; every value is in the table below).
 **Source changed in one contract:** `EfsWeb3Content`; in `artifacts/` exactly `EfsWeb3Content.json`. Two comments
-changed with it (`IWeb3Content.sol`, `EfsFiles.sol`): their source hashes in `release.json` `files` moved and no
-bytecode did. **Moved:** `EfsWeb3Content`'s address and code; `EfsWeb3Gateway`'s address and runtime codehash (its
-constructor takes the content server's address, and its `CONTENT` and `CONTENT_CODEHASH` immutables name it; its
-compiled code is unchanged); the plan hash (`0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c`, was `0xec19c449…1db2`), `deploy/plan.json`, the release digest
-(`0x335d07db78fe3f9a575003c2fa91919950aa525d0c490668225cf839dc045922`, was `0xed894111…bcca`), `release/efs-deployment.json` and `release/expected.json`; the seed version and
-counts; `gas/report.json` (the fixture's receipts). New: `test/vectors/locators.json`. **Not moved:** every other
+changed with it and no bytecode did: `IWeb3Content.sol` (its source hash in `release.json` `files` moved, with
+`EfsWeb3Content.sol`'s) and `EfsFiles.sol` (no unit compiles from that library, so the manifest does not list it
+and nothing records the change). **Moved:** `EfsWeb3Content`'s address and code; `EfsWeb3Gateway`'s address and
+runtime codehash (its constructor takes the content server's address, and its `CONTENT` and `CONTENT_CODEHASH`
+immutables name it; its compiled code is unchanged); the plan hash
+(`0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c`, was `0xec19c449…1db2`), `deploy/plan.json`,
+the release digest (`0x335d07db78fe3f9a575003c2fa91919950aa525d0c490668225cf839dc045922`, was
+`0xed894111…bcca`), `release/efs-deployment.json` and `release/expected.json`; the seed version and counts;
+`gas/report.json` (the fixture's receipts). New: `test/vectors/locators.json`. **Not moved:** every other
 address (deployment is by CREATE2 from each unit's own initcode, so a unit moves only when its code or a constructor
 argument does: nothing but the gateway takes the content server's address), so the ledger proxy, the registry proxy,
 the realm id and origin, the domain separator, the stores, the index and its manifest hash and obligations, the five
