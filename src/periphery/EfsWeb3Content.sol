@@ -77,7 +77,7 @@ contract EfsWeb3Content is IWeb3Content {
     /// `X-Content-Type-Options`, `Content-Length`, `x-efs-sha256`, `x-efs-cipher`); a location's 307 also 7
     /// (`x-efs-record`, `x-efs-descriptor`, `x-efs-sha256`, `x-efs-length`, `Location`, `x-efs-media-type`,
     /// `x-efs-withdrawn`). The gateway's `web3-next-chunk` goes into an array of its own, one longer than this
-    /// server's answer. A header added to any kind raises this number with it.
+    /// server's answer. A header added to a kind that already carries seven raises this number with it.
     uint256 private constant MAX_HEADERS = 7;
     bytes16 private constant HEX = "0123456789abcdef";
     string private constant TEXT = "text/plain; charset=utf-8";
