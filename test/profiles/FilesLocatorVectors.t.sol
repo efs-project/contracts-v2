@@ -278,7 +278,15 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
     }
 
     /// The Type ids in the vectors are the release's: what `script/Genesis.s.sol` derives for the declaration key.
+    /// Only under the release's own compiler target: the amsterdam profile compiles the rules with solc's
+    /// experimental target, whose trailer (and so each rule's code hash and Type id) is not the release's.
     function test_vector_type_ids_are_the_release_type_ids() public {
+        if (
+            keccak256(bytes(vm.envOr("FOUNDRY_PROFILE", string("default"))))
+                == keccak256("amsterdam")
+        ) {
+            vm.skip(true);
+        }
         string memory json = vm.readFile(FILE);
         address key = vm.parseJsonAddress(json, ".declarationKey");
         (,,, bytes32[13] memory typeIds,,,) = new Genesis().profile(key);
