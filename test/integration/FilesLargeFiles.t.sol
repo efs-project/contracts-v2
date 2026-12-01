@@ -14,8 +14,9 @@ import {
     TypeId
 } from "../../src/interfaces/Actions.sol";
 import {Coverage, Status} from "../../src/interfaces/Results.sol";
-import {RecordHeader} from "../../src/interfaces/Views.sol";
-import {E_REF, E_REJECTED} from "../../src/interfaces/Errors.sol";
+import {AdmissionRow, RecordHeader} from "../../src/interfaces/Views.sol";
+import {E_REF, E_REJECTED, E_WITHDRAW} from "../../src/interfaces/Errors.sol";
+import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 
 /// @notice Large files end to end (docs/LARGE-FILES.md) through the real kernel, registry and index: content found
 ///         by sha256 (inline and external); a ~40 KB payload cut by the canonical chunker (`efs/chunking/1`,
@@ -232,6 +233,183 @@ contract FilesLargeFilesTest is FilesRecipesBase {
         (bytes32 t,, uint32 length,,) = r.hot.recordHeader(externalRec);
         assertEq(t, typeIds[T_EXTERNAL]);
         assertEq(length, 224 + locator.length);
+    }
+
+    /// One sha256 at Arweave, IPFS and Swarm (docs/LARGE-FILES.md "Carriers"): every location of the same bytes is a
+    /// `files-external/1` record, all of them are found together through the digest list whoever published them,
+    /// and each locator reads back byte for byte. The chain never folds a locator: the same Swarm root spelled
+    /// without its trailing slash is another record, which is why the SDK writes one spelling per carrier.
+    function test_one_digest_is_found_at_arweave_ipfs_and_swarm() public {
+        bytes memory payload = "the same bytes, kept in three places";
+        bytes32 digest = sha256(payload);
+        bytes[4] memory locators = [
+            bytes("ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U"),
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a"
+        ];
+        bytes memory media = "text/plain; charset=utf-8";
+
+        // the author: the empty sentinel, then the Arweave and IPFS locations
+        Action[] memory a = new Action[](3);
+        bytes[] memory b = new bytes[](3);
+        (a[0], b[0]) = _publish(T_BYTES, EfsFiles.bytesBody(""));
+        bytes32 sentinel = _id(T_BYTES, b[0]);
+        bytes32[4] memory ids;
+        for (uint256 i; i < 2; ++i) {
+            (a[1 + i], b[1 + i]) = _publish(
+                T_EXTERNAL,
+                EfsFiles.externalBody(sentinel, payload.length, digest, locators[i], media)
+            );
+            ids[i] = _id(T_EXTERNAL, b[1 + i]);
+        }
+        _exec("recipe sentinel + two external locations", a, b);
+
+        // anyone else: the Swarm location of the same bytes, naming the sentinel that already exists
+        address other = makeAddr("a second publisher");
+        a = new Action[](1);
+        b = new bytes[](1);
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, payload.length, digest, locators[2], media)
+        );
+        ids[2] = _id(T_EXTERNAL, b[0]);
+        _execAs(other, a, b);
+
+        bytes32 value = keccak256(abi.encode(bytes32(uint256(SHA256)), digest));
+        (uint64 count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 3, "three locations of one sha256");
+
+        // the same Swarm root without the slash: admitted, and a fourth record
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, payload.length, digest, locators[3], media)
+        );
+        ids[3] = _id(T_EXTERNAL, b[0]);
+        assertTrue(ids[3] != ids[2], "another spelling is another record id");
+        _execAs(other, a, b);
+        (count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 4);
+
+        // the media type is part of the record too: the same locator with no media type is a fifth record
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, payload.length, digest, locators[2], "")
+        );
+        assertTrue(_id(T_EXTERNAL, b[0]) != ids[2]);
+        _execAs(other, a, b);
+        (count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 5, "a record is (length, sha256, locator, media type)");
+
+        // a reader's walk: the list's entries are admission ordinals, in admission order; each admission row
+        // names its record, and the record carries the digest, the length, its locator and its media type
+        uint64[] memory entries;
+        (, entries,) =
+            r.g.index.postingSliceOf(FamilyId.wrap(F_DIGEST), TypeId.wrap(0), 0, value, 0, 8);
+        assertEq(entries.length, 5);
+        for (uint256 i; i < 4; ++i) {
+            if (i != 0) assertGt(entries[i], entries[i - 1], "admission order");
+            (Status st, AdmissionRow memory row) = reads.admission(address(r.ledger), entries[i]);
+            assertEq(uint8(st), uint8(Status.PRESENT));
+            assertEq(row.kind, ActionKind.PUBLISH);
+            assertEq(row.a, ids[i], "the row names the record");
+            RecordHeader memory h;
+            bytes memory body;
+            (st, h, body,) = reads.record(address(r.ledger), row.a);
+            assertEq(uint8(st), uint8(Status.PRESENT));
+            assertEq(h.typeId, typeIds[T_EXTERNAL]);
+            assertEq(h.firstAdmission, entries[i]);
+            assertEq(body.length, 224 + locators[i].length + media.length);
+            bytes32 length;
+            bytes32 sha;
+            uint256 locatorLength;
+            assembly ("memory-safe") {
+                length := mload(add(body, 160))
+                sha := mload(add(body, 192))
+                locatorLength := mload(add(body, 224))
+            }
+            assertEq(uint256(length), payload.length);
+            assertEq(sha, digest);
+            assertEq(locatorLength, locators[i].length);
+            assertEq(_cut(body, 224, locatorLength), locators[i], "the locator, byte for byte");
+            assertEq(
+                _cut(body, 224 + locatorLength, media.length), media, "the media type is the tail"
+            );
+        }
+    }
+
+    function _cut(bytes memory body, uint256 from, uint256 n)
+        internal
+        pure
+        returns (bytes memory out)
+    {
+        out = new bytes(n);
+        for (uint256 k; k < n; ++k) {
+            out[k] = body[from + k];
+        }
+    }
+
+    /// A location's publisher can take it back (a Swarm batch that ran out, a host that closed): a WITHDRAW of their
+    /// own occurrence. The digest list never forgets the entry, so a reader learns it from the record: no live
+    /// occurrence means nobody stands behind the location. Nobody else can withdraw it, the bytes of the record are
+    /// never erased, and anyone may publish the same location again.
+    function test_a_withdrawn_location_stays_listed_with_no_live_occurrence() public {
+        bytes memory payload = "bytes whose swarm batch ran out";
+        bytes32 digest = sha256(payload);
+        bytes memory locator =
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/";
+        Action[] memory a = new Action[](2);
+        bytes[] memory b = new bytes[](2);
+        (a[0], b[0]) = _publish(T_BYTES, EfsFiles.bytesBody(""));
+        (a[1], b[1]) = _publish(
+            T_EXTERNAL,
+            EfsFiles.externalBody(_id(T_BYTES, b[0]), payload.length, digest, locator, "")
+        );
+        bytes memory body = b[1];
+        bytes32 location = _id(T_EXTERNAL, body);
+        _exec("recipe sentinel + swarm location", a, b);
+        (, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(location);
+        assertEq(occurrences, 1);
+
+        // another author cannot withdraw it (E_WITHDRAW code 3: not the author)
+        address other = makeAddr("not the publisher");
+        Action[] memory w = new Action[](1);
+        bytes[] memory none = new bytes[](1);
+        w[0].kind = ActionKind.WITHDRAW;
+        w[0].target = bytes32(uint256(first));
+        Native memory c;
+        (c.nonce,) = r.hot.nonceOf(Keys.principal(other));
+        c.expectedExecutionSet = r.hot.executionSet();
+        c.expectedAcceptanceProfile =
+            ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), w);
+        vm.prank(other, other);
+        vm.expectRevert(abi.encodeWithSelector(E_WITHDRAW.selector, uint8(0), uint8(3)));
+        r.ledger.execute(w, none, c, "");
+
+        // the publisher withdraws
+        _exec("recipe withdraw a location", w, none);
+        (,,, occurrences,) = r.hot.recordHeader(location);
+        assertEq(occurrences, 0, "no live occurrence");
+        (Status st, AdmissionRow memory row) = reads.admission(address(r.ledger), first);
+        assertEq(uint8(st), uint8(Status.PRESENT));
+        assertTrue(row.withdrawn, "the row says so");
+        assertEq(row.a, location, "and still names the record");
+
+        // the digest list keeps the entry, and the record still reads back whole
+        bytes32 value = keccak256(abi.encode(bytes32(uint256(SHA256)), digest));
+        (uint64 count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 1, "a list entry is never removed");
+        (, RecordHeader memory h, bytes memory stored,) = reads.record(address(r.ledger), location);
+        assertEq(h.firstAdmission, first);
+        assertEq(stored, body, "a withdrawal erases nothing");
+
+        // anyone may stand behind the same location again: a new occurrence of the same record, no new entry
+        a = new Action[](1);
+        b = new bytes[](1);
+        (a[0], b[0]) = _publish(T_EXTERNAL, body);
+        _execAs(other, a, b);
+        (, uint64 again,, uint64 live,) = r.hot.recordHeader(location);
+        assertEq(again, first, "the first admission never moves");
+        assertEq(live, 1);
+        (count,) = _posting(F_DIGEST, 0, value);
+        assertEq(count, 1);
     }
 
     // ---- a large file end to end -------------------------------------------------------------------------------

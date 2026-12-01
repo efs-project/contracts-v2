@@ -146,4 +146,34 @@ contract MediaTypeMeasureTest is FilesRecipesBase {
     function test_media_external_docx() public {
         _external("docx", DOCX);
     }
+
+    /// The same external file at each carrier's locator in its `efs/locators/1` spelling, with no media type
+    /// (docs/LARGE-FILES.md "Carriers"): the locator's length in words is the only difference. Arweave 48 bytes
+    /// (2 words), IPFS CIDv1 66 bytes and a Swarm root 71 bytes (3 words each).
+    function _carrier(string memory key, bytes memory locator) internal {
+        Action[] memory a = new Action[](1);
+        bytes[] memory b = new bytes[](1);
+        (a[0], b[0]) = _publish(
+            T_EXTERNAL, EfsFiles.externalBody(sentinel, 1234, sha256("remote bytes"), locator, "")
+        );
+        _file(string.concat("carrier ", key), a, b, _id(T_EXTERNAL, b[0]));
+    }
+
+    function test_carrier_arweave() public {
+        assertEq(LOCATOR.length, 48);
+        _carrier("arweave", LOCATOR);
+    }
+
+    function test_carrier_ipfs() public {
+        bytes memory cid = "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
+        assertEq(cid.length, 66);
+        _carrier("ipfs", cid);
+    }
+
+    function test_carrier_swarm() public {
+        bytes memory root =
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/";
+        assertEq(root.length, 71);
+        _carrier("swarm", root);
+    }
 }

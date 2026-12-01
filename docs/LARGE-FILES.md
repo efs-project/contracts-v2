@@ -71,6 +71,155 @@ is trivially evaded and cannot anticipate new schemes; this is the v1 ruling of 
 over. `length` is bounded by `2^64 − 1`. No remote proof is taken at admission; readers verify the sha256. The media
 type is the same field as `files-content/1`'s, checked by the same function.
 
+## Carriers: Arweave, IPFS, Swarm, `web3://`, https
+
+A carrier, in this section, is a network that keeps a file's bytes outside this Realm's records (the word is also
+used for the kernel's `carrierKind` and for the `carrier` word of the two descriptors; those are other things). EFS
+treats every such network the same way: a location on any of them is one `files-external/1` record, the file's
+identity is the descriptor's sha256 and length, and the carrier's own reference is only where to look. No carrier is
+preferred by the rule, the kernel, the digest list or the gateway, and a carrier that is reached by a URI and does
+not exist yet needs no change to any of them.
+
+| Carrier | Locator | What the carrier's reference commits to | The bytes stay available while | A reader does |
+|---|---|---|---|---|
+| Arweave | `ar://<id>` | a signature: the id of a transaction or of a bundled data item (ANS-104) is the SHA-256 of its signature, never a hash of the bytes | the endowment funded by the one upfront fee keeps paying miners (the network's design goal, not a guarantee) | fetch, then check length and sha256 |
+| IPFS | `ipfs://<CID>[/<path>]` | a tree of blocks over the bytes; the CID changes with the chunker (a one-block raw CID is the hash of the bytes) | some node pins them | fetch, then check length and sha256 |
+| Swarm | `bzz://<reference>/[<path>]` | a manifest: the file's name and media type beside the root of its chunk tree | an unexpired postage batch still covers the chunks (rent, paid in xBZZ on Gnosis Chain; anyone who knows the batch id can top it up before it expires, and an expired batch cannot be revived) | fetch, then check length and sha256 |
+| Ethereum | `web3://<contract>:<chainId>/<path>` | nothing: the contract answers what it answers | the chain keeps the contract | call, then check length and sha256 |
+| the web | `https://<host>/<path>` | nothing | the host serves it | fetch, then check length and sha256 |
+
+**One file, several carriers.** Every location of the same bytes carries the same sha256 in word 5, so the digest
+list finds them together (family 15, the list `Keys.digestList(algorithm, sha256)`), whoever published each one. A
+reader calls `IndexReads.postingSliceOf(familyId("digest"), 0, 0, keccak256(abi.encode(bytes32(1), sha256)), from,
+n)`, which returns admission ordinals; `LedgerReads.admission` turns each into its record id. A publisher who wants
+a file on Swarm and on IPFS publishes two records; a reader uses whichever answers and verifies. A file's revision names
+ONE descriptor, and that is what its path serves; the other locations are found by the digest, never through the
+path. A record is filed once, at its first admission, so the list holds one entry per distinct location record, in
+admission order. Measured in `test/integration/FilesLargeFiles.t.sol` (Arweave, IPFS and Swarm locations of one
+sha256 from two authors) and `test/periphery/EfsWeb3Gateway.t.sol`.
+
+**Why the sha256 is the identity and the carrier's reference is not.** A `bzz://` reference is the address of a
+manifest, which records the file's name and media type beside the root of its chunk tree, so the same bytes uploaded
+under another name or another media type have another reference (so does a file of more than one chunk uploaded at
+another erasure-coding level, and an encrypted upload has a new random key each time). An IPFS CID changes with the chunker. An Arweave id is the hash of a
+signature. Only the sha256 of the bytes is the same on every carrier, which is what lets one file live on several of
+them and lets anyone add a location for bytes they did not publish.
+
+**A location written by someone else needs no trust for a whole read, and all of it for a partial one.** After a
+whole-file read the reader checks the sha256, so it does not matter who wrote the locator. A read of a range, or a
+stream checked piece by piece against the carrier's own reference (a Swarm chunk tree, an IPFS block tree, an
+Arweave data root), proves only that the bytes are what that reference names, and only when the reader checks the
+proofs itself instead of trusting an HTTP gateway: it trusts whoever wrote the location. A reader that seeks before
+it has the whole file uses a location named by the file's own author, or says the bytes are not yet checked.
+
+**Following a stranger's locator tells a stranger's host who is reading.** Anyone can add a location for any
+sha256, and the rule admits every scheme. The sha256 protects the bytes; it does not protect the reader. A reader
+tries the descriptor the file's own revision names first, then locations published by authors in its lens, then a
+bounded number of others; and from an author outside the lens it follows only locators it resolves through its own
+node or chosen gateway (`bzz://`, `ipfs://`, `ar://`), never an `https:`, `http:`, `file:` or `data:` URL. A reader
+that runs on a server treats every locator as untrusted input (a locator can name `localhost` or a private
+address). A locator is never percent-decoded before it is put in a header or compared.
+
+**What a location costs** (measured, `test/integration/MediaTypeMeasure.t.sol` `test_carrier_*`: one external file
+with no media type, the whole publication). The locator's length in storage words is the only difference: an
+Arweave locator is 48 bytes (2 words), an IPFS CIDv1 66 and a Swarm root 71 (3 words each).
+
+| Locator | prague | amsterdam |
+|---|---:|---:|
+| `ar://…` (48 B) | 2,275,752 | 8,558,460 |
+| `ipfs://<CIDv1>` (66 B) | 2,299,008 (+23,256) | 8,669,612 (+111,152) |
+| `bzz://<root>/` (71 B) | 2,299,068 (+23,316) | 8,669,684 (+111,224) |
+
+**Where this stops.** A new carrier reached by a URI needs nothing. A new FIELD does: the media type is the rest of
+the body, so nothing can be appended, and another digest algorithm (`hashAlg` must be 1, and the digest list of
+these Types is keyed by sha256) or a binary reference needs a new descriptor Type. The revision rules name exactly
+two descriptor Types, so a new one also needs new revision Types, a new HEAD law and new readers. Nothing is
+reserved in the record for that. A second commitment to the same bytes (a Swarm chunk-tree root, a BLAKE3 tree, a
+CID) is instead a separate record keyed by the same sha256, trusted only from the file's own author: a convention
+for a later digest spec, not a field.
+
+**Limits.** 2,048 printable ASCII bytes hold every form above. The edge is a long non-ASCII path: percent-encoded,
+1,977 bytes after a Swarm root is about 219 CJK characters. A deeper file is published as its own root.
+
+### Swarm locators
+
+- **A public root**: `bzz://<64 hex digits>/`. The reference is a manifest's address, and an empty path names the
+  manifest's index document: the file itself for a single-file upload, the index page of a site. A collection with
+  no index document answers 404 there and needs a path. Bee redirects the bare `bzz://<reference>` (the form ENS
+  tooling prints) to the form with the slash.
+- **A file inside a collection**: `bzz://<64 hex digits>/<path>`, each segment percent-encoded (RFC 3986). A space, a
+  non-ASCII byte or a control byte is refused by the general locator law (code 6), never by a Swarm rule.
+- **Not a `bzz://` location: a reference from Bee's `/bytes` endpoint.** It is the root of a chunk tree with no
+  manifest, `/bzz/` cannot serve it, and it has no URI form today. Upload through `/bzz`.
+- **An encrypted reference is 128 hex digits: the address, then the decryption key** (an encrypted manifest's
+  reference too, with or without a path after it). The string is a capability: whoever holds it can read the
+  plaintext, and a record is public for as long as the chain exists. It must never be put in a record, a log, a
+  diagnostic or a URL. The rule admits it, because the rule cannot know what the digits mean and a rule that refused
+  128 digits would be evaded by a path, a letter in another case or an https gateway URL (the reasoning of
+  ADR-0056). **The SDK refuses to build such a location and a client never shows one.** For private bytes, encrypt
+  before uploading and publish the public reference of the ciphertext; the location's length and sha256 are then
+  the ciphertext's. `files-external/1` has no words for a cipher. What the rules already admit is a pair: a
+  `files-content/1` descriptor with the remote carrier (1) and cipher 1 states the nonce and the plaintext length
+  for ciphertext of that sha256, and the `files-external/1` locations of the same sha256 meet it in the digest list.
+  No reader or gateway interprets that pair yet (the gateway answers a remote-only descriptor 404): an open item,
+  tools/RELEASE.md §15.
+- **An access-controlled (ACT) reference** opens nothing without its grant and is not a public location: never
+  published either.
+
+### On every carrier: pointers move, and storage ends
+
+- **A pointer its owner moves is not a location of fixed bytes.** A Swarm feed (a feed manifest's reference looks
+  exactly like a root, and the chain cannot tell them apart; Bee marks a response served through one with a
+  `Swarm-Feed-Index` header) or ENS name (`bzz://name.eth/…`), an `ipns://` name, an Arweave ArNS name, any https
+  URL. The bytes behind it change while the descriptor's sha256 does not: once it moves, the location stops
+  verifying and a reader treats it as gone. EFS has its own way to change a file (a new revision at the HEAD), so a
+  descriptor names fixed bytes.
+- **Nothing in the record says how long a location will answer.** A Swarm batch runs out, a pin is dropped, a host
+  closes. A location that stops answering is not wrong and is not removed: the record still says where the bytes
+  were, and the same bytes can be given a new location by anyone who has them.
+
+### Moving a file to another carrier
+
+An author moves a file by an edit that names the new location: a child revision (`EfsFiles.editRef`) at the file's
+HEAD. The sha256 is the same, so a client does not show it as a change to the file. The path and the file's object
+link then redirect to the new location; the old revision's own link still redirects to the old one. Measured in
+`test/periphery/EfsWeb3Gateway.t.sol` (a file moved from Arweave to Swarm).
+
+### Taking a location back
+
+True of every carrier. The publisher of a location withdraws their own occurrence of the record (a `WITHDRAW`
+action; nobody else can, `E_WITHDRAW` code 3). Nothing is erased and the digest list keeps its entry, because a list
+entry is never removed. What changes is the record: its `occurrences` falls by one and that admission row reads
+`withdrawn`. A reader treats a location whose record has no live occurrence as one nobody stands behind any more
+and tries it last. Anyone may publish the same location again (a new occurrence of the same record, no new list
+entry). Measured in `test/integration/FilesLargeFiles.t.sol`.
+
+### One spelling per location (`efs/locators/1`, a convention, never enforced)
+
+A location record is its length, its sha256, its locator and its media type, and the chain compares all of it byte
+for byte and folds nothing: `bzz://<ref>` and `bzz://<ref>/` are two records with two ids, so are `BZZ://…` and a
+reference in capitals, and so is the same locator with another media type. So that the same location of the same
+bytes always gives the same record id (and is stored once), an SDK writes one spelling of the locator, and the media
+type in the canonical form of "Media types" below:
+
+- **every carrier**: the scheme in lowercase and no fragment;
+- **Arweave, IPFS and Swarm**: the carrier's own scheme, never an https URL of one gateway; no query; a path is its
+  UTF-8 bytes, segment by segment, with every byte outside `A-Z a-z 0-9 - . _ ~` written `%XX` in uppercase hex and
+  no byte inside that set encoded;
+- **Swarm**: `bzz://`, the 64-digit manifest reference in lowercase hex (no `0x`, not the `bah5…` CID form), one
+  `/`, then the path. The path is empty when the manifest's index document is meant, never that document's own
+  name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a `/bytes` reference;
+- **IPFS**: `ipfs://`, the CID as CIDv1 in lowercase base32 (`b…`: `bafy…`, `bafk…`; a `Qm…` CIDv0 or another base
+  is converted, keeping its multihash), nothing after a bare CID, else `/` and the path; never `ipns://`;
+- **Arweave**: `ar://` and the 43-character id exactly as issued (base64url is case-sensitive); never an ArNS name;
+- **`web3://`**: the contract's address in lowercase hex (never a name) and the chain id always written
+  (`web3://0x<40 hex>:<chainId>/<path>`);
+- **https**: the host in lowercase, the rest exactly as the host serves it.
+
+One limit: an SDK handed `bzz://<ref>/kite.txt` cannot know that `kite.txt` is the index document without reading
+the manifest, so only the SDK that uploaded the file can promise the empty-path form. A reader accepts every
+admitted spelling. Like `efs/chunking/1`, this is what SDKs write, not what the rule checks.
+
 ## Media types
 
 Every content descriptor says what its bytes are: a MIME media type string (RFC 6838 `type/subtype` with optional
@@ -125,13 +274,14 @@ whole file: chunk or location, descriptor, CREATE, revision, name, two binds):
 
 In brackets: the change from the same file before media types (small file 2,549,017 / 9,196,747, external file
 2,277,153 / 8,294,723), all measured. It is storage: the tail takes `ceil` of its bytes in new words, and nothing else
-changes. With no media type a content descriptor is one (zero) word shorter than before, hence slightly cheaper. A
-48-byte locator ends half way through a word, so a type of up to 16 bytes shares that word and costs an external
+changes. With no media type a content descriptor is one (zero) word shorter than before, hence slightly cheaper. The
+external file here has an Arweave locator (48 bytes; "Carriers" above measures an IPFS and a Swarm one, each a word
+longer). A 48-byte locator ends half way through a word, so a type of up to 16 bytes shares that word and costs an external
 descriptor almost nothing.
 
 The rules' own validation (the `accept` frame, `test/profiles/FilesMediaType.t.sol`, measured): `files-content/1`
 4,419 gas with no media type, +1,141 for `image/png`, +2,526 for `text/html; charset=utf-8`, +6,473 for the docx type
-and +22,297 for the 255-byte maximum; `files-external/1` (48-byte locator) 3,155, +1,119, +2,504, +6,451 and +22,275.
+and +22,297 for the 255-byte maximum; `files-external/1` (the 48-byte Arweave locator) 3,155, +1,119, +2,504, +6,451 and +22,275.
 The grammar runs a byte at a time (about 87 gas a byte), far inside the 300,000 acceptor budget.
 
 ## `web3://`

@@ -7,7 +7,7 @@ import {EfsWeb3Gateway} from "../../src/periphery/EfsWeb3Gateway.sol";
 import {EfsWeb3Content} from "../../src/periphery/EfsWeb3Content.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {Action, Purpose} from "../../src/interfaces/Actions.sol";
+import {Action, FamilyId, Purpose, TypeId} from "../../src/interfaces/Actions.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {IFilesPageReader} from "../../src/interfaces/Readers.sol";
 import {Status} from "../../src/interfaces/Results.sol";
@@ -217,6 +217,127 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
             "x-efs-media-type",
             'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'
         );
+    }
+
+    /// Swarm, IPFS and Arweave locations are served alike (docs/LARGE-FILES.md "Carriers"): the gateway reads no
+    /// scheme and returns the locator byte for byte, a path, a query, a fragment and every awkward printable byte
+    /// included (a locator holds no control byte, so nothing in it can end a header; `%0d%0a` stays six bytes).
+    /// The redirect's header set is pinned: five headers, `Content-Type` still guessed from the NAME (not the
+    /// declared media type, which travels in `x-efs-media-type`), and `x-efs-record` naming the revision.
+    function test_a_location_on_any_carrier_is_a_307_with_its_locator_byte_for_byte() public {
+        string[7] memory names =
+            ["kite.txt", "site.html", "awkward.bin", "ens.pdf", "cid.bin", "upper.bin", "ar.bin"];
+        string[7] memory byName = [
+            "text/plain; charset=utf-8",
+            "text/html; charset=utf-8",
+            "application/octet-stream",
+            "application/pdf",
+            "application/octet-stream",
+            "application/octet-stream",
+            "application/octet-stream"
+        ];
+        bytes[7] memory locators = [
+            bytes("bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/"),
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/kite%20photo.png?v=2#top",
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/\"<>\\^{|};,%0d%0a:@!$&'()*+=[]`~",
+            "bzz://efs.eth/whitepaper.pdf",
+            "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
+            "BZZ://B09360F92E680471745D7E399F514C590B07609D741203F78AC021F03B4CDC9A",
+            "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U"
+        ];
+        for (uint256 i; i < names.length; ++i) {
+            _location(names[i], locators[i], "image/png");
+            Res memory res = _status(_u(P, string.concat("/", names[i])), 307);
+            assertEq(res.body.length, 0);
+            assertEq(res.headers.length, 5, "Content-Type, record, sha256, Location, media type");
+            assertEq(res.headers[0].key, "Content-Type");
+            assertEq(res.headers[0].value, byName[i], "by the name's extension");
+            _headerEq(res, "x-efs-record", vm.toString(locationRevision));
+            _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+            _headerEq(res, "Location", string(locators[i]));
+            _headerEq(res, "x-efs-media-type", "image/png");
+            // the same answer by the file's object link and by the revision link
+            res = _status(string.concat("/~efs/o/", vm.toString(locationFile)), 307);
+            _headerEq(res, "Location", string(locators[i]));
+            res = _status(string.concat("/~efs/v/", vm.toString(locationRevision)), 307);
+            _headerEq(res, "Location", string(locators[i]));
+            _headerEq(res, "x-efs-record", vm.toString(locationRevision));
+        }
+    }
+
+    function _locationsOf(bytes32 digest) internal view returns (uint64 count) {
+        (, count,,,) = r.g.index
+            .postingHeadOf(
+                FamilyId.wrap(Keys.familyId("digest")),
+                TypeId.wrap(0),
+                0,
+                keccak256(abi.encode(bytes32(uint256(1)), digest))
+            );
+    }
+
+    /// A file names ONE descriptor. Another location of the same bytes, published by anyone, joins the digest list
+    /// and never changes what the file's path redirects to. (A "latest location wins" gateway fails here; a "first
+    /// in the list wins" gateway fails the test above, where `ext.bin`'s `ar://` location is the list's first.)
+    function test_another_location_of_the_same_bytes_does_not_change_the_redirect() public {
+        Res memory before = _status(_u(P, "/ext.bin"), 307);
+        uint64 listed = _locationsOf(sha256("remote bytes"));
+        assertEq(listed, 1, "ext.bin's own location");
+        Action[] memory a = new Action[](1);
+        bytes[] memory b = new bytes[](1);
+        bytes memory sentinel = EfsFiles.bytesBody("");
+        b[0] = EfsFiles.externalBody(
+            Keys.record(t.bytes_, sentinel),
+            1234,
+            sha256("remote bytes"),
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+            EXT_MEDIA
+        );
+        a[0] = EfsFiles.publish(t.external_, b[0]);
+        _exec(a, b);
+        assertEq(
+            _locationsOf(sha256("remote bytes")),
+            listed + 1,
+            "the Swarm location is in the same list"
+        );
+        Res memory afterwards = _status(_u(P, "/ext.bin"), 307);
+        _headerEq(afterwards, "Location", string(LOCATOR));
+        assertEq(keccak256(abi.encode(afterwards.headers)), keccak256(abi.encode(before.headers)));
+    }
+
+    /// Moving a file to another carrier is an edit that names the new location: the same sha256, a new revision.
+    /// The path and the file's object link then redirect to Swarm with the CHILD revision in `x-efs-record`, and
+    /// the old revision's own link still redirects to Arweave.
+    function test_a_file_moved_from_arweave_to_swarm_redirects_to_swarm() public {
+        bytes memory swarm =
+            "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/";
+        _location("moved.bin", LOCATOR, EXT_MEDIA);
+        (bytes32 file, bytes32 root) = (locationFile, locationRevision);
+        Action[] memory a = new Action[](1);
+        bytes[] memory b = new bytes[](1);
+        b[0] = EfsFiles.externalBody(
+            Keys.record(t.bytes_, EfsFiles.bytesBody("")),
+            1234,
+            sha256("remote bytes"),
+            swarm,
+            EXT_MEDIA
+        );
+        a[0] = EfsFiles.publish(t.external_, b[0]);
+        (Action[] memory ea, bytes[] memory eb, bytes32 child) =
+            EfsFiles.editRef(t, file, root, Keys.record(t.external_, b[0]), 1);
+        (a, b) = EfsFiles.concat(a, b, ea, eb);
+        _exec(a, b);
+
+        Res memory res = _status(_u(P, "/moved.bin"), 307);
+        _headerEq(res, "Location", string(swarm));
+        _headerEq(res, "x-efs-record", vm.toString(child));
+        _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+        res = _status(string.concat("/~efs/o/", vm.toString(file)), 307);
+        _headerEq(res, "Location", string(swarm));
+        res = _status(string.concat("/~efs/v/", vm.toString(child)), 307);
+        _headerEq(res, "Location", string(swarm));
+        res = _status(string.concat("/~efs/v/", vm.toString(root)), 307);
+        _headerEq(res, "Location", string(LOCATOR));
+        _headerEq(res, "x-efs-record", vm.toString(root));
     }
 
     /// A one-chunk file (carrier 0) named `name` holding `payload`, with media type `media`.

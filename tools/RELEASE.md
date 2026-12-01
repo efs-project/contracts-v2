@@ -547,6 +547,38 @@ Newly done in the list release (items 49 to 59):
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
+- **Swarm as a carrier: the release-moving items** (found by the 2026-12-01 Swarm audit and its two reviews,
+  docs/LARGE-FILES.md "Carriers"; accepted by the integration owner to ride the next release, or a small release of
+  their own if that one is not ready when the SDK's and the client's Swarm work is).
+  (1) **The gateway's 307, one content-server release** (`EfsWeb3Content`; its address, the gateway's and the release
+  digest move). Today a redirect carries five headers: `Content-Type` (guessed from the NAME's extension, never the
+  declared media type, so the two can disagree: `ens.pdf` answers `application/pdf` beside
+  `x-efs-media-type: text/plain`), `x-efs-record` (the revision), `x-efs-sha256`, `Location` and
+  `x-efs-media-type`. Add `x-efs-length` (the record's word 4), so a client that follows the redirect to a Swarm,
+  IPFS or Arweave gateway can cap the download and check the size before it hashes; add `x-efs-descriptor` (the
+  location record's id, which a client otherwise reaches only by two `eth_call`s, never by URL); decide whether a
+  307 keeps `Content-Type`; raise `MAX_HEADERS` (7: with both new headers a 307 and the fullest 200 reach it, and
+  one more is a 500) and pin the header counts in tests; decide what a location whose publisher withdrew it answers
+  (today a plain 307). Until then a client reads the length from the record: `x-efs-record` names the revision,
+  whose last word names the descriptor (`LedgerReads.record`, then `bodyWords(descriptor, 4, 1)`).
+  (2) **The fixture seeds no Swarm file.** Its one external file (`docs/remote.txt`) has a `web3://` locator. Seed a
+  `bzz://` location too, so the SDK and the client read one on every local chain. This moves `deploy/plan.json`,
+  `release/efs-deployment.json`, `release/expected.json` and `gas/report.json`, and `tools/efs-fixture.mjs` reads the
+  seed's files by position.
+  (3) **Shared locator vectors.** `test/vectors/locators.json` in three classes: accepted, refused, and "admitted on
+  chain, never written by an SDK" (the 128-digit encrypted Swarm reference first; also a missing authority,
+  userinfo, a `0x` prefix, dot segments and a malformed escape, all admitted by the rule), each with the rule's code
+  and its `efs/locators/1` spelling, generated and checked like `media.json`. It needs a JS twin of the locator law
+  (`filesExternalBody` in `tools/deploy-plan.mjs` checks only the media type), a `vectors` entry in `release.json`,
+  and the locator bound (2,048, a private constant of the rule) in the manifest beside `mediaType.maxLength`.
+  (4) **A comment.** `src/lib/EfsFiles.sol` (`externalBody`) names `ar://` and `ipfs://` and not `bzz://`; fix it in
+  that release (no id moves, the source hash does).
+  Not release-moving, and open: **encrypted bytes at an external location.** The rules admit a `files-content/1`
+  descriptor with the remote carrier and cipher 1 beside `files-external/1` locations of the same ciphertext
+  sha256, but no reader or gateway interprets the pair, and a redirect carries no `x-efs-cipher`. And **a
+  `web3://`-only client cannot list a file's other locations** (the gateway never reads the index); a digest link
+  would need a link-grammar ruling, and a `Link:` header cannot carry a locator (`>`, `,`, `;` and `"` are admitted
+  locator bytes; `Location` is safe only because its value is the whole field).
 - **An unexplained receipt timeout in CI (recorded so a second occurrence is matched to this one).** `check` on
   `2fecec0`, run 45902367913, attempt 1: `tools/test/fixture-gas-cap.test.mjs` failed with viem's 180 s
   `WaitForTransactionReceiptTimeoutError` for transaction `0x72a7b49d…53fe`, about 8 s into a test that takes 15 to 16 s;
