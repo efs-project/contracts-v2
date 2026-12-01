@@ -169,6 +169,7 @@ contract EfsWeb3GatewayLinksTest is Web3GatewayHarness {
         assertEq(first.body.length, CHUNK);
         _headerEq(first, "Content-Length", "40000");
         _headerEq(first, "x-efs-record", vm.toString(bigRevision));
+        _headerEq(first, "x-efs-descriptor", vm.toString(bigDescriptor));
         _headerEq(first, "web3-next-chunk", _o(big, "?offset=8160"));
         (bytes memory all, uint256 responses) = _fetchAll(_o(big, ""));
         assertEq(responses, 5);
@@ -190,6 +191,23 @@ contract EfsWeb3GatewayLinksTest is Web3GatewayHarness {
         Res memory res = _status(_o(ext, ""), 307);
         _headerEq(res, "Location", string(LOCATOR));
         _headerEq(res, "x-efs-media-type", string(EXT_MEDIA));
+        // the redirect's set: no Content-Type, the location record's id and the file's length
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
+        _headerEq(res, "x-efs-record", vm.toString(_headOf(p, ext)));
+        _headerEq(res, "x-efs-descriptor", vm.toString(extDescriptor));
+        _headerEq(res, "x-efs-length", "1234");
+        // the revision link and a direct call to the content server answer the same headers
+        Res memory byRevision = _status(_v(_headOf(p, ext), ""), 307);
+        assertEq(keccak256(abi.encode(byRevision.headers)), keccak256(abi.encode(res.headers)));
+        (uint16 s, bytes memory body, KeyValue[] memory h, uint256 next) =
+            content.serveRevision(_headOf(p, ext), ext, "ext.bin", 0);
+        assertEq(s, 307);
+        assertEq(body.length, 0);
+        assertEq(next, 0);
+        assertEq(keccak256(abi.encode(h)), keccak256(abi.encode(res.headers)));
     }
 
     // ---- a revision link ----------------------------------------------------------------------------------------
@@ -198,6 +216,7 @@ contract EfsWeb3GatewayLinksTest is Web3GatewayHarness {
         Res memory res = _status(_v(helloRoot, ""), 200);
         assertEq(res.body, "hello, web3");
         assertEq(res.headers.length, 3, "Content-Type, x-efs-record, Content-Length");
+        assertEq(_keys(res), "Content-Type, x-efs-record, Content-Length");
         _headerEq(res, "x-efs-record", vm.toString(helloRoot));
         _headerEq(res, "Content-Type", "application/octet-stream");
         _headerEq(res, "Content-Length", "11");
@@ -260,6 +279,11 @@ contract EfsWeb3GatewayLinksTest is Web3GatewayHarness {
         assertEq(res.body, payload);
         _headerEq(res, "Content-Type", "text/html");
         _headerEq(res, "X-Content-Type-Options", "nosniff");
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256"
+        );
+        _headerEq(res, "x-efs-descriptor", vm.toString(r.hot.bodyWord(rev, 2)));
     }
 
     function test_a_revision_link_to_an_object_that_is_not_a_revision_is_501() public view {

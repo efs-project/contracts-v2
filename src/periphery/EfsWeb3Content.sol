@@ -37,15 +37,23 @@ error E_WEB3_CONFIG(uint8 code); // none
 ///         `files-content/1`: carrier 0 or 2, the chunk holding byte `offset` (found by descending the span tree
 ///         by its lengths, O(depth) record reads), served from `offset` to the chunk's end, with `next` the offset
 ///         after it unless it reaches the end; carrier 1 (remote sentinel) is 404. Form 1 naming `files-external/1`:
-///         307 with `Location: <locator>` (and `x-efs-media-type` when the location declares one).
+///         307 with `Location: <locator>`, the locator byte for byte, and an empty body.
 ///
-///         Headers: `Content-Type` first (a `files-content/1` descriptor's declared media type when it has one, else
-///         by `name`'s extension, `application/octet-stream` without one), `X-Content-Type-Options: nosniff` (only
-///         with a declared media type), `Content-Length` (the whole file's length), `x-efs-record` (the revision
-///         record), `x-efs-sha256` (a descriptor's digest), `x-efs-cipher` (a nonzero cipher word),
-///         `x-efs-media-type` (on a location's 307). A descriptor shorter than its words, or a location whose
-///         locator length is 0 or runs past the body, is a 500; a ledger of another layout or a read the facet
-///         refuses is a 503.
+///         Headers, in this order. A 200: `Content-Type` first (a `files-content/1` descriptor's declared media
+///         type when it has one, else by `name`'s extension, `application/octet-stream` without one),
+///         `x-efs-record` (the revision record), `x-efs-descriptor` (the `files-content/1` record the revision
+///         names; inline bytes have no descriptor and no such header), `X-Content-Type-Options: nosniff` (only with
+///         a declared media type), `Content-Length` (the whole file's length), `x-efs-sha256` (the descriptor's
+///         digest), `x-efs-cipher` (a nonzero cipher word). A 307: `x-efs-record` (the revision record),
+///         `x-efs-descriptor` (the `files-external/1` record the revision names), `x-efs-sha256` (its word 5),
+///         `x-efs-length` (its word 4, the file's length in bytes, in decimal as `Content-Length` is written, so a
+///         client can cap the download before it follows the redirect), `Location`, `x-efs-media-type` (only when
+///         the location declares one), `x-efs-withdrawn: 1` (only when the location record has no live
+///         occurrence: its publisher took it back and nobody has published it again; the bytes may still be
+///         there and still verify against the sha256). A 307 has no `Content-Type`: a redirect has no body, and a
+///         type guessed from the name could disagree with the declared one. A descriptor shorter than its words,
+///         or a location whose locator length is 0 or runs past the body, is a 500; a ledger of another layout or
+///         a read the facet refuses is a 503.
 /// @dev Sound as a separate contract: it holds no state and has no owner, it is reached at an immutable address
 ///      whose codehash the gateway records, and it contains no SELFDESTRUCT, CREATE or DELEGATECALL, so its code can
 ///      never change; every input is one a URL can name, so a direct call serves nothing the gateway would not.
@@ -64,6 +72,12 @@ contract EfsWeb3Content is IWeb3Content {
 
     uint256 private constant CARRIER_REMOTE = 1;
     uint256 private constant CARRIER_SPAN = 2;
+    /// The most headers one response carries, counted per kind: inline bytes 3 (`Content-Type`, `x-efs-record`,
+    /// `Content-Length`); a `files-content/1` descriptor 7 (`Content-Type`, `x-efs-record`, `x-efs-descriptor`,
+    /// `X-Content-Type-Options`, `Content-Length`, `x-efs-sha256`, `x-efs-cipher`); a location's 307 also 7
+    /// (`x-efs-record`, `x-efs-descriptor`, `x-efs-sha256`, `x-efs-length`, `Location`, `x-efs-media-type`,
+    /// `x-efs-withdrawn`). The gateway's `web3-next-chunk` goes into an array of its own, one longer than this
+    /// server's answer. A header added to any kind raises this number with it.
     uint256 private constant MAX_HEADERS = 7;
     bytes16 private constant HEX = "0123456789abcdef";
     string private constant TEXT = "text/plain; charset=utf-8";
@@ -134,41 +148,50 @@ contract EfsWeb3Content is IWeb3Content {
         }
         bytes memory body = _slice(revision, 0, length);
         if (file != 0 && _word(body, base) != file) _fail(500, "HEAD law: revision of other file");
-        Out memory o = Out(new KeyValue[](MAX_HEADERS), 0);
-        _add(o, "Content-Type", _contentType(name));
-        _add(o, "x-efs-record", _hex(revision));
         uint256 form = uint256(_word(body, base + 32));
         if (form == 0) {
             uint256 size = length - base - 64;
             _range(offset, size);
+            Out memory o = Out(new KeyValue[](MAX_HEADERS), 0);
+            _add(o, "Content-Type", _contentType(name));
+            _add(o, "x-efs-record", _hex(revision));
             _add(o, "Content-Length", _dec(size));
             return (200, _tail(body, base + 64 + offset), _headers(o), 0);
         }
         if (form != 1 || length != base + 96) _fail(500, "unknown revision form");
-        return _descriptor(o, _word(body, base + 64), offset);
+        return _descriptor(revision, _word(body, base + 64), name, offset);
     }
 
     // =============================================================================================
     // Descriptors
     // =============================================================================================
 
-    function _descriptor(Out memory o, bytes32 d, uint256 offset)
+    /// Revision `revision` names descriptor record `d`: a location's 307, or the chunk of a `files-content/1`
+    /// descriptor that holds byte `offset`.
+    function _descriptor(bytes32 revision, bytes32 d, bytes calldata name, uint256 offset)
         private
         view
         returns (uint16, bytes memory, KeyValue[] memory, uint256)
     {
-        (bytes32 typeId,, uint32 length,,) = ILedgerHot(LEDGER).recordHeader(d);
+        (bytes32 typeId,, uint32 length, uint64 occurrences,) = ILedgerHot(LEDGER).recordHeader(d);
+        Out memory o = Out(new KeyValue[](MAX_HEADERS), 0);
         if (typeId == EXTERNAL_TYPE) {
             // [sentinel, 2, 2, 1, length, sha256, locatorLength] ‖ locator ‖ media (the rest of the body)
             if (length <= 224) _fail(500, "malformed location");
             bytes memory b = _slice(d, 0, length);
             uint256 locator = uint256(_word(b, 192));
             if (locator == 0 || locator > length - 224) _fail(500, "malformed location");
+            // no Content-Type: a redirect has no body
+            _add(o, "x-efs-record", _hex(revision));
+            _add(o, "x-efs-descriptor", _hex(d));
             _add(o, "x-efs-sha256", _hex(_word(b, 160)));
+            _add(o, "x-efs-length", _dec(uint256(_word(b, 128))));
             _add(o, "Location", string(_cut(b, 224, locator)));
             if (224 + locator < length) {
                 _add(o, "x-efs-media-type", string(_tail(b, 224 + locator)));
             }
+            // no live occurrence: the publisher withdrew the location and nobody has published it again
+            if (occurrences == 0) _add(o, "x-efs-withdrawn", "1");
             return (307, "", _headers(o), 0);
         }
         if (typeId != CONTENT_TYPE || length < 320) _fail(500, "revision names no descriptor");
@@ -179,11 +202,14 @@ contract EfsWeb3Content is IWeb3Content {
         if (carrier == CARRIER_REMOTE) _fail(404, "not found: remote-only content");
         if (carrier > CARRIER_SPAN) _fail(500, "unknown carrier");
         _range(offset, size);
-        if (length > 320) {
-            // the declared media type replaces the extension's guess (Content-Type is always header 0)
-            o.h[0].value = string(_slice(d, 320, length - 320));
-            _add(o, "X-Content-Type-Options", "nosniff");
-        }
+        // the declared media type replaces the extension's guess (Content-Type is always the first header of a 200)
+        bool declared = length > 320;
+        _add(
+            o, "Content-Type", declared ? string(_slice(d, 320, length - 320)) : _contentType(name)
+        );
+        _add(o, "x-efs-record", _hex(revision));
+        _add(o, "x-efs-descriptor", _hex(d));
+        if (declared) _add(o, "X-Content-Type-Options", "nosniff");
         _add(o, "Content-Length", _dec(size));
         _add(o, "x-efs-sha256", _hex(w[5]));
         if (w[6] != 0) _add(o, "x-efs-cipher", _dec(uint256(w[6])));
