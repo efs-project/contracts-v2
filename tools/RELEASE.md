@@ -87,22 +87,26 @@ gateway's content server. What a consumer must change, as one list:
   `big.bin`, `remote.txt`, `kite.txt`), the fixture principal's nonce after the seed is 7, and the counts are
   33 / 20 / 9 / 7 (admissions / records / bindings / publications; were 27 / 17 / 7 / 6). The ids of the first
   three files did not move. A test that pinned three rows, six publications or `efs-fixture-seed/4` changes.
-- **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 81 locators). Run every case through the
+- **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 95 locators). Run every case through the
   SDK's locator code. By `class`:
-  `accepted` (32): the reader accepts `locator`; the writer, given `locator`, writes `canonical`.
-  `refused` (12): refused before a plan is built, with `ruleCode` (5 or 6), so it is never an on-chain revert.
-  `never-publish` (37): **the chain admits it (`ruleCode` 0) and the SDK's writer refuses it anyway**. `reason` is
-  the fixed token of the rule that says so, so an implementation tests rule by rule: `key-shaped` (23 cases),
+  `accepted` (34): the reader accepts `locator`; the writer, given `locator`, writes `canonical`.
+  `refused` (20): refused before a plan is built, with `ruleCode` (5 or 6), so it is never an on-chain revert.
+  `never-publish` (41): **the chain admits it (`ruleCode` 0) and the SDK's writer refuses it anyway**. `reason` is
+  the fixed token of the rule that says so, so an implementation tests rule by rule: `key-shaped` (26 cases),
   `pointer`, `not-a-reference`, `dot-segment`, `malformed-escape`, `missing-chain-id`, `credential`,
   `fragment-only`; `note` says why in words.
 - **The key-shape rule** (item 74) is the first of them and the one that must agree everywhere: a locator that may
   carry the decryption key of an encrypted Swarm reference is never published and never shown. The file states the
   rule (`convention.neverPublish.keyShaped`) and every case carries the rule's verdict as a boolean, `keyShaped`,
-  whatever its class: 24 are true (23 the chain admits, 1 it refuses for a line break) and 57 false, 5 of them
-  boundary cases. Check the SDK's `carriesEncryptedReference` against `keyShaped` on every case. The tools' twin is
-  `carriesKey`, alone in `tools/locator-key-shape.mjs` with its test beside it (the rule of sdk-v2 `215beef`): when
-  the SDK's rule changes, that function and its test change, the vectors are regenerated, and the `keyShaped`
-  fields show what moved.
+  whatever its class: 32 are true (26 the chain admits; 6 it refuses for a control byte or a non-ASCII byte) and 63
+  false, 8 of them boundary cases. Check the SDK's `carriesEncryptedReference` against `keyShaped` on every case; the
+  40 cases labelled `shape:` mirror the SDK's test "the shared key vectors". The tools' twin is `carriesKey`, alone in
+  `tools/locator-key-shape.mjs` with its test beside it: the rule of sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40,
+  head `7f38b65`), the same function as the v1 SDK's `containsSwarmKey` (efs-project/sdk#12). When the SDK's rule
+  changes, that function and its test change, the vectors are regenerated, and the `keyShaped` fields show what moved.
+- **A tab or a line break inside a locator is refused on write**, key-shaped or not: a URL parser deletes it, so
+  the stored string would not be the URL that is fetched. The chain refuses such a locator anyway (`ruleCode` 6),
+  so the three cases (`https://files.example/a<TAB or LF or CR>b.bin`) are class `refused`.
 - **One spelling of a media type** (item 75). `locators.json` `media` has 16 spellings with the chain's code
   and the canonical form an SDK writes (`mediaConvention.rule`). `text/html;charset=utf-8` is admitted and is
   another record than `text/html; charset=utf-8`; an SDK writes only the second.
@@ -2364,49 +2368,64 @@ the last step of the plan (79 → 80 steps), creates `docs/kite.txt`:
 - The version moved because a consumer can observe the change: a listing of `docs/` has four rows.
 
 **74. Locator vectors** (`test/vectors/locators.json`, `efs/vectors/locators/1`; `tools/locator-vectors.mjs`;
-sha256 `0x1ccfa49fb628864d1b00bba8fbd96c38ae0acaade443998eabcbadfd530d46ed`). 81 locators, each `{ label, locator, locatorHex, length,
-ruleCode, class, reason, keyShaped, canonical, note }` (`locator` is left out when it has a byte that does not
-print, and for the empty locator).
+sha256 `0xb63e44c27ea86ef87ae56095f2a6116bdbfb245492da352c033689138356fdb8`). 95 locators, each `{ label,
+locator, locatorHex, length, ruleCode, class, reason, keyShaped, canonical, note }` (`locator` is left out when it
+has a byte that does not print, and for the empty locator).
 
 - `ruleCode` is `FilesExternalContentRule`'s: 0 admitted, 5 the length (outside 1..2,048), 6 the grammar.
-- `class` is one of three. **`accepted`** (32): the rule admits it and an SDK may read it; `canonical` is the one
+- `class` is one of three. **`accepted`** (34): the rule admits it and an SDK may read it; `canonical` is the one
   spelling an SDK writes for that location (`efs/locators/1`), equal to `locator` when it already is. **`refused`**
-  (12): the rule refuses it; `canonical` is null. **`never-publish`** (37): the rule ADMITS it and an SDK refuses to
+  (20): the rule refuses it; `canonical` is null. **`never-publish`** (41): the rule ADMITS it and an SDK refuses to
   write it; `canonical` is null, `reason` is the fixed token of the rule that put it there and `note` says why.
   `reason` is null on the other two classes.
-- **The key-shape rule** (`reason` `key-shaped`, 23 cases; `convention.neverPublish.keyShaped`; the twin is
+- **The key-shape rule** (`reason` `key-shaped`, 26 cases; `convention.neverPublish.keyShaped`; the twin is
   `carriesKey`, alone in `tools/locator-key-shape.mjs`). A locator is never published when it may carry the
   decryption key of an encrypted Swarm reference (128 hex digits: the address, then the key):
   1. trim the locator; a `data:` locator is exempt;
-  2. decode each well-formed `%XX` on its own: an ASCII byte becomes itself, a byte of 0x80 or above becomes `~`
-     (neither a hex digit nor a separator), a malformed escape is left as it is;
-  3. split into tokens on any run of `/ ? # & = . @ : ; , +` or whitespace;
-  4. never published when any ONE token holds 128 or more hex-digit characters, counted per token and not required
-     to be consecutive.
-  It is the same rule as the v1 SDK, the v1 Explorer and the v2 SDK (the twin mirrors the v2 SDK's
-  `carriesEncryptedReference`, sdk-v2 `215beef`), deliberately broad because a published key can never be
-  withdrawn. Its cost: a locator with a 128-digit token for another reason (an https URL whose file name is a
-  SHA-512 digest) is refused too. What it does not detect: a key re-encoded another way (a base32 CID, for
-  example). The chain admits every such locator, and `FilesLocatorVectors.t.sol` shows it for each case.
-- **`keyShaped`** is that rule's verdict on every case, whatever its class: the class says what the chain and the
-  convention do, `keyShaped` what the shape rule says. An admitted locator with `keyShaped` true is `never-publish`
-  with the reason `key-shaped`; a locator the chain refuses can be key-shaped too and stays `refused` (one case:
-  128 digits and a line break, `ruleCode` 6). The generator computes the field with `carriesKey` and types no
-  verdict: the 29 cases that pin the rule are labelled `shape:` and have no expectation in the generator's table.
-  The verdicts are typed once, in the twin's own test (`tools/test/locator-key-shape.test.mjs`).
-- The key-shaped cases, built from one 64-digit reference and one 64-digit stand-in key: `bzz://<128>/`,
-  `bzz://<128>` and `bzz://<128>/path/file`, each in lowercase, uppercase and mixed case; `bzz://0x<128>/`; an https
-  gateway URL, a subdomain form and a query value; every digit percent-escaped, alone and beside a malformed
-  escape; the two halves joined by `-` in one token; the digits with a `g` after every 16; `bzz-raw://` and
-  `swarm://`; after an IPFS CID; a 128-digit file name; 129 and 192 digits; and 128 digits with a line break, which
-  the chain refuses.
-- The boundary cases, NOT key-shaped: `bzz://<ref>/<key>` (two tokens of 64: an ordinary path, accepted); 127
+  2. delete every tab, line feed and carriage return (URL parsers do);
+  3. scan the result and, when it parses as a URL, the parsed URL's `href` as well (IDNA maps full-width hex
+     digits in a host to ASCII);
+  4. in each scanned form decode every run of `%XX` as UTF-8: valid text decodes as `decodeURIComponent` would give
+     it; bytes that are not text count as the two hex digits each escape was written with;
+  5. split on runs of `/ ? # & = . @ : ; , +` or whitespace;
+  6. key-shaped when any ONE token holds 128 or more hex-digit characters, counted per token and not required to be
+     consecutive.
+
+  It is the same rule as the v1 SDK, the v1 Explorer and the v2 SDK: the twin mirrors the v2 SDK's
+  `carriesEncryptedReference` at sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`), the same function
+  as the v1 SDK's `containsSwarmKey` (efs-project/sdk#12). It is deliberately broad, because a published key can never
+  be withdrawn. Its cost: a locator with a 128-digit token for another reason (an https URL whose file name is a
+  SHA-512 digest) is refused too. What it does not detect: a key re-encoded another way (a base32 CID, for example).
+  The chain admits every key-shaped locator that holds only printable ASCII, and `FilesLocatorVectors.t.sol` shows it
+  for each case.
+- **The write rule beside it:** a locator with an embedded tab, line feed or carriage return is refused on write,
+  key-shaped or not, because the stored string would not be the URL that is fetched. On chain such a locator is
+  refused anyway (`ruleCode` 6). Three cases: `https://files.example/a<TAB>b.bin`, the same with LF and with CR
+  (class `refused`, `keyShaped` false).
+- **`keyShaped`** is the shape rule's verdict on every case, whatever its class: the class says what the chain and
+  the convention do, `keyShaped` what the shape rule says. An admitted locator with `keyShaped` true is
+  `never-publish` with the reason `key-shaped`; a locator the chain refuses can be key-shaped too and stays
+  `refused` (six cases). A case given only as `locatorHex` is read as UTF-8 text before the rule is asked. The
+  generator computes the field with `carriesKey` and types no verdict: the 40 cases that pin the rule are labelled
+  `shape:` and have no expectation in the generator's table. The verdicts are typed once, in the twin's own test
+  (`tools/test/locator-key-shape.test.mjs`).
+- The key-shaped cases the chain admits (26), built from one 64-digit reference and one 64-digit stand-in key:
+  `bzz://<128>/`, `bzz://<128>` and `bzz://<128>/path/file`, each in lowercase, uppercase and mixed case;
+  `bzz://0x<128>/`; an https gateway URL, a subdomain form and a query value; every digit percent-escaped, alone
+  and beside a malformed escape; every digit escaped twice (`%2562…`); the 64 bytes each as an escape (`%b0%93…`:
+  not UTF-8 text, so counted as their hex digits); the two halves joined by `-`, and by an escaped `é` (`%C3%A9`,
+  a letter, not a separator); the digits with a `g` after every 16; `bzz-raw://` and `swarm://`; after an IPFS
+  CID; a 128-digit file name; 129 and 192 digits.
+- The key-shaped cases the chain refuses (6, `ruleCode` 6): `bzz://<128>` with a line feed; the two halves split by
+  LF, TAB, CR LF and CR alone in an https gateway URL (a URL parser deletes them); and the 128 digits in full-width
+  forms as a host label, which only the parsed URL shows.
+- The boundary cases, NOT key-shaped (8): `bzz://<ref>/<key>`, and the same behind an https gateway (two tokens of
+  64: an ordinary path, accepted); the two halves with an escaped no-break space between them (`%C2%A0` decodes to
+  U+00A0, which is whitespace and so a separator; never published for another reason, `not-a-reference`); 127
   digits in one token (accepted); `data:text/plain,<128>` (the exemption; an SDK's other rules for `data:` are
-  outside this file); a path of 60 escaped CJK characters (accepted: the 360 escape digits are not counted); and
-  the same path beside a malformed escape, which a rule that decodes the whole locator and scans the raw text when
-  that fails would call key-shaped, and this rule does not (the case is never published anyway, reason
-  `malformed-escape`). That last case is the only one in the file on which the two rules differ; an escaped key is
-  caught by both.
+  outside this file); a path of 60 escaped CJK characters (accepted: the escapes are text and hold no hex digit);
+  the same path beside a malformed escape under `bzz://` (never published, reason `malformed-escape`) and under
+  `https://` (accepted).
 - The other reasons: `pointer` (an ENS name, `ipns://`, an ArNS name, a `web3://` name), `not-a-reference`
   (userinfo and a port, a missing authority), `dot-segment` (plain and escaped), `malformed-escape` (a malformed
   and a truncated escape), `missing-chain-id` (a `web3://` URL without one), `credential` (userinfo in an https
@@ -2463,9 +2482,9 @@ before. `EfsWeb3GatewayLinks.t.sol`: the same headers by object link, by revisio
 second statement of the law (listed cases and 20,000 generated strings), the media canonical forms against values
 typed in the test, the CIDv0 conversion against two known pairs, and the committed vectors, plan, seed and sample
 documents against each other. `tools/test/locator-key-shape.test.mjs`: `carriesKey` against the `keyShaped` field of
-every vector, the verdict typed for each `shape:` case, typed cases (the decoding step by step, the separators, the
-`data:` exemption) and the comparison with a whole-locator decode (one vector differs; an escaped non-ASCII space
-between the two halves, which is not in the vectors, differs the other way).
+every vector, the verdict typed for each of the 40 `shape:` cases, the six the chain refuses, the write-rule
+cases, and typed cases of the rule (the deleted tab and line breaks, the parsed-URL form, the decoding of escape
+runs step by step, the separators, the `data:` exemption).
 
 **78. Identities of this release** (items 71 to 77 together, against `19891fe`; every value is in the table below).
 **Source changed in one contract:** `EfsWeb3Content`; in `artifacts/` exactly `EfsWeb3Content.json`. Two comments
@@ -2475,7 +2494,7 @@ and nothing records the change). **Moved:** `EfsWeb3Content`'s address and code;
 runtime codehash (its constructor takes the content server's address, and its `CONTENT` and `CONTENT_CODEHASH`
 immutables name it; its compiled code is unchanged); the plan hash
 (`0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c`, was `0xec19c449…1db2`), `deploy/plan.json`,
-the release digest (`0xef38de63420fc2bde5a83acb2671f044c631008eabd45c3c8609b3637923cb1d`, was
+the release digest (`0x59ec9924795343d0f68c175eeccb70f764d1846695ae9592b3348fbaa6f6d9af`, was
 `0xed894111…bcca`), `release/efs-deployment.json` and `release/expected.json`; the seed version and counts;
 `gas/report.json` (the fixture's receipts). New: `test/vectors/locators.json`. **Not moved:** every other
 address (deployment is by CREATE2 from each unit's own initcode, so a unit moves only when its code or a constructor
@@ -2497,7 +2516,7 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 
 | pin | this release | moved against `19891fe` |
 |---|---|---|
-| release digest (`sha256(release/release.json)`) | `0xef38de63420fc2bde5a83acb2671f044c631008eabd45c3c8609b3637923cb1d` | yes (was `0xed894111…bcca`) |
+| release digest (`sha256(release/release.json)`) | `0x59ec9924795343d0f68c175eeccb70f764d1846695ae9592b3348fbaa6f6d9af` | yes (was `0xed894111…bcca`) |
 | plan hash | `0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c` | yes (was `0xec19c449…1db2`) |
 | execution set (the live set: revision 2, capability b0) | `0xbc587f0e8bdade1b5516745f0f8239dd4d03d5de6c91834adbf0239c3c5c3b75` | no |
 | genesis execution set (revision 1, `genesisActivation`) | `0x35a597817b42e89d6a623602c1bdb98b23e8dd3fb2ad2b836b0c50a579139854` | no |
@@ -2522,7 +2541,7 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 | `test/vectors/names.json` sha256 | `0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70` | no |
 | `test/vectors/numbers.json` sha256 | `0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf` | no |
 | `test/vectors/topics.json` sha256 | `0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692` | no |
-| `test/vectors/locators.json` sha256 | `0x1ccfa49fb628864d1b00bba8fbd96c38ae0acaade443998eabcbadfd530d46ed` | new |
+| `test/vectors/locators.json` sha256 | `0xb63e44c27ea86ef87ae56095f2a6116bdbfb245492da352c033689138356fdb8` | new |
 | Type id `files-root/1` | `0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c` | no |
 | Type id `files-child/1` | `0xac734de0aa9841fab3eb4903db9ac72ff7fcdb722838b85978106322acf04120` | no |
 | Type id `files-directory/1` | `0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba` | no |
@@ -2935,7 +2954,7 @@ equal; see HARNESS-BUG below).
 | `deploy/plan.json` | `efs-deploy-plan/1`: 80 steps (F0, G1–G20 with thirteen G10 rules and G11 blobs, G20b the activation of revision 2 with the guard capability, R0–R4, thirteen G21 registrations, R5a and R5 the `web3://` gateway's content server and entry point, R6–R11 the three topic readers and their listings, and the seven seed publications G22.root, G22.folder, G22.file, G22.big.0–1, G22.remote, G22.swarm), each with kind, contract, address, initcode hash, constructor arguments, runtime codehash, calldata hash and post-check, plus the predicted addresses, realm ids, the live activation set (`activation`, revision 2) and the genesis one (`genesisActivation`), each with `expectedExecutionSet`, the index manifest, the thirteen Type ids and descriptors, the seed and `planHash`. |
 | `release/release.json` | `efs-contracts-release/1` (design §13). It records the source commit, tree and dirty count; toolchain pins (`bytecode_hash = "none"`, CBOR trailer kept); the build platform; double-build reproducibility (36/36 units with identical runtime and creation code across `out/` and `out/release-ast`); sha256 of all 90 source files the units compile from; and, per unit, `runtimeHash` (immutables zero), `deployedBytecodeHash` (planned immutables), `initcodeHash`, `initcodeWithArgsHash`, address, named immutable offsets (empty for every `profiles/` contract, which is asserted), sizes and budgets. It also covers the profile (thirteen Types with shape, descriptor, ruleId, instance, blob and declaration signature; `RefuseAllPolicy`; the index manifest, families, units, digest specs, work model and stores), `limits`, `layoutId`, `hotAbiId` and its preimage, the readers (addresses, codehashes, kind labels, facets), `statusVocabularyId`, store ABI ids, index profile ids, `constants` (action kinds, capability bits, the three purpose ids with their preimages, the Status and Coverage codes, and the Files form, carrier, hash, alias and target-kind codes with the chunk payload: all parsed from the Solidity sources, so a consumer never types a protocol string; and the media-type and locator bounds with their vectors, `constants.files.mediaType` and `constants.files.locator`), the consumer pragma floor, privileged roles, the error-catalog pointer and hash, the ABI pointers and the vector hashes. Digest = `sha256(file)`. |
 | `test/vectors/media.json` | `efs/vectors/media/1`, written by `tools/release.mjs` (or alone by `node tools/media-vectors.mjs`) and compared byte for byte by `release:check`: `files-content/1` and `files-external/1` bodies with their inputs, release Type ids and record ids, and about forty media strings with the grammar's code and each rule's refusal code (`docs/LARGE-FILES.md` "Media types"). `test/profiles/FilesMediaType.t.sol` asserts it against the rules, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
-| `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 81 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK, each with the `reason` token of the rule that says so, the key-shape rule of an encrypted Swarm reference first), the key-shape rule's verdict `keyShaped` (computed by `tools/locator-key-shape.mjs`) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
+| `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 95 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK, each with the `reason` token of the rule that says so, the key-shape rule of an encrypted Swarm reference first), the key-shape rule's verdict `keyShaped` (computed by `tools/locator-key-shape.mjs`) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
 | `test/vectors/topics.json` | `efs/vectors/topics/1`, written by `tools/release.mjs` (or alone by `node tools/topic-vectors.mjs`) and compared byte for byte by `release:check`: the `topic-word/1` and `text/1` verdicts with their codes, the refused code point table (`TopicProfile.REFUSED`), path ids for 1, 2, 3 and 64 words, `PROPERTY` keys, the purposes and the `EfsTopics` builder encodings, for the release Type ids. `test/profiles/TopicVectors.t.sol` asserts every vector. |
 | `release/errors.json` | `efs-errors/1`: 107 file-level errors from `src/`, each with selector, signature, args, source, retry class (the first word of the trailing comment; required, the generator refuses an error without one) and meaning (the rest of that comment, else the `///` lines above the error). Every selector in `test/snapshots/abi/Errors.json` is reproduced. |
 | `artifacts/<Unit>.json` | `efs-artifact/1` per deployable unit: ABI, method identifiers, creation and runtime bytecode, named immutable offsets. `LedgerCore.json`'s ABI is the union of the kernel ABI with the events and errors of `LedgerApply`, `LedgerIngress` and `LedgerControl`. Interface ABIs are not copied: `abi.interfaces` points at `test/snapshots/abi/` (tools/abi-snapshot.mjs), and storage layouts at `test/snapshots/layout/`. |

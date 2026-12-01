@@ -60,7 +60,7 @@ changes whenever a Files rule's code does.
 ## locator-vectors.mjs
 
 Locator vectors for `files-external/1` (`test/vectors/locators.json`, `efs/vectors/locators/1`; docs/LARGE-FILES.md
-"One spelling per location"): 81 locators, each with the rule's refusal code, one of three classes
+"One spelling per location"): 95 locators, each with the rule's refusal code, one of three classes
 (`accepted`, `refused`, and `never-publish`: admitted on chain, never written by an SDK, with the `reason` token of
 the rule that says so) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the
 key-shape rule of an encrypted Swarm reference, whose verdict every case carries as `keyShaped` (computed by

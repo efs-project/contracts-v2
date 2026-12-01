@@ -1,6 +1,6 @@
 {
   "schema": "efs-deployment/1",
-  "releaseDigest": "0x9d194eb23eeb3430cc47bd0ea2529bf0b77b95642c4362934d775d31e866f4e0",
+  "releaseDigest": "0x59ec9924795343d0f68c175eeccb70f764d1846695ae9592b3348fbaa6f6d9af",
   "planHash": "0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c",
   "chainId": 31337,
   "realmId": "0xb0bc374c748b3d12d43bfecd806fb3eec7e08007eda33037fcc7865cb1ed1d0e",
@@ -23,7 +23,7 @@
     },
     "txHash": "0x6a0198466e87e82a724afda8408b42e1972bfb06ff00e95aa8306f6c3cdb88ba",
     "blockNumber": 44,
-    "blockHash": "0xbeb1cce0437a8eabcbabb086637abf8a71a141025647924236d54561ed00cdfd"
+    "blockHash": "0x145df68c4265400b3d4ba6bca53153dfc7b3e6443fac8cd55edf53657bb09a54"
   },
   "activation": {
     "revision": 2,

@@ -3,9 +3,9 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "0b6add7922aa926f6ab8e1d3e48af2da5d1db86d",
-    "tree": "82ee12d8757f4e3ce1b6698be14e952ed08cc02c",
-    "dirty": 4,
+    "commit": "041e9cc6fbd4f541c4867288b80f07d070622aa8",
+    "tree": "cfcd9f97cce219fa227e3911c4d9ed30e0312ca9",
+    "dirty": 0,
     "standardJsonInputHash": null
   },
   "toolchain": {
