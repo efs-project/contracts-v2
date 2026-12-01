@@ -60,7 +60,7 @@
   },
   "mediaConvention": {
     "status": "a convention, never enforced: the chain never normalizes a media type, so every admitted spelling other than the canonical one is admitted and never written by an SDK, and two spellings are two records",
-    "rule": "the type and subtype in lowercase; each parameter written \"; name=value\" (one space after the \";\", none around the \"=\"), the parameter's NAME in lowercase and its VALUE as given (a quoted string keeps its case and its quotes); an empty parameter is dropped; a parameter that is not name=value is kept as given",
+    "rule": "the twin of the v2 SDK's normalizeMediaType (sdk-v2 main 69fd1f6), which is what writes. (1) The type and subtype, everything before the first \";\", with A-Z lowercased and nothing else changed; if the chain's grammar refuses that string an SDK refuses it and it has no canonical form. (2) The parameters are split at each \";\" outside a quoted string. When EVERY non-empty parameter is name=value, the name an RFC 9110 token and the value a token or a quoted string, with no space around the \"=\", each is written \"; name=value\": one space after the \";\", the NAME in lowercase, the VALUE exactly as given (a quoted string keeps its quotes, its case and its spaces), spaces and tabs around a parameter trimmed, an empty parameter dropped. (3) When any parameter is anything else (a bare word, spaces around the \"=\", an unterminated quote), the WHOLE parameter list is kept exactly as given: the writer guesses nothing. (4) When the one spelling would pass 255 bytes, the spelling of step 1 is kept",
     "ruleCode": "the E_FILES_REFUSED code files-external/1 gives the spelling as its media tail: 0 admitted, 8 longer than 255 bytes, 9 not a media type",
     "grammarCode": "FilesProfile.mediaTypeRefusal for the same bytes (0 admitted, 1..6 as test/vectors/media.json grammar.grammarCodes)",
     "canonical": "tools/deploy-plan.mjs mediaTypeCanonical of the spelling, computed, never typed; always admitted. An SDK canonicalizes, then refuses what the grammar refuses"
@@ -1228,6 +1228,15 @@
       "note": "admitted (every byte after the first ';' in 0x20..0x7e), never written by an SDK"
     },
     {
+      "label": "spaces before a name and after a value",
+      "media": "text/html;   CHARSET=utf-8  ",
+      "mediaHex": "0x746578742f68746d6c3b202020434841525345543d7574662d382020",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/html; charset=utf-8",
+      "note": "spaces and tabs around a parameter are trimmed; the name is lowercased"
+    },
+    {
       "label": "an uppercase parameter name",
       "media": "text/html; Charset=utf-8",
       "mediaHex": "0x746578742f68746d6c3b20436861727365743d7574662d38",
@@ -1238,12 +1247,21 @@
     },
     {
       "label": "spaces around '='",
-      "media": "text/html; charset = utf-8",
-      "mediaHex": "0x746578742f68746d6c3b2063686172736574203d207574662d38",
+      "media": "text/plain; a = b",
+      "mediaHex": "0x746578742f706c61696e3b2061203d2062",
       "ruleCode": 0,
       "grammarCode": 0,
-      "canonical": "text/html; charset=utf-8",
-      "note": "no space around '='"
+      "canonical": "text/plain; a = b",
+      "note": "its own canonical form: with a space around '=' this is not name=value (RFC 9110 allows none), so the whole parameter list is kept exactly as given; the writer guesses nothing"
+    },
+    {
+      "label": "spaces around '=' beside a well-formed parameter",
+      "media": "text/html;charset=utf-8; a = b",
+      "mediaHex": "0x746578742f68746d6c3b636861727365743d7574662d383b2061203d2062",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/html;charset=utf-8; a = b",
+      "note": "its own canonical form: one parameter that is not name=value keeps the WHOLE list as given, the well-formed one included"
     },
     {
       "label": "an uppercase parameter value",
@@ -1273,6 +1291,15 @@
       "note": "an empty parameter is dropped"
     },
     {
+      "label": "empty parameters around one",
+      "media": "text/plain;;a=b;",
+      "mediaHex": "0x746578742f706c61696e3b3b613d623b",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/plain; a=b",
+      "note": "empty parameters are dropped"
+    },
+    {
       "label": "a quoted value",
       "media": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
       "mediaHex": "0x766964656f2f6d70343b20636f646563733d22617663312e3432453031452c206d7034612e34302e3222",
@@ -1280,6 +1307,15 @@
       "grammarCode": 0,
       "canonical": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
       "note": "its own canonical form: a quoted value keeps its case, its spaces and its quotes"
+    },
+    {
+      "label": "a quoted value, an uppercase name",
+      "media": "video/mp4;Codecs=\"avc1.42E01E, mp4a.40.2\"",
+      "mediaHex": "0x766964656f2f6d70343b436f646563733d22617663312e3432453031452c206d7034612e34302e3222",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"",
+      "note": "the name is lowercased; the quoted value is kept"
     },
     {
       "label": "a ';' inside a quoted value",
@@ -1291,13 +1327,40 @@
       "note": "a ';' inside quotes does not end the parameter"
     },
     {
+      "label": "an escaped quote inside a quoted value",
+      "media": "text/plain; a=\"x\\\"y\";b=c",
+      "mediaHex": "0x746578742f706c61696e3b20613d22785c2279223b623d63",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/plain; a=\"x\\\"y\"; b=c",
+      "note": "a backslash escapes the next character inside quotes"
+    },
+    {
       "label": "a parameter that is not name=value",
       "media": "text/plain; flowed",
       "mediaHex": "0x746578742f706c61696e3b20666c6f776564",
       "ruleCode": 0,
       "grammarCode": 0,
       "canonical": "text/plain; flowed",
-      "note": "its own canonical form: kept as given"
+      "note": "its own canonical form: kept exactly as given"
+    },
+    {
+      "label": "a parameter that is not name=value, uppercase",
+      "media": "text/plain; Weird",
+      "mediaHex": "0x746578742f706c61696e3b205765697264",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/plain; Weird",
+      "note": "its own canonical form: kept exactly as given, its case too"
+    },
+    {
+      "label": "an unterminated quote",
+      "media": "text/plain; a=\"unterminated",
+      "mediaHex": "0x746578742f706c61696e3b20613d22756e7465726d696e61746564",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "text/plain; a=\"unterminated",
+      "note": "its own canonical form: the whole parameter list is kept as given"
     },
     {
       "label": "two parameters, neither spaced",
@@ -1307,6 +1370,15 @@
       "grammarCode": 0,
       "canonical": "multipart/mixed; boundary=AaB03x; charset=UTF-8",
       "note": "each parameter is written '; name=value'"
+    },
+    {
+      "label": "255 bytes that the one spelling would lengthen",
+      "media": "a/b;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y",
+      "mediaHex": "0x612f623b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d793b783d79",
+      "ruleCode": 0,
+      "grammarCode": 0,
+      "canonical": "a/b;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y;x=y",
+      "note": "its own canonical form: the one spelling adds a space after each ';' and would be 318 bytes, past the 255-byte bound, so the admitted spelling as given is kept"
     },
     {
       "label": "no parameters",
