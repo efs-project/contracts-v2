@@ -100,7 +100,7 @@ function onePath(path) {
 
 /** The fixed tokens of `reason`: which rule put a locator in the never-publish class. */
 export const NEVER_PUBLISH_REASONS = {
-  "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: with each well-formed %XX decoded and the text split into tokens, one token holds 128 or more hex-digit characters, under a scheme other than data: (convention.neverPublish.keyShaped)",
+  "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: one token of it holds 128 or more hex-digit characters, under a scheme other than data: (the rule is convention.neverPublish.keyShaped)",
   pointer: "it names something its owner moves, not fixed bytes: an ENS name, an ipns:// name, an ArNS name, a web3:// name",
   "not-a-reference": "the carrier's authority is not its reference: none at all, userinfo or a port beside it, or text that is neither a reference nor a name",
   "dot-segment": "a path segment is . or .. (plain or escaped): one reader removes it and another asks for it as written",
@@ -208,6 +208,14 @@ const MIXED = [...REF128].map((c, i) => (i % 2 ? c.toUpperCase() : c)).join("");
 const ESCAPED = [...REF128].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
 /** The 128 digits with a `g` between every 16 of them: one token, no run longer than 16. */
 const SPACED = REF128.match(/.{16}/g).join("g");
+/** The 64 BYTES the 128 digits spell, each written as an escape (`%b0%93…`): bytes, not text. */
+const RAW_BYTES = REF128.match(/../g).map((byte) => `%${byte}`).join("");
+/** Every character escaped twice: `%25` and the character's two-digit code, so one decoding leaves `%XX` text. */
+const DOUBLE_ESCAPED = [...REF128].map((c) => `%25${c.charCodeAt(0).toString(16)}`).join("");
+/** The 128 digits in full-width forms (U+FF10…, U+FF41…), which IDNA maps to ASCII in a host. */
+const FULL_WIDTH = [...REF128].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join("");
+/** 60 times the character U+4E2D, percent-encoded: 360 escape digits. */
+const CJK = "%E4%B8%AD".repeat(60);
 const CID = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
 const CID_V0 = "QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR";
 const IPFS = `ipfs://${CID}`;
@@ -257,7 +265,7 @@ const CASES = [
   ["shape: a subdomain gateway", `https://${REF128}.bzz.example/`, SHAPE, null, null, `${KEYED}, as a host label (not a valid DNS name: a label is at most 63 bytes)`],
   ["shape: a query value", `https://gateway.example/read?ref=${REF128}`, SHAPE, null, null, `${KEYED}: ? and = are separators, so the value is a token of its own`],
   ["shape: every digit percent-escaped", `https://gateway.example/bzz/${ESCAPED}/`, SHAPE, null, null, "the 128 digits, each written as its percent-escape: only the decoded text shows them"],
-  ["shape: a malformed escape beside a fully escaped key", `https://gateway.example/a%zz/bzz/${ESCAPED}/`, SHAPE, null, null, "the same escaped digits after a segment with a malformed escape (%zz). A rule that decodes the whole locator and scans the raw text when that fails answers as this one does: each escape is itself two hex digits"],
+  ["shape: a malformed escape beside a fully escaped key", `https://gateway.example/a%zz/bzz/${ESCAPED}/`, SHAPE, null, null, "the same escaped digits after a segment with a malformed escape: %zz is no escape, and it changes nothing about the run of escapes beside it"],
   ["shape: two halves in one token", `https://gateway.example/bzz/${REF}-${KEY}/`, SHAPE, null, null, "the reference and the key joined by -, which is not a separator: 128 hex-digit characters in one token, no run longer than 64"],
   ["shape: digits with other letters between them", `https://gateway.example/bzz/${SPACED}/`, SHAPE, null, null, "a g after every 16 digits: 128 hex-digit characters in one token, no run longer than 16"],
   ["shape: bzz-raw", `bzz-raw://${REF128}`, SHAPE, null, null, `${KEYED}, under another scheme`],
@@ -267,12 +275,23 @@ const CASES = [
   ["shape: 129 hex digits", `bzz://${REF128}0/`, SHAPE, null, null, "one digit more than 128 in one token"],
   ["shape: 192 hex digits", `bzz://${REF128}${REF}/`, SHAPE, null, null, "192 digits in one token"],
   ["shape: 128 digits and a line break", stringToHex(`bzz://${REF128}\n/`), SHAPE, null, null, "refused by the chain for its control byte, and 128 hex digits in one token all the same: the class says what the chain and the convention do, keyShaped what the shape rule says"],
+  ["shape: the two halves split by a line feed", stringToHex(`https://gateway.example/bzz/${REF}\n${KEY}/`), SHAPE, null, null, "a line feed between the reference and the key. A URL parser deletes it, so the URL that is fetched holds the 128 digits; the chain refuses the control byte"],
+  ["shape: the two halves split by a tab", stringToHex(`https://gateway.example/bzz/${REF}\t${KEY}/`), SHAPE, null, null, "a tab between the reference and the key: deleted by a URL parser, refused by the chain"],
+  ["shape: the two halves split by a carriage return and a line feed", stringToHex(`https://gateway.example/bzz/${REF}\r\n${KEY}/`), SHAPE, null, null, "CR LF between the reference and the key: deleted by a URL parser, refused by the chain"],
+  ["shape: the two halves split by a carriage return", stringToHex(`https://gateway.example/bzz/${REF}\r${KEY}/`), SHAPE, null, null, "a carriage return alone between the reference and the key: deleted by a URL parser, refused by the chain"],
+  ["shape: the 64 bytes, each as an escape", `https://gateway.example/bzz/${RAW_BYTES}/`, SHAPE, null, null, "the bytes the 128 digits spell, written %b0%93…: 64 escapes that are not UTF-8 text, so they count as the hex digits they were written with"],
+  ["shape: an escaped e-acute between the two halves", `https://gateway.example/bzz/${REF}%C3%A9${KEY}/`, SHAPE, null, null, "%C3%A9 decodes to U+00E9, which is not a separator: the two halves are one token"],
+  ["shape: every digit escaped twice", `https://gateway.example/bzz/${DOUBLE_ESCAPED}/`, SHAPE, null, null, "%25 and the character's code for each digit: one decoding leaves %XX text, whose two digits each are hex-digit characters of one token"],
+  ["shape: a full-width host label", stringToHex(`https://${FULL_WIDTH}.gateway.example/`), SHAPE, null, null, "the 128 digits in full-width forms (U+FF10…, U+FF41…) as a host label: the raw text holds no ASCII hex digit, and the parsed URL does, because IDNA maps the label to ASCII. The chain refuses it for its non-ASCII bytes"],
   // the boundaries of the key-shape rule
   ["shape: two tokens of 64 digits", `bzz://${REF}/${KEY}`, SHAPE, null, null, "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64"],
+  ["shape: two tokens of 64 digits behind a gateway", `https://gateway.example/bzz/${REF}/${KEY}`, SHAPE, null, null, "the same two tokens of 64 in an https gateway URL"],
+  ["shape: an escaped no-break space between the two halves", `https://gateway.example/bzz/${REF}%C2%A0${KEY}/`, SHAPE, null, null, "%C2%A0 decodes to U+00A0, which is whitespace and so a separator: two tokens of 64"],
   ["shape: 127 hex digits in one token", `https://gateway.example/files/${REF128.slice(0, 127)}`, SHAPE, null, null, "one digit short of 128"],
   ["shape: data:", `data:text/plain,${REF128}`, SHAPE, null, null, "128 hex digits under data:, the one exempt scheme: a data: URI holds the bytes themselves. An SDK's other rules for data: are outside this file"],
-  ["shape: a long non-ASCII path", `bzz://${REF}/${"%E4%B8%AD".repeat(60)}`, SHAPE, null, null, "60 times the character U+4E2D, percent-encoded: 360 escape digits, none of them a digit of the path (a byte of 0x80 or above decodes to ~)"],
-  ["shape: a long non-ASCII path beside a malformed escape", `bzz://${REF}/a%zz/${"%E4%B8%AD".repeat(60)}`, SHAPE, null, null, "the same path after a segment with a malformed escape. This case pins one difference: a rule that decodes the whole locator and scans the raw text when that fails counts the 360 escape digits; a rule that decodes each escape on its own does not. Whatever the shape rule answers, the malformed escape in the path keeps it out of a record"],
+  ["shape: a long non-ASCII path", `bzz://${REF}/${CJK}`, SHAPE, null, null, "60 times the character U+4E2D, percent-encoded: 360 escape digits that decode to 60 characters of text, none of them a hex digit"],
+  ["shape: a long non-ASCII path beside a malformed escape", `bzz://${REF}/a%zz/${CJK}`, SHAPE, null, null, "the same path after a segment with a malformed escape (%zz). Each run of escapes is decoded on its own, so the malformed one changes nothing about the other. Whatever the shape rule answers, the malformed escape in a Swarm path keeps it out of a record"],
+  ["shape: a long non-ASCII https path beside a malformed escape", `https://gateway.example/a%zz/${CJK}`, SHAPE, null, null, "the same under https, where the convention leaves the path as the host serves it"],
   // never published for another reason (convention.neverPublish.reasons)
   ["swarm: an ENS name", "bzz://efs.eth/whitepaper.pdf", N, "pointer", null, "a pointer its owner moves, not a location of fixed bytes"],
   ["swarm: userinfo and a port", `bzz://user@${ROOT}:1633/`, N, "not-a-reference", null, "the authority is the reference alone; the convention gives this no spelling"],
@@ -312,6 +331,9 @@ const CASES = [
   [`refused: ${LOCATOR_MAX + 1} bytes`, filled("https://example.com/", LOCATOR_MAX + 1), R, null, null, "one byte over the bound; the length is judged before the grammar"],
   ["refused: a space", `bzz://${ROOT}/kite photo.png`, R, null, null, "0x20 is outside 0x21..0x7e: write %20"],
   ["refused: a control byte", stringToHex(`bzz://${ROOT}/kite\n.png`), R, null, null, "a line feed: no control byte is ever admitted (the gateway puts the locator in a header)"],
+  ["refused: an embedded tab", stringToHex("https://files.example/a\tb.bin"), R, null, null, "never written, key-shaped or not: a URL parser deletes the tab, so the stored string would not be the URL that is fetched. The chain refuses it too"],
+  ["refused: an embedded line feed", stringToHex("https://files.example/a\nb.bin"), R, null, null, "never written: a URL parser deletes the line feed. The chain refuses it too"],
+  ["refused: an embedded carriage return", stringToHex("https://files.example/a\rb.bin"), R, null, null, "never written: a URL parser deletes the carriage return. The chain refuses it too"],
   ["refused: DEL", stringToHex(`bzz://${ROOT}/kite\u007f.png`), R, null, null, "0x7f is not printable"],
   ["refused: a non-ASCII byte", stringToHex(`bzz://${ROOT}/caf\u00e9.txt`), R, null, null, "UTF-8 bytes are written as escapes: caf%C3%A9.txt"],
   ["refused: no colon", `bzz//${ROOT}`, R, null, null, "the first byte that is not a scheme byte must be a colon"],
@@ -359,7 +381,8 @@ export function locatorVectors(plan) {
     // the row is what the convention's reference implementation and the key-shape twin compute; the table is what
     // the rest of the convention is checked against, and it says nothing about a `shape:` case
     const computed = locatorSpelling(hex);
-    const keyShaped = carriesKey(Buffer.from(hex.slice(2), "hex").toString("latin1"));
+    // the shape rule reads a string: the locator's bytes as UTF-8 text (every case here is valid UTF-8)
+    const keyShaped = carriesKey(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(hex.slice(2), "hex")));
     if (cls !== SHAPE) {
       assert.equal(computed.class, cls, `${label}: the table expects ${cls}, locatorSpelling computes ${computed.class} (${computed.reason})`);
       assert.equal(computed.reason, reason, `${label}: the table expects the reason ${reason}, locatorSpelling computes ${computed.reason}`);
@@ -440,12 +463,14 @@ export function locatorVectors(plan) {
       neverPublish: {
         keyShaped: {
           reason: "key-shaped",
-          rule: "trim the locator. A data: locator is exempt. Decode each well-formed %XX on its own: an ASCII byte becomes itself; a byte of 0x80 or above becomes ~, which is neither a hex digit nor a separator; a malformed escape is left as it is. Split the text into tokens on any run of / ? # & = . @ : ; , + or whitespace. The locator is never published when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
-          decoding: "each well-formed %XX is decoded on its own, so the digits of an escaped non-ASCII byte are never counted: a long escaped name is not key-shaped, with or without a malformed escape beside it. A rule that decodes the whole locator and scans the raw text when that fails gives the same answer on every case of this file but one: it counts those digits beside a malformed escape, a false positive this rule does not have. An escaped key is caught by both, because each escape is itself two hex digits",
+          rule: "trim the locator. A data: locator is exempt. Delete every tab, line feed and carriage return (URL parsers do). Scan the result and, when it parses as a URL, the parsed URL's href as well (IDNA maps full-width hex digits in a host to ASCII). In each scanned form decode every run of %XX as UTF-8: valid text decodes as decodeURIComponent would give it; bytes that are not text count as the two hex digits each escape was written with. Split on runs of / ? # & = . @ : ; , + or whitespace. The locator is key-shaped when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
+          controlCharacters: "separately from the shape: a locator with an embedded tab, line feed or carriage return is refused on write, key-shaped or not, because the stored string would not be the URL that is fetched. On chain such a locator is refused anyway (ruleCode 6), so its class here is refused",
+          decoding: "a run of escapes is decoded as a whole and on its own. An escaped separator separates (%2F, %20, and %C2%A0: U+00A0 is whitespace); an escaped letter that is no separator joins (%C3%A9); a long escaped name in another script is text and holds no hex digit; a run that is not UTF-8 text (the raw bytes of a reference, %b0%93…) counts as its hex digits; a doubly escaped digit (%2562) leaves %62, whose two digits count. A malformed escape (%zz) is no escape: it is left as it is and changes nothing about the runs beside it",
+          text: "keyShaped is the verdict on the locator read as UTF-8 text. A case given only as locatorHex is decoded as UTF-8 before the rule is asked",
           why: "128 hex digits are the shape of an encrypted Swarm reference: the 64-digit address, then the 64-digit decryption key. Whoever reads the record can read the plaintext, and a record is public for as long as the chain exists, so a published key can never be withdrawn. The rule is deliberately broad for that reason. The chain admits every such locator: a rule on an immutable contract that refused 128 digits would be evaded by a path, another letter case or a gateway URL",
           cost: "a locator that holds 128 hex digits in one token for another reason is refused too: an https URL whose file name is a SHA-512 digest, for example. That is the accepted cost",
           doesNotDetect: "a key re-encoded another way: as a base32 CID, as base64, split across two tokens",
-          sameRule: "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference (sdk-v2 215beef) byte for byte in behaviour. Check an implementation against the keyShaped field of every case",
+          sameRule: "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference at sdk-v2 main 69fd1f6 (PR efs-project/sdk-v2#40, head 7f38b65) byte for byte in behaviour: the same function as the v1 SDK's containsSwarmKey (efs-project/sdk#12). The cases labelled shape: mirror the SDK's test \"the shared key vectors\". Check an implementation against the keyShaped field of every case",
           order: "asked first, of the whole locator, before any carrier's own rules: a locator that is key-shaped has the reason key-shaped whatever else is wrong with it",
         },
         reasons: NEVER_PUBLISH_REASONS,

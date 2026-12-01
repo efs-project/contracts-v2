@@ -35,16 +35,18 @@
     "neverPublish": {
       "keyShaped": {
         "reason": "key-shaped",
-        "rule": "trim the locator. A data: locator is exempt. Decode each well-formed %XX on its own: an ASCII byte becomes itself; a byte of 0x80 or above becomes ~, which is neither a hex digit nor a separator; a malformed escape is left as it is. Split the text into tokens on any run of / ? # & = . @ : ; , + or whitespace. The locator is never published when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
-        "decoding": "each well-formed %XX is decoded on its own, so the digits of an escaped non-ASCII byte are never counted: a long escaped name is not key-shaped, with or without a malformed escape beside it. A rule that decodes the whole locator and scans the raw text when that fails gives the same answer on every case of this file but one: it counts those digits beside a malformed escape, a false positive this rule does not have. An escaped key is caught by both, because each escape is itself two hex digits",
+        "rule": "trim the locator. A data: locator is exempt. Delete every tab, line feed and carriage return (URL parsers do). Scan the result and, when it parses as a URL, the parsed URL's href as well (IDNA maps full-width hex digits in a host to ASCII). In each scanned form decode every run of %XX as UTF-8: valid text decodes as decodeURIComponent would give it; bytes that are not text count as the two hex digits each escape was written with. Split on runs of / ? # & = . @ : ; , + or whitespace. The locator is key-shaped when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
+        "controlCharacters": "separately from the shape: a locator with an embedded tab, line feed or carriage return is refused on write, key-shaped or not, because the stored string would not be the URL that is fetched. On chain such a locator is refused anyway (ruleCode 6), so its class here is refused",
+        "decoding": "a run of escapes is decoded as a whole and on its own. An escaped separator separates (%2F, %20, and %C2%A0: U+00A0 is whitespace); an escaped letter that is no separator joins (%C3%A9); a long escaped name in another script is text and holds no hex digit; a run that is not UTF-8 text (the raw bytes of a reference, %b0%93…) counts as its hex digits; a doubly escaped digit (%2562) leaves %62, whose two digits count. A malformed escape (%zz) is no escape: it is left as it is and changes nothing about the runs beside it",
+        "text": "keyShaped is the verdict on the locator read as UTF-8 text. A case given only as locatorHex is decoded as UTF-8 before the rule is asked",
         "why": "128 hex digits are the shape of an encrypted Swarm reference: the 64-digit address, then the 64-digit decryption key. Whoever reads the record can read the plaintext, and a record is public for as long as the chain exists, so a published key can never be withdrawn. The rule is deliberately broad for that reason. The chain admits every such locator: a rule on an immutable contract that refused 128 digits would be evaded by a path, another letter case or a gateway URL",
         "cost": "a locator that holds 128 hex digits in one token for another reason is refused too: an https URL whose file name is a SHA-512 digest, for example. That is the accepted cost",
         "doesNotDetect": "a key re-encoded another way: as a base32 CID, as base64, split across two tokens",
-        "sameRule": "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference (sdk-v2 215beef) byte for byte in behaviour. Check an implementation against the keyShaped field of every case",
+        "sameRule": "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference at sdk-v2 main 69fd1f6 (PR efs-project/sdk-v2#40, head 7f38b65) byte for byte in behaviour: the same function as the v1 SDK's containsSwarmKey (efs-project/sdk#12). The cases labelled shape: mirror the SDK's test \"the shared key vectors\". Check an implementation against the keyShaped field of every case",
         "order": "asked first, of the whole locator, before any carrier's own rules: a locator that is key-shaped has the reason key-shaped whatever else is wrong with it"
       },
       "reasons": {
-        "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: with each well-formed %XX decoded and the text split into tokens, one token holds 128 or more hex-digit characters, under a scheme other than data: (convention.neverPublish.keyShaped)",
+        "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: one token of it holds 128 or more hex-digit characters, under a scheme other than data: (the rule is convention.neverPublish.keyShaped)",
         "pointer": "it names something its owner moves, not fixed bytes: an ENS name, an ipns:// name, an ArNS name, a web3:// name",
         "not-a-reference": "the carrier's authority is not its reference: none at all, userinfo or a port beside it, or text that is neither a reference nor a name",
         "dot-segment": "a path segment is . or .. (plain or escaped): one reader removes it and another asks for it as written",
@@ -403,7 +405,7 @@
       "reason": "key-shaped",
       "keyShaped": true,
       "canonical": null,
-      "note": "the same escaped digits after a segment with a malformed escape (%zz). A rule that decodes the whole locator and scans the raw text when that fails answers as this one does: each escape is itself two hex digits"
+      "note": "the same escaped digits after a segment with a malformed escape: %zz is no escape, and it changes nothing about the run of escapes beside it"
     },
     {
       "label": "shape: two halves in one token",
@@ -513,6 +515,97 @@
       "note": "refused by the chain for its control byte, and 128 hex digits in one token all the same: the class says what the chain and the convention do, keyShaped what the shape rule says"
     },
     {
+      "label": "shape: the two halves split by a line feed",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339610a303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 158,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": true,
+      "canonical": null,
+      "note": "a line feed between the reference and the key. A URL parser deletes it, so the URL that is fetched holds the 128 digits; the chain refuses the control byte"
+    },
+    {
+      "label": "shape: the two halves split by a tab",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f6230393336306639326536383034373137343564376533393966353134633539306230373630396437343132303366373861633032316630336234636463396109303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 158,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": true,
+      "canonical": null,
+      "note": "a tab between the reference and the key: deleted by a URL parser, refused by the chain"
+    },
+    {
+      "label": "shape: the two halves split by a carriage return and a line feed",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339610d0a303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 159,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": true,
+      "canonical": null,
+      "note": "CR LF between the reference and the key: deleted by a URL parser, refused by the chain"
+    },
+    {
+      "label": "shape: the two halves split by a carriage return",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339610d303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 158,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": true,
+      "canonical": null,
+      "note": "a carriage return alone between the reference and the key: deleted by a URL parser, refused by the chain"
+    },
+    {
+      "label": "shape: the 64 bytes, each as an escape",
+      "locator": "https://gateway.example/bzz/%b0%93%60%f9%2e%68%04%71%74%5d%7e%39%9f%51%4c%59%0b%07%60%9d%74%12%03%f7%8a%c0%21%f0%3b%4c%dc%9a%01%23%45%67%89%ab%cd%ef%01%23%45%67%89%ab%cd%ef%01%23%45%67%89%ab%cd%ef%01%23%45%67%89%ab%cd%ef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f2562302539332536302566392532652536382530342537312537342535642537652533392539662535312534632535392530622530372536302539642537342531322530332566372538612563302532312566302533622534632564632539612530312532332534352536372538392561622563642565662530312532332534352536372538392561622563642565662530312532332534352536372538392561622563642565662530312532332534352536372538392561622563642565662f",
+      "length": 221,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "key-shaped",
+      "keyShaped": true,
+      "canonical": null,
+      "note": "the bytes the 128 digits spell, written %b0%93…: 64 escapes that are not UTF-8 text, so they count as the hex digits they were written with"
+    },
+    {
+      "label": "shape: an escaped e-acute between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%C3%A90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254333254139303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 163,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "key-shaped",
+      "keyShaped": true,
+      "canonical": null,
+      "note": "%C3%A9 decodes to U+00E9, which is not a separator: the two halves are one token"
+    },
+    {
+      "label": "shape: every digit escaped twice",
+      "locator": "https://gateway.example/bzz/%2562%2530%2539%2533%2536%2530%2566%2539%2532%2565%2536%2538%2530%2534%2537%2531%2537%2534%2535%2564%2537%2565%2533%2539%2539%2566%2535%2531%2534%2563%2535%2539%2530%2562%2530%2537%2536%2530%2539%2564%2537%2534%2531%2532%2530%2533%2566%2537%2538%2561%2563%2530%2532%2531%2566%2530%2533%2562%2534%2563%2564%2563%2539%2561%2530%2531%2532%2533%2534%2535%2536%2537%2538%2539%2561%2562%2563%2564%2565%2566%2530%2531%2532%2533%2534%2535%2536%2537%2538%2539%2561%2562%2563%2564%2565%2566%2530%2531%2532%2533%2534%2535%2536%2537%2538%2539%2561%2562%2563%2564%2565%2566%2530%2531%2532%2533%2534%2535%2536%2537%2538%2539%2561%2562%2563%2564%2565%2566/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f253235363225323533302532353339253235333325323533362532353330253235363625323533392532353332253235363525323533362532353338253235333025323533342532353337253235333125323533372532353334253235333525323536342532353337253235363525323533332532353339253235333925323536362532353335253235333125323533342532353633253235333525323533392532353330253235363225323533302532353337253235333625323533302532353339253235363425323533372532353334253235333125323533322532353330253235333325323536362532353337253235333825323536312532353633253235333025323533322532353331253235363625323533302532353333253235363225323533342532353633253235363425323536332532353339253235363125323533302532353331253235333225323533332532353334253235333525323533362532353337253235333825323533392532353631253235363225323536332532353634253235363525323536362532353330253235333125323533322532353333253235333425323533352532353336253235333725323533382532353339253235363125323536322532353633253235363425323536352532353636253235333025323533312532353332253235333325323533342532353335253235333625323533372532353338253235333925323536312532353632253235363325323536342532353635253235363625323533302532353331253235333225323533332532353334253235333525323533362532353337253235333825323533392532353631253235363225323536332532353634253235363525323536362f",
+      "length": 669,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "key-shaped",
+      "keyShaped": true,
+      "canonical": null,
+      "note": "%25 and the character's code for each digit: one decoding leaves %XX text, whose two digits each are hex-digit characters of one token"
+    },
+    {
+      "label": "shape: a full-width host label",
+      "locatorHex": "0x68747470733a2f2fefbd82efbc90efbc99efbc93efbc96efbc90efbd86efbc99efbc92efbd85efbc96efbc98efbc90efbc94efbc97efbc91efbc97efbc94efbc95efbd84efbc97efbd85efbc93efbc99efbc99efbd86efbc95efbc91efbc94efbd83efbc95efbc99efbc90efbd82efbc90efbc97efbc96efbc90efbc99efbd84efbc97efbc94efbc91efbc92efbc90efbc93efbd86efbc97efbc98efbd81efbd83efbc90efbc92efbc91efbd86efbc90efbc93efbd82efbc94efbd83efbd84efbd83efbc99efbd81efbc90efbc91efbc92efbc93efbc94efbc95efbc96efbc97efbc98efbc99efbd81efbd82efbd83efbd84efbd85efbd86efbc90efbc91efbc92efbc93efbc94efbc95efbc96efbc97efbc98efbc99efbd81efbd82efbd83efbd84efbd85efbd86efbc90efbc91efbc92efbc93efbc94efbc95efbc96efbc97efbc98efbc99efbd81efbd82efbd83efbd84efbd85efbd86efbc90efbc91efbc92efbc93efbc94efbc95efbc96efbc97efbc98efbc99efbd81efbd82efbd83efbd84efbd85efbd862e676174657761792e6578616d706c652f",
+      "length": 409,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": true,
+      "canonical": null,
+      "note": "the 128 digits in full-width forms (U+FF10…, U+FF41…) as a host label: the raw text holds no ASCII hex digit, and the parsed URL does, because IDNA maps the label to ASCII. The chain refuses it for its non-ASCII bytes"
+    },
+    {
       "label": "shape: two tokens of 64 digits",
       "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f30313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566",
@@ -523,6 +616,30 @@
       "keyShaped": false,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "note": "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64"
+    },
+    {
+      "label": "shape: two tokens of 64 digits behind a gateway",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f30313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566",
+      "length": 157,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "note": "the same two tokens of 64 in an https gateway URL"
+    },
+    {
+      "label": "shape: an escaped no-break space between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%C2%A00123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254332254130303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 163,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "not-a-reference",
+      "keyShaped": false,
+      "canonical": null,
+      "note": "%C2%A0 decodes to U+00A0, which is whitespace and so a separator: two tokens of 64"
     },
     {
       "label": "shape: 127 hex digits in one token",
@@ -558,7 +675,7 @@
       "reason": null,
       "keyShaped": false,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD",
-      "note": "60 times the character U+4E2D, percent-encoded: 360 escape digits, none of them a digit of the path (a byte of 0x80 or above decodes to ~)"
+      "note": "60 times the character U+4E2D, percent-encoded: 360 escape digits that decode to 60 characters of text, none of them a hex digit"
     },
     {
       "label": "shape: a long non-ASCII path beside a malformed escape",
@@ -570,7 +687,19 @@
       "reason": "malformed-escape",
       "keyShaped": false,
       "canonical": null,
-      "note": "the same path after a segment with a malformed escape. This case pins one difference: a rule that decodes the whole locator and scans the raw text when that fails counts the 360 escape digits; a rule that decodes each escape on its own does not. Whatever the shape rule answers, the malformed escape in the path keeps it out of a record"
+      "note": "the same path after a segment with a malformed escape (%zz). Each run of escapes is decoded on its own, so the malformed one changes nothing about the other. Whatever the shape rule answers, the malformed escape in a Swarm path keeps it out of a record"
+    },
+    {
+      "label": "shape: a long non-ASCII https path beside a malformed escape",
+      "locator": "https://gateway.example/a%zz/%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f61257a7a2f254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144254534254238254144",
+      "length": 569,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "canonical": "https://gateway.example/a%zz/%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD",
+      "note": "the same under https, where the convention leaves the path as the host serves it"
     },
     {
       "label": "swarm: an ENS name",
@@ -953,6 +1082,39 @@
       "keyShaped": false,
       "canonical": null,
       "note": "a line feed: no control byte is ever admitted (the gateway puts the locator in a header)"
+    },
+    {
+      "label": "refused: an embedded tab",
+      "locatorHex": "0x68747470733a2f2f66696c65732e6578616d706c652f6109622e62696e",
+      "length": 29,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": false,
+      "canonical": null,
+      "note": "never written, key-shaped or not: a URL parser deletes the tab, so the stored string would not be the URL that is fetched. The chain refuses it too"
+    },
+    {
+      "label": "refused: an embedded line feed",
+      "locatorHex": "0x68747470733a2f2f66696c65732e6578616d706c652f610a622e62696e",
+      "length": 29,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": false,
+      "canonical": null,
+      "note": "never written: a URL parser deletes the line feed. The chain refuses it too"
+    },
+    {
+      "label": "refused: an embedded carriage return",
+      "locatorHex": "0x68747470733a2f2f66696c65732e6578616d706c652f610d622e62696e",
+      "length": 29,
+      "ruleCode": 6,
+      "class": "refused",
+      "reason": null,
+      "keyShaped": false,
+      "canonical": null,
+      "note": "never written: a URL parser deletes the carriage return. The chain refuses it too"
     },
     {
       "label": "refused: DEL",
