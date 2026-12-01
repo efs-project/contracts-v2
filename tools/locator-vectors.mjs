@@ -8,16 +8,17 @@
 //
 // Computed here in JS (viem's ABI encoder, keccak256 and sha256; the locator law is `locatorRefusal` in
 // tools/deploy-plan.mjs, written from the rule's NatSpec, and the media law is `mediaTypeRefusal` there), never by
-// Solidity. Every class and canonical spelling is stated twice: by hand in the table below and by `locatorSpelling`,
-// a reference implementation of the convention; the generator fails when the two disagree, when a canonical spelling
-// is not admitted or is not its own canonical spelling. `tools/release.mjs` writes test/vectors/locators.json and
+// Solidity. Every row's class, reason and canonical spelling are COMPUTED by `locatorSpelling`, a reference
+// implementation of the convention (its first rule for an admitted locator is the key-shape rule, `carriesKey` in
+// tools/deploy-plan.mjs). The table below states what each case is expected to be, and the generator fails when
+// the computation disagrees with it, when a canonical spelling is not admitted or is not its own canonical spelling. `tools/release.mjs` writes test/vectors/locators.json and
 // `pnpm release:check` fails when the committed file is not what the current build produces;
 // `test/profiles/FilesLocatorVectors.t.sol` asserts every code against the real `FilesExternalContentRule`, so the
 // file cannot drift from the chain. The Type ids are the release's, so the file changes whenever a Files rule's code
 // does.
 import assert from "node:assert/strict";
 import { getAddress, sha256, stringToHex } from "viem";
-import { LOCATOR_MAX, SWARM_FILE, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal } from "./deploy-plan.mjs";
+import { LOCATOR_MAX, SWARM_FILE, carriesKey, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal } from "./deploy-plan.mjs";
 
 // ---- the convention, as code ----------------------------------------------------------------------------------------
 
@@ -73,8 +74,8 @@ export function cidV1(text) {
 
 const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
 /** A path in the one spelling: segment by segment, each `%XX` decoded to its byte, then every byte outside
- *  `A-Z a-z 0-9 - . _ ~` written `%XX` in uppercase hex and no byte inside that set encoded. `{ why }` when it has no
- *  one spelling: an escape that is not `%` and two hex digits, or a `.` or `..` segment. */
+ *  `A-Z a-z 0-9 - . _ ~` written `%XX` in uppercase hex and no byte inside that set encoded. `{ why }` (a never-publish
+ *  reason) when it has no one spelling: an escape that is not `%` and two hex digits, or a `.` or `..` segment. */
 function onePath(path) {
   const out = [];
   for (const segment of path.split("/")) {
@@ -82,44 +83,58 @@ function onePath(path) {
     for (let i = 0; i < segment.length; i++) {
       if (segment[i] !== "%") { bytes.push(segment.charCodeAt(i)); continue; }
       const digits = segment.slice(i + 1, i + 3);
-      if (!/^[0-9A-Fa-f]{2}$/.test(digits)) return { why: "a malformed percent-escape" };
+      if (!/^[0-9A-Fa-f]{2}$/.test(digits)) return { why: "malformed-escape" };
       bytes.push(parseInt(digits, 16));
       i += 2;
     }
     const text = bytes.map((b) => String.fromCharCode(b)).join("");
-    if (text === "." || text === "..") return { why: "a dot segment" };
+    if (text === "." || text === "..") return { why: "dot-segment" };
     out.push(bytes.map((b) => (UNRESERVED.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`)).join(""));
   }
   return { path: out.join("/") };
 }
 
-const accepted = (canonical) => ({ class: "accepted", canonical });
-const never = (why) => ({ class: "never-publish", canonical: null, why });
+/** The fixed tokens of `reason`: which rule put a locator in the never-publish class. */
+export const NEVER_PUBLISH_REASONS = {
+  "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: with each well-formed %XX decoded and the text split into tokens, one token holds 128 or more hex-digit characters, under a scheme other than data: (convention.neverPublish.keyShaped)",
+  pointer: "it names something its owner moves, not fixed bytes: an ENS name, an ipns:// name, an ArNS name, a web3:// name",
+  "not-a-reference": "the carrier's authority is not its reference: none at all, userinfo or a port beside it, or text that is neither a reference nor a name",
+  "dot-segment": "a path segment is . or .. (plain or escaped): one reader removes it and another asks for it as written",
+  "malformed-escape": "a % in the path is not followed by two hex digits, so the path has no bytes to spell",
+  "missing-chain-id": "a web3:// URL without its chain id: the same address is another contract on another chain",
+  credential: "userinfo in an https URL: a credential in a public record",
+  "fragment-only": "nothing is left of it without its fragment",
+};
+const accepted = (canonical) => ({ class: "accepted", reason: null, canonical });
+const never = (reason) => (assert.ok(reason in NEVER_PUBLISH_REASONS, reason), { class: "never-publish", reason, canonical: null });
 
 /** `//<authority>[/<path>][?<query>]` of Arweave, IPFS or Swarm (the fragment already removed): the carrier's own
  *  scheme, no query, the authority in its one spelling, the path in its one spelling. */
 function carrierSpelling(scheme, rest) {
-  if (!rest.startsWith("//")) return never("no authority");
+  if (!rest.startsWith("//")) return never("not-a-reference");
   let after = rest.slice(2);
   const query = after.indexOf("?");
   if (query >= 0) after = after.slice(0, query);
   const slash = after.indexOf("/");
   const authority = slash < 0 ? after : after.slice(0, slash);
   const path = slash < 0 ? "" : after.slice(slash + 1);
-  if (authority === "") return never("no authority");
-  if (/[@:]/.test(authority)) return never("userinfo or a port: the authority is the reference alone");
+  if (authority === "") return never("not-a-reference");
+  // userinfo or a port: the authority is the reference alone
+  if (/[@:]/.test(authority)) return never("not-a-reference");
   let head;
   if (scheme === "bzz") {
+    // a 128-digit reference never reaches here: the key-shape rule has already answered it
     const reference = authority.replace(/^0x/i, "");
-    if (/^[0-9A-Fa-f]{128}$/.test(reference)) return never("a 128-digit encrypted reference: it carries its decryption key");
-    if (!/^[0-9A-Fa-f]{64}$/.test(reference)) return never("not a 64-digit reference: a name its owner moves, or another form");
+    // not 64 digits: a dotted name is an ENS name (a pointer), anything else is no reference
+    if (!/^[0-9A-Fa-f]{64}$/.test(reference)) return never(authority.includes(".") ? "pointer" : "not-a-reference");
     head = `bzz://${reference.toLowerCase()}/`;
   } else if (scheme === "ipfs") {
     const cid = cidV1(authority);
-    if (!cid) return never("not a CID");
+    if (!cid) return never("not-a-reference");
     head = `ipfs://${cid}`;
   } else {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(authority)) return never("not a 43-character id: a name its owner moves");
+    // anything but a 43-character id is a name (ArNS)
+    if (!/^[A-Za-z0-9_-]{43}$/.test(authority)) return never("pointer");
     head = `ar://${authority}`;
   }
   const p = onePath(path);
@@ -133,34 +148,39 @@ function carrierSpelling(scheme, rest) {
  * The reference implementation of `efs/locators/1` (docs/LARGE-FILES.md "One spelling per location"): the class of a
  * locator and, when accepted, the one spelling an SDK writes for that location. `hex` is the locator's bytes.
  *   refused        the rule refuses it (`locatorRefusal` is 5 or 6);
- *   never-publish  the rule admits it and an SDK refuses to write it (`why` says why); it has no canonical spelling;
+ *   never-publish  the rule admits it and an SDK refuses to write it; `reason` is the fixed token of the rule that
+ *                  says so (NEVER_PUBLISH_REASONS); it has no canonical spelling;
  *   accepted       the rule admits it; `canonical` is the spelling an SDK writes, the locator itself when it already is.
+ * The key-shape rule is asked first, of the whole locator and under every scheme but data: (`carriesKey`); the other
+ * reasons follow from the carrier's own spelling rules.
  * An https URL whose path starts `/bzz/<reference>` or `/ipfs/<CID>` is read as a gateway URL of that carrier and
  * given the carrier's own spelling. A gateway URL of another shape cannot be told from an ordinary https URL by its
  * text; the SDK that knows it holds one writes the carrier's own scheme.
  */
 export function locatorSpelling(hex) {
-  if (locatorRefusal(hex) !== 0) return { class: "refused", canonical: null };
+  if (locatorRefusal(hex) !== 0) return { class: "refused", reason: null, canonical: null };
   const text = Buffer.from(hex.slice(2), "hex").toString("latin1");
+  if (carriesKey(text)) return never("key-shaped");
   const colon = text.indexOf(":");
   const scheme = text.slice(0, colon).toLowerCase();
   let rest = text.slice(colon + 1);
   const fragment = rest.indexOf("#");
   if (fragment >= 0) rest = rest.slice(0, fragment);
-  if (rest === "") return never("nothing but a fragment after the scheme");
+  if (rest === "") return never("fragment-only");
   if (scheme === "bzz" || scheme === "ipfs" || scheme === "ar") return carrierSpelling(scheme, rest);
-  if (scheme === "ipns") return never("a name its owner moves, not a location of fixed bytes");
+  if (scheme === "ipns") return never("pointer");
   if (scheme === "web3" || scheme === "https") {
     const m = rest.match(/^\/\/([^/?]*)([\s\S]*)$/);
-    if (!m || m[1] === "") return never("no authority");
+    if (!m || m[1] === "") return never("not-a-reference");
     const [, authority, tail] = m;
     if (scheme === "web3") {
       const a = authority.match(/^(0x[0-9A-Fa-f]{40})(?::([1-9][0-9]*))?$/);
-      if (!a) return never("the contract is not an address: a name its owner moves, or userinfo");
-      if (!a[2]) return never("no chain id: the same address is another contract on another chain");
+      // not an address: userinfo is no reference, anything else is a name
+      if (!a) return never(authority.includes("@") ? "not-a-reference" : "pointer");
+      if (!a[2]) return never("missing-chain-id");
       return accepted(`web3://${a[1].toLowerCase()}:${a[2]}${tail}`);
     }
-    if (authority.includes("@")) return never("userinfo: a credential in a public record");
+    if (authority.includes("@")) return never("credential");
     const gateway = tail.match(/^\/(bzz|ipfs)\/([\s\S]*)$/);
     if (gateway) return carrierSpelling(gateway[1], `//${gateway[2]}`);
     return accepted(`https://${authority.toLowerCase()}${tail}`);
@@ -173,8 +193,17 @@ export function locatorSpelling(hex) {
 
 const ROOT = "b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a";
 const SWARM = `bzz://${ROOT}/`;
-/** 128 digits: the reference, then 64 digits standing for a decryption key (made up for this file; it opens nothing). */
-const ENCRYPTED = `${ROOT}${"0123456789abcdef".repeat(4)}`;
+/** The key-shape cases are built from one 64-digit reference and one 64-digit string standing for a decryption key
+ *  (made up for this file; it opens nothing). REF128 is the shape of an encrypted reference: the address, then the key. */
+const REF = ROOT;
+const KEY = "0123456789abcdef".repeat(4);
+const REF128 = `${REF}${KEY}`;
+/** Every other character in uppercase. */
+const MIXED = [...REF128].map((c, i) => (i % 2 ? c.toUpperCase() : c)).join("");
+/** Every character written as its percent-escape, so only the decoded text shows the digits. */
+const ESCAPED = [...REF128].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("");
+/** The 128 digits with a `g` between every 16 of them: one token, no run longer than 16. */
+const SPACED = REF128.match(/.{16}/g).join("g");
 const CID = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
 const CID_V0 = "QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR";
 const IPFS = `ipfs://${CID}`;
@@ -183,74 +212,104 @@ const CONTRACT = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
 const WEB3 = `web3://${CONTRACT}:31337/docs/kite.txt`;
 const SAME = Symbol("the locator is its own canonical spelling");
 const A = "accepted", R = "refused", N = "never-publish";
-const filled = (prefix, n) => `${prefix}${"a".repeat(n - prefix.length)}`;
+/** `prefix` filled to `n` bytes with `x`, which is not a hex digit (a long run of `a` would be key-shaped). */
+const filled = (prefix, n) => `${prefix}${"x".repeat(n - prefix.length)}`;
+const KEYED = "128 hex digits in one token: it may carry a decryption key";
 
-/** [label, locator (a string, or hex when it has a byte outside 0x21..0x7e), class, canonical (SAME, a string, or
- *  null), note]. */
+/** [label, locator (a string, or hex when it has a byte outside 0x21..0x7e), expected class, expected reason (a
+ *  never-publish token, else null), expected canonical (SAME, a string, or null), note]. The row written to the file
+ *  is computed by `locatorSpelling`; these expectations are what it is checked against. */
 const CASES = [
   // Swarm: one location, many admitted spellings
-  ["swarm: the canonical root", SWARM, A, SAME, "bzz://, the 64-digit manifest reference in lowercase hex, one slash: the manifest's index document"],
-  ["swarm: the bare root", `bzz://${ROOT}`, A, SWARM, "admitted, and another record: an SDK writes the slash"],
-  ["swarm: uppercase scheme", `BZZ://${ROOT}/`, A, SWARM, "the chain folds nothing: an SDK writes the scheme in lowercase"],
-  ["swarm: uppercase hex", `bzz://${ROOT.toUpperCase()}/`, A, SWARM, "an SDK writes the reference in lowercase hex"],
-  ["swarm: uppercase scheme and hex, no slash", `BZZ://${ROOT.toUpperCase()}`, A, SWARM, "the three differences at once"],
-  ["swarm: a 0x-prefixed reference", `bzz://0x${ROOT}/`, A, SWARM, "decided from the convention's words (lowercase hex, no 0x): the digits name the same manifest, so a reader may strip the prefix and an SDK writes it without"],
-  ["swarm: a path", `bzz://${ROOT}/assets/kite%20photo.png`, A, SAME, "a file inside a collection; the space is %20"],
-  ["swarm: a path with a lowercase escape", `bzz://${ROOT}/caf%c3%a9/kite.txt`, A, `bzz://${ROOT}/caf%C3%A9/kite.txt`, "an escape is written in uppercase hex"],
-  ["swarm: a path with an unescaped parenthesis", `bzz://${ROOT}/kite(1).png`, A, `bzz://${ROOT}/kite%281%29.png`, "only A-Z a-z 0-9 - . _ ~ stay bare; ( and ) are admitted by the rule and written %28 and %29"],
-  ["swarm: a path with an escaped unreserved byte", `bzz://${ROOT}/kite%2Dphoto%7E1.png`, A, `bzz://${ROOT}/kite-photo~1.png`, "no byte inside A-Z a-z 0-9 - . _ ~ is written as an escape"],
-  ["swarm: a query", `bzz://${ROOT}/?v=2`, A, SWARM, "no query on Arweave, IPFS or Swarm"],
-  ["swarm: a fragment", `bzz://${ROOT}/#top`, A, SWARM, "no fragment on any carrier"],
-  ["swarm: a path, a query and a fragment", `bzz://${ROOT}/assets/kite%20photo.png?v=2#top`, A, `bzz://${ROOT}/assets/kite%20photo.png`, "the path stays, the query and the fragment go"],
-  // Swarm: admitted by the rule, never written
-  ["swarm: a 128-digit encrypted reference", `bzz://${ENCRYPTED}`, N, null, "the last 64 digits are the decryption key: whoever reads the record can read the plaintext, for as long as the chain exists. Never put in a record, a log or a URL. Encrypt before uploading and publish the public reference of the ciphertext"],
-  ["swarm: a 128-digit encrypted reference with a slash", `bzz://${ENCRYPTED}/`, N, null, "it carries its decryption key, with or without the slash"],
-  ["swarm: a 128-digit encrypted reference with a path", `bzz://${ENCRYPTED}/assets/kite.png`, N, null, "it carries its decryption key: an encrypted manifest's reference too"],
-  ["swarm: a 0x-prefixed 128-digit reference", `bzz://0x${ENCRYPTED}/`, N, null, "it carries its decryption key under any spelling"],
-  ["swarm: an ENS name", "bzz://efs.eth/whitepaper.pdf", N, null, "a pointer its owner moves, not a location of fixed bytes"],
-  ["swarm: userinfo and a port", `bzz://user@${ROOT}:1633/`, N, null, "the authority is the reference alone; the convention gives this no spelling"],
-  ["swarm: no authority", "bzz:x", N, null, "the rule admits any scheme and one byte after the colon; this names no reference"],
-  ["swarm: dot segments", `bzz://${ROOT}/assets/../kite.txt`, N, null, "one reader removes the dot segment and another asks the manifest for it as written: two files behind one locator"],
-  ["swarm: an escaped dot segment", `bzz://${ROOT}/assets/%2E%2E/kite.txt`, N, null, "the same dot segment, escaped"],
-  ["swarm: a malformed escape", `bzz://${ROOT}/100%zz.txt`, N, null, "% is not followed by two hex digits, so the path has no bytes to spell; a literal % is written %25"],
-  ["swarm: a truncated escape", `bzz://${ROOT}/kite%2`, N, null, "the same: an escape cut short"],
+  ["swarm: the canonical root", SWARM, A, null, SAME, "bzz://, the 64-digit manifest reference in lowercase hex, one slash: the manifest's index document"],
+  ["swarm: the bare root", `bzz://${ROOT}`, A, null, SWARM, "admitted, and another record: an SDK writes the slash"],
+  ["swarm: uppercase scheme", `BZZ://${ROOT}/`, A, null, SWARM, "the chain folds nothing: an SDK writes the scheme in lowercase"],
+  ["swarm: uppercase hex", `bzz://${ROOT.toUpperCase()}/`, A, null, SWARM, "an SDK writes the reference in lowercase hex"],
+  ["swarm: uppercase scheme and hex, no slash", `BZZ://${ROOT.toUpperCase()}`, A, null, SWARM, "the three differences at once"],
+  ["swarm: a 0x-prefixed reference", `bzz://0x${ROOT}/`, A, null, SWARM, "decided from the convention's words (lowercase hex, no 0x): the digits name the same manifest, so a reader may strip the prefix and an SDK writes it without"],
+  ["swarm: a path", `bzz://${ROOT}/assets/kite%20photo.png`, A, null, SAME, "a file inside a collection; the space is %20"],
+  ["swarm: a path with a lowercase escape", `bzz://${ROOT}/caf%c3%a9/kite.txt`, A, null, `bzz://${ROOT}/caf%C3%A9/kite.txt`, "an escape is written in uppercase hex"],
+  ["swarm: a path with an unescaped parenthesis", `bzz://${ROOT}/kite(1).png`, A, null, `bzz://${ROOT}/kite%281%29.png`, "only A-Z a-z 0-9 - . _ ~ stay bare; ( and ) are admitted by the rule and written %28 and %29"],
+  ["swarm: a path with an escaped unreserved byte", `bzz://${ROOT}/kite%2Dphoto%7E1.png`, A, null, `bzz://${ROOT}/kite-photo~1.png`, "no byte inside A-Z a-z 0-9 - . _ ~ is written as an escape"],
+  ["swarm: a query", `bzz://${ROOT}/?v=2`, A, null, SWARM, "no query on Arweave, IPFS or Swarm"],
+  ["swarm: a fragment", `bzz://${ROOT}/#top`, A, null, SWARM, "no fragment on any carrier"],
+  ["swarm: a path, a query and a fragment", `bzz://${ROOT}/assets/kite%20photo.png?v=2#top`, A, null, `bzz://${ROOT}/assets/kite%20photo.png`, "the path stays, the query and the fragment go"],
+  // never published: the key-shape rule (convention.neverPublish.keyShaped), every case admitted by the chain
+  ["key-shaped: a 128-digit encrypted reference with a slash", `bzz://${REF128}/`, N, "key-shaped", null, "the last 64 digits are the decryption key: whoever reads the record can read the plaintext, for as long as the chain exists. Never put in a record, a log or a URL. Encrypt before uploading and publish the public reference of the ciphertext"],
+  ["key-shaped: a 128-digit encrypted reference", `bzz://${REF128}`, N, "key-shaped", null, `${KEYED}, with or without the slash`],
+  ["key-shaped: a 128-digit encrypted reference with a path", `bzz://${REF128}/path/file`, N, "key-shaped", null, `${KEYED}: an encrypted manifest's reference too`],
+  ["key-shaped: uppercase hex, with a slash", `bzz://${REF128.toUpperCase()}/`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: uppercase hex", `bzz://${REF128.toUpperCase()}`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: uppercase hex, with a path", `bzz://${REF128.toUpperCase()}/path/file`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: mixed case, with a slash", `bzz://${MIXED}/`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: mixed case", `bzz://${MIXED}`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: mixed case, with a path", `bzz://${MIXED}/path/file`, N, "key-shaped", null, `${KEYED}; either case counts`],
+  ["key-shaped: a 0x-prefixed 128-digit reference", `bzz://0x${REF128}/`, N, "key-shaped", null, "the 0x adds nothing and takes nothing away: still one token, 129 hex-digit characters with its 0"],
+  ["key-shaped: an https gateway URL", `https://gateway.example/bzz/${REF128}/`, N, "key-shaped", null, `${KEYED}, behind a gateway as anywhere`],
+  ["key-shaped: a subdomain gateway", `https://${REF128}.bzz.example/`, N, "key-shaped", null, "not a valid DNS name (a label is at most 63 bytes): the rule is about shape, under every scheme"],
+  ["key-shaped: a query value", `https://gateway.example/read?ref=${REF128}`, N, "key-shaped", null, "? and = are separators, so the value is a token of its own"],
+  ["key-shaped: every digit percent-escaped", `https://gateway.example/bzz/${ESCAPED}/`, N, "key-shaped", null, "only the decoded text shows the 128 digits: each well-formed %XX is decoded before the tokens are counted. A rule that decodes the whole locator agrees"],
+  ["key-shaped: a malformed escape beside a fully escaped key", `https://gateway.example/a%zz/bzz/${ESCAPED}/`, N, "key-shaped", null, "%zz is left as it is and the well-formed escapes are decoded on their own. A rule that decodes the whole locator and scans the raw text when that fails agrees: an escaped key is never hidden, because each escape is itself two hex digits"],
+  ["key-shaped: two halves in one token", `https://gateway.example/bzz/${REF}-${KEY}/`, N, "key-shaped", null, "- is not a separator: the digits are counted per token, not as a run"],
+  ["key-shaped: digits with other letters between them", `https://gateway.example/bzz/${SPACED}/`, N, "key-shaped", null, "a g after every 16 digits: no run is longer than 16, and the token still holds 128 hex-digit characters"],
+  ["key-shaped: bzz-raw", `bzz-raw://${REF128}`, N, "key-shaped", null, "every scheme but data: is covered"],
+  ["key-shaped: swarm", `swarm://${REF128}`, N, "key-shaped", null, "every scheme but data: is covered"],
+  ["key-shaped: after an IPFS CID", `ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy/${REF128}`, N, "key-shaped", null, "any token of the locator counts, on any carrier"],
+  ["key-shaped: an unrelated 128-digit file name", `https://cdn.example/files/${REF128}.bin`, N, "key-shaped", null, "the digits stand for a SHA-512 digest used as a file name: refused too. The accepted cost of a rule about shape, because a published key can never be withdrawn"],
+  ["key-shaped: 129 hex digits", `bzz://${REF128}0/`, N, "key-shaped", null, "more than 128 still counts"],
+  ["key-shaped: 192 hex digits", `bzz://${REF128}${REF}/`, N, "key-shaped", null, "more than 128 still counts"],
+  // the boundaries of the key-shape rule: NOT key-shaped, so the class is the rest of the convention's
+  ["not key-shaped: two tokens of 64 digits", `bzz://${REF}/${KEY}`, A, null, SAME, "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64, and this is an ordinary path"],
+  ["not key-shaped: 127 hex digits in one token", `https://gateway.example/files/${REF128.slice(0, 127)}`, A, null, SAME, "one digit short of the rule"],
+  ["not key-shaped: data:", `data:text/plain,${REF128}`, A, null, SAME, "the exemption: a data: URI holds the bytes themselves. An SDK's other rules for data: are outside this file"],
+  ["not key-shaped: a long non-ASCII path", `bzz://${REF}/${"%E4%B8%AD".repeat(60)}`, A, null, SAME, "60 times the character U+4E2D: its 360 escape digits are not counted, because a byte of 0x80 or above decodes to ~"],
+  ["not key-shaped: a long non-ASCII path beside a malformed escape", `bzz://${REF}/a%zz/${"%E4%B8%AD".repeat(60)}`, N, "malformed-escape", null, "this case pins one difference: a rule that decodes the whole locator and scans the raw text when that fails counts the 360 escape digits and calls it key-shaped. This rule decodes each escape on its own and does not. It is still never published, for the malformed escape in its path"],
+  // never published for another reason (convention.neverPublish.reasons)
+  ["swarm: an ENS name", "bzz://efs.eth/whitepaper.pdf", N, "pointer", null, "a pointer its owner moves, not a location of fixed bytes"],
+  ["swarm: userinfo and a port", `bzz://user@${ROOT}:1633/`, N, "not-a-reference", null, "the authority is the reference alone; the convention gives this no spelling"],
+  ["swarm: no authority", "bzz:x", N, "not-a-reference", null, "the rule admits any scheme and one byte after the colon; this names no reference"],
+  ["swarm: dot segments", `bzz://${ROOT}/assets/../kite.txt`, N, "dot-segment", null, "one reader removes the dot segment and another asks the manifest for it as written: two files behind one locator"],
+  ["swarm: an escaped dot segment", `bzz://${ROOT}/assets/%2E%2E/kite.txt`, N, "dot-segment", null, "the same dot segment, escaped"],
+  ["swarm: a malformed escape", `bzz://${ROOT}/100%zz.txt`, N, "malformed-escape", null, "% is not followed by two hex digits, so the path has no bytes to spell; a literal % is written %25"],
+  ["swarm: a truncated escape", `bzz://${ROOT}/kite%2`, N, "malformed-escape", null, "the same: an escape cut short"],
   // IPFS
-  ["ipfs: a CIDv1 in base32", IPFS, A, SAME, "ipfs://, the CID as CIDv1 in lowercase base32, nothing after a bare CID"],
-  ["ipfs: a CIDv1 with a path", `${IPFS}/hello.txt`, A, SAME, "a slash and the path"],
-  ["ipfs: a slash after a bare CID", `${IPFS}/`, A, IPFS, "nothing after a bare CID"],
-  ["ipfs: a CIDv0", `ipfs://${CID_V0}`, A, IPFS, "a Qm… CIDv0 is converted to CIDv1 in base32, keeping its multihash: version 1, codec dag-pb (0x70), sha2-256"],
-  ["ipfs: a CIDv0 with a path", `ipfs://${CID_V0}/hello.txt`, A, `${IPFS}/hello.txt`, "the CID is converted, the path stays"],
-  ["ipfs: an ipns name", "ipns://docs.ipfs.tech/concepts/", N, null, "a name its owner moves, not a location of fixed bytes"],
+  ["ipfs: a CIDv1 in base32", IPFS, A, null, SAME, "ipfs://, the CID as CIDv1 in lowercase base32, nothing after a bare CID"],
+  ["ipfs: a CIDv1 with a path", `${IPFS}/hello.txt`, A, null, SAME, "a slash and the path"],
+  ["ipfs: a slash after a bare CID", `${IPFS}/`, A, null, IPFS, "nothing after a bare CID"],
+  ["ipfs: a CIDv0", `ipfs://${CID_V0}`, A, null, IPFS, "a Qm… CIDv0 is converted to CIDv1 in base32, keeping its multihash: version 1, codec dag-pb (0x70), sha2-256"],
+  ["ipfs: a CIDv0 with a path", `ipfs://${CID_V0}/hello.txt`, A, null, `${IPFS}/hello.txt`, "the CID is converted, the path stays"],
+  ["ipfs: an ipns name", "ipns://docs.ipfs.tech/concepts/", N, "pointer", null, "a name its owner moves, not a location of fixed bytes"],
   // Arweave
-  ["arweave: a 43-character id", ARWEAVE, A, SAME, "ar:// and the id exactly as issued (base64url is case-sensitive)"],
-  ["arweave: an ArNS name", "ar://ardrive", N, null, "a name its owner moves, not a location of fixed bytes"],
+  ["arweave: a 43-character id", ARWEAVE, A, null, SAME, "ar:// and the id exactly as issued (base64url is case-sensitive)"],
+  ["arweave: an ArNS name", "ar://ardrive", N, "pointer", null, "a name its owner moves, not a location of fixed bytes"],
   // web3://
-  ["web3: a lowercase address and a chain id", WEB3, A, SAME, "the contract's address in lowercase hex and the chain id always written"],
-  ["web3: a checksummed address", `web3://${getAddress(CONTRACT)}:31337/docs/kite.txt`, A, WEB3, "an SDK writes the address in lowercase"],
-  ["web3: no chain id", `web3://${CONTRACT}/docs/kite.txt`, N, null, "an SDK refuses to write it: without the chain id the same address is another contract on another chain"],
-  ["web3: a name", "web3://efs.eth:1/docs/kite.txt", N, null, "never a name: its owner can point it at another contract"],
+  ["web3: a lowercase address and a chain id", WEB3, A, null, SAME, "the contract's address in lowercase hex and the chain id always written"],
+  ["web3: a checksummed address", `web3://${getAddress(CONTRACT)}:31337/docs/kite.txt`, A, null, WEB3, "an SDK writes the address in lowercase"],
+  ["web3: no chain id", `web3://${CONTRACT}/docs/kite.txt`, N, "missing-chain-id", null, "an SDK refuses to write it: without the chain id the same address is another contract on another chain"],
+  ["web3: a name", "web3://efs.eth:1/docs/kite.txt", N, "pointer", null, "never a name: its owner can point it at another contract"],
   // https
-  ["https: an uppercase host", "https://Example.COM/Files/kite.txt", A, "https://example.com/Files/kite.txt", "the host in lowercase, the rest exactly as the host serves it"],
-  ["https: a fragment", "https://example.com/files/kite.txt#top", A, "https://example.com/files/kite.txt", "no fragment on any carrier"],
-  ["https: a gateway URL of a Swarm root", `https://gateway.example/bzz/${ROOT}/`, A, SWARM, "an SDK writes the carrier's own scheme, never an https URL of one gateway"],
-  ["https: a gateway URL of an IPFS CID", `https://gateway.example/ipfs/${CID}/hello.txt`, A, `${IPFS}/hello.txt`, "an SDK writes the carrier's own scheme, never an https URL of one gateway"],
-  ["https: a gateway URL of a 128-digit Swarm reference", `https://gateway.example/bzz/${ENCRYPTED}/`, N, null, "it carries its decryption key, behind a gateway as anywhere"],
+  ["https: an uppercase host", "https://Example.COM/Files/kite.txt", A, null, "https://example.com/Files/kite.txt", "the host in lowercase, the rest exactly as the host serves it"],
+  ["https: a fragment", "https://example.com/files/kite.txt#top", A, null, "https://example.com/files/kite.txt", "no fragment on any carrier"],
+  ["https: a gateway URL of a Swarm root", `https://gateway.example/bzz/${ROOT}/`, A, null, SWARM, "an SDK writes the carrier's own scheme, never an https URL of one gateway"],
+  ["https: a gateway URL of an IPFS CID", `https://gateway.example/ipfs/${CID}/hello.txt`, A, null, `${IPFS}/hello.txt`, "an SDK writes the carrier's own scheme, never an https URL of one gateway"],
+  ["https: userinfo", "https://kite:secret@example.com/files/kite.txt", N, "credential", null, "a user name and a password in a record that is public for as long as the chain exists"],
   // the rule has no scheme list
-  ["a scheme that does not exist yet", "kite+v2-beta.1://anywhere/kite.txt", A, SAME, "every scheme letter the grammar allows; the rule has no scheme allowlist, and the convention asks only a lowercase scheme and no fragment"],
-  ["the shortest locator", "a:b", A, SAME, "a one-letter scheme and one byte after the colon"],
-  [`${LOCATOR_MAX} bytes`, filled("https://example.com/", LOCATOR_MAX), A, SAME, "the longest locator the rule admits"],
+  ["a scheme that does not exist yet", "kite+v2-beta.1://anywhere/kite.txt", A, null, SAME, "every scheme letter the grammar allows; the rule has no scheme allowlist, and the convention asks only a lowercase scheme and no fragment"],
+  ["the shortest locator", "a:b", A, null, SAME, "a one-letter scheme and one byte after the colon"],
+  ["nothing but a fragment", "kite:#top", N, "fragment-only", null, "admitted by the rule (one byte follows the colon); without its fragment nothing is left to write"],
+  [`${LOCATOR_MAX} bytes`, filled("https://example.com/", LOCATOR_MAX), A, null, SAME, "the longest locator the rule admits"],
   // refused by the rule
-  ["refused: empty", "", R, null, "locatorLength is 0"],
-  [`refused: ${LOCATOR_MAX + 1} bytes`, filled("https://example.com/", LOCATOR_MAX + 1), R, null, "one byte over the bound; the length is judged before the grammar"],
-  ["refused: a space", `bzz://${ROOT}/kite photo.png`, R, null, "0x20 is outside 0x21..0x7e: write %20"],
-  ["refused: a control byte", stringToHex(`bzz://${ROOT}/kite\n.png`), R, null, "a line feed: no control byte is ever admitted (the gateway puts the locator in a header)"],
-  ["refused: DEL", stringToHex(`bzz://${ROOT}/kite\u007f.png`), R, null, "0x7f is not printable"],
-  ["refused: a non-ASCII byte", stringToHex(`bzz://${ROOT}/caf\u00e9.txt`), R, null, "UTF-8 bytes are written as escapes: caf%C3%A9.txt"],
-  ["refused: no colon", `bzz//${ROOT}`, R, null, "the first byte that is not a scheme byte must be a colon"],
-  ["refused: a scheme that starts with a digit", "3d://model.glb", R, null, "a scheme starts with a letter"],
-  ["refused: a byte the scheme grammar does not allow", "b_z://kite", R, null, "an underscore before the first colon"],
-  ["refused: nothing after the colon", "bzz:", R, null, "at least one byte follows the colon"],
-  ["refused: nothing before the colon", "://kite", R, null, "the scheme is empty"],
+  ["refused: empty", "", R, null, null, "locatorLength is 0"],
+  [`refused: ${LOCATOR_MAX + 1} bytes`, filled("https://example.com/", LOCATOR_MAX + 1), R, null, null, "one byte over the bound; the length is judged before the grammar"],
+  ["refused: a space", `bzz://${ROOT}/kite photo.png`, R, null, null, "0x20 is outside 0x21..0x7e: write %20"],
+  ["refused: a control byte", stringToHex(`bzz://${ROOT}/kite\n.png`), R, null, null, "a line feed: no control byte is ever admitted (the gateway puts the locator in a header)"],
+  ["refused: DEL", stringToHex(`bzz://${ROOT}/kite\u007f.png`), R, null, null, "0x7f is not printable"],
+  ["refused: a non-ASCII byte", stringToHex(`bzz://${ROOT}/caf\u00e9.txt`), R, null, null, "UTF-8 bytes are written as escapes: caf%C3%A9.txt"],
+  ["refused: no colon", `bzz//${ROOT}`, R, null, null, "the first byte that is not a scheme byte must be a colon"],
+  ["refused: a scheme that starts with a digit", "3d://model.glb", R, null, null, "a scheme starts with a letter"],
+  ["refused: a byte the scheme grammar does not allow", "b_z://kite", R, null, null, "an underscore before the first colon"],
+  ["refused: nothing after the colon", "bzz:", R, null, null, "at least one byte follows the colon"],
+  ["refused: nothing before the colon", "://kite", R, null, null, "the scheme is empty"],
 ];
 
 /** [label, media, note]: the canonical form is computed by `mediaTypeCanonical`, never typed. */
@@ -283,27 +342,31 @@ export function locatorVectors(plan) {
   const T = { external: id("files-external/1"), bytes: id("files-bytes/1") };
   const sentinel = keys.record(T.bytes, sha256("0x"));
 
-  const locators = CASES.map(([label, given, cls, expected, note]) => {
+  const locators = CASES.map(([label, given, cls, reason, expected, note]) => {
     // the empty locator is "" (hex 0x); a case with a byte outside 0x21..0x7e is given as hex
     const hex = given === "" ? "0x" : hexOf(given);
     const printable = given !== "" && !given.startsWith("0x");
     const ruleCode = locatorRefusal(hex);
-    const canonical = expected === SAME ? given : expected;
+    // the row is what the convention's reference implementation computes; the table is what it is checked against
     const computed = locatorSpelling(hex);
-    assert.equal(computed.class, cls, `${label}: the table says ${cls}, locatorSpelling says ${computed.class}`);
-    assert.equal(computed.canonical, canonical, `${label}: the table's canonical spelling differs from locatorSpelling's`);
-    assert.equal(ruleCode === 0, cls !== R, `${label}: class ${cls} with rule code ${ruleCode}`);
-    assert.equal(canonical !== null, cls === A, `${label}: only an accepted locator has a canonical spelling`);
-    if (canonical !== null) {
-      assert.equal(locatorRefusal(stringToHex(canonical)), 0, `${label}: the canonical spelling is not admitted`);
-      assert.deepEqual(locatorSpelling(stringToHex(canonical)), accepted(canonical), `${label}: the canonical spelling is not its own canonical spelling`);
+    assert.equal(computed.class, cls, `${label}: the table expects ${cls}, locatorSpelling computes ${computed.class} (${computed.reason})`);
+    assert.equal(computed.reason, reason, `${label}: the table expects the reason ${reason}, locatorSpelling computes ${computed.reason}`);
+    assert.equal(computed.canonical, expected === SAME ? given : expected, `${label}: the table's canonical spelling differs from locatorSpelling's`);
+    assert.equal(ruleCode === 0, computed.class !== R, `${label}: class ${computed.class} with rule code ${ruleCode}`);
+    assert.equal(computed.canonical !== null, computed.class === A, `${label}: only an accepted locator has a canonical spelling`);
+    assert.equal(computed.reason !== null, computed.class === N, `${label}: only a never-publish locator has a reason`);
+    if (printable) assert.equal(carriesKey(given), computed.reason === "key-shaped", `${label}: carriesKey and the reason disagree`);
+    if (computed.canonical !== null) {
+      assert.equal(locatorRefusal(stringToHex(computed.canonical)), 0, `${label}: the canonical spelling is not admitted`);
+      assert.deepEqual(locatorSpelling(stringToHex(computed.canonical)), accepted(computed.canonical), `${label}: the canonical spelling is not its own canonical spelling`);
     }
     assert.ok(note, `${label}: a note`);
     const row = { label };
     if (printable) row.locator = given;
-    return { ...row, locatorHex: hex, length: (hex.length - 2) / 2, ruleCode, class: cls, canonical, note };
+    return { ...row, locatorHex: hex, length: (hex.length - 2) / 2, ruleCode, class: computed.class, reason: computed.reason, canonical: computed.canonical, note };
   });
   assert.equal(new Set(locators.map((l) => l.locatorHex)).size, locators.length, "two cases with the same locator");
+  for (const token of Object.keys(NEVER_PUBLISH_REASONS)) assert.ok(locators.some((l) => l.reason === token), `no case has the reason ${token}`);
 
   const media = MEDIA.map(([label, m, note]) => {
     const hex = stringToHex(m);
@@ -354,11 +417,24 @@ export function locatorVectors(plan) {
       },
       limit: "an SDK handed bzz://<ref>/kite.txt cannot know that kite.txt is the manifest's index document without reading the manifest, so only the SDK that uploaded the file can promise the empty-path form. Nor can the text tell a Swarm feed or an access-controlled (ACT) reference from a public root: the SDK that made the reference knows",
       classes: {
-        accepted: "the rule admits it (ruleCode 0) and an SDK may read it. canonical is the spelling an SDK writes for that location: equal to the locator when it already is that spelling",
-        refused: "the rule refuses it (ruleCode 5 or 6); canonical is null",
-        "never-publish": "the rule ADMITS it (ruleCode 0), and an SDK refuses to write it: it has no canonical spelling (canonical is null) and the note says why. A client never shows a 128-digit Swarm reference",
+        accepted: "the rule admits it (ruleCode 0) and an SDK may read it. canonical is the spelling an SDK writes for that location: equal to the locator when it already is that spelling. reason is null",
+        refused: "the rule refuses it (ruleCode 5 or 6); canonical and reason are null",
+        "never-publish": "the rule ADMITS it (ruleCode 0), and an SDK refuses to write it: it has no canonical spelling (canonical is null), reason is the fixed token of the rule that put it there (neverPublish.reasons) and the note says why. The class has more than one reason; test rule by rule",
       },
-      reference: "tools/locator-vectors.mjs locatorSpelling computes the class and the canonical spelling of every case here, and the generator fails when it disagrees with the table. It reads an https URL whose path starts /bzz/<reference> or /ipfs/<CID> as a gateway URL of that carrier; a gateway URL of another shape (a subdomain gateway, an Arweave gateway) cannot be told from an ordinary https URL by its text",
+      neverPublish: {
+        keyShaped: {
+          reason: "key-shaped",
+          rule: "trim the locator. A data: locator is exempt. Decode each well-formed %XX on its own: an ASCII byte becomes itself; a byte of 0x80 or above becomes ~, which is neither a hex digit nor a separator; a malformed escape is left as it is. Split the text into tokens on any run of / ? # & = . @ : ; , + or whitespace. The locator is never published when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
+          decoding: "each well-formed %XX is decoded on its own, so the digits of an escaped non-ASCII byte are never counted: a long escaped name is not key-shaped, with or without a malformed escape beside it. A rule that decodes the whole locator and scans the raw text when that fails gives the same answer on every case of this file but one: it counts those digits beside a malformed escape, a false positive this rule does not have. An escaped key is caught by both, because each escape is itself two hex digits",
+          why: "128 hex digits are the shape of an encrypted Swarm reference: the 64-digit address, then the 64-digit decryption key. Whoever reads the record can read the plaintext, and a record is public for as long as the chain exists, so a published key can never be withdrawn. The rule is deliberately broad for that reason. The chain admits every such locator: a rule on an immutable contract that refused 128 digits would be evaded by a path, another letter case or a gateway URL",
+          cost: "a locator that holds 128 hex digits in one token for another reason is refused too: an https URL whose file name is a SHA-512 digest, for example. That is the accepted cost",
+          doesNotDetect: "a key re-encoded another way: as a base32 CID, as base64, split across two tokens",
+          sameRule: "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/deploy-plan.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference (sdk-v2 215beef) byte for byte in behaviour",
+          order: "asked first, of the whole locator, before any carrier's own rules: a locator that is key-shaped has the reason key-shaped whatever else is wrong with it",
+        },
+        reasons: NEVER_PUBLISH_REASONS,
+      },
+      reference: "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/deploy-plan.mjs carriesKey), and the generator fails when it disagrees with the table of expectations. It reads an https URL whose path starts /bzz/<reference> or /ipfs/<CID> as a gateway URL of that carrier; a gateway URL of another shape (a subdomain gateway, an Arweave gateway) cannot be told from an ordinary https URL by its text",
     },
     mediaConvention: {
       status: "a convention, never enforced: the chain never normalizes a media type, so every admitted spelling other than the canonical one is admitted and never written by an SDK, and two spellings are two records",
