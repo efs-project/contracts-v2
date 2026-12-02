@@ -16,15 +16,15 @@
     "id": "efs/locators/1",
     "status": "a convention, never enforced: what an SDK writes, not what the rule checks. A reader accepts every admitted spelling",
     "why": "a location record is its length, its sha256, its locator and its media type, compared byte for byte; one spelling per location gives the same location of the same bytes the same record id, stored once",
-    "writer": "the writer never repairs a locator: it converts the few spellings listed under rules (letter case, a CID's multibase, the slash after a Swarm root, percent-escapes) and REFUSES everything else. A query, a fragment, a 0x prefix, an empty segment, an escaped slash, a dot segment or a malformed escape is refused, never stripped or fixed. The reference here is a port of the v2 SDK's writer (sdk-v2 main 69fd1f6: checkLocator and canonicalLocator), and a differential run of the two over every case of this file shows no difference",
+    "writer": "the writer never repairs a locator: it converts the few spellings listed under rules (letter case, a CID's multibase, the slash after a Swarm root, percent-escapes) and REFUSES everything else. A query, a fragment, a 0x prefix, an empty segment, an escaped slash, a dot segment or a malformed escape is refused, never stripped or fixed. The reference here is a port of the v2 SDK's writer (checkLocator and canonicalLocator at sdk-v2 e65d0b5, branch feat/2026-12-01-swarm-release), and a differential run of the two over every case of this file shows no difference",
     "rules": {
       "everyCarrier": "the scheme in lowercase; no fragment (a locator with a fragment is refused); the one spelling must itself be publishable: at most 2,048 bytes and not key-shaped",
       "arweave, ipfs and swarm": "the scheme, an optional //, the id up to the first /, then the path. No query. A path is its UTF-8 bytes, segment by segment: each segment is percent-decoded as UTF-8 and written with every byte outside A-Z a-z 0-9 - . _ ~ as %XX in uppercase hex and no byte inside that set escaped. Refused: a . or .. segment (plain or escaped), an escaped slash inside a segment, an empty segment before the last, a malformed escape, escapes that are not UTF-8 text, a backslash. An empty LAST segment (a trailing slash) is kept",
       "swarm": "bzz://, the 64-digit manifest reference in lowercase hex, one /, then the path. Uppercase digits are lowered and a missing slash after the root is written; a 0x prefix, the bah5… CID form, userinfo or a port are refused (bad-id). The path is empty when the manifest's index document is meant, never that document's own name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a /bytes reference",
-      "ipfs": "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…). A CID in any multibase the SDK reads is converted, keeping its bytes: base32 (b, B), base58btc (z), base36 (k, K), base16 (f, F) and a Qm… CIDv0 (which becomes version 1, dag-pb, the same multihash). A base's digits are in the case of its prefix. Nothing after a bare CID (a lone / is dropped), else / and the path. Never ipns://",
+      "ipfs": "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…). A CID in any multibase the SDK reads is converted, keeping its bytes: base32 (b, B), base58btc (z), base36 (k, K), base16 (f, F) and a Qm… CIDv0 (which becomes version 1, dag-pb, the same multihash). A base's digits are in the case of its prefix. Nothing after a bare CID (a lone / is dropped), else / and the path. Never an IPNS name, in ipns:// form or as a libp2p-key CID: a CIDv1 whose codec is libp2p-key (0x72: k51…, or the same key as bafz… or f0172…) names an IPNS record, a pointer its owner moves, and is refused (mutable-name) in every multibase. A content codec (dag-pb, raw and the rest) is unaffected",
       "arweave": "ar:// and the 43-character id exactly as issued (base64url is case-sensitive); nothing after a bare id (a lone / is dropped), else / and the path. Never an ArNS name",
       "web3": "web3://0x<40 hex>:<chainId> and the path and query as given: the address in lowercase hex (never a name, never 0X), the chain id always written, a positive number with no leading zero. No fragment",
-      "https and http": "the host (the whole authority) in lowercase, the rest exactly as given: the path, the query and a port are kept. Refused: userinfo, a fragment, a backslash, a URL the platform's parser rejects, no host. An https URL is never rewritten into a carrier's scheme: a gateway URL (https://gateway.example/bzz/<reference>/) is an https location. An uploader that knows it holds a Swarm reference or a CID writes bzz:// or ipfs://",
+      "https and http": "the host as the WHATWG URL parser serializes it (the parser fetch uses), then everything after the authority exactly as given: the path and the query keep their bytes. The parser's host: lowercase; the default port dropped (:443 on https, :80 on http; any other port kept; an empty port, host:, dropped); an EMPTY userinfo dropped (https://@h/ and https://:@h/ are https://h/); escapes in the host decoded (ex%41mple.com is example.com). Refused: non-empty userinfo (credential), a fragment, a backslash, a URL the platform's parser rejects, no host. An https URL is never rewritten into a carrier's scheme: a gateway URL (https://gateway.example/bzz/<reference>/) is an https location. An uploader that knows it holds a Swarm reference or a CID writes bzz:// or ipfs://",
       "data": "written as given: a media type, a comma and a payload that decodes; no fragment",
       "any other scheme": "the scheme in lowercase, the rest as given; no fragment. The convention knows no further rule for a scheme it has no carrier rules for"
     },
@@ -57,7 +57,7 @@
           "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
         },
         "mutable-name": {
-          "means": "it names something its owner can point elsewhere, not fixed bytes: a bzz:// name such as bzz://site.eth (the SDK's rule), and by this convention an ipns:// name, an Arweave name (the SDK reports bad-id) and a web3:// name (the SDK reports an unsupported locator, with no rule)",
+          "means": "it names something its owner can point elsewhere, not fixed bytes: a bzz:// name such as bzz://site.eth, an IPNS key in CID form under ipfs://, an ipns:// locator and a web3:// name (the SDK's rule for all four), and by this convention an Arweave name (the SDK reports bad-id)",
           "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
         },
         "bad-id": {
@@ -85,7 +85,7 @@
           "name": "this file's own: the SDK refuses these with no rule name"
         }
       },
-      "reasonsNote": "five tokens are the v2 SDK's exported LocatorRule names, so an implementation tests rule by rule against the same names; three are this file's own, for refusals the SDK reports with no rule. Where the convention's reason and the SDK's report differ, the case's note says what the SDK reports: an Arweave name is mutable-name here and bad-id to the SDK; a web3:// name is mutable-name here and an unsupported locator, with no rule, to the SDK; an ipns:// name is mutable-name here and an unsupported scheme to the SDK"
+      "reasonsNote": "five tokens are the v2 SDK's exported LocatorRule names, so an implementation tests rule by rule against the same names; three are this file's own, for refusals the SDK reports with no rule. One case differs from the SDK's report, and its note says so: an Arweave name is mutable-name here and bad-id to the SDK"
     },
     "totals": "totals at the top level counts the cases: by class, by reason token, key-shaped (and of those, admitted by the chain) and sdkSupported false. test/profiles/FilesLocatorVectors.t.sol counts the cases itself and requires the same numbers",
     "reference": "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/locator-key-shape.mjs carriesKey), and the generator fails when it disagrees with the table of expectations, which states nothing about the cases labelled shape:. It is a port of the v2 SDK's writer and is held to it by a differential run"
@@ -103,16 +103,16 @@
     "files-external/1": "0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386"
   },
   "totals": {
-    "locators": 143,
-    "accepted": 56,
-    "neverPublish": 67,
+    "locators": 152,
+    "accepted": 62,
+    "neverPublish": 70,
     "refused": 20,
     "keyShaped": 35,
     "keyShapedAdmitted": 29,
     "sdkUnsupported": 8,
     "byReason": {
       "encrypted-reference": 29,
-      "mutable-name": 4,
+      "mutable-name": 7,
       "bad-id": 5,
       "bad-path": 13,
       "not-publishable": 6,
@@ -1274,6 +1274,45 @@
       "note": "2,048 bytes as given; the CIDv1 is 13 bytes longer, so the one spelling does not fit a record"
     },
     {
+      "label": "ipfs: an IPNS key in CID form",
+      "locator": "ipfs://k51qzi5uqu5dg6lcd99r9gmb963kgugjinxxggwy7o93oagk3f2eg3qcjh7127",
+      "locatorHex": "0x697066733a2f2f6b3531717a6935757175356467366c636439397239676d623936336b6775676a696e787867677779376f39336f61676b33663265673371636a6837313237",
+      "length": 69,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "mutable-name",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a k51… key is a well-formed CIDv1 whose codec is libp2p-key (0x72): it names an IPNS record, a pointer its owner moves, not content. Never an IPNS name, in ipns:// form or as a libp2p-key CID"
+    },
+    {
+      "label": "ipfs: the same IPNS key in base32",
+      "locator": "ipfs://bafzaajaiaejcaaabaibqibiga4eascqlbqgq4dyqcejbgfavcylrqgi2dmob2hq7",
+      "locatorHex": "0x697066733a2f2f6261667a61616a616961656a63616161626169627169626967613465617363716c627167713464797163656a626766617663796c7271676932646d6f6232687137",
+      "length": 72,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "mutable-name",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the codec decides, not the multibase: the same key spelled bafz…"
+    },
+    {
+      "label": "ipfs: the same IPNS key in base16",
+      "locator": "ipfs://f0172002408011220000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "locatorHex": "0x697066733a2f2f663031373230303234303830313132323030303031303230333034303530363037303830393061306230633064306530663130313131323133313431353136313731383139316131623163316431653166",
+      "length": 88,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "mutable-name",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the same key spelled f0172…: version 1, codec 0x72"
+    },
+    {
       "label": "ipfs: an ipns name",
       "locator": "ipns://docs.ipfs.tech/concepts/",
       "locatorHex": "0x69706e733a2f2f646f63732e697066732e746563682f636f6e63657074732f",
@@ -1284,7 +1323,7 @@
       "keyShaped": false,
       "sdkSupported": true,
       "canonical": null,
-      "note": "a name its owner moves, not a location of fixed bytes. The convention forbids it; the SDK has no reader for the scheme and refuses it as an unsupported locator"
+      "note": "a name its owner moves, not a location of fixed bytes. The convention forbids it, and the SDK refuses it with the same rule"
     },
     {
       "label": "arweave: a 43-character id",
@@ -1414,7 +1453,7 @@
       "keyShaped": false,
       "sdkSupported": true,
       "canonical": null,
-      "note": "never a name: its owner can point it at another contract. The SDK reports it as an unsupported locator, with no rule name"
+      "note": "never a name: its owner can point it at another contract"
     },
     {
       "label": "web3: chain id 0",
@@ -1505,7 +1544,7 @@
       "keyShaped": false,
       "sdkSupported": true,
       "canonical": "https://example.com/Files/kite.txt",
-      "note": "the host in lowercase, the rest exactly as the host serves it"
+      "note": "the host as the URL parser writes it (lowercase), everything after it exactly as given"
     },
     {
       "label": "https: an uppercase scheme",
@@ -1534,17 +1573,82 @@
       "note": "a query is part of what the host serves: kept as given"
     },
     {
-      "label": "https: a port",
-      "locator": "https://example.com:8443/files/kite.txt",
-      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d3a383434332f66696c65732f6b6974652e747874",
-      "length": 39,
+      "label": "https: a port that is not the default",
+      "locator": "https://example.com:8443/a",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d3a383434332f61",
+      "length": 26,
       "ruleCode": 0,
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
       "sdkSupported": true,
-      "canonical": "https://example.com:8443/files/kite.txt",
-      "note": "a port is part of the host"
+      "canonical": "https://example.com:8443/a",
+      "note": "a port other than the scheme's default is part of the host and is kept"
+    },
+    {
+      "label": "https: the default port",
+      "locator": "https://example.com:443/A?x=Y",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d3a3434332f413f783d59",
+      "length": 29,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/A?x=Y",
+      "note": "443 is https's default port: the URL parser drops it, so one location is one record"
+    },
+    {
+      "label": "https: an empty userinfo",
+      "locator": "https://@example.com/A?x=Y",
+      "locatorHex": "0x68747470733a2f2f406578616d706c652e636f6d2f413f783d59",
+      "length": 26,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/A?x=Y",
+      "note": "an empty userinfo carries no credential: the URL parser drops it"
+    },
+    {
+      "label": "https: an empty user name and password",
+      "locator": "https://:@example.com/A?x=Y",
+      "locatorHex": "0x68747470733a2f2f3a406578616d706c652e636f6d2f413f783d59",
+      "length": 27,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/A?x=Y",
+      "note": "both empty: dropped, like the lone @"
+    },
+    {
+      "label": "https: an escape in the host",
+      "locator": "https://ex%41mple.com/A?x=Y",
+      "locatorHex": "0x68747470733a2f2f65782534316d706c652e636f6d2f413f783d59",
+      "length": 27,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/A?x=Y",
+      "note": "the URL parser decodes escapes in a host: %41 is A, and the host is written in lowercase"
+    },
+    {
+      "label": "https: every host difference at once",
+      "locator": "HTTPS://@Example.COM:443/A?x=Y",
+      "locatorHex": "0x48545450533a2f2f404578616d706c652e434f4d3a3434332f413f783d59",
+      "length": 30,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/A?x=Y",
+      "note": "the scheme and the host in lowercase, the empty userinfo and the default port dropped; the path and the query keep their case"
     },
     {
       "label": "https: no path",
@@ -1649,6 +1753,19 @@
       "sdkSupported": true,
       "canonical": null,
       "note": "a backslash is a slash to a browser and a letter to other tools: the stored string would not be one URL"
+    },
+    {
+      "label": "http: the default port",
+      "locator": "http://example.com:80/a",
+      "locatorHex": "0x687474703a2f2f6578616d706c652e636f6d3a38302f61",
+      "length": 23,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "http://example.com/a",
+      "note": "80 is http's default port: dropped"
     },
     {
       "label": "http: a plain http URL",

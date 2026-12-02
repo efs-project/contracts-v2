@@ -3,9 +3,9 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "28353e693ffc56add403bf1a448d21faae970397",
-    "tree": "6761e0279497dfec9179c03eba6b6d55b1463ffb",
-    "dirty": 0,
+    "commit": "f139873c9b4f03b7a9eb4609ac38e919d2ef92ca",
+    "tree": "675430006473cbfce23f6afbcb3657c8c7cd4372",
+    "dirty": 1,
     "standardJsonInputHash": null
   },
   "toolchain": {
@@ -3893,7 +3893,7 @@
     "vectors/layout.json": "0xfaf24b138bff4c623dafae929f45239458d909812d64ad0a436e5670bb9607e8",
     "test/vectors/ids.json": "0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1",
     "test/vectors/media.json": "0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206",
-    "test/vectors/locators.json": "0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641",
+    "test/vectors/locators.json": "0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c",
     "test/vectors/numbers.json": "0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf",
     "test/vectors/topics.json": "0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692",
     "test/vectors/names.json": "0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70",
