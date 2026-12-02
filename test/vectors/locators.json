@@ -16,47 +16,79 @@
     "id": "efs/locators/1",
     "status": "a convention, never enforced: what an SDK writes, not what the rule checks. A reader accepts every admitted spelling",
     "why": "a location record is its length, its sha256, its locator and its media type, compared byte for byte; one spelling per location gives the same location of the same bytes the same record id, stored once",
+    "writer": "the writer never repairs a locator: it converts the few spellings listed under rules (letter case, a CID's multibase, the slash after a Swarm root, percent-escapes) and REFUSES everything else. A query, a fragment, a 0x prefix, an empty segment, an escaped slash, a dot segment or a malformed escape is refused, never stripped or fixed. The reference here is a port of the v2 SDK's writer (sdk-v2 main 69fd1f6: checkLocator and canonicalLocator), and a differential run of the two over every case of this file shows no difference",
     "rules": {
-      "everyCarrier": "the scheme in lowercase and no fragment",
-      "arweave, ipfs and swarm": "the carrier's own scheme, never an https URL of one gateway; no query; a path is its UTF-8 bytes, segment by segment, with every byte outside A-Z a-z 0-9 - . _ ~ written %XX in uppercase hex and no byte inside that set encoded",
-      "swarm": "bzz://, the 64-digit manifest reference in lowercase hex (no 0x, not the bah5… CID form), one /, then the path. The path is empty when the manifest's index document is meant, never that document's own name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a /bytes reference",
-      "ipfs": "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…; a Qm… CIDv0 or another base is converted, keeping its multihash), nothing after a bare CID, else / and the path; never ipns://",
-      "arweave": "ar:// and the 43-character id exactly as issued (base64url is case-sensitive); never an ArNS name",
-      "web3": "the contract's address in lowercase hex (never a name) and the chain id always written: web3://0x<40 hex>:<chainId>/<path>",
-      "https": "the host in lowercase, the rest exactly as the host serves it"
+      "everyCarrier": "the scheme in lowercase; no fragment (a locator with a fragment is refused); the one spelling must itself be publishable: at most 2,048 bytes and not key-shaped",
+      "arweave, ipfs and swarm": "the scheme, an optional //, the id up to the first /, then the path. No query. A path is its UTF-8 bytes, segment by segment: each segment is percent-decoded as UTF-8 and written with every byte outside A-Z a-z 0-9 - . _ ~ as %XX in uppercase hex and no byte inside that set escaped. Refused: a . or .. segment (plain or escaped), an escaped slash inside a segment, an empty segment before the last, a malformed escape, escapes that are not UTF-8 text, a backslash. An empty LAST segment (a trailing slash) is kept",
+      "swarm": "bzz://, the 64-digit manifest reference in lowercase hex, one /, then the path. Uppercase digits are lowered and a missing slash after the root is written; a 0x prefix, the bah5… CID form, userinfo or a port are refused (bad-id). The path is empty when the manifest's index document is meant, never that document's own name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a /bytes reference",
+      "ipfs": "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…). A CID in any multibase the SDK reads is converted, keeping its bytes: base32 (b, B), base58btc (z), base36 (k, K), base16 (f, F) and a Qm… CIDv0 (which becomes version 1, dag-pb, the same multihash). A base's digits are in the case of its prefix. Nothing after a bare CID (a lone / is dropped), else / and the path. Never ipns://",
+      "arweave": "ar:// and the 43-character id exactly as issued (base64url is case-sensitive); nothing after a bare id (a lone / is dropped), else / and the path. Never an ArNS name",
+      "web3": "web3://0x<40 hex>:<chainId> and the path and query as given: the address in lowercase hex (never a name, never 0X), the chain id always written, a positive number with no leading zero. No fragment",
+      "https and http": "the host (the whole authority) in lowercase, the rest exactly as given: the path, the query and a port are kept. Refused: userinfo, a fragment, a backslash, a URL the platform's parser rejects, no host. An https URL is never rewritten into a carrier's scheme: a gateway URL (https://gateway.example/bzz/<reference>/) is an https location. An uploader that knows it holds a Swarm reference or a CID writes bzz:// or ipfs://",
+      "data": "written as given: a media type, a comma and a payload that decodes; no fragment",
+      "any other scheme": "the scheme in lowercase, the rest as given; no fragment. The convention knows no further rule for a scheme it has no carrier rules for"
     },
+    "sdkSupported": "true on every case but those of a scheme the v2 SDK has no reader for (magnet:, ftp:, coap+tcp:, a:b, an invented scheme). For those the convention still has a spelling, so their class is the convention's (accepted, or never-publish for a fragment); the SDK refuses to write them as unsupported locators. An implementation may refuse to write a scheme it cannot read: that is its own policy, not this convention",
     "limit": "an SDK handed bzz://<ref>/kite.txt cannot know that kite.txt is the manifest's index document without reading the manifest, so only the SDK that uploaded the file can promise the empty-path form. Nor can the text tell a Swarm feed or an access-controlled (ACT) reference from a public root: the SDK that made the reference knows",
     "classes": {
       "accepted": "the rule admits it (ruleCode 0) and an SDK may read it. canonical is the spelling an SDK writes for that location: equal to the locator when it already is that spelling. reason is null",
       "refused": "the rule refuses it (ruleCode 5 or 6); canonical and reason are null",
       "never-publish": "the rule ADMITS it (ruleCode 0), and an SDK refuses to write it: it has no canonical spelling (canonical is null), reason is the fixed token of the rule that put it there (neverPublish.reasons) and the note says why. The class has more than one reason; test rule by rule"
     },
-    "keyShaped": "on every case, whatever its class: the verdict of the key-shape rule on the locator (neverPublish.keyShaped), computed by tools/locator-key-shape.mjs carriesKey and never typed. The class says what the chain and the convention do; keyShaped says what the shape rule says. An admitted locator with keyShaped true is never-publish with the reason key-shaped; a locator the chain refuses can be key-shaped too and stays refused",
+    "keyShaped": "on every case, whatever its class: the verdict of the key-shape rule on the locator (neverPublish.keyShaped), computed by tools/locator-key-shape.mjs carriesKey and never typed. The class says what the chain and the convention do; keyShaped says what the shape rule says. An admitted locator with keyShaped true is never-publish with the reason encrypted-reference; a locator the chain refuses can be key-shaped too and stays refused",
     "neverPublish": {
       "keyShaped": {
-        "reason": "key-shaped",
-        "rule": "trim the locator. A data: locator is exempt. Delete every tab, line feed and carriage return (URL parsers do). Scan the result and, when it parses as a URL, the parsed URL's href as well (IDNA maps full-width hex digits in a host to ASCII). In each scanned form decode every run of %XX as UTF-8: valid text decodes as decodeURIComponent would give it; bytes that are not text count as the two hex digits each escape was written with. Split on runs of / ? # & = . @ : ; , + or whitespace. The locator is key-shaped when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
+        "reason": "encrypted-reference",
+        "rule": "trim the locator. A data: locator is exempt. Delete every tab, line feed and carriage return (URL parsers do). Scan the result and, when it parses as a URL, the parsed URL's href as well (IDNA maps full-width hex digits in a host to ASCII). In each scanned form decode every run of %XX as UTF-8: valid text decodes as decodeURIComponent would give it; bytes that are not text count as the two hex digits each escape was written with. Split on runs of separators. The locator is key-shaped when any ONE token holds 128 or more hex-digit characters (0-9 a-f A-F), counted per token and NOT required to be consecutive",
+        "separators": "a separator is one of the eleven characters / ? # & = . @ : ; , + or a character of JavaScript's \\s class: U+0009 to U+000D (tab, line feed, vertical tab, form feed, carriage return), U+0020 (space), U+00A0 (no-break space), U+1680, U+2000 to U+200A, U+2028 (line separator), U+2029 (paragraph separator), U+202F, U+205F, U+3000 and U+FEFF. Nothing else separates: not - or _, not U+0085 (next line), not U+200B (zero-width space), not a letter of any script",
+        "byteOrderMark": "a UTF-8 byte-order mark (%EF%BB%BF) at the START of an escape run is dropped by the decode, so it joins what stands on either side of it (<64 digits>%EF%BB%BF<64 digits> is one token of 128). Anywhere else in a run it decodes to U+FEFF, which is in \\s and separates",
         "controlCharacters": "separately from the shape: a locator with an embedded tab, line feed or carriage return is refused on write, key-shaped or not, because the stored string would not be the URL that is fetched. On chain such a locator is refused anyway (ruleCode 6), so its class here is refused",
-        "decoding": "a run of escapes is decoded as a whole and on its own. An escaped separator separates (%2F, %20, and %C2%A0: U+00A0 is whitespace); an escaped letter that is no separator joins (%C3%A9); a long escaped name in another script is text and holds no hex digit; a run that is not UTF-8 text (the raw bytes of a reference, %b0%93…) counts as its hex digits; a doubly escaped digit (%2562) leaves %62, whose two digits count. A malformed escape (%zz) is no escape: it is left as it is and changes nothing about the runs beside it",
+        "decoding": "a run of escapes is decoded as a whole and on its own. An escaped separator separates (%2F, %20, %C2%A0, %E2%80%A8); an escaped character that is no separator joins (%C3%A9, %C2%85, %E2%80%8B); a long escaped name in another script is text and holds no hex digit; a run that is not UTF-8 text (the raw bytes of a reference, %b0%93…) counts as its hex digits; a doubly escaped digit (%2562) leaves %62, whose two digits count. A malformed escape (%zz) is no escape: it is left as it is and changes nothing about the runs beside it",
         "text": "keyShaped is the verdict on the locator read as UTF-8 text. A case given only as locatorHex is decoded as UTF-8 before the rule is asked",
         "why": "128 hex digits are the shape of an encrypted Swarm reference: the 64-digit address, then the 64-digit decryption key. Whoever reads the record can read the plaintext, and a record is public for as long as the chain exists, so a published key can never be withdrawn. The rule is deliberately broad for that reason. The chain admits every such locator: a rule on an immutable contract that refused 128 digits would be evaded by a path, another letter case or a gateway URL",
         "cost": "a locator that holds 128 hex digits in one token for another reason is refused too: an https URL whose file name is a SHA-512 digest, for example. That is the accepted cost",
         "doesNotDetect": "a key re-encoded another way: as a base32 CID, as base64, split across two tokens",
         "sameRule": "the same rule as the v1 SDK, the v1 Explorer and the v2 SDK, pinned here so that every implementation refuses the same locators. The tools twin is tools/locator-key-shape.mjs carriesKey, which mirrors the v2 SDK's carriesEncryptedReference at sdk-v2 main 69fd1f6 (PR efs-project/sdk-v2#40, head 7f38b65) byte for byte in behaviour: the same function as the v1 SDK's containsSwarmKey (efs-project/sdk#12). The cases labelled shape: mirror the SDK's test \"the shared key vectors\". Check an implementation against the keyShaped field of every case",
-        "order": "asked first, of the whole locator, before any carrier's own rules: a locator that is key-shaped has the reason key-shaped whatever else is wrong with it"
+        "order": "asked first, of the whole locator, before any scheme's own rules: an admitted locator that is key-shaped has the reason encrypted-reference whatever else is wrong with it. The one spelling of an accepted locator is asked again, and a key-shaped spelling is not-publishable"
       },
       "reasons": {
-        "key-shaped": "it may carry the decryption key of an encrypted Swarm reference: one token of it holds 128 or more hex-digit characters, under a scheme other than data: (the rule is convention.neverPublish.keyShaped)",
-        "pointer": "it names something its owner moves, not fixed bytes: an ENS name, an ipns:// name, an ArNS name, a web3:// name",
-        "not-a-reference": "the carrier's authority is not its reference: none at all, userinfo or a port beside it, or text that is neither a reference nor a name",
-        "dot-segment": "a path segment is . or .. (plain or escaped): one reader removes it and another asks for it as written",
-        "malformed-escape": "a % in the path is not followed by two hex digits, so the path has no bytes to spell",
-        "missing-chain-id": "a web3:// URL without its chain id: the same address is another contract on another chain",
-        "credential": "userinfo in an https URL: a credential in a public record",
-        "fragment-only": "nothing is left of it without its fragment"
-      }
+        "encrypted-reference": {
+          "means": "it may carry the decryption key of an encrypted Swarm reference: the key-shape rule answers yes (convention.neverPublish.keyShaped; the keyShaped field), under any scheme but data:",
+          "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
+        },
+        "mutable-name": {
+          "means": "it names something its owner can point elsewhere, not fixed bytes: a bzz:// name such as bzz://site.eth (the SDK's rule), and by this convention an ipns:// name, an Arweave name (the SDK reports bad-id) and a web3:// name (the SDK reports an unsupported locator, with no rule)",
+          "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
+        },
+        "bad-id": {
+          "means": "the id after ipfs://, ar:// or bzz:// is not an id of that carrier: not 64 hex digits (a 0x prefix, userinfo or a port beside it, nothing at all), not a well-formed CID, not a 43-character Arweave id",
+          "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
+        },
+        "bad-path": {
+          "means": "the path after a carrier's id is not a plain encoded path: a query or a fragment, a . or .. segment (plain or escaped), an escaped slash inside a segment, an empty segment, a malformed escape, escapes that are not UTF-8 text, a backslash. The writer refuses; it repairs nothing",
+          "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
+        },
+        "not-publishable": {
+          "means": "readable, but a spelling a writer never publishes: a fragment (on https://, http://, data: or a scheme with no carrier rules), a web3:// URL with no chain id, an http(s) URL with no host, or a locator whose one spelling is longer than 2,048 bytes or key-shaped",
+          "name": "the v2 SDK's LocatorRule (what checkLocator reports as rule)"
+        },
+        "credential": {
+          "means": "userinfo in an http:// or https:// URL: a credential in a public record. The SDK refuses it as malformed with no rule name",
+          "name": "this file's own: the SDK refuses these with no rule name"
+        },
+        "bad-web3": {
+          "means": "a web3:// URL the SDK refuses with no rule name: a host that is not 0x and 40 hex digits, a chain id that is 0, has a leading zero or is not a number, a from-address (userinfo), a bad path or query, a fragment",
+          "name": "this file's own: the SDK refuses these with no rule name"
+        },
+        "bad-url": {
+          "means": "an http://, https:// or data: URL the SDK refuses as malformed with no rule name: a backslash, a URL the platform's parser rejects, a data: URL with no comma or with a payload that does not decode",
+          "name": "this file's own: the SDK refuses these with no rule name"
+        }
+      },
+      "reasonsNote": "five tokens are the v2 SDK's exported LocatorRule names, so an implementation tests rule by rule against the same names; three are this file's own, for refusals the SDK reports with no rule. Where the convention's reason and the SDK's report differ, the case's note says what the SDK reports: an Arweave name is mutable-name here and bad-id to the SDK; a web3:// name is mutable-name here and an unsupported locator, with no rule, to the SDK; an ipns:// name is mutable-name here and an unsupported scheme to the SDK"
     },
-    "reference": "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/locator-key-shape.mjs carriesKey), and the generator fails when it disagrees with the table of expectations, which states nothing about the cases labelled shape:. It reads an https URL whose path starts /bzz/<reference> or /ipfs/<CID> as a gateway URL of that carrier; a gateway URL of another shape (a subdomain gateway, an Arweave gateway) cannot be told from an ordinary https URL by its text"
+    "totals": "totals at the top level counts the cases: by class, by reason token, key-shaped (and of those, admitted by the chain) and sdkSupported false. test/profiles/FilesLocatorVectors.t.sol counts the cases itself and requires the same numbers",
+    "reference": "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/locator-key-shape.mjs carriesKey), and the generator fails when it disagrees with the table of expectations, which states nothing about the cases labelled shape:. It is a port of the v2 SDK's writer and is held to it by a differential run"
   },
   "mediaConvention": {
     "status": "a convention, never enforced: the chain never normalizes a media type, so every admitted spelling other than the canonical one is admitted and never written by an SDK, and two spellings are two records",
@@ -70,6 +102,25 @@
     "files-bytes/1": "0x9e6efb2374eb521d6f32e828be5cfc1b801c3d139bd0d65fe20c03123bb938f0",
     "files-external/1": "0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386"
   },
+  "totals": {
+    "locators": 143,
+    "accepted": 56,
+    "neverPublish": 67,
+    "refused": 20,
+    "keyShaped": 35,
+    "keyShapedAdmitted": 29,
+    "sdkUnsupported": 8,
+    "byReason": {
+      "encrypted-reference": 29,
+      "mutable-name": 4,
+      "bad-id": 5,
+      "bad-path": 13,
+      "not-publishable": 6,
+      "credential": 2,
+      "bad-web3": 6,
+      "bad-url": 2
+    }
+  },
   "locators": [
     {
       "label": "swarm: the canonical root",
@@ -80,6 +131,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
       "note": "bzz://, the 64-digit manifest reference in lowercase hex, one slash: the manifest's index document"
     },
@@ -92,6 +144,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
       "note": "admitted, and another record: an SDK writes the slash"
     },
@@ -104,6 +157,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
       "note": "the chain folds nothing: an SDK writes the scheme in lowercase"
     },
@@ -116,6 +170,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
       "note": "an SDK writes the reference in lowercase hex"
     },
@@ -128,20 +183,22 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
       "note": "the three differences at once"
     },
     {
-      "label": "swarm: a 0x-prefixed reference",
-      "locator": "bzz://0xb09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
-      "locatorHex": "0x627a7a3a2f2f3078623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f",
-      "length": 73,
+      "label": "swarm: no slashes after the scheme",
+      "locator": "bzz:b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a",
+      "locatorHex": "0x627a7a3a62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961",
+      "length": 68,
       "ruleCode": 0,
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
-      "note": "decided from the convention's words (lowercase hex, no 0x): the digits name the same manifest, so a reader may strip the prefix and an SDK writes it without"
+      "note": "the // after the scheme is optional to the SDK's parser; the one spelling has it"
     },
     {
       "label": "swarm: a path",
@@ -152,8 +209,22 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/kite%20photo.png",
       "note": "a file inside a collection; the space is %20"
+    },
+    {
+      "label": "swarm: a path that ends in a slash",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f",
+      "length": 78,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/",
+      "note": "an empty LAST segment is kept: a folder inside a collection"
     },
     {
       "label": "swarm: a path with a lowercase escape",
@@ -164,6 +235,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/caf%C3%A9/kite.txt",
       "note": "an escape is written in uppercase hex"
     },
@@ -176,8 +248,35 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite%281%29.png",
       "note": "only A-Z a-z 0-9 - . _ ~ stay bare; ( and ) are admitted by the rule and written %28 and %29"
+    },
+    {
+      "label": "swarm: a path with a plus sign",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite+photo.png",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6b6974652b70686f746f2e706e67",
+      "length": 85,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite%2Bphoto.png",
+      "note": "+ is outside the bare set and is written %2B"
+    },
+    {
+      "label": "swarm: a path with a tilde",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/~kite/photo.png",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f7e6b6974652f70686f746f2e706e67",
+      "length": 86,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/~kite/photo.png",
+      "note": "~ is in the bare set"
     },
     {
       "label": "swarm: a path with an escaped unreserved byte",
@@ -188,8 +287,22 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite-photo~1.png",
       "note": "no byte inside A-Z a-z 0-9 - . _ ~ is written as an escape"
+    },
+    {
+      "label": "swarm: a 0x-prefixed reference",
+      "locator": "bzz://0xb09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+      "locatorHex": "0x627a7a3a2f2f3078623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f",
+      "length": 73,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-id",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "not 64 hex digits: the writer refuses the prefix, it does not strip it"
     },
     {
       "label": "swarm: a query",
@@ -197,11 +310,12 @@
       "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f3f763d32",
       "length": 75,
       "ruleCode": 0,
-      "class": "accepted",
-      "reason": null,
+      "class": "never-publish",
+      "reason": "bad-path",
       "keyShaped": false,
-      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
-      "note": "no query on Arweave, IPFS or Swarm"
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "no query on Arweave, IPFS or Swarm: the writer refuses it, it does not strip it"
     },
     {
       "label": "swarm: a fragment",
@@ -209,11 +323,12 @@
       "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f23746f70",
       "length": 75,
       "ruleCode": 0,
-      "class": "accepted",
-      "reason": null,
+      "class": "never-publish",
+      "reason": "bad-path",
       "keyShaped": false,
-      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
-      "note": "no fragment on any carrier"
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "no fragment on any carrier: refused, not stripped"
     },
     {
       "label": "swarm: a path, a query and a fragment",
@@ -221,11 +336,181 @@
       "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f6b69746525323070686f746f2e706e673f763d3223746f70",
       "length": 102,
       "ruleCode": 0,
-      "class": "accepted",
-      "reason": null,
+      "class": "never-publish",
+      "reason": "bad-path",
       "keyShaped": false,
-      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/kite%20photo.png",
-      "note": "the path stays, the query and the fragment go"
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "refused for its query and fragment; the same path without them is accepted"
+    },
+    {
+      "label": "swarm: an escaped slash inside a segment",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets%2Fkite.png",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732532466b6974652e706e67",
+      "length": 88,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "%2F would be a slash inside one segment: two readers split the path differently"
+    },
+    {
+      "label": "swarm: an empty segment",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets//kite.png",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f2f6b6974652e706e67",
+      "length": 87,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "an empty segment before the last"
+    },
+    {
+      "label": "swarm: two slashes after the root",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a//",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f2f",
+      "length": 72,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "an empty segment before the last"
+    },
+    {
+      "label": "swarm: dot segments",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/../kite.txt",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f2e2e2f6b6974652e747874",
+      "length": 89,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "one reader removes the dot segment and another asks the manifest for it as written: two files behind one locator"
+    },
+    {
+      "label": "swarm: an escaped dot segment",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/%2E%2E/kite.txt",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f2532452532452f6b6974652e747874",
+      "length": 93,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the same dot segment, escaped"
+    },
+    {
+      "label": "swarm: a malformed escape",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/100%zz.txt",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f313030257a7a2e747874",
+      "length": 81,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "% is not followed by two hex digits, so the path has no bytes to spell; a literal % is written %25"
+    },
+    {
+      "label": "swarm: a truncated escape",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite%2",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6b6974652532",
+      "length": 77,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the same: an escape cut short"
+    },
+    {
+      "label": "swarm: an escape that is not UTF-8",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/caf%E9.txt",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6361662545392e747874",
+      "length": 81,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "%E9 alone is Latin-1, not UTF-8 text: a path is its UTF-8 bytes (caf%C3%A9.txt)"
+    },
+    {
+      "label": "swarm: a backslash in the path",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets\\kite.png",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574735c6b6974652e706e67",
+      "length": 86,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-path",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a backslash is a path separator to some tools and a letter to others"
+    },
+    {
+      "label": "swarm: an ENS name",
+      "locator": "bzz://efs.eth/whitepaper.pdf",
+      "locatorHex": "0x627a7a3a2f2f6566732e6574682f776869746570617065722e706466",
+      "length": 28,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "mutable-name",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a pointer its owner moves, not a location of fixed bytes: name the 64-digit root"
+    },
+    {
+      "label": "swarm: userinfo and a port",
+      "locator": "bzz://user@b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a:1633/",
+      "locatorHex": "0x627a7a3a2f2f7573657240623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339613a313633332f",
+      "length": 81,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-id",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the id is the reference alone"
+    },
+    {
+      "label": "swarm: no reference",
+      "locator": "bzz:x",
+      "locatorHex": "0x627a7a3a78",
+      "length": 5,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-id",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the rule admits any scheme and one byte after the colon; this names no reference"
+    },
+    {
+      "label": "swarm: a path longer than 2,048 bytes in its one spelling",
+      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((",
+      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828",
+      "length": 2048,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "not-publishable",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "2,048 bytes as given, and three times the path once each ( is written %28: the one spelling must itself fit a record"
     },
     {
       "label": "shape: a 128-digit encrypted reference with a slash",
@@ -234,8 +519,9 @@
       "length": 135,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the reference of an encrypted upload: the last 64 digits are the decryption key. Whoever reads a record that holds it can read the plaintext, for as long as the chain exists. Encrypt before uploading and publish the public reference of the ciphertext"
     },
@@ -246,8 +532,9 @@
       "length": 134,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, without the slash"
     },
@@ -258,8 +545,9 @@
       "length": 144,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, then a path: an encrypted manifest's reference"
     },
@@ -270,8 +558,9 @@
       "length": 135,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, in uppercase"
     },
@@ -282,8 +571,9 @@
       "length": 134,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, in uppercase"
     },
@@ -294,8 +584,9 @@
       "length": 144,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, in uppercase"
     },
@@ -306,8 +597,9 @@
       "length": 135,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, every other one in uppercase"
     },
@@ -318,8 +610,9 @@
       "length": 134,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, every other one in uppercase"
     },
@@ -330,8 +623,9 @@
       "length": 144,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, every other one in uppercase"
     },
@@ -342,8 +636,9 @@
       "length": 137,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "0x and the 128 digits in one token: 129 hex-digit characters with the 0"
     },
@@ -354,8 +649,9 @@
       "length": 157,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, as a path segment of a gateway URL"
     },
@@ -366,8 +662,9 @@
       "length": 149,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, as a host label (not a valid DNS name: a label is at most 63 bytes)"
     },
@@ -378,8 +675,9 @@
       "length": 161,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token: ? and = are separators, so the value is a token of its own"
     },
@@ -390,8 +688,9 @@
       "length": 413,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the 128 digits, each written as its percent-escape: only the decoded text shows them"
     },
@@ -402,8 +701,9 @@
       "length": 418,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the same escaped digits after a segment with a malformed escape: %zz is no escape, and it changes nothing about the run of escapes beside it"
     },
@@ -414,8 +714,9 @@
       "length": 158,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the reference and the key joined by -, which is not a separator: 128 hex-digit characters in one token, no run longer than 64"
     },
@@ -426,8 +727,9 @@
       "length": 164,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a g after every 16 digits: 128 hex-digit characters in one token, no run longer than 16"
     },
@@ -438,8 +740,9 @@
       "length": 138,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": false,
       "canonical": null,
       "note": "128 hex digits in one token, under another scheme"
     },
@@ -450,8 +753,9 @@
       "length": 136,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": false,
       "canonical": null,
       "note": "128 hex digits in one token, under another scheme"
     },
@@ -462,8 +766,9 @@
       "length": 195,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "128 hex digits in one token, as a path segment on another carrier"
     },
@@ -474,8 +779,9 @@
       "length": 158,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the digits stand for a SHA-512 digest used as a file name: the accepted cost of a rule about shape, because a published key can never be withdrawn"
     },
@@ -486,8 +792,9 @@
       "length": 136,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "one digit more than 128 in one token"
     },
@@ -498,8 +805,9 @@
       "length": 199,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "192 digits in one token"
     },
@@ -511,6 +819,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "refused by the chain for its control byte, and 128 hex digits in one token all the same: the class says what the chain and the convention do, keyShaped what the shape rule says"
     },
@@ -522,6 +831,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a line feed between the reference and the key. A URL parser deletes it, so the URL that is fetched holds the 128 digits; the chain refuses the control byte"
     },
@@ -533,6 +843,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a tab between the reference and the key: deleted by a URL parser, refused by the chain"
     },
@@ -544,6 +855,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "CR LF between the reference and the key: deleted by a URL parser, refused by the chain"
     },
@@ -555,6 +867,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a carriage return alone between the reference and the key: deleted by a URL parser, refused by the chain"
     },
@@ -565,8 +878,9 @@
       "length": 221,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the bytes the 128 digits spell, written %b0%93…: 64 escapes that are not UTF-8 text, so they count as the hex digits they were written with"
     },
@@ -577,8 +891,9 @@
       "length": 163,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "%C3%A9 decodes to U+00E9, which is not a separator: the two halves are one token"
     },
@@ -589,8 +904,9 @@
       "length": 669,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "key-shaped",
+      "reason": "encrypted-reference",
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "%25 and the character's code for each digit: one decoding leaves %XX text, whose two digits each are hex-digit characters of one token"
     },
@@ -602,6 +918,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": true,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the 128 digits in full-width forms (U+FF10…, U+FF41…) as a host label: the raw text holds no ASCII hex digit, and the parsed URL does, because IDNA maps the label to ASCII. The chain refuses it for its non-ASCII bytes"
     },
@@ -614,6 +931,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "note": "/ is a separator: a 64-digit root and a 64-digit path segment are two tokens of 64"
     },
@@ -626,7 +944,8 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
-      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sdkSupported": true,
+      "canonical": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "note": "the same two tokens of 64 in an https gateway URL"
     },
     {
@@ -635,11 +954,64 @@
       "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254332254130303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
       "length": 163,
       "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "not-a-reference",
+      "class": "accepted",
+      "reason": null,
       "keyShaped": false,
-      "canonical": null,
+      "sdkSupported": true,
+      "canonical": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%C2%A00123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
       "note": "%C2%A0 decodes to U+00A0, which is whitespace and so a separator: two tokens of 64"
+    },
+    {
+      "label": "shape: an escaped line separator between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%E2%80%A80123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254532253830254138303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 166,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%E2%80%A80123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "note": "%E2%80%A8 decodes to U+2028, which is in JavaScript's \\s class and so a separator"
+    },
+    {
+      "label": "shape: an escaped byte-order mark between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%EF%BB%BF0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254546254242254246303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 166,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "encrypted-reference",
+      "keyShaped": true,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "%EF%BB%BF is a UTF-8 byte-order mark at the start of its escape run: the decode drops it, so nothing stands between the two halves"
+    },
+    {
+      "label": "shape: an escaped next-line control between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%C2%850123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254332253835303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 163,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "encrypted-reference",
+      "keyShaped": true,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "%C2%85 decodes to U+0085 (NEL), which is not in JavaScript's \\s class: it does not separate"
+    },
+    {
+      "label": "shape: an escaped zero-width space between the two halves",
+      "locator": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a%E2%80%8B0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/",
+      "locatorHex": "0x68747470733a2f2f676174657761792e6578616d706c652f627a7a2f62303933363066393265363830343731373435643765333939663531346335393062303736303964373431323033663738616330323166303362346364633961254532253830253842303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465662f",
+      "length": 166,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "encrypted-reference",
+      "keyShaped": true,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "%E2%80%8B decodes to U+200B, which is not in JavaScript's \\s class: it does not separate"
     },
     {
       "label": "shape: 127 hex digits in one token",
@@ -650,6 +1022,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "https://gateway.example/files/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
       "note": "one digit short of 128"
     },
@@ -662,6 +1035,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "data:text/plain,b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "note": "128 hex digits under data:, the one exempt scheme: a data: URI holds the bytes themselves. An SDK's other rules for data: are outside this file"
     },
@@ -674,6 +1048,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD",
       "note": "60 times the character U+4E2D, percent-encoded: 360 escape digits that decode to 60 characters of text, none of them a hex digit"
     },
@@ -684,8 +1059,9 @@
       "length": 616,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "malformed-escape",
+      "reason": "bad-path",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the same path after a segment with a malformed escape (%zz). Each run of escapes is decoded on its own, so the malformed one changes nothing about the other. Whatever the shape rule answers, the malformed escape in a Swarm path keeps it out of a record"
     },
@@ -698,92 +1074,9 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "https://gateway.example/a%zz/%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD%E4%B8%AD",
       "note": "the same under https, where the convention leaves the path as the host serves it"
-    },
-    {
-      "label": "swarm: an ENS name",
-      "locator": "bzz://efs.eth/whitepaper.pdf",
-      "locatorHex": "0x627a7a3a2f2f6566732e6574682f776869746570617065722e706466",
-      "length": 28,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "pointer",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "a pointer its owner moves, not a location of fixed bytes"
-    },
-    {
-      "label": "swarm: userinfo and a port",
-      "locator": "bzz://user@b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a:1633/",
-      "locatorHex": "0x627a7a3a2f2f7573657240623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339613a313633332f",
-      "length": 81,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "not-a-reference",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "the authority is the reference alone; the convention gives this no spelling"
-    },
-    {
-      "label": "swarm: no authority",
-      "locator": "bzz:x",
-      "locatorHex": "0x627a7a3a78",
-      "length": 5,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "not-a-reference",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "the rule admits any scheme and one byte after the colon; this names no reference"
-    },
-    {
-      "label": "swarm: dot segments",
-      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/../kite.txt",
-      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f2e2e2f6b6974652e747874",
-      "length": 89,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "dot-segment",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "one reader removes the dot segment and another asks the manifest for it as written: two files behind one locator"
-    },
-    {
-      "label": "swarm: an escaped dot segment",
-      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/%2E%2E/kite.txt",
-      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6173736574732f2532452532452f6b6974652e747874",
-      "length": 93,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "dot-segment",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "the same dot segment, escaped"
-    },
-    {
-      "label": "swarm: a malformed escape",
-      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/100%zz.txt",
-      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f313030257a7a2e747874",
-      "length": 81,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "malformed-escape",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "% is not followed by two hex digits, so the path has no bytes to spell; a literal % is written %25"
-    },
-    {
-      "label": "swarm: a truncated escape",
-      "locator": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/kite%2",
-      "locatorHex": "0x627a7a3a2f2f623039333630663932653638303437313734356437653339396635313463353930623037363039643734313230336637386163303231663033623463646339612f6b6974652532",
-      "length": 77,
-      "ruleCode": 0,
-      "class": "never-publish",
-      "reason": "malformed-escape",
-      "keyShaped": false,
-      "canonical": null,
-      "note": "the same: an escape cut short"
     },
     {
       "label": "ipfs: a CIDv1 in base32",
@@ -794,6 +1087,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
       "note": "ipfs://, the CID as CIDv1 in lowercase base32, nothing after a bare CID"
     },
@@ -806,6 +1100,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
       "note": "a slash and the path"
     },
@@ -818,8 +1113,22 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
       "note": "nothing after a bare CID"
+    },
+    {
+      "label": "ipfs: a path that ends in a slash",
+      "locator": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs/",
+      "locatorHex": "0x697066733a2f2f62616679626569676479727a74357366703775646d37687537367568377932366e6633656675796c71616266336f636c67747179353566627a64692f646f63732f",
+      "length": 72,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/docs/",
+      "note": "an empty last segment after a path is kept"
     },
     {
       "label": "ipfs: a CIDv0",
@@ -830,6 +1139,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
       "note": "a Qm… CIDv0 is converted to CIDv1 in base32, keeping its multihash: version 1, codec dag-pb (0x70), sha2-256"
     },
@@ -842,8 +1152,126 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
       "note": "the CID is converted, the path stays"
+    },
+    {
+      "label": "ipfs: a CIDv1 in base16",
+      "locator": "ipfs://f01701220c3c4733ec8affd06cf9e9ff50ffc6bcd2ec85a6170004bb709669c31de94391a",
+      "locatorHex": "0x697066733a2f2f66303137303132323063336334373333656338616666643036636639653966663530666663366263643265633835613631373030303462623730393636396333316465393433393161",
+      "length": 80,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase f: converted to base32, the same bytes"
+    },
+    {
+      "label": "ipfs: a CIDv1 in uppercase base16",
+      "locator": "ipfs://F01701220C3C4733EC8AFFD06CF9E9FF50FFC6BCD2EC85A6170004BB709669C31DE94391A",
+      "locatorHex": "0x697066733a2f2f46303137303132323043334334373333454338414646443036434639453946463530464643364243443245433835413631373030303442423730393636394333314445393433393141",
+      "length": 80,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase F, its digits in uppercase: converted"
+    },
+    {
+      "label": "ipfs: a CIDv1 in uppercase base32",
+      "locator": "ipfs://BAFYBEIGDYRZT5SFP7UDM7HU76UH7Y26NF3EFUYLQABF3OCLGTQY55FBZDI",
+      "locatorHex": "0x697066733a2f2f42414659424549474459525a54355346503755444d37485537365548375932364e4633454655594c51414246334f434c47545159353546425a4449",
+      "length": 66,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase B, its digits in uppercase: converted"
+    },
+    {
+      "label": "ipfs: a CIDv1 in base58btc",
+      "locator": "ipfs://zdj7Wic6KcJAfWz1c9o4M6kq9Lwd5BfbxkVafnrojaaGiSFxM",
+      "locatorHex": "0x697066733a2f2f7a646a37576963364b634a4166577a3163396f344d366b71394c776435426662786b5661666e726f6a616147695346784d",
+      "length": 56,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase z: converted"
+    },
+    {
+      "label": "ipfs: a CIDv1 in base36",
+      "locator": "ipfs://k2jmtxw8rjh1z69c6not3wtdxb0u3urbzhyll1t9jg6ox26dhi5sfi1m",
+      "locatorHex": "0x697066733a2f2f6b326a6d74787738726a68317a363963366e6f743377746478623075337572627a68796c6c3174396a67366f78323664686935736669316d",
+      "length": 63,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase k: converted"
+    },
+    {
+      "label": "ipfs: a CIDv1 in uppercase base36",
+      "locator": "ipfs://K2JMTXW8RJH1Z69C6NOT3WTDXB0U3URBZHYLL1T9JG6OX26DHI5SFI1M",
+      "locatorHex": "0x697066733a2f2f4b324a4d54585738524a48315a363943364e4f543357544458423055335552425a48594c4c3154394a47364f58323644484935534649314d",
+      "length": 63,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+      "note": "multibase K, its digits in uppercase: converted"
+    },
+    {
+      "label": "ipfs: a base32 CID in mixed case",
+      "locator": "ipfs://bAFYBEIGDYRZT5SFP7UDM7HU76UH7Y26NF3EFUYLQABF3OCLGTQY55FBZDI",
+      "locatorHex": "0x697066733a2f2f62414659424549474459525a54355346503755444d37485537365548375932364e4633454655594c51414246334f434c47545159353546425a4449",
+      "length": 66,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-id",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a base's digits are in the case of its prefix: b with uppercase digits is no CID"
+    },
+    {
+      "label": "ipfs: not a CID",
+      "locator": "ipfs://example.com/intro.html",
+      "locatorHex": "0x697066733a2f2f6578616d706c652e636f6d2f696e74726f2e68746d6c",
+      "length": 29,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-id",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a DNS name where the CID belongs"
+    },
+    {
+      "label": "ipfs: a CIDv0 whose one spelling passes 2,048 bytes",
+      "locator": "ipfs://QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "locatorHex": "0x697066733a2f2f516d6257717842454b433350387471734b633938786d574e7a727a4474524c4d694d504c387742755447734d6e522f7878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+      "length": 2048,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "not-publishable",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "2,048 bytes as given; the CIDv1 is 13 bytes longer, so the one spelling does not fit a record"
     },
     {
       "label": "ipfs: an ipns name",
@@ -852,10 +1280,11 @@
       "length": 31,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "pointer",
+      "reason": "mutable-name",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
-      "note": "a name its owner moves, not a location of fixed bytes"
+      "note": "a name its owner moves, not a location of fixed bytes. The convention forbids it; the SDK has no reader for the scheme and refuses it as an unsupported locator"
     },
     {
       "label": "arweave: a 43-character id",
@@ -866,8 +1295,48 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U",
       "note": "ar:// and the id exactly as issued (base64url is case-sensitive)"
+    },
+    {
+      "label": "arweave: a slash after a bare id",
+      "locator": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U/",
+      "locatorHex": "0x61723a2f2f624e624133544551564c3630786c67436371647a345a5048465a373131635a33686d6b7047747444745f552f",
+      "length": 49,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U",
+      "note": "nothing after a bare id"
+    },
+    {
+      "label": "arweave: an id with a path",
+      "locator": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U/assets/kite.png",
+      "locatorHex": "0x61723a2f2f624e624133544551564c3630786c67436371647a345a5048465a373131635a33686d6b7047747444745f552f6173736574732f6b6974652e706e67",
+      "length": 64,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U/assets/kite.png",
+      "note": "a path inside a manifest"
+    },
+    {
+      "label": "arweave: an uppercase scheme",
+      "locator": "AR://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U",
+      "locatorHex": "0x41523a2f2f624e624133544551564c3630786c67436371647a345a5048465a373131635a33686d6b7047747444745f55",
+      "length": 48,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U",
+      "note": "the scheme in lowercase; the id's case is kept"
     },
     {
       "label": "arweave: an ArNS name",
@@ -876,10 +1345,11 @@
       "length": 12,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "pointer",
+      "reason": "mutable-name",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
-      "note": "a name its owner moves, not a location of fixed bytes"
+      "note": "a name its owner moves, not a location of fixed bytes. The SDK reports it as bad-id: to it, anything that is not a 43-character id is a bad id"
     },
     {
       "label": "web3: a lowercase address and a chain id",
@@ -890,6 +1360,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:31337/docs/kite.txt",
       "note": "the contract's address in lowercase hex and the chain id always written"
     },
@@ -902,8 +1373,22 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:31337/docs/kite.txt",
       "note": "an SDK writes the address in lowercase"
+    },
+    {
+      "label": "web3: a query",
+      "locator": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:31337/docs/kite.txt?version=2",
+      "locatorHex": "0x776562333a2f2f3078346535396234343834376233373935373835383839323063613738666266323663306234393536633a33313333372f646f63732f6b6974652e7478743f76657273696f6e3d32",
+      "length": 79,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:31337/docs/kite.txt?version=2",
+      "note": "the path and the query are written as given"
     },
     {
       "label": "web3: no chain id",
@@ -912,10 +1397,11 @@
       "length": 63,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "missing-chain-id",
+      "reason": "not-publishable",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
-      "note": "an SDK refuses to write it: without the chain id the same address is another contract on another chain"
+      "note": "readable (ERC-6860 reads it as chain 1), and never written: without the chain id the same address is another contract on another chain"
     },
     {
       "label": "web3: a name",
@@ -924,10 +1410,89 @@
       "length": 30,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "pointer",
+      "reason": "mutable-name",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
-      "note": "never a name: its owner can point it at another contract"
+      "note": "never a name: its owner can point it at another contract. The SDK reports it as an unsupported locator, with no rule name"
+    },
+    {
+      "label": "web3: chain id 0",
+      "locator": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:0/docs/kite.txt",
+      "locatorHex": "0x776562333a2f2f3078346535396234343834376233373935373835383839323063613738666266323663306234393536633a302f646f63732f6b6974652e747874",
+      "length": 65,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a chain id is a positive number"
+    },
+    {
+      "label": "web3: a chain id with a leading zero",
+      "locator": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:01/docs/kite.txt",
+      "locatorHex": "0x776562333a2f2f3078346535396234343834376233373935373835383839323063613738666266323663306234393536633a30312f646f63732f6b6974652e747874",
+      "length": 66,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "one spelling per chain id: no leading zero"
+    },
+    {
+      "label": "web3: two colons",
+      "locator": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:1:2/docs/kite.txt",
+      "locatorHex": "0x776562333a2f2f3078346535396234343834376233373935373835383839323063613738666266323663306234393536633a313a322f646f63732f6b6974652e747874",
+      "length": 67,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the host is an address and one chain id"
+    },
+    {
+      "label": "web3: an 0X prefix",
+      "locator": "web3://0X4e59b44847b379578588920ca78fbf26c0b4956c:1/docs/kite.txt",
+      "locatorHex": "0x776562333a2f2f3058346535396234343834376233373935373835383839323063613738666266323663306234393536633a312f646f63732f6b6974652e747874",
+      "length": 65,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "the address is 0x and 40 hex digits; 0X is refused, not folded"
+    },
+    {
+      "label": "web3: a from-address",
+      "locator": "web3://user@0x4e59b44847b379578588920ca78fbf26c0b4956c:1/docs/kite.txt",
+      "locatorHex": "0x776562333a2f2f75736572403078346535396234343834376233373935373835383839323063613738666266323663306234393536633a312f646f63732f6b6974652e747874",
+      "length": 70,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "userinfo is a from-address to ERC-6860, which the SDK does not read; it reports an unsupported locator, with no rule name"
+    },
+    {
+      "label": "web3: a fragment",
+      "locator": "web3://0x4e59b44847b379578588920ca78fbf26c0b4956c:31337/docs/kite.txt#top",
+      "locatorHex": "0x776562333a2f2f3078346535396234343834376233373935373835383839323063613738666266323663306234393536633a33313333372f646f63732f6b6974652e74787423746f70",
+      "length": 73,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-web3",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "no fragment on any carrier: refused (the SDK: a bad path or query), not stripped"
     },
     {
       "label": "https: an uppercase host",
@@ -938,20 +1503,61 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "https://example.com/Files/kite.txt",
       "note": "the host in lowercase, the rest exactly as the host serves it"
     },
     {
-      "label": "https: a fragment",
-      "locator": "https://example.com/files/kite.txt#top",
-      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d2f66696c65732f6b6974652e74787423746f70",
-      "length": 38,
+      "label": "https: an uppercase scheme",
+      "locator": "HTTPS://example.com/Files/kite.txt",
+      "locatorHex": "0x48545450533a2f2f6578616d706c652e636f6d2f46696c65732f6b6974652e747874",
+      "length": 34,
       "ruleCode": 0,
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
-      "canonical": "https://example.com/files/kite.txt",
-      "note": "no fragment on any carrier"
+      "sdkSupported": true,
+      "canonical": "https://example.com/Files/kite.txt",
+      "note": "the scheme in lowercase"
+    },
+    {
+      "label": "https: a query",
+      "locator": "https://example.com/files/kite.txt?download=1",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d2f66696c65732f6b6974652e7478743f646f776e6c6f61643d31",
+      "length": 45,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/files/kite.txt?download=1",
+      "note": "a query is part of what the host serves: kept as given"
+    },
+    {
+      "label": "https: a port",
+      "locator": "https://example.com:8443/files/kite.txt",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d3a383434332f66696c65732f6b6974652e747874",
+      "length": 39,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com:8443/files/kite.txt",
+      "note": "a port is part of the host"
+    },
+    {
+      "label": "https: no path",
+      "locator": "https://example.com",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d",
+      "length": 19,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com",
+      "note": "written as given: no slash is added"
     },
     {
       "label": "https: a gateway URL of a Swarm root",
@@ -962,8 +1568,9 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
-      "canonical": "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
-      "note": "an SDK writes the carrier's own scheme, never an https URL of one gateway"
+      "sdkSupported": true,
+      "canonical": "https://gateway.example/bzz/b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/",
+      "note": "an https location like any other: the writer does not rewrite a gateway URL into the carrier's scheme. An uploader that knows it holds a Swarm reference writes bzz://"
     },
     {
       "label": "https: a gateway URL of an IPFS CID",
@@ -974,8 +1581,48 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
-      "canonical": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
-      "note": "an SDK writes the carrier's own scheme, never an https URL of one gateway"
+      "sdkSupported": true,
+      "canonical": "https://gateway.example/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/hello.txt",
+      "note": "an https location like any other; an uploader that knows it holds a CID writes ipfs://"
+    },
+    {
+      "label": "https: a path that only looks like a gateway's",
+      "locator": "https://example.com/bzz/readme.txt",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d2f627a7a2f726561646d652e747874",
+      "length": 34,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "https://example.com/bzz/readme.txt",
+      "note": "nothing in an https path is read as a carrier's reference"
+    },
+    {
+      "label": "https: a fragment",
+      "locator": "https://example.com/files/kite.txt#top",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d2f66696c65732f6b6974652e74787423746f70",
+      "length": 38,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "not-publishable",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "no fragment on any carrier: refused, not stripped"
+    },
+    {
+      "label": "https: no host",
+      "locator": "https:///files/kite.txt",
+      "locatorHex": "0x68747470733a2f2f2f66696c65732f6b6974652e747874",
+      "length": 23,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "not-publishable",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a URL parser reads the first segment as the host; a writer wants the host written after the two slashes"
     },
     {
       "label": "https: userinfo",
@@ -986,8 +1633,74 @@
       "class": "never-publish",
       "reason": "credential",
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a user name and a password in a record that is public for as long as the chain exists"
+    },
+    {
+      "label": "https: a backslash",
+      "locator": "https://example.com/files\\kite.txt",
+      "locatorHex": "0x68747470733a2f2f6578616d706c652e636f6d2f66696c65735c6b6974652e747874",
+      "length": 34,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-url",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a backslash is a slash to a browser and a letter to other tools: the stored string would not be one URL"
+    },
+    {
+      "label": "http: a plain http URL",
+      "locator": "http://example.com/files/kite.txt",
+      "locatorHex": "0x687474703a2f2f6578616d706c652e636f6d2f66696c65732f6b6974652e747874",
+      "length": 33,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "http://example.com/files/kite.txt",
+      "note": "http is written as https is: the host in lowercase, the rest as given. Whether a reader fetches plain http is the reader's policy"
+    },
+    {
+      "label": "http: userinfo",
+      "locator": "http://kite:secret@example.com/",
+      "locatorHex": "0x687474703a2f2f6b6974653a736563726574406578616d706c652e636f6d2f",
+      "length": 31,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "credential",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a credential, as under https"
+    },
+    {
+      "label": "data: a short text",
+      "locator": "data:text/plain,hi",
+      "locatorHex": "0x646174613a746578742f706c61696e2c6869",
+      "length": 18,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": "data:text/plain,hi",
+      "note": "a data: URL holds the bytes themselves: written as given"
+    },
+    {
+      "label": "data: no comma",
+      "locator": "data:text/plain",
+      "locatorHex": "0x646174613a746578742f706c61696e",
+      "length": 15,
+      "ruleCode": 0,
+      "class": "never-publish",
+      "reason": "bad-url",
+      "keyShaped": false,
+      "sdkSupported": true,
+      "canonical": null,
+      "note": "a data: URL is its media type, a comma and the payload"
     },
     {
       "label": "a scheme that does not exist yet",
@@ -998,8 +1711,9 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": false,
       "canonical": "kite+v2-beta.1://anywhere/kite.txt",
-      "note": "every scheme letter the grammar allows; the rule has no scheme allowlist, and the convention asks only a lowercase scheme and no fragment"
+      "note": "every scheme letter the grammar allows; the rule has no scheme allowlist, and the convention asks only a lowercase scheme and no fragment. The SDK has no reader for it and refuses to write it: its own policy"
     },
     {
       "label": "the shortest locator",
@@ -1010,20 +1724,61 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": false,
       "canonical": "a:b",
       "note": "a one-letter scheme and one byte after the colon"
     },
     {
-      "label": "nothing but a fragment",
+      "label": "magnet:",
+      "locator": "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a",
+      "locatorHex": "0x6d61676e65743a3f78743d75726e3a627469683a63313266653163303662626132353461396463396635313962333335616137633133363761383861",
+      "length": 60,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": false,
+      "canonical": "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a",
+      "note": "no reader in the SDK; the convention writes it as given"
+    },
+    {
+      "label": "ftp: with an uppercase scheme",
+      "locator": "FTP://files.example/kite.txt",
+      "locatorHex": "0x4654503a2f2f66696c65732e6578616d706c652f6b6974652e747874",
+      "length": 28,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": false,
+      "canonical": "ftp://files.example/kite.txt",
+      "note": "the scheme in lowercase; nothing else is touched (the host's case too: the convention knows no rule for this scheme)"
+    },
+    {
+      "label": "coap+tcp:",
+      "locator": "coap+tcp://sensor.example/kite",
+      "locatorHex": "0x636f61702b7463703a2f2f73656e736f722e6578616d706c652f6b697465",
+      "length": 30,
+      "ruleCode": 0,
+      "class": "accepted",
+      "reason": null,
+      "keyShaped": false,
+      "sdkSupported": false,
+      "canonical": "coap+tcp://sensor.example/kite",
+      "note": "a scheme with a + in it"
+    },
+    {
+      "label": "an unknown scheme with a fragment",
       "locator": "kite:#top",
       "locatorHex": "0x6b6974653a23746f70",
       "length": 9,
       "ruleCode": 0,
       "class": "never-publish",
-      "reason": "fragment-only",
+      "reason": "not-publishable",
       "keyShaped": false,
+      "sdkSupported": false,
       "canonical": null,
-      "note": "admitted by the rule (one byte follows the colon); without its fragment nothing is left to write"
+      "note": "no fragment on any carrier: refused, not stripped"
     },
     {
       "label": "2048 bytes",
@@ -1034,6 +1789,7 @@
       "class": "accepted",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": "https://example.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "note": "the longest locator the rule admits"
     },
@@ -1045,6 +1801,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "locatorLength is 0"
     },
@@ -1057,6 +1814,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "one byte over the bound; the length is judged before the grammar"
     },
@@ -1069,6 +1827,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "0x20 is outside 0x21..0x7e: write %20"
     },
@@ -1080,6 +1839,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a line feed: no control byte is ever admitted (the gateway puts the locator in a header)"
     },
@@ -1091,6 +1851,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "never written, key-shaped or not: a URL parser deletes the tab, so the stored string would not be the URL that is fetched. The chain refuses it too"
     },
@@ -1102,6 +1863,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "never written: a URL parser deletes the line feed. The chain refuses it too"
     },
@@ -1113,6 +1875,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "never written: a URL parser deletes the carriage return. The chain refuses it too"
     },
@@ -1124,6 +1887,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "0x7f is not printable"
     },
@@ -1135,6 +1899,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "UTF-8 bytes are written as escapes: caf%C3%A9.txt"
     },
@@ -1147,6 +1912,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the first byte that is not a scheme byte must be a colon"
     },
@@ -1159,6 +1925,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "a scheme starts with a letter"
     },
@@ -1171,6 +1938,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "an underscore before the first colon"
     },
@@ -1183,6 +1951,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "at least one byte follows the colon"
     },
@@ -1195,6 +1964,7 @@
       "class": "refused",
       "reason": null,
       "keyShaped": false,
+      "sdkSupported": true,
       "canonical": null,
       "note": "the scheme is empty"
     }

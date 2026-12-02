@@ -3,9 +3,9 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "05f9b756ac74df92a59322500f8a99b11468e527",
-    "tree": "ad2f7ae7258b5b3178de6319d9fae03e4fc200d4",
-    "dirty": 0,
+    "commit": "af18669bcbeb63c12157bee2d6b91b1347260ed2",
+    "tree": "69eefc5dfb75b4f7ecf58304c248e0f54aa8a2db",
+    "dirty": 1,
     "standardJsonInputHash": null
   },
   "toolchain": {
@@ -129,7 +129,7 @@
     "src/periphery/KeysView.sol": "0xdd6cdae729a297ac6859171a801c89b21af429bbf085a89970aac2a1825a48f7",
     "src/interfaces/IWeb3Content.sol": "0xd48c566e3c816c419b5ffe6682d8556b68e92f3beb2ed66ac897805f95e67501",
     "src/interfaces/IWeb3Gateway.sol": "0x7fdbf781f32df3fa09aaa04f6790c3623e01eba96a26ab35388857dcff0f22ce",
-    "src/periphery/EfsWeb3Content.sol": "0xdf177014d96be3accb161726cf4efa99ee19a18ebe1a358316a2650750a6d5ba",
+    "src/periphery/EfsWeb3Content.sol": "0x0038ab307dbfb12ad7ea0a0aa9707b913ffec324962fb1987ca26f58c61d8f62",
     "src/periphery/EfsWeb3Gateway.sol": "0x93208889b92bde1affe7de236ff5434e091d051a9119e01f3045d168bd039248",
     "src/profiles/TopicProfile.sol": "0x6b466a78cbe7f54c1674de6ed8eb29898fdee47b4c9b1eeaab9507bf4a4794f9",
     "src/profiles/TopicWordRule.sol": "0x14a9d00614d2382094c00ddd68552d02c327db71b42626b8c77024b637eb8cd4",
@@ -3893,7 +3893,7 @@
     "vectors/layout.json": "0xfaf24b138bff4c623dafae929f45239458d909812d64ad0a436e5670bb9607e8",
     "test/vectors/ids.json": "0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1",
     "test/vectors/media.json": "0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206",
-    "test/vectors/locators.json": "0x9f4edbbbae283ba907130393369e2845ee78c3dd3abad470b49b1a13d3fc5102",
+    "test/vectors/locators.json": "0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641",
     "test/vectors/numbers.json": "0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf",
     "test/vectors/topics.json": "0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692",
     "test/vectors/names.json": "0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70",
