@@ -2394,7 +2394,7 @@ the last step of the plan (79 → 80 steps), creates `docs/kite.txt`:
 - The version moved because a consumer can observe the change: a listing of `docs/` has four rows.
 
 **74. Locator vectors** (`test/vectors/locators.json`, `efs/vectors/locators/1`; `tools/locator-vectors.mjs`;
-sha256 `0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641`). 152 locators, each `{ label,
+sha256 `0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c`). 152 locators, each `{ label,
 locator, locatorHex, length, ruleCode, class, reason, keyShaped, sdkSupported, canonical, note }` (`locator` is left
 out when it has a byte that does not print, and for the empty locator); `totals` counts them by class, by reason
 token, key-shaped and `sdkSupported` false.
@@ -2565,7 +2565,7 @@ and nothing records the change). **Moved:** `EfsWeb3Content`'s address and code;
 runtime codehash (its constructor takes the content server's address, and its `CONTENT` and `CONTENT_CODEHASH`
 immutables name it; its compiled code is unchanged); the plan hash
 (`0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c`, was `0xec19c449…1db2`), `deploy/plan.json`,
-the release digest (`0xea8e9acfb7ec909f7c4c7f3a85162c11c4b2a5bb84fcdc8ba2ac8ccb2fef03cd`, was
+the release digest (`0xf4f742732340240bda8a3ca82218c3bf153c77cab1b34e1822cd016b8dd2851f`, was
 `0xed894111…bcca`), `release/efs-deployment.json` and `release/expected.json`; the seed version and counts;
 `gas/report.json` (the fixture's receipts). New: `test/vectors/locators.json`. **Not moved:** every other
 address (deployment is by CREATE2 from each unit's own initcode, so a unit moves only when its code or a constructor
@@ -2587,7 +2587,7 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 
 | pin | this release | moved against `19891fe` |
 |---|---|---|
-| release digest (`sha256(release/release.json)`) | `0xea8e9acfb7ec909f7c4c7f3a85162c11c4b2a5bb84fcdc8ba2ac8ccb2fef03cd` | yes (was `0xed894111…bcca`) |
+| release digest (`sha256(release/release.json)`) | `0xf4f742732340240bda8a3ca82218c3bf153c77cab1b34e1822cd016b8dd2851f` | yes (was `0xed894111…bcca`) |
 | plan hash | `0x01266b4074e820cbd8822d50ac3d8b9fad74a72cead76bc94473e8920836981c` | yes (was `0xec19c449…1db2`) |
 | execution set (the live set: revision 2, capability b0) | `0xbc587f0e8bdade1b5516745f0f8239dd4d03d5de6c91834adbf0239c3c5c3b75` | no |
 | genesis execution set (revision 1, `genesisActivation`) | `0x35a597817b42e89d6a623602c1bdb98b23e8dd3fb2ad2b836b0c50a579139854` | no |
@@ -2612,7 +2612,7 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 | `test/vectors/names.json` sha256 | `0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70` | no |
 | `test/vectors/numbers.json` sha256 | `0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf` | no |
 | `test/vectors/topics.json` sha256 | `0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692` | no |
-| `test/vectors/locators.json` sha256 | `0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641` | new |
+| `test/vectors/locators.json` sha256 | `0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c` | new |
 | Type id `files-root/1` | `0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c` | no |
 | Type id `files-child/1` | `0xac734de0aa9841fab3eb4903db9ac72ff7fcdb722838b85978106322acf04120` | no |
 | Type id `files-directory/1` | `0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba` | no |
