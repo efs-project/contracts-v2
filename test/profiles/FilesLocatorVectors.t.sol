@@ -21,7 +21,8 @@ contract LocatorMediaProbe {
 ///         case's refusal code; the three classes (an accepted locator's canonical spelling is itself admitted; a
 ///         never-publish locator IS admitted on chain, which is the point of the class, and carries the reason
 ///         token of the rule that put it there; a refused one is refused); the `keyShaped` verdict on every case
-///         against its class (an admitted key-shaped locator is never-publish for that reason);
+///         against its class (an admitted key-shaped locator is never-publish for that reason); the cases against
+///         the file's own `totals`, exactly, by class and by reason token;
 ///         the bound the tools state (that many bytes admitted, one more refused); the media spellings (the rule's
 ///         code, the grammar's code, every canonical form admitted); and the encoded bodies against `EfsFiles`,
 ///         `Keys`, the rule and the release Type ids.
@@ -94,75 +95,133 @@ contract FilesLocatorVectorsTest is FilesUnitBase {
         assertEq(vm.parseJsonKeys(json, ".convention.classes").length, 3, "exactly three classes");
     }
 
+    /// What the cases of the file add up to, counted here and held to the file's own `totals`.
+    struct Tally {
+        uint256 accepted;
+        uint256 neverPublish;
+        uint256 refused;
+        uint256 keyShaped;
+        uint256 keyShapedAdmitted;
+        uint256 sdkUnsupported;
+    }
+
     function test_every_locator_has_the_rules_code_and_its_class_holds() public {
         string memory json = vm.readFile(FILE);
         uint256 n = _count(json, ".locators");
-        assertGt(n, 45);
-        uint256[3] memory seen;
-        uint256 keyShaped;
-        uint256 keyShapedAdmitted;
+        // the reason tokens the file states, in its own order, and how many cases carry each
+        string[] memory tokens = vm.parseJsonKeys(json, ".totals.byReason");
+        uint256[] memory byReason = new uint256[](tokens.length);
+        Tally memory tally;
         for (uint256 i; i < n; ++i) {
-            string memory at = string.concat(".locators[", vm.toString(i), "]");
-            string memory label = vm.parseJsonString(json, string.concat(at, ".label"));
-            bytes memory locator = vm.parseJsonBytes(json, string.concat(at, ".locatorHex"));
-            uint256 code = vm.parseJsonUint(json, string.concat(at, ".ruleCode"));
-            assertEq(vm.parseJsonUint(json, string.concat(at, ".length")), locator.length, label);
-            if (vm.keyExistsJson(json, string.concat(at, ".locator"))) {
-                assertEq(
-                    bytes(vm.parseJsonString(json, string.concat(at, ".locator"))), locator, label
-                );
-            }
-            assertEq(_locatorCode(locator), code, label);
-            assertGt(bytes(vm.parseJsonString(json, string.concat(at, ".note"))).length, 0, label);
-
-            bytes32 class = keccak256(bytes(vm.parseJsonString(json, string.concat(at, ".class"))));
-            string memory canonicalAt = string.concat(at, ".canonical");
-            assertTrue(vm.keyExistsJson(json, canonicalAt), label);
-            // a reason (the token of the rule that says never) exactly on a never-publish case
-            string memory reasonAt = string.concat(at, ".reason");
-            assertTrue(vm.keyExistsJson(json, reasonAt), label);
-            assertEq(_isNull(json, reasonAt), class != NEVER_PUBLISH, label);
-            // the shape rule's verdict is on every case, whatever its class: an admitted key-shaped locator is
-            // never published for that reason, and a refused one stays refused
-            bool shaped = vm.parseJsonBool(json, string.concat(at, ".keyShaped"));
-            if (shaped) {
-                ++keyShaped;
-                assertTrue(class == NEVER_PUBLISH || class == REFUSED, label);
-                if (code == 0) ++keyShapedAdmitted;
-            }
-            if (class == ACCEPTED) {
-                ++seen[0];
-                assertEq(code, 0, label);
-                // the spelling an SDK writes for this location is itself admitted
-                bytes memory canonical = bytes(vm.parseJsonString(json, canonicalAt));
-                assertGt(canonical.length, 0, label);
-                assertEq(_locatorCode(canonical), 0, string.concat(label, ": canonical"));
-            } else if (class == NEVER_PUBLISH) {
-                ++seen[1];
-                // admitted on chain: only the SDK stands between this locator and a record
-                assertEq(code, 0, string.concat(label, ": the rule admits it"));
-                assertTrue(_isNull(json, canonicalAt), string.concat(label, ": no canonical"));
-                assertEq(
-                    keccak256(bytes(vm.parseJsonString(json, reasonAt))) == keccak256("key-shaped"),
-                    shaped,
-                    string.concat(
-                        label, ": the reason key-shaped exactly when the shape rule says so"
-                    )
-                );
-            } else {
-                ++seen[2];
-                assertEq(class, REFUSED, string.concat(label, ": one of the three classes"));
-                assertTrue(code == 5 || code == 6, label);
-                assertTrue(_isNull(json, canonicalAt), string.concat(label, ": no canonical"));
-            }
+            _case(json, string.concat(".locators[", vm.toString(i), "]"), tokens, byReason, tally);
         }
-        assertGt(seen[0], 20, "accepted cases");
-        assertGt(seen[1], 10, "never-publish cases");
+        // exact counts: the file's totals are what its cases add up to, class by class and token by token
+        assertEq(n, vm.parseJsonUint(json, ".totals.locators"), "locators");
+        assertEq(tally.accepted, vm.parseJsonUint(json, ".totals.accepted"), "accepted");
+        assertEq(
+            tally.neverPublish, vm.parseJsonUint(json, ".totals.neverPublish"), "never-publish"
+        );
+        assertEq(tally.refused, vm.parseJsonUint(json, ".totals.refused"), "refused");
+        assertEq(tally.accepted + tally.neverPublish + tally.refused, n, "three classes, no other");
+        assertEq(tally.keyShaped, vm.parseJsonUint(json, ".totals.keyShaped"), "key-shaped");
+        assertEq(
+            tally.keyShapedAdmitted,
+            vm.parseJsonUint(json, ".totals.keyShapedAdmitted"),
+            "key-shaped and admitted by the chain"
+        );
+        assertEq(
+            tally.sdkUnsupported,
+            vm.parseJsonUint(json, ".totals.sdkUnsupported"),
+            "sdkSupported false"
+        );
+        uint256 reasons;
+        for (uint256 k; k < tokens.length; ++k) {
+            assertEq(
+                byReason[k],
+                vm.parseJsonUint(json, string.concat('.totals.byReason["', tokens[k], '"]')),
+                tokens[k]
+            );
+            assertGt(byReason[k], 0, string.concat(tokens[k], ": every token has a case"));
+            reasons += byReason[k];
+        }
+        assertEq(reasons, tally.neverPublish, "every never-publish case has one of the tokens");
         // the encrypted-reference shapes an SDK must refuse: the chain admits them, all but the ones it refuses for
-        // another reason (a control byte)
-        assertGt(keyShapedAdmitted, 15, "key-shaped cases the chain admits");
-        assertGt(keyShaped, keyShapedAdmitted, "and at least one the chain refuses anyway");
-        assertGt(seen[2], 8, "refused cases");
+        // another reason (a control byte, a non-ASCII byte)
+        assertGt(tally.keyShapedAdmitted, 0);
+        assertGt(tally.keyShaped, tally.keyShapedAdmitted, "at least one the chain refuses anyway");
+        assertEq(tokens.length, 8, "eight reason tokens");
+    }
+
+    /// One case: the rule's code, its class against that code, and its tallies.
+    function _case(
+        string memory json,
+        string memory at,
+        string[] memory tokens,
+        uint256[] memory byReason,
+        Tally memory tally
+    ) internal {
+        string memory label = vm.parseJsonString(json, string.concat(at, ".label"));
+        bytes memory locator = vm.parseJsonBytes(json, string.concat(at, ".locatorHex"));
+        uint256 code = vm.parseJsonUint(json, string.concat(at, ".ruleCode"));
+        assertEq(vm.parseJsonUint(json, string.concat(at, ".length")), locator.length, label);
+        if (vm.keyExistsJson(json, string.concat(at, ".locator"))) {
+            assertEq(bytes(vm.parseJsonString(json, string.concat(at, ".locator"))), locator, label);
+        }
+        assertEq(_locatorCode(locator), code, label);
+        assertGt(bytes(vm.parseJsonString(json, string.concat(at, ".note"))).length, 0, label);
+
+        bytes32 class = keccak256(bytes(vm.parseJsonString(json, string.concat(at, ".class"))));
+        string memory canonicalAt = string.concat(at, ".canonical");
+        assertTrue(vm.keyExistsJson(json, canonicalAt), label);
+        // a reason (the token of the rule that says never) exactly on a never-publish case
+        string memory reasonAt = string.concat(at, ".reason");
+        assertTrue(vm.keyExistsJson(json, reasonAt), label);
+        assertEq(_isNull(json, reasonAt), class != NEVER_PUBLISH, label);
+        // the shape rule's verdict is on every case, whatever its class: an admitted key-shaped locator is never
+        // published for that reason, and a refused one stays refused
+        bool shaped = vm.parseJsonBool(json, string.concat(at, ".keyShaped"));
+        if (shaped) {
+            ++tally.keyShaped;
+            assertTrue(class == NEVER_PUBLISH || class == REFUSED, label);
+            if (code == 0) ++tally.keyShapedAdmitted;
+        }
+        // a scheme the SDK has no reader for is still one the chain admits
+        if (!vm.parseJsonBool(json, string.concat(at, ".sdkSupported"))) {
+            ++tally.sdkUnsupported;
+            assertEq(code, 0, string.concat(label, ": an unsupported scheme is admitted on chain"));
+        }
+        if (class == ACCEPTED) {
+            ++tally.accepted;
+            assertEq(code, 0, label);
+            // the spelling an SDK writes for this location is itself admitted
+            bytes memory canonical = bytes(vm.parseJsonString(json, canonicalAt));
+            assertGt(canonical.length, 0, label);
+            assertEq(_locatorCode(canonical), 0, string.concat(label, ": canonical"));
+        } else if (class == NEVER_PUBLISH) {
+            ++tally.neverPublish;
+            // admitted on chain: only the SDK stands between this locator and a record
+            assertEq(code, 0, string.concat(label, ": the rule admits it"));
+            assertTrue(_isNull(json, canonicalAt), string.concat(label, ": no canonical"));
+            bytes32 reason = keccak256(bytes(vm.parseJsonString(json, reasonAt)));
+            assertEq(
+                reason == keccak256("encrypted-reference"),
+                shaped,
+                string.concat(label, ": encrypted-reference exactly when the shape rule says so")
+            );
+            bool known;
+            for (uint256 k; k < tokens.length; ++k) {
+                if (reason == keccak256(bytes(tokens[k]))) {
+                    ++byReason[k];
+                    known = true;
+                }
+            }
+            assertTrue(known, string.concat(label, ": a reason token the file lists"));
+        } else {
+            ++tally.refused;
+            assertEq(class, REFUSED, string.concat(label, ": one of the three classes"));
+            assertTrue(code == 5 || code == 6, label);
+            assertTrue(_isNull(json, canonicalAt), string.concat(label, ": no canonical"));
+        }
     }
 
     /// The bound the tools state (`tools/deploy-plan.mjs` `LOCATOR_MAX`, written here as `rule.maxLength` and in

@@ -48,12 +48,14 @@ error E_WEB3_CONFIG(uint8 code); // none
 ///         `x-efs-descriptor` (the `files-external/1` record the revision names), `x-efs-sha256` (its word 5),
 ///         `x-efs-length` (its word 4, the file's length in bytes, in decimal as `Content-Length` is written, so a
 ///         client can cap the download before it follows the redirect), `Location`, `x-efs-media-type` (only when
-///         the location declares one), `x-efs-withdrawn: 1` (only when the location record has no live
-///         occurrence: its publisher took it back and nobody has published it again; the bytes may still be
-///         there and still verify against the sha256). A 307 has no `Content-Type`: a redirect has no body, and a
-///         type guessed from the name could disagree with the declared one. A descriptor shorter than its words,
-///         or a location whose locator length is 0 or runs past the body, is a 500; a ledger of another layout or
-///         a read the facet refuses is a 503.
+///         the location declares one), `x-efs-withdrawn: 1` (only when the location RECORD has no live
+///         occurrence: no publisher of the record stands behind it now. It is a fact about the record, whoever
+///         published it: while any principal's occurrence is live the mark is absent, and the withdrawal of a
+///         record's only publisher marks every file that names the record, another author's too. It never means
+///         the bytes are wrong: they may still be there and still verify against the sha256). A 307 has no
+///         `Content-Type`: a redirect has no body, and a type guessed from the name could disagree with the
+///         declared one. A descriptor shorter than its words, or a location whose locator length is 0 or runs
+///         past the body, is a 500; a ledger of another layout or a read the facet refuses is a 503.
 /// @dev Sound as a separate contract: it holds no state and has no owner, it is reached at an immutable address
 ///      whose codehash the gateway records, and it contains no SELFDESTRUCT, CREATE or DELEGATECALL, so its code can
 ///      never change; every input is one a URL can name, so a direct call serves nothing the gateway would not.
@@ -190,7 +192,7 @@ contract EfsWeb3Content is IWeb3Content {
             if (224 + locator < length) {
                 _add(o, "x-efs-media-type", string(_tail(b, 224 + locator)));
             }
-            // no live occurrence: the publisher withdrew the location and nobody has published it again
+            // the location record has no live occurrence: no publisher of the record stands behind it now
             if (occurrences == 0) _add(o, "x-efs-withdrawn", "1");
             return (307, "", _headers(o), 0);
         }

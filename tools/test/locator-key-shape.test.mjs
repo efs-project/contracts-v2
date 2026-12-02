@@ -59,9 +59,13 @@ const SHAPE_VERDICTS = {
   "shape: an escaped e-acute between the two halves": true,
   "shape: every digit escaped twice": true,
   "shape: a full-width host label": true,
+  "shape: an escaped byte-order mark between the two halves": true,
+  "shape: an escaped next-line control between the two halves": true,
+  "shape: an escaped zero-width space between the two halves": true,
   "shape: two tokens of 64 digits": false,
   "shape: two tokens of 64 digits behind a gateway": false,
   "shape: an escaped no-break space between the two halves": false,
+  "shape: an escaped line separator between the two halves": false,
   "shape: 127 hex digits in one token": false,
   "shape: data:": false,
   "shape: a long non-ASCII path": false,
@@ -74,7 +78,7 @@ test("carriesKey: every vector's keyShaped is the twin's verdict, and the shape 
     assert.equal(l.keyShaped, carriesKey(text(l)), l.label);
     if (l.locator !== undefined) assert.equal(carriesKey(l.locator), l.keyShaped, l.label);
     // an admitted key-shaped locator is never published, for that reason; a refused one stays refused
-    assert.equal(l.reason === "key-shaped", l.keyShaped && l.ruleCode === 0, l.label);
+    assert.equal(l.reason === "encrypted-reference", l.keyShaped && l.ruleCode === 0, l.label);
     if (l.keyShaped) assert.ok(l.class === "never-publish" || l.class === "refused", l.label);
     // nothing outside the shape cases is key-shaped: no canonical spelling, no ordinary locator
     if (!l.label.startsWith("shape: ")) assert.equal(l.keyShaped, false, l.label);
@@ -85,11 +89,12 @@ test("carriesKey: every vector's keyShaped is the twin's verdict, and the shape 
   assert.deepEqual(Object.fromEntries(shape.filter((l) => !l.keyShaped).map((l) => [l.label, [l.class, l.reason]])), {
     "shape: two tokens of 64 digits": ["accepted", null],
     "shape: two tokens of 64 digits behind a gateway": ["accepted", null],
-    "shape: an escaped no-break space between the two halves": ["never-publish", "not-a-reference"],
+    "shape: an escaped no-break space between the two halves": ["accepted", null],
+    "shape: an escaped line separator between the two halves": ["accepted", null],
     "shape: 127 hex digits in one token": ["accepted", null],
     "shape: data:": ["accepted", null],
     "shape: a long non-ASCII path": ["accepted", null],
-    "shape: a long non-ASCII path beside a malformed escape": ["never-publish", "malformed-escape"],
+    "shape: a long non-ASCII path beside a malformed escape": ["never-publish", "bad-path"],
     "shape: a long non-ASCII https path beside a malformed escape": ["accepted", null],
   });
   // the six the chain refuses whatever their shape: a control byte or a non-ASCII byte (the locator law, code 6)
@@ -101,8 +106,8 @@ test("carriesKey: every vector's keyShaped is the twin's verdict, and the shape 
   const embedded = vectors.locators.filter((l) => l.label.startsWith("refused: an embedded "));
   assert.deepEqual(embedded.map((l) => [text(l), l.ruleCode, l.class, l.keyShaped]), ["\t", "\n", "\r"].map((brk) => [`https://files.example/a${brk}b.bin`, 6, "refused", false]));
   // and where it says yes: never published when the chain admits it, refused when the chain refuses it
-  for (const l of shape.filter((x) => x.keyShaped)) assert.deepEqual([l.class, l.reason, l.canonical], l.ruleCode === 0 ? ["never-publish", "key-shaped", null] : ["refused", null, null], l.label);
-  assert.equal(vectors.convention.neverPublish.keyShaped.reason, "key-shaped");
+  for (const l of shape.filter((x) => x.keyShaped)) assert.deepEqual([l.class, l.reason, l.canonical], l.ruleCode === 0 ? ["never-publish", "encrypted-reference", null] : ["refused", null, null], l.label);
+  assert.equal(vectors.convention.neverPublish.keyShaped.reason, "encrypted-reference");
 });
 
 test("carriesKey: the cases of the rule, typed", () => {
@@ -154,6 +159,13 @@ test("carriesKey: the decoding, step by step", () => {
   assert.equal(carriesKey(`x:${digits(64)}%2F${digits(64)}`), false, "an escaped / is a separator once decoded");
   assert.equal(carriesKey(`x:${digits(64)}%20${digits(64)}`), false, "an escaped space too");
   assert.equal(carriesKey(`x:${digits(64)}%C2%A0${digits(64)}`), false, "and an escaped no-break space: U+00A0 is whitespace");
+  // a separator is the listed punctuation or a character of JavaScript's \s class, and nothing else
+  for (const sep of ["/", "?", "#", "&", "=", ".", "@", ":", ";", ",", "+", " ", "%0B", "%0C", "%E1%9A%80", "%E2%80%80", "%E2%80%8A", "%E2%80%A8", "%E2%80%A9", "%E2%80%AF", "%E2%81%9F", "%E3%80%80"]) assert.equal(carriesKey(`x:${digits(64)}${sep}${digits(64)}`), false, `${sep} separates`);
+  for (const joiner of ["-", "_", "~", "!", "$", "(", "*", "%C2%85", "%E2%80%8B", "%E2%80%8C", "%E2%81%A0", "%C3%A9", "%E4%B8%AD"]) assert.equal(carriesKey(`x:${digits(64)}${joiner}${digits(64)}`), true, `${joiner} does not separate`);
+  // a byte-order mark at the START of an escape run is dropped by the decode, so it joins; after another escape in
+  // the same run it decodes to U+FEFF, which is in \s and separates
+  assert.equal(carriesKey(`x:${digits(64)}%EF%BB%BF${digits(64)}`), true, "a leading BOM is dropped");
+  assert.equal(carriesKey(`x:${digits(63)}%61%EF%BB%BF${digits(64)}`), false, "a BOM inside a run is U+FEFF, a separator");
   assert.equal(carriesKey(`x:${digits(64)}%C3%A9${digits(64)}`), true, "an escaped e-acute is a letter: one token");
   assert.equal(carriesKey(`x:${digits(126)}%C3`), true, "%C3 alone is not text: it counts as its two digits, c and 3");
   assert.equal(carriesKey(`x:${digits(125)}%C3`), false, "125 and those two is 127");

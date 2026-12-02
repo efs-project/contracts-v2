@@ -103,8 +103,8 @@ the locator (`Location`), the file's length (`x-efs-length`), its sha256 (`x-efs
 (`x-efs-descriptor`) and the declared media type (`x-efs-media-type`): "The gateway as built" below has the exact
 set. A client that follows the redirect to a Swarm, IPFS or Arweave gateway caps the download at `x-efs-length`
 before the first byte arrives, stops when the carrier sends more, and hashes what it got; it needs no second read
-of the chain. `x-efs-withdrawn: 1` on the redirect says the location's publisher took it back ("Taking a location
-back").
+of the chain. `x-efs-withdrawn: 1` on the redirect says the location record has no live occurrence: no publisher of
+the record stands behind it now ("Taking a location back").
 
 **A Swarm file on every local chain.** The fixture seeds `docs/kite.txt` beside `docs/remote.txt` (step `G22.swarm`):
 73 bytes at `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/`, a real public upload of
@@ -208,11 +208,26 @@ entry is never removed. What changes is the record: its `occurrences` falls by o
 and tries it last. Anyone may publish the same location again (a new occurrence of the same record, no new list
 entry). Measured in `test/integration/FilesLargeFiles.t.sol`.
 
-A file whose revision names a withdrawn location still redirects there: the gateway answers the same `307` and adds
-`x-efs-withdrawn: 1`, for exactly as long as the location record has no live occurrence. The header says the
-publisher no longer vouches for the location. It does not say the bytes are wrong: they may still be there, and they
-still verify against the sha256 or they do not. A client may use the location, verified as always, and ranks it
-last. Measured in `test/periphery/EfsWeb3Gateway.t.sol` (a second publisher's occurrence takes the header away).
+A file whose revision names a location record with no live occurrence still redirects there: the gateway answers
+the same `307` and adds `x-efs-withdrawn: 1`, for exactly as long as the RECORD has no live occurrence. The mark is a
+fact about the record, whoever published it:
+
+- it means no publisher of the record stands behind it now. It never means the bytes are wrong: they may still be
+  there, and they still verify against the sha256 or they do not. A client may use the location, verified as
+  always, and ranks it last;
+- when two principals published the same location record, one withdrawal shows nothing: the other occurrence is
+  live;
+- when a file's author named a location record that only someone else published, that other person's withdrawal
+  marks the author's file. The author did nothing;
+- withdrawing the REVISION record's occurrence marks nothing: only the location record's occurrences count. A
+  `files-content/1` descriptor is never marked: its bytes are on the chain.
+
+**So an SDK that writes a file naming a location publishes (or re-publishes) the location record in the same
+publication as the revision.** The file's own author then holds an occurrence of the record, and nobody else's
+withdrawal can mark the file. Publishing a record that exists costs one more occurrence, not a second record, and
+adds no list entry. Measured in `test/periphery/EfsWeb3Gateway.t.sol` (a second principal's occurrence takes the
+header away; a withdrawn revision leaves a live location unmarked; a withdrawn content descriptor is served
+unmarked).
 
 ### One spelling per location (`efs/locators/1`, a convention, never enforced)
 
@@ -220,21 +235,43 @@ A location record is its length, its sha256, its locator and its media type, and
 for byte and folds nothing: `bzz://<ref>` and `bzz://<ref>/` are two records with two ids, so are `BZZ://…` and a
 reference in capitals, and so is the same locator with another media type. So that the same location of the same
 bytes always gives the same record id (and is stored once), an SDK writes one spelling of the locator, and the media
-type in the canonical form of "Media types" below:
+type in the canonical form of "Media types" below.
 
-- **every carrier**: the scheme in lowercase and no fragment;
-- **Arweave, IPFS and Swarm**: the carrier's own scheme, never an https URL of one gateway; no query; a path is its
-  UTF-8 bytes, segment by segment, with every byte outside `A-Z a-z 0-9 - . _ ~` written `%XX` in uppercase hex and
-  no byte inside that set encoded;
-- **Swarm**: `bzz://`, the 64-digit manifest reference in lowercase hex (no `0x`, not the `bah5…` CID form), one
-  `/`, then the path. The path is empty when the manifest's index document is meant, never that document's own
-  name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a `/bytes` reference;
-- **IPFS**: `ipfs://`, the CID as CIDv1 in lowercase base32 (`b…`: `bafy…`, `bafk…`; a `Qm…` CIDv0 or another base
-  is converted, keeping its multihash), nothing after a bare CID, else `/` and the path; never `ipns://`;
-- **Arweave**: `ar://` and the 43-character id exactly as issued (base64url is case-sensitive); never an ArNS name;
-- **`web3://`**: the contract's address in lowercase hex (never a name) and the chain id always written
-  (`web3://0x<40 hex>:<chainId>/<path>`);
-- **https**: the host in lowercase, the rest exactly as the host serves it.
+**The writer converts a short list of spellings and refuses everything else. It never repairs a locator.** A query,
+a fragment, a `0x` prefix, an empty segment, an escaped slash, a dot segment and a malformed escape are refused,
+never stripped or fixed: a writer that repaired them would publish a location its caller did not name. The rules
+are the v2 SDK's writer's (sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`): `checkLocator` and `canonicalLocator`), which the reference in
+`tools/locator-vectors.mjs` ports function by function:
+
+- **every carrier**: the scheme in lowercase. No fragment: a locator with one is refused. The one spelling must
+  itself be publishable: a spelling longer than 2,048 bytes (escaping can lengthen a path, a CIDv0 grows 13 bytes) or
+  key-shaped is refused;
+- **Arweave, IPFS and Swarm**: the scheme, the id up to the first `/`, then the path. No query. A path is its UTF-8
+  bytes, segment by segment: each segment is percent-decoded and written with every byte outside
+  `A-Z a-z 0-9 - . _ ~` as `%XX` in uppercase hex and no byte inside that set escaped. Refused: a `.` or `..`
+  segment (plain or escaped), an escaped slash inside a segment (`%2F`), an empty segment before the last (`a//b`),
+  a malformed escape, escapes that are not UTF-8 text, a backslash. A trailing slash is kept;
+- **Swarm**: `bzz://`, the 64-digit manifest reference in lowercase hex, one `/`, then the path. Capitals are
+  lowered and a missing slash after the root is written. A `0x` prefix, the `bah5…` CID form, userinfo or a port
+  are refused. The path is empty when the manifest's index document is meant, never that document's own name.
+  Never a 128-digit reference, an ACT reference, a feed, an ENS name or a `/bytes` reference;
+- **IPFS**: `ipfs://`, the CID as CIDv1 in lowercase base32 (`b…`: `bafy…`, `bafk…`). A CID in any multibase the SDK
+  reads is converted, keeping its bytes: base32 (`b`, `B`), base58btc (`z`), base36 (`k`, `K`), base16 (`f`, `F`)
+  and a `Qm…` CIDv0 (version 1, dag-pb, the same multihash). Nothing after a bare CID, else `/` and the path. Never
+  `ipns://`;
+- **Arweave**: `ar://` and the 43-character id exactly as issued (base64url is case-sensitive); nothing after a
+  bare id, else `/` and the path. Never an ArNS name;
+- **`web3://`**: `web3://0x<40 hex>:<chainId>` and the path and query as given. The address in lowercase hex (never
+  a name, never `0X`), the chain id always written: a positive number with no leading zero. A URL without a chain
+  id is readable and never written;
+- **https and http**: the host in lowercase, the rest exactly as given (the path, the query, a port). Refused:
+  userinfo, a fragment, a backslash, a URL the platform's parser rejects, no host. **An https URL is never rewritten
+  into a carrier's scheme**: `https://gateway.example/bzz/<reference>/` is an https location, and nothing in an
+  https path is read as a reference. An uploader that knows it holds a Swarm reference or a CID writes `bzz://` or
+  `ipfs://` itself;
+- **any other scheme**: the scheme in lowercase, the rest as given, no fragment. An implementation may refuse to
+  write a scheme it cannot read (the v2 SDK does: `magnet:`, `ftp:`, an invented scheme): that is its own policy,
+  not this convention.
 
 One limit: an SDK handed `bzz://<ref>/kite.txt` cannot know that `kite.txt` is the index document without reading
 the manifest, so only the SDK that uploaded the file can promise the empty-path form. A reader accepts every
@@ -242,24 +279,36 @@ admitted spelling. Like `efs/chunking/1`, this is what SDKs write, not what the 
 
 **Vectors.** `test/vectors/locators.json` (`efs/vectors/locators/1`, generated by `tools/locator-vectors.mjs` through
 `pnpm release`, checked by `pnpm release:check`, asserted in `test/profiles/FilesLocatorVectors.t.sol` against the
-real rule) gives 95 locators, each with the rule's code and one of three classes:
+real rule) gives 143 locators, each with the rule's code and one of three classes; `totals` in the file counts them:
 
-- **`accepted`**: the rule admits it and an SDK may read it. `canonical` is the spelling an SDK writes for that
-  location, equal to the locator when it already is that spelling. A bare root, an uppercase scheme, a `0x` prefix,
-  a CIDv0 and an https gateway URL of a Swarm root or an IPFS CID are all accepted, each with the carrier's own
-  canonical spelling.
-- **`refused`**: the rule refuses it (code 5 or 6). No record can hold it.
-- **`never-publish`**: the rule ADMITS it and an SDK refuses to write it. It has no canonical spelling; `reason` is
-  the fixed token of the rule that says so and its note says why: `key-shaped` (below), `pointer` (a name its owner
-  moves: ENS, `ipns://`, ArNS, a `web3://` name), `not-a-reference` (a missing authority, userinfo or a port),
-  `dot-segment`, `malformed-escape`, `missing-chain-id` (a `web3://` URL without one), `credential` (userinfo in an
-  https URL), `fragment-only`.
+- **`accepted`** (56): the rule admits it and an SDK may read it. `canonical` is the spelling an SDK writes for that
+  location, equal to the locator when it already is that spelling. A bare root, capitals, a CID in another
+  multibase and an uppercase host are accepted, each with its one spelling.
+- **`refused`** (20): the rule refuses it (code 5 or 6). No record can hold it.
+- **`never-publish`** (67): the rule ADMITS it and an SDK refuses to write it. It has no canonical spelling;
+  `reason` is the fixed token of the rule that says so and its note says why.
 
-**The key-shape rule** (reason `key-shaped`; the same rule in the v1 SDK, the v1 Explorer and the v2 SDK. The tools'
-twin, `carriesKey`, is alone in `tools/locator-key-shape.mjs` and mirrors the v2 SDK's `carriesEncryptedReference` at
-sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`), the same function as the v1 SDK's `containsSwarmKey`
-(efs-project/sdk#12); every vector carries its verdict as `keyShaped`, whatever the case's class). A locator is never
-published, and never shown, when it may carry the decryption key of an encrypted Swarm reference:
+| `reason` | Means | The name is |
+|---|---|---|
+| `encrypted-reference` | the key-shape rule below answers yes (`keyShaped` true) | the SDK's `LocatorRule` |
+| `mutable-name` | a name its owner can point elsewhere: a `bzz://` name such as `bzz://site.eth`; by this convention also an `ipns://` name, an Arweave name (the SDK reports `bad-id`) and a `web3://` name (the SDK reports an unsupported locator, with no rule) | the SDK's `LocatorRule` |
+| `bad-id` | the id after `ipfs://`, `ar://` or `bzz://` is not an id of that carrier (a `0x` prefix, userinfo or a port, no CID, no reference at all) | the SDK's `LocatorRule` |
+| `bad-path` | the path after a carrier's id is not a plain encoded path (a query, a fragment, a dot segment, an escaped slash, an empty segment, a malformed escape, escapes that are not UTF-8, a backslash) | the SDK's `LocatorRule` |
+| `not-publishable` | readable, but a spelling a writer never publishes: a fragment, a `web3://` URL with no chain id, an http(s) URL with no host, a one spelling longer than 2,048 bytes or key-shaped | the SDK's `LocatorRule` |
+| `credential` | userinfo in an `http://` or `https://` URL | this file's (the SDK gives no rule name) |
+| `bad-web3` | a `web3://` URL with a bad address or chain id, a from-address, a bad path or query, a fragment | this file's (the SDK gives no rule name) |
+| `bad-url` | an http(s) URL with a backslash or one the platform's parser rejects; a `data:` URL with no comma or a payload that does not decode | this file's (the SDK gives no rule name) |
+
+Every case also carries `sdkSupported`: false on the eight cases of a scheme the v2 SDK has no reader for, true on
+all others. The reference agrees with the SDK's own writer on every vector and on a probe list of corner cases: a
+differential run prints no difference, with one documented exception, the schemes the SDK cannot read, which it
+refuses to write as unsupported locators.
+
+**The key-shape rule** (reason `encrypted-reference`; the same rule in the v1 SDK, the v1 Explorer and the v2 SDK.
+The tools' twin, `carriesKey`, is alone in `tools/locator-key-shape.mjs` and mirrors the v2 SDK's
+`carriesEncryptedReference` at sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`), the same function as the v1 SDK's `containsSwarmKey`
+(efs-project/sdk#12); every vector carries its verdict as `keyShaped`, whatever the case's class). A locator is
+never published, and never shown, when it may carry the decryption key of an encrypted Swarm reference:
 
 1. trim it; a `data:` locator is exempt;
 2. delete every tab, line feed and carriage return (URL parsers do);
@@ -267,18 +316,27 @@ published, and never shown, when it may carry the decryption key of an encrypted
    a host to ASCII);
 4. in each scanned form decode every run of `%XX` as UTF-8: valid text decodes as `decodeURIComponent` would give
    it; bytes that are not text count as the two hex digits each escape was written with;
-5. split on runs of `/ ? # & = . @ : ; , +` or whitespace;
+5. split on runs of separators;
 6. the locator is key-shaped when any one token holds 128 or more hex-digit characters, counted per token and not
    required to be consecutive.
 
+**A separator** is one of the eleven characters `/ ? # & = . @ : ; , +` or a character of JavaScript's `\s` class:
+U+0009 to U+000D (tab, line feed, vertical tab, form feed, carriage return), U+0020 (space), U+00A0 (no-break
+space), U+1680, U+2000 to U+200A, U+2028 (line separator), U+2029 (paragraph separator), U+202F, U+205F, U+3000 and
+U+FEFF. Nothing else separates: not `-` or `_`, not U+0085 (next line), not U+200B (zero-width space), not a letter
+of any script. One more fact of the decode: a UTF-8 byte-order mark (`%EF%BB%BF`) at the START of an escape run is
+dropped, so it joins what stands on either side of it; anywhere else in a run it decodes to U+FEFF and separates.
+
 So `bzz://<128 digits>`, the same in capitals, behind an https gateway, as a subdomain or a query value,
-percent-escaped once or twice, written as 64 escaped bytes, or with its two halves joined by `-` or by an escaped
-letter are all key-shaped. `bzz://<ref>/<64 digits>` is two tokens of 64 and an ordinary path; so are two halves
-with an escaped no-break space between them (`%C2%A0` decodes to whitespace, a separator); and a long escaped name
-in another script is text and holds no hex digit. The rule is deliberately broad, because a published key can never
-be withdrawn: an https URL whose file name is a SHA-512 digest is refused too, and that is the accepted cost. It
-does not detect a key re-encoded another way (as a base32 CID, for example). The chain admits every key-shaped
-locator of printable ASCII, for the reason "Swarm locators" gives: the rule cannot know what the digits mean.
+percent-escaped once or twice, written as 64 escaped bytes, or with its two halves joined by `-`, by an escaped
+letter, by an escaped next-line control or zero-width space, or by an escaped byte-order mark are all key-shaped.
+`bzz://<ref>/<64 digits>` is two tokens of 64 and an ordinary path; so are two halves with an escaped no-break space
+or line separator between them (they decode to separators); and a long escaped name in another script is text and
+holds no hex digit. The rule is deliberately broad, because a published key can never be withdrawn: an https URL
+whose file name is a SHA-512 digest is refused too, and that is the accepted cost. It does not detect a key
+re-encoded another way (as a base32 CID, for example). The chain admits every key-shaped locator of printable
+ASCII, for the reason "Swarm locators" gives: the rule cannot know what the digits mean. The key-shape rule is asked
+first, of the locator as given, and again of the one spelling: a spelling that is key-shaped is not publishable.
 
 Separately, a locator with an embedded tab, line feed or carriage return is refused on write, key-shaped or not: a
 URL parser deletes those bytes, so the stored string would not be the URL that is fetched. The chain refuses such a
@@ -477,11 +535,13 @@ Headers of a 307, exactly these and in this order:
 | `x-efs-withdrawn` | `1` | only when the location record has no live occurrence |
 
 A 307 has **no `Content-Type`**: a redirect has no body, and the type guessed from the name could disagree with the
-declared media type (until this release `ens.pdf` answered `application/pdf` beside `x-efs-media-type: text/plain`).
+declared media type (until this release a location named `ens.pdf` and declared `image/png` answered `Content-Type:
+application/pdf` beside `x-efs-media-type: image/png`).
 A client that does not follow the redirect learns the type from `x-efs-media-type`, and falls back to the name's
 extension itself when there is none. `x-efs-length` is not `Content-Length`, because the response's own body is
-empty. `x-efs-withdrawn: 1` means the publisher no longer vouches for the location, not that the bytes are wrong
-("Taking a location back"): a client may still use it, verified by the sha256, and ranks it last. The header counts
+empty. `x-efs-withdrawn: 1` means the location record has no live occurrence: no publisher of the record stands
+behind it now. It never means the bytes are wrong ("Taking a location back"): a client may still use the location,
+verified by the sha256, and ranks it last. The header counts
 are pinned in `test/periphery/EfsWeb3Gateway.t.sol`: a 307 has five to seven headers, a descriptor's 200 five to
 eight, an inline 200 three.
 

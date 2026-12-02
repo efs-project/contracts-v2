@@ -16,9 +16,14 @@
 //      in a host to ASCII);
 //   4. in each scanned form decode every run of `%XX` as UTF-8: valid text decodes as `decodeURIComponent` would give
 //      it; bytes that are not text count as the two hex digits each escape was written with;
-//   5. split on runs of `/ ? # & = . @ : ; , +` or whitespace;
+//   5. split on runs of separators: one of the eleven characters `/ ? # & = . @ : ; , +`, or a character of
+//      JavaScript's `\s` class (U+0009 to U+000D, U+0020, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+//      U+205F, U+3000, U+FEFF). Nothing else separates: not `-` or `_`, not U+0085, not U+200B;
 //   6. key-shaped when any ONE token holds 128 or more hex-digit characters, counted per token and not required to
 //      be consecutive.
+//
+// One more fact of step 4: a UTF-8 byte-order mark (`%EF%BB%BF`) at the START of an escape run is dropped by the
+// decode, so it joins what stands on either side of it; anywhere else in a run it decodes to U+FEFF, a separator.
 //
 // Separately: a locator with an embedded tab or line break is refused on write, key-shaped or not, because the
 // stored string would not be the URL that is fetched. The chain refuses such a locator anyway (the locator law,

@@ -60,22 +60,30 @@ changes whenever a Files rule's code does.
 ## locator-vectors.mjs
 
 Locator vectors for `files-external/1` (`test/vectors/locators.json`, `efs/vectors/locators/1`; docs/LARGE-FILES.md
-"One spelling per location"): 95 locators, each with the rule's refusal code, one of three classes
-(`accepted`, `refused`, and `never-publish`: admitted on chain, never written by an SDK, with the `reason` token of
-the rule that says so) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the
+"One spelling per location"): 143 locators, each with the rule's refusal code, one of three classes (`accepted`,
+`refused`, and `never-publish`: admitted on chain, never written by an SDK, with the `reason` token of the rule
+that says so) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the
 key-shape rule of an encrypted Swarm reference, whose verdict every case carries as `keyShaped` (computed by
 `carriesKey`, alone in `locator-key-shape.mjs`: the twin of the SDK's `carriesEncryptedReference`, with its own
-test, so a change of the rule is that function, that test and a regeneration); the media
-type's canonical form for a list of spellings; and the encoded bodies, Type id and record ids of the canonical
-Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt`. Computed in JS (viem; the locator law is
-`locatorRefusal` in `deploy-plan.mjs`, written from the rule's NatSpec, and the media canonical form is
-`mediaTypeCanonical` there). Every row's class, reason and canonical spelling are computed by `locatorSpelling` (a
-reference implementation of the convention) and checked against the table of expectations; the generator fails
-when they disagree. `pnpm release` writes
-the file, `pnpm release:check` compares it byte for byte, `test/profiles/FilesLocatorVectors.t.sol` asserts every code
-against the real `FilesExternalContentRule`, and `tools/test/locator-vectors.test.mjs` tests the twin, the canonical
-forms and the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs`
-writes the file alone from the current build.
+test, so a change of the rule is that function, that test and a regeneration); `sdkSupported`, false on a scheme
+the SDK has no reader for; `totals`; the media type's canonical form for a list of spellings; and the encoded
+bodies, Type id and record ids of the canonical Swarm, IPFS and Arweave locations and of the seed's
+`docs/kite.txt`. Computed in JS (viem; the locator law is `locatorRefusal` in `deploy-plan.mjs`, written from the
+rule's NatSpec, and the media canonical form is `mediaTypeCanonical` there).
+
+Every row's class, reason and canonical spelling are computed by `locatorSpelling`, the reference implementation of
+the convention, and checked against the table of expectations; the generator fails when they disagree.
+`locatorSpelling` is a port of the v2 SDK's writer (`checkLocator` and `canonicalLocator`, sdk-v2 main `69fd1f6`):
+the writer never repairs a locator, it converts a short list of spellings and refuses the rest. The reason tokens
+are the SDK's `LocatorRule` names where it reports one. A differential run of the SDK's own writer over every
+vector and a probe list shows no difference; it is not part of this repository (it runs the SDK's source), so when
+the SDK's writer changes, run it again before regenerating.
+
+`pnpm release` writes the file, `pnpm release:check` compares it byte for byte,
+`test/profiles/FilesLocatorVectors.t.sol` asserts every code against the real `FilesExternalContentRule` and the
+cases against the file's `totals`, and `tools/test/locator-vectors.test.mjs` tests the twin, the canonical forms and
+the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs` writes the
+file alone from the current build.
 
 ## gas-plan.mjs
 

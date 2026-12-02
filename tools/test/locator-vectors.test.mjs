@@ -11,7 +11,7 @@ import test from "node:test";
 import { stringToHex } from "viem";
 import { LOCATOR_MAX, SEED_VERSION, SWARM_FILE, filesExternalBody, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal, root } from "../deploy-plan.mjs";
 import { carriesKey } from "../locator-key-shape.mjs";
-import { NEVER_PUBLISH_REASONS, cidV1, locatorSpelling, locatorVectors } from "../locator-vectors.mjs";
+import { NEVER_PUBLISH_REASONS, cidV1, locatorSpelling, locatorVectors, sdkSupported } from "../locator-vectors.mjs";
 
 const json = (rel) => JSON.parse(readFileSync(join(root, rel), "utf8"));
 const vectors = json("test/vectors/locators.json");
@@ -92,13 +92,28 @@ test("mediaTypeCanonical: the SDK's one spelling, case by case", () => {
   assert.equal(mediaTypeRefusal(stringToHex("Text/HTML")), 2, "the chain refuses an uppercase type");
 });
 
-test("a CIDv0 becomes its CIDv1 in base32 (dag-pb, sha2-256, the same multihash)", () => {
-  // the pair every IPFS CID converter shows, and the bytes spelled out
-  assert.equal(cidV1("QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR"), "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi");
-  assert.equal(cidV1("bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"), "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi");
+test("a CID in any multibase the SDK reads becomes its CIDv1 in base32, the same bytes", () => {
+  const V1 = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
+  const HEX = "01701220c3c4733ec8affd06cf9e9ff50ffc6bcd2ec85a6170004bb709669c31de94391a";
+  // a CIDv0: the pair every IPFS CID converter shows (dag-pb, sha2-256, the same multihash)
+  assert.equal(cidV1("QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR"), V1);
+  assert.equal(cidV1(V1), V1);
   // sha2-256 of the empty string as a dag-pb CID: 0x01 0x70 0x12 0x20 ‖ e3b0…b855
   assert.equal(cidV1("QmdfTbBqBPQ7VNxZEYEj14VmRuZBkqFbiwReogJgS1zR1n"), "bafybeihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku");
-  for (const bad of ["", "Qm", "example.com", "QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMn0", "BAFYBEIGDYRZT5SFP7UDM7HU76UH7Y26NF3EFUYLQABF3OCLGTQY55FBZDI", "bafy1"]) assert.equal(cidV1(bad), null, bad);
+  // the other multibases: base16 in both cases, uppercase base32, and base58btc and base36 as the vectors spell them
+  assert.equal(cidV1(`f${HEX}`), V1);
+  assert.equal(cidV1(`F${HEX.toUpperCase()}`), V1);
+  assert.equal(cidV1(V1.toUpperCase()), V1);
+  const spelled = (label) => vectors.locators.find((l) => l.label === label).locator.slice("ipfs://".length);
+  for (const [label, prefix] of [["ipfs: a CIDv1 in base58btc", "z"], ["ipfs: a CIDv1 in base36", "k"], ["ipfs: a CIDv1 in uppercase base36", "K"]]) {
+    assert.equal(spelled(label)[0], prefix, label);
+    assert.equal(cidV1(spelled(label)), V1, label);
+  }
+  // a base58btc CIDv1 that this file did not build: it converts to a b… CID
+  assert.match(cidV1("zdj7WhuEjrB52m1BisYCtmjH1hSKa7yZ3jEZ9JcXaFRD51wVz"), /^bafy[a-z2-7]+$/);
+  // not a CID: nothing, a short one, a name, a digit outside the alphabet, digits in the wrong case for the prefix,
+  // bytes that are not a whole CIDv1 (version 0, a truncated multihash, a byte too many)
+  for (const bad of ["", "Qm", "b", "example.com", "QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMn0", `b${V1.slice(1).toUpperCase()}`, `B${V1.slice(1)}`, "bafy1", `f${HEX.toUpperCase()}`, `F${HEX}`, "f00", "f0170", `f${HEX.slice(0, -2)}`, `f${HEX}00`, `f02${HEX.slice(2)}`]) assert.equal(cidV1(bad), null, bad);
 });
 
 test("the committed vectors: three classes, the bound in one place, and what the committed plan and seed give", () => {
@@ -112,13 +127,30 @@ test("the committed vectors: three classes, the bound in one place, and what the
     assert.equal(l.reason === null, l.class !== "never-publish", l.label);
     assert.deepEqual({ class: l.class, reason: l.reason, canonical: l.canonical }, locatorSpelling(l.locatorHex), l.label);
     assert.equal(typeof l.keyShaped, "boolean", l.label);
+    assert.equal(l.sdkSupported, sdkSupported(l.locatorHex), l.label);
     if (l.locator !== undefined) assert.equal(stringToHex(l.locator), l.locatorHex, l.label);
+    // the one spelling is itself publishable: admitted, its own spelling, and not key-shaped
+    if (l.canonical !== null) assert.deepEqual(locatorSpelling(stringToHex(l.canonical)), { class: "accepted", reason: null, canonical: l.canonical }, l.label);
   }
-  // every reason token but key-shaped has a case whatever the key-shape rule answers, and no other token appears
+  // every reason token has a case and no other token appears; five are the SDK's LocatorRule names, three this file's
   const reasons = new Set(vectors.locators.map((l) => l.reason).filter(Boolean));
-  for (const r of reasons) assert.ok(r in NEVER_PUBLISH_REASONS, r);
-  for (const r of Object.keys(NEVER_PUBLISH_REASONS)) if (r !== "key-shaped") assert.ok(reasons.has(r), r);
-  assert.deepEqual(vectors.convention.neverPublish.reasons, NEVER_PUBLISH_REASONS);
+  assert.deepEqual([...reasons].sort(), Object.keys(NEVER_PUBLISH_REASONS).sort());
+  assert.deepEqual(Object.keys(vectors.convention.neverPublish.reasons), Object.keys(NEVER_PUBLISH_REASONS));
+  assert.deepEqual(Object.entries(NEVER_PUBLISH_REASONS).filter(([, r]) => r.sdk).map(([token]) => token), ["encrypted-reference", "mutable-name", "bad-id", "bad-path", "not-publishable"]);
+  assert.deepEqual(Object.entries(NEVER_PUBLISH_REASONS).filter(([, r]) => !r.sdk).map(([token]) => token), ["credential", "bad-web3", "bad-url"]);
+  for (const [token, r] of Object.entries(vectors.convention.neverPublish.reasons)) assert.equal(r.means, NEVER_PUBLISH_REASONS[token].means, token);
+  // sdkSupported is false exactly on the admitted cases of a scheme the SDK has no reader for
+  const noReader = vectors.locators.filter((l) => !l.sdkSupported);
+  assert.deepEqual([...new Set(noReader.map((l) => Buffer.from(l.locatorHex.slice(2), "hex").toString("latin1").split(":")[0].toLowerCase()))].sort(), ["a", "bzz-raw", "coap+tcp", "ftp", "kite", "kite+v2-beta.1", "magnet", "swarm"]);
+  for (const l of noReader) assert.equal(l.ruleCode, 0, l.label);
+  // the totals the file states are its own counts
+  const count = (pick) => vectors.locators.filter(pick).length;
+  assert.deepEqual(vectors.totals, {
+    locators: vectors.locators.length,
+    accepted: count((l) => l.class === "accepted"), neverPublish: count((l) => l.class === "never-publish"), refused: count((l) => l.class === "refused"),
+    keyShaped: count((l) => l.keyShaped), keyShapedAdmitted: count((l) => l.keyShaped && l.ruleCode === 0), sdkUnsupported: noReader.length,
+    byReason: Object.fromEntries(Object.keys(NEVER_PUBLISH_REASONS).map((token) => [token, count((l) => l.reason === token)])),
+  });
   // the bound: tools/deploy-plan.mjs, the vectors and the manifest say the same number
   assert.equal(vectors.rule.maxLength, LOCATOR_MAX);
   assert.deepEqual(json("release/release.json").constants.files.locator, { maxLength: LOCATOR_MAX, spec: 'docs/LARGE-FILES.md "Carriers"', vectors: "test/vectors/locators.json", convention: "efs/locators/1" });

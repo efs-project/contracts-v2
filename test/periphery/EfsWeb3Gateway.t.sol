@@ -281,10 +281,10 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         }
     }
 
-    /// (c) A location whose publisher withdrew it still redirects, and says so: `x-efs-withdrawn: 1`, the last
-    /// header, present exactly while the location record has no live occurrence. It says the publisher no longer
-    /// stands behind the location, not that the bytes are wrong. A second publisher's occurrence of the same
-    /// record takes the header away again.
+    /// (c) A location record with no live occurrence still redirects, and says so: `x-efs-withdrawn: 1`, the last
+    /// header, present exactly while the record has no live occurrence. It says no publisher of the record stands
+    /// behind it now, not that the bytes are wrong. Another principal's occurrence of the same record takes the
+    /// header away again: the mark is the record's, not one publisher's.
     function test_a_withdrawn_location_is_a_307_that_says_so() public {
         bytes memory locator =
             "bzz://c0ffee0000000000000000000000000000000000000000000000000000000001/";
@@ -361,6 +361,81 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         // the other location is still withdrawn
         (has,) = _header(_status(_u(P, "/lapsed.bin"), 307), "x-efs-withdrawn");
         assertTrue(has);
+    }
+
+    /// The publisher's own WITHDRAW of the record whose first admission is `first`.
+    function _withdraw(uint64 first) internal {
+        Action[] memory w = new Action[](1);
+        bytes[] memory none = new bytes[](1);
+        w[0].kind = ActionKind.WITHDRAW;
+        w[0].target = bytes32(uint256(first));
+        _exec(w, none);
+    }
+
+    /// The mark is for locations only. A `files-content/1` descriptor whose only occurrence is withdrawn is still
+    /// served 200 with the same headers, in the same order, and no `x-efs-withdrawn`: its bytes are on the chain,
+    /// and a withdrawal erases nothing.
+    function test_a_withdrawn_content_descriptor_is_served_unmarked() public {
+        _declared("kept.txt", "still here", "text/plain");
+        Res memory before = _status(_u(P, "/kept.txt"), 200);
+        bytes32 descriptor;
+        {
+            (bool found, string memory id) = _header(before, "x-efs-descriptor");
+            assertTrue(found);
+            descriptor = vm.parseBytes32(id);
+        }
+        (bytes32 typeId, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(descriptor);
+        assertEq(typeId, t.content, "a files-content/1 record");
+        assertEq(occurrences, 1, "its only occurrence");
+        _withdraw(first);
+        (,,, occurrences,) = r.hot.recordHeader(descriptor);
+        assertEq(occurrences, 0, "no live occurrence");
+
+        Res memory res = _status(_u(P, "/kept.txt"), 200);
+        assertEq(res.body, "still here");
+        assertEq(res.headers.length, 6);
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256"
+        );
+        assertEq(
+            keccak256(abi.encode(res.headers)),
+            keccak256(abi.encode(before.headers)),
+            "the same headers as before the withdrawal"
+        );
+        (bool has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has, "a content descriptor is never marked");
+    }
+
+    /// The mark follows the LOCATION record's occurrences and nothing else: withdrawing the revision record's own
+    /// occurrence leaves the redirect unmarked while the location's occurrence is live.
+    function test_a_withdrawn_revision_leaves_its_live_location_unmarked() public {
+        bytes memory locator =
+            "bzz://c0ffee0000000000000000000000000000000000000000000000000000000003/";
+        bytes32 d = _location("revision.bin", locator, "image/png");
+        bytes32 revision = locationRevision;
+        Res memory before = _status(_u(P, "/revision.bin"), 307);
+        (, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(revision);
+        assertEq(occurrences, 1);
+        _withdraw(first);
+        (,,, occurrences,) = r.hot.recordHeader(revision);
+        assertEq(occurrences, 0, "the revision record has no live occurrence");
+        (,,, occurrences,) = r.hot.recordHeader(d);
+        assertEq(occurrences, 1, "the location record still has its own");
+
+        Res memory res = _status(_u(P, "/revision.bin"), 307);
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
+        assertEq(keccak256(abi.encode(res.headers)), keccak256(abi.encode(before.headers)));
+        (bool has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has, "the location is not withdrawn");
+        // and the other way round: the location's occurrence withdrawn marks it
+        (, first,,,) = r.hot.recordHeader(d);
+        _withdraw(first);
+        (has,) = _header(_status(_u(P, "/revision.bin"), 307), "x-efs-withdrawn");
+        assertTrue(has, "now the location record has no live occurrence");
     }
 
     function test_external_location_carries_its_declared_media_type() public {
@@ -486,15 +561,24 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
             EXT_MEDIA
         );
         a[0] = EfsFiles.publish(t.external_, b[0]);
+        bytes32 swarmRecord = Keys.record(t.external_, b[0]);
         (Action[] memory ea, bytes[] memory eb, bytes32 child) =
-            EfsFiles.editRef(t, file, root, Keys.record(t.external_, b[0]), 1);
+            EfsFiles.editRef(t, file, root, swarmRecord, 1);
         (a, b) = EfsFiles.concat(a, b, ea, eb);
         _exec(a, b);
 
         Res memory res = _status(_u(P, "/moved.bin"), 307);
+        // a child revision's redirect is the same set as a root's, naming the child and the new location record
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
         _headerEq(res, "Location", string(swarm));
         _headerEq(res, "x-efs-record", vm.toString(child));
+        _headerEq(res, "x-efs-descriptor", vm.toString(swarmRecord));
         _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+        _headerEq(res, "x-efs-length", "1234");
+        _headerEq(res, "x-efs-media-type", string(EXT_MEDIA));
         res = _status(string.concat("/~efs/o/", vm.toString(file)), 307);
         _headerEq(res, "Location", string(swarm));
         res = _status(string.concat("/~efs/v/", vm.toString(child)), 307);
