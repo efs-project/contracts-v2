@@ -60,7 +60,7 @@ changes whenever a Files rule's code does.
 ## locator-vectors.mjs
 
 Locator vectors for `files-external/1` (`test/vectors/locators.json`, `efs/vectors/locators/1`; docs/LARGE-FILES.md
-"One spelling per location"): 143 locators, each with the rule's refusal code, one of three classes (`accepted`,
+"One spelling per location"): 152 locators, each with the rule's refusal code, one of three classes (`accepted`,
 `refused`, and `never-publish`: admitted on chain, never written by an SDK, with the `reason` token of the rule
 that says so) and, when accepted, the one spelling an SDK writes for that location (`efs/locators/1`); the
 key-shape rule of an encrypted Swarm reference, whose verdict every case carries as `keyShaped` (computed by
@@ -73,7 +73,7 @@ rule's NatSpec, and the media canonical form is `mediaTypeCanonical` there).
 
 Every row's class, reason and canonical spelling are computed by `locatorSpelling`, the reference implementation of
 the convention, and checked against the table of expectations; the generator fails when they disagree.
-`locatorSpelling` is a port of the v2 SDK's writer (`checkLocator` and `canonicalLocator`, sdk-v2 main `69fd1f6`):
+`locatorSpelling` is a port of the v2 SDK's writer (`checkLocator` and `canonicalLocator`, sdk-v2 `e65d0b5`):
 the writer never repairs a locator, it converts a short list of spellings and refuses the rest. The reason tokens
 are the SDK's `LocatorRule` names where it reports one. A differential run of the SDK's own writer over every
 vector and a probe list shows no difference; it is not part of this repository (it runs the SDK's source), so when

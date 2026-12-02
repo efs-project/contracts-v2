@@ -27,8 +27,8 @@ import { carriesKey } from "./locator-key-shape.mjs";
 // ---- the convention, as code: a port of the v2 SDK's writer ---------------------------------------------------------
 //
 // The SDK is what writes, so the reference agrees with it: `locatorSpelling` is a port of the v2 SDK's `checkLocator`
-// and `canonicalLocator` (sdk-v2 main 69fd1f6, packages/sdk/src/content/locator.ts and carriers.ts), function by
-// function. A differential run of the two over every vector and a probe list must print no difference; the one
+// and `canonicalLocator` (sdk-v2 e65d0b5 on branch feat/2026-12-01-swarm-release, packages/sdk/src/content/locator.ts
+// and carriers.ts), function by function. A differential run of the two over every vector and a probe list must print no difference; the one
 // documented exception is a scheme the SDK has no reader for (NO_READER below).
 
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -97,27 +97,31 @@ function varint(b, at) {
   }
   return null;
 }
-/** Whether bytes are a whole CIDv1: version 1, a codec, then one multihash (code, length, digest) and nothing after. */
-function isCidV1(b) {
+/** The codec of whole CIDv1 bytes (version 1, a codec, then one multihash: code, length, digest, and nothing after),
+ *  or null. */
+function cidV1Codec(b) {
   const version = varint(b, 0);
-  if (version?.value !== 1) return false;
+  if (version?.value !== 1) return null;
   const codec = varint(b, version.next);
   const code = codec && varint(b, codec.next);
   const len = code && varint(b, code.next);
-  return !!len && len.next + len.value === b.length;
+  return codec && len && len.next + len.value === b.length ? codec.value : null;
 }
+/** The libp2p-key codec: a CID naming an IPNS key, a record its owner can move (not content). */
+const LIBP2P_KEY = 0x72;
 /**
- * A CID in any multibase the SDK reads, as its CIDv1 in lowercase base32 (`b…`), or null when it is not a well-formed
- * CID: base32 (`b`, `B`), base58btc (`z`), base36 (`k`, `K`), base16 (`f`, `F`), or a CIDv0 (`Qm…`: the base58btc of a
- * sha2-256 multihash, which becomes version 1, codec dag-pb 0x70, the same multihash). A base's digits are in the
- * case of its prefix (`B…` all uppercase, `b…` all lowercase). The SDK's `canonicalCid`.
+ * A CID in any multibase the SDK reads, as `{ v1, codec }`: its CIDv1 in lowercase base32 (`b…`) and its codec, or
+ * null when it is not a well-formed CID. The multibases: base32 (`b`, `B`), base58btc (`z`), base36 (`k`, `K`),
+ * base16 (`f`, `F`), or a CIDv0 (`Qm…`: the base58btc of a sha2-256 multihash, which becomes version 1, codec dag-pb
+ * 0x70, the same multihash). A base's digits are in the case of its prefix (`B…` all uppercase, `b…` all lowercase).
+ * The SDK's `parseCid`.
  */
-export function cidV1(cid) {
+function parseCid(cid) {
   if (cid.startsWith("Qm")) {
     if (!/^Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(cid)) return null;
     const multihash = baseN(cid, BASE58);
     if (multihash?.length !== 34 || multihash[0] !== 0x12 || multihash[1] !== 0x20) return null;
-    return `b${base32(Uint8Array.from([0x01, 0x70, ...multihash]))}`;
+    return { v1: `b${base32(Uint8Array.from([0x01, 0x70, ...multihash]))}`, codec: 0x70 };
   }
   const base = cid[0];
   const digits = cid.slice(1);
@@ -129,7 +133,13 @@ export function cidV1(cid) {
     : null;
   if ((base === "b" || base === "k" || base === "f") && digits !== digits.toLowerCase()) return null;
   if ((base === "B" || base === "K" || base === "F") && digits !== digits.toUpperCase()) return null;
-  return bytes && digits.length > 0 && isCidV1(bytes) ? `b${base32(bytes)}` : null;
+  const codec = bytes && digits.length > 0 ? cidV1Codec(bytes) : null;
+  return bytes && codec !== null ? { v1: `b${base32(bytes)}`, codec } : null;
+}
+/** A CID as its CIDv1 in lowercase base32, or null when it is not a well-formed CID (the SDK's `canonicalCid`). It
+ *  converts any well-formed CID, an IPNS key's too: that such a CID is not a location is `locatorSpelling`'s rule. */
+export function cidV1(cid) {
+  return parseCid(cid)?.v1 ?? null;
 }
 
 /**
@@ -161,7 +171,7 @@ function encodePath(rest) {
  */
 export const NEVER_PUBLISH_REASONS = {
   "encrypted-reference": { sdk: true, means: "it may carry the decryption key of an encrypted Swarm reference: the key-shape rule answers yes (convention.neverPublish.keyShaped; the keyShaped field), under any scheme but data:" },
-  "mutable-name": { sdk: true, means: "it names something its owner can point elsewhere, not fixed bytes: a bzz:// name such as bzz://site.eth (the SDK's rule), and by this convention an ipns:// name, an Arweave name (the SDK reports bad-id) and a web3:// name (the SDK reports an unsupported locator, with no rule)" },
+  "mutable-name": { sdk: true, means: "it names something its owner can point elsewhere, not fixed bytes: a bzz:// name such as bzz://site.eth, an IPNS key in CID form under ipfs://, an ipns:// locator and a web3:// name (the SDK's rule for all four), and by this convention an Arweave name (the SDK reports bad-id)" },
   "bad-id": { sdk: true, means: "the id after ipfs://, ar:// or bzz:// is not an id of that carrier: not 64 hex digits (a 0x prefix, userinfo or a port beside it, nothing at all), not a well-formed CID, not a 43-character Arweave id" },
   "bad-path": { sdk: true, means: "the path after a carrier's id is not a plain encoded path: a query or a fragment, a . or .. segment (plain or escaped), an escaped slash inside a segment, an empty segment, a malformed escape, escapes that are not UTF-8 text, a backslash. The writer refuses; it repairs nothing" },
   "not-publishable": { sdk: true, means: "readable, but a spelling a writer never publishes: a fragment (on https://, http://, data: or a scheme with no carrier rules), a web3:// URL with no chain id, an http(s) URL with no host, or a locator whose one spelling is longer than 2,048 bytes or key-shaped" },
@@ -192,10 +202,12 @@ function carrierSpelling(scheme, rest) {
     return accepted(`bzz://${id.toLowerCase()}/${path.replace(/^\//, "")}`);
   }
   if (scheme === "ipfs") {
-    const cid = cidV1(id);
+    const cid = parseCid(id);
     if (cid === null) return never("bad-id");
+    // an IPNS key in CID form (k51…, or the same key in any other multibase) names a record its owner moves
+    if (cid.codec === LIBP2P_KEY) return never("mutable-name");
     if (path === null) return never("bad-path");
-    return accepted(`ipfs://${cid}${tail(path)}`);
+    return accepted(`ipfs://${cid.v1}${tail(path)}`);
   }
   if (!/^[A-Za-z0-9_-]{43}$/.test(id)) {
     // the SDK reports every such id as bad-id. This convention names the reason for a name (an ArNS name is 1 to 51
@@ -245,8 +257,11 @@ function web3PathQuery(pathQuery) {
 }
 
 /** An http:// or https:// locator: the URL the platform's parser accepts, with no backslash, no credentials and no
- *  fragment, written with its host in lowercase and the rest exactly as given. It is never rewritten into a
- *  carrier's scheme: a gateway URL is an https location. */
+ *  fragment, written with its host as that parser (WHATWG URL, the one fetch uses) serializes it and everything
+ *  after the authority exactly as given. The parser's host: lowercase; the default port dropped (443 on https, 80 on
+ *  http; any other port kept, an empty one dropped); an EMPTY userinfo dropped; escapes in the host decoded; an IPv4
+ *  or IPv6 address in its one form; a non-ASCII name in its xn-- form. It is never rewritten into a carrier's
+ *  scheme: a gateway URL is an https location. */
 function httpSpelling(scheme, text, rest) {
   if (/[\\\s]/.test(text)) return never("bad-url");
   let url;
@@ -255,7 +270,7 @@ function httpSpelling(scheme, text, rest) {
   if (url.username !== "" || url.password !== "") return never("credential");
   if (rest.includes("#")) return never("not-publishable");
   const m = /^\/\/([^/?#]+)(.*)$/s.exec(rest);
-  return m ? accepted(`${scheme}://${m[1].toLowerCase()}${m[2]}`) : never("not-publishable");
+  return m ? accepted(`${scheme}://${url.host.toLowerCase()}${m[2]}`) : never("not-publishable");
 }
 
 /** A data: locator: `data:<meta>,<payload>` whose payload decodes (base64 when the meta ends `;base64`, else
@@ -342,6 +357,8 @@ const ARWEAVE = "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U";
 const CONTRACT = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
 const WEB3 = `web3://${CONTRACT}:31337/docs/kite.txt`;
 const SAME = Symbol("the locator is its own canonical spelling");
+/** The one spelling of five https locators that differ only in how their host is written. */
+const HTTPS_ONE = "https://example.com/A?x=Y";
 const A = "accepted", R = "refused", N = "never-publish";
 /** In place of an expected class: the case exists to pin the key-shape rule, and its row is whatever is computed. */
 const SHAPE = Symbol("computed: no expectation is typed for a key-shape case");
@@ -358,6 +375,10 @@ const toBaseN = (bytes, alphabet) => {
   return out;
 };
 const CID_HEX = Buffer.from(CID_BYTES).toString("hex");
+/** One IPNS key (a CIDv1 whose codec is libp2p-key, 0x72) in three multibases. A made-up key: its digest counts 00 to 1f. */
+const IPNS_KEY = "k51qzi5uqu5dg6lcd99r9gmb963kgugjinxxggwy7o93oagk3f2eg3qcjh7127";
+const IPNS_KEY_BASE32 = "bafzaajaiaejcaaabaibqibiga4eascqlbqgq4dyqcejbgfavcylrqgi2dmob2hq7";
+const IPNS_KEY_BASE16 = "f0172002408011220000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const CID_BASE58 = `z${toBaseN(CID_BYTES, BASE58)}`;
 const CID_BASE36 = `k${toBaseN(CID_BYTES, BASE36)}`;
 
@@ -461,7 +482,10 @@ const CASES = [
   ["ipfs: a base32 CID in mixed case", `ipfs://b${CID.slice(1).toUpperCase()}`, N, "bad-id", null, "a base's digits are in the case of its prefix: b with uppercase digits is no CID"],
   ["ipfs: not a CID", "ipfs://example.com/intro.html", N, "bad-id", null, "a DNS name where the CID belongs"],
   ["ipfs: a CIDv0 whose one spelling passes 2,048 bytes", `ipfs://${CID_V0}/${"x".repeat(LOCATOR_MAX - 8 - CID_V0.length)}`, N, "not-publishable", null, "2,048 bytes as given; the CIDv1 is 13 bytes longer, so the one spelling does not fit a record"],
-  ["ipfs: an ipns name", "ipns://docs.ipfs.tech/concepts/", N, "mutable-name", null, "a name its owner moves, not a location of fixed bytes. The convention forbids it; the SDK has no reader for the scheme and refuses it as an unsupported locator"],
+  ["ipfs: an IPNS key in CID form", `ipfs://${IPNS_KEY}`, N, "mutable-name", null, "a k51… key is a well-formed CIDv1 whose codec is libp2p-key (0x72): it names an IPNS record, a pointer its owner moves, not content. Never an IPNS name, in ipns:// form or as a libp2p-key CID"],
+  ["ipfs: the same IPNS key in base32", `ipfs://${IPNS_KEY_BASE32}`, N, "mutable-name", null, "the codec decides, not the multibase: the same key spelled bafz…"],
+  ["ipfs: the same IPNS key in base16", `ipfs://${IPNS_KEY_BASE16}`, N, "mutable-name", null, "the same key spelled f0172…: version 1, codec 0x72"],
+  ["ipfs: an ipns name", "ipns://docs.ipfs.tech/concepts/", N, "mutable-name", null, "a name its owner moves, not a location of fixed bytes. The convention forbids it, and the SDK refuses it with the same rule"],
   // Arweave
   ["arweave: a 43-character id", ARWEAVE, A, null, SAME, "ar:// and the id exactly as issued (base64url is case-sensitive)"],
   ["arweave: a slash after a bare id", `${ARWEAVE}/`, A, null, ARWEAVE, "nothing after a bare id"],
@@ -473,7 +497,7 @@ const CASES = [
   ["web3: a checksummed address", `web3://${getAddress(CONTRACT)}:31337/docs/kite.txt`, A, null, WEB3, "an SDK writes the address in lowercase"],
   ["web3: a query", `${WEB3}?version=2`, A, null, SAME, "the path and the query are written as given"],
   ["web3: no chain id", `web3://${CONTRACT}/docs/kite.txt`, N, "not-publishable", null, "readable (ERC-6860 reads it as chain 1), and never written: without the chain id the same address is another contract on another chain"],
-  ["web3: a name", "web3://efs.eth:1/docs/kite.txt", N, "mutable-name", null, "never a name: its owner can point it at another contract. The SDK reports it as an unsupported locator, with no rule name"],
+  ["web3: a name", "web3://efs.eth:1/docs/kite.txt", N, "mutable-name", null, "never a name: its owner can point it at another contract"],
   ["web3: chain id 0", `web3://${CONTRACT}:0/docs/kite.txt`, N, "bad-web3", null, "a chain id is a positive number"],
   ["web3: a chain id with a leading zero", `web3://${CONTRACT}:01/docs/kite.txt`, N, "bad-web3", null, "one spelling per chain id: no leading zero"],
   ["web3: two colons", `web3://${CONTRACT}:1:2/docs/kite.txt`, N, "bad-web3", null, "the host is an address and one chain id"],
@@ -481,10 +505,15 @@ const CASES = [
   ["web3: a from-address", `web3://user@${CONTRACT}:1/docs/kite.txt`, N, "bad-web3", null, "userinfo is a from-address to ERC-6860, which the SDK does not read; it reports an unsupported locator, with no rule name"],
   ["web3: a fragment", `${WEB3}#top`, N, "bad-web3", null, "no fragment on any carrier: refused (the SDK: a bad path or query), not stripped"],
   // https and http
-  ["https: an uppercase host", "https://Example.COM/Files/kite.txt", A, null, "https://example.com/Files/kite.txt", "the host in lowercase, the rest exactly as the host serves it"],
+  ["https: an uppercase host", "https://Example.COM/Files/kite.txt", A, null, "https://example.com/Files/kite.txt", "the host as the URL parser writes it (lowercase), everything after it exactly as given"],
   ["https: an uppercase scheme", "HTTPS://example.com/Files/kite.txt", A, null, "https://example.com/Files/kite.txt", "the scheme in lowercase"],
   ["https: a query", "https://example.com/files/kite.txt?download=1", A, null, SAME, "a query is part of what the host serves: kept as given"],
-  ["https: a port", "https://example.com:8443/files/kite.txt", A, null, SAME, "a port is part of the host"],
+  ["https: a port that is not the default", "https://example.com:8443/a", A, null, SAME, "a port other than the scheme's default is part of the host and is kept"],
+  ["https: the default port", "https://example.com:443/A?x=Y", A, null, HTTPS_ONE, "443 is https's default port: the URL parser drops it, so one location is one record"],
+  ["https: an empty userinfo", "https://@example.com/A?x=Y", A, null, HTTPS_ONE, "an empty userinfo carries no credential: the URL parser drops it"],
+  ["https: an empty user name and password", "https://:@example.com/A?x=Y", A, null, HTTPS_ONE, "both empty: dropped, like the lone @"],
+  ["https: an escape in the host", "https://ex%41mple.com/A?x=Y", A, null, HTTPS_ONE, "the URL parser decodes escapes in a host: %41 is A, and the host is written in lowercase"],
+  ["https: every host difference at once", "HTTPS://@Example.COM:443/A?x=Y", A, null, HTTPS_ONE, "the scheme and the host in lowercase, the empty userinfo and the default port dropped; the path and the query keep their case"],
   ["https: no path", "https://example.com", A, null, SAME, "written as given: no slash is added"],
   ["https: a gateway URL of a Swarm root", `https://gateway.example/bzz/${ROOT}/`, A, null, SAME, "an https location like any other: the writer does not rewrite a gateway URL into the carrier's scheme. An uploader that knows it holds a Swarm reference writes bzz://"],
   ["https: a gateway URL of an IPFS CID", `https://gateway.example/ipfs/${CID}/hello.txt`, A, null, SAME, "an https location like any other; an uploader that knows it holds a CID writes ipfs://"],
@@ -493,6 +522,7 @@ const CASES = [
   ["https: no host", "https:///files/kite.txt", N, "not-publishable", null, "a URL parser reads the first segment as the host; a writer wants the host written after the two slashes"],
   ["https: userinfo", "https://kite:secret@example.com/files/kite.txt", N, "credential", null, "a user name and a password in a record that is public for as long as the chain exists"],
   ["https: a backslash", "https://example.com/files\\kite.txt", N, "bad-url", null, "a backslash is a slash to a browser and a letter to other tools: the stored string would not be one URL"],
+  ["http: the default port", "http://example.com:80/a", A, null, "http://example.com/a", "80 is http's default port: dropped"],
   ["http: a plain http URL", "http://example.com/files/kite.txt", A, null, SAME, "http is written as https is: the host in lowercase, the rest as given. Whether a reader fetches plain http is the reader's policy"],
   ["http: userinfo", "http://kite:secret@example.com/", N, "credential", null, "a credential, as under https"],
   // data:
@@ -642,15 +672,15 @@ export function locatorVectors(plan) {
       id: "efs/locators/1",
       status: "a convention, never enforced: what an SDK writes, not what the rule checks. A reader accepts every admitted spelling",
       why: "a location record is its length, its sha256, its locator and its media type, compared byte for byte; one spelling per location gives the same location of the same bytes the same record id, stored once",
-      writer: "the writer never repairs a locator: it converts the few spellings listed under rules (letter case, a CID's multibase, the slash after a Swarm root, percent-escapes) and REFUSES everything else. A query, a fragment, a 0x prefix, an empty segment, an escaped slash, a dot segment or a malformed escape is refused, never stripped or fixed. The reference here is a port of the v2 SDK's writer (sdk-v2 main 69fd1f6: checkLocator and canonicalLocator), and a differential run of the two over every case of this file shows no difference",
+      writer: "the writer never repairs a locator: it converts the few spellings listed under rules (letter case, a CID's multibase, the slash after a Swarm root, percent-escapes) and REFUSES everything else. A query, a fragment, a 0x prefix, an empty segment, an escaped slash, a dot segment or a malformed escape is refused, never stripped or fixed. The reference here is a port of the v2 SDK's writer (checkLocator and canonicalLocator at sdk-v2 e65d0b5, branch feat/2026-12-01-swarm-release), and a differential run of the two over every case of this file shows no difference",
       rules: {
         everyCarrier: "the scheme in lowercase; no fragment (a locator with a fragment is refused); the one spelling must itself be publishable: at most 2,048 bytes and not key-shaped",
         "arweave, ipfs and swarm": "the scheme, an optional //, the id up to the first /, then the path. No query. A path is its UTF-8 bytes, segment by segment: each segment is percent-decoded as UTF-8 and written with every byte outside A-Z a-z 0-9 - . _ ~ as %XX in uppercase hex and no byte inside that set escaped. Refused: a . or .. segment (plain or escaped), an escaped slash inside a segment, an empty segment before the last, a malformed escape, escapes that are not UTF-8 text, a backslash. An empty LAST segment (a trailing slash) is kept",
         swarm: "bzz://, the 64-digit manifest reference in lowercase hex, one /, then the path. Uppercase digits are lowered and a missing slash after the root is written; a 0x prefix, the bah5… CID form, userinfo or a port are refused (bad-id). The path is empty when the manifest's index document is meant, never that document's own name. Never a 128-digit reference, an ACT reference, a feed, an ENS name or a /bytes reference",
-        ipfs: "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…). A CID in any multibase the SDK reads is converted, keeping its bytes: base32 (b, B), base58btc (z), base36 (k, K), base16 (f, F) and a Qm… CIDv0 (which becomes version 1, dag-pb, the same multihash). A base's digits are in the case of its prefix. Nothing after a bare CID (a lone / is dropped), else / and the path. Never ipns://",
+        ipfs: "ipfs://, the CID as CIDv1 in lowercase base32 (b…: bafy…, bafk…). A CID in any multibase the SDK reads is converted, keeping its bytes: base32 (b, B), base58btc (z), base36 (k, K), base16 (f, F) and a Qm… CIDv0 (which becomes version 1, dag-pb, the same multihash). A base's digits are in the case of its prefix. Nothing after a bare CID (a lone / is dropped), else / and the path. Never an IPNS name, in ipns:// form or as a libp2p-key CID: a CIDv1 whose codec is libp2p-key (0x72: k51…, or the same key as bafz… or f0172…) names an IPNS record, a pointer its owner moves, and is refused (mutable-name) in every multibase. A content codec (dag-pb, raw and the rest) is unaffected",
         arweave: "ar:// and the 43-character id exactly as issued (base64url is case-sensitive); nothing after a bare id (a lone / is dropped), else / and the path. Never an ArNS name",
         web3: "web3://0x<40 hex>:<chainId> and the path and query as given: the address in lowercase hex (never a name, never 0X), the chain id always written, a positive number with no leading zero. No fragment",
-        "https and http": "the host (the whole authority) in lowercase, the rest exactly as given: the path, the query and a port are kept. Refused: userinfo, a fragment, a backslash, a URL the platform's parser rejects, no host. An https URL is never rewritten into a carrier's scheme: a gateway URL (https://gateway.example/bzz/<reference>/) is an https location. An uploader that knows it holds a Swarm reference or a CID writes bzz:// or ipfs://",
+        "https and http": "the host as the WHATWG URL parser serializes it (the parser fetch uses), then everything after the authority exactly as given: the path and the query keep their bytes. The parser's host: lowercase; the default port dropped (:443 on https, :80 on http; any other port kept; an empty port, host:, dropped); an EMPTY userinfo dropped (https://@h/ and https://:@h/ are https://h/); escapes in the host decoded (ex%41mple.com is example.com). Refused: non-empty userinfo (credential), a fragment, a backslash, a URL the platform's parser rejects, no host. An https URL is never rewritten into a carrier's scheme: a gateway URL (https://gateway.example/bzz/<reference>/) is an https location. An uploader that knows it holds a Swarm reference or a CID writes bzz:// or ipfs://",
         data: "written as given: a media type, a comma and a payload that decodes; no fragment",
         "any other scheme": "the scheme in lowercase, the rest as given; no fragment. The convention knows no further rule for a scheme it has no carrier rules for",
       },
@@ -678,7 +708,7 @@ export function locatorVectors(plan) {
           order: "asked first, of the whole locator, before any scheme's own rules: an admitted locator that is key-shaped has the reason encrypted-reference whatever else is wrong with it. The one spelling of an accepted locator is asked again, and a key-shaped spelling is not-publishable",
         },
         reasons: Object.fromEntries(Object.entries(NEVER_PUBLISH_REASONS).map(([token, r]) => [token, { means: r.means, name: r.sdk ? "the v2 SDK's LocatorRule (what checkLocator reports as rule)" : "this file's own: the SDK refuses these with no rule name" }])),
-        reasonsNote: "five tokens are the v2 SDK's exported LocatorRule names, so an implementation tests rule by rule against the same names; three are this file's own, for refusals the SDK reports with no rule. Where the convention's reason and the SDK's report differ, the case's note says what the SDK reports: an Arweave name is mutable-name here and bad-id to the SDK; a web3:// name is mutable-name here and an unsupported locator, with no rule, to the SDK; an ipns:// name is mutable-name here and an unsupported scheme to the SDK",
+        reasonsNote: "five tokens are the v2 SDK's exported LocatorRule names, so an implementation tests rule by rule against the same names; three are this file's own, for refusals the SDK reports with no rule. One case differs from the SDK's report, and its note says so: an Arweave name is mutable-name here and bad-id to the SDK",
       },
       totals: "totals at the top level counts the cases: by class, by reason token, key-shaped (and of those, admitted by the chain) and sdkSupported false. test/profiles/FilesLocatorVectors.t.sol counts the cases itself and requires the same numbers",
       reference: "tools/locator-vectors.mjs locatorSpelling computes the class, the reason and the canonical spelling of every case here (the key-shape rule first, by tools/locator-key-shape.mjs carriesKey), and the generator fails when it disagrees with the table of expectations, which states nothing about the cases labelled shape:. It is a port of the v2 SDK's writer and is held to it by a differential run",

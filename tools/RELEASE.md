@@ -91,21 +91,31 @@ gateway's content server. What a consumer must change, as one list:
   `big.bin`, `remote.txt`, `kite.txt`), the fixture principal's nonce after the seed is 7, and the counts are
   33 / 20 / 9 / 7 (admissions / records / bindings / publications; were 27 / 17 / 7 / 6). The ids of the first
   three files did not move. A test that pinned three rows, six publications or `efs-fixture-seed/4` changes.
-- **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 143 locators; `totals` in the file counts
+- **`test/vectors/locators.json`** (item 74; `efs/vectors/locators/1`, 152 locators; `totals` in the file counts
   them). Run every case through the SDK's locator code. By `class`:
-  `accepted` (56): the reader accepts `locator`; the writer, given `locator`, writes `canonical`.
+  `accepted` (62): the reader accepts `locator`; the writer, given `locator`, writes `canonical`.
   `refused` (20): refused before a plan is built, with `ruleCode` (5 or 6), so it is never an on-chain revert.
-  `never-publish` (67): **the chain admits it (`ruleCode` 0) and the SDK's writer refuses it anyway**. `reason` is
+  `never-publish` (70): **the chain admits it (`ruleCode` 0) and the SDK's writer refuses it anyway**. `reason` is
   the fixed token of the rule that says so, so an implementation tests rule by rule. Five tokens are the v2 SDK's
   `LocatorRule` names (`encrypted-reference`, `mutable-name`, `bad-id`, `bad-path`, `not-publishable`); three are
   the file's own, for refusals the SDK reports with no rule (`credential`, `bad-web3`, `bad-url`); `note` says why
   in words.
 - **The writer never repairs a locator: it refuses** (item 74). A query, a fragment, a `0x` prefix, an empty
   segment, an escaped slash, a dot segment and a malformed escape are `never-publish`, never stripped. An https
-  gateway URL stays an https location (canonical: the same URL with its host in lowercase); it is not rewritten to
-  `bzz://` or `ipfs://`. A CID in any multibase the SDK reads is converted to CIDv1 base32. A one spelling longer
-  than 2,048 bytes or key-shaped is not publishable. The reference is a port of the v2 SDK's writer
-  (sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`)), and a differential run of the two prints no difference.
+  gateway URL stays an https location; it is not rewritten to `bzz://` or `ipfs://`. A CID in any multibase the SDK
+  reads is converted to CIDv1 base32. A one spelling longer than 2,048 bytes or key-shaped is not publishable.
+- **An IPNS key in CID form is refused** (item 74): a CIDv1 whose codec is libp2p-key (0x72: `ipfs://k51…`, the
+  same key as `bafz…` or `f0172…`) is `never-publish`, reason `mutable-name`, in every multibase. Never an IPNS
+  name, in `ipns://` form or as a libp2p-key CID.
+- **An http(s) location is written with its host as the WHATWG URL parser serializes it** (item 74): lowercase, the
+  default port dropped (`:443` on https, `:80` on http; any other port kept), an empty userinfo dropped
+  (`https://@h/`, `https://:@h/`), escapes in the host decoded. Everything after the authority is kept exactly as
+  given. `https://@example.com/A?x=Y`, `https://example.com:443/A?x=Y`, `https://ex%41mple.com/A?x=Y` and
+  `HTTPS://@Example.COM:443/A?x=Y` are all written `https://example.com/A?x=Y`: one location, one record.
+- **The mirrored SDK commits.** The reference is a port of the v2 SDK's writer at sdk-v2 `e65d0b5`, branch
+  `feat/2026-12-01-swarm-release`, and a differential run of the two prints no difference. The key rule
+  (`carriesEncryptedReference`) and the media normalizer (`normalizeMediaType`) are unchanged from sdk-v2 main
+  `69fd1f6`.
 - **`sdkSupported`** is false on the eight cases of a scheme the v2 SDK has no reader for (`magnet:`, `ftp:`,
   `coap+tcp:`, `a:b`, invented schemes). The convention still has a spelling for them; an implementation may refuse
   to write a scheme it cannot read, which is its own policy.
@@ -2384,15 +2394,15 @@ the last step of the plan (79 → 80 steps), creates `docs/kite.txt`:
 - The version moved because a consumer can observe the change: a listing of `docs/` has four rows.
 
 **74. Locator vectors** (`test/vectors/locators.json`, `efs/vectors/locators/1`; `tools/locator-vectors.mjs`;
-sha256 `0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641`). 143 locators, each `{ label,
+sha256 `0xbea566956984ce95032a8ef1415efb934d90a0900274e459fc08d03dfb7a5641`). 152 locators, each `{ label,
 locator, locatorHex, length, ruleCode, class, reason, keyShaped, sdkSupported, canonical, note }` (`locator` is left
 out when it has a byte that does not print, and for the empty locator); `totals` counts them by class, by reason
 token, key-shaped and `sdkSupported` false.
 
 - `ruleCode` is `FilesExternalContentRule`'s: 0 admitted, 5 the length (outside 1..2,048), 6 the grammar.
-- `class` is one of three. **`accepted`** (56): the rule admits it and an SDK may read it; `canonical` is the one
+- `class` is one of three. **`accepted`** (62): the rule admits it and an SDK may read it; `canonical` is the one
   spelling an SDK writes for that location (`efs/locators/1`), equal to `locator` when it already is. **`refused`**
-  (20): the rule refuses it; `canonical` is null. **`never-publish`** (67): the rule ADMITS it and an SDK refuses to
+  (20): the rule refuses it; `canonical` is null. **`never-publish`** (70): the rule ADMITS it and an SDK refuses to
   write it; `canonical` is null, `reason` is the fixed token of the rule that put it there and `note` says why.
   `reason` is null on the other two classes.
 - **The key-shape rule** (`reason` `encrypted-reference`, 29 cases; `convention.neverPublish.keyShaped`; the twin is
@@ -2453,7 +2463,7 @@ token, key-shaped and `sdkSupported` false.
   | `reason` | Cases | Example | The name is |
   |---|---|---|---|
   | `encrypted-reference` | 29 | `bzz://<128 hex>/` | the SDK's `LocatorRule` |
-  | `mutable-name` | 4 | `bzz://efs.eth/whitepaper.pdf` | the SDK's `LocatorRule` |
+  | `mutable-name` | 7 | `bzz://efs.eth/whitepaper.pdf` | the SDK's `LocatorRule` |
   | `bad-id` | 5 | `bzz://0x<64 hex>/` | the SDK's `LocatorRule` |
   | `bad-path` | 13 | `bzz://<64 hex>/?v=2` | the SDK's `LocatorRule` |
   | `not-publishable` | 6 | `https://example.com/files/kite.txt#top` | the SDK's `LocatorRule` |
@@ -2461,16 +2471,26 @@ token, key-shaped and `sdkSupported` false.
   | `bad-web3` | 6 | `web3://<address>:0/docs/kite.txt` | this file's |
   | `bad-url` | 2 | `https://example.com/files\kite.txt` | this file's |
 
-  `mutable-name` is the SDK's rule for a `bzz://` name. The convention uses it for three more names the SDK reports
-  otherwise, and each note says how: an `ipns://` name (the SDK has no reader for the scheme), an Arweave name (the
-  SDK reports `bad-id`) and a `web3://` name (the SDK reports an unsupported locator, with no rule).
-- **The writer refuses; it repairs nothing.** `locatorSpelling` is a port of the v2 SDK's writer (`checkLocator`
-  and `canonicalLocator` at sdk-v2 main `69fd1f6` (PR efs-project/sdk-v2#40, head `7f38b65`)), function by function. Against the earlier reference: a query or a
-  fragment on a carrier locator, a fragment on any other, and a `0x`-prefixed Swarm reference are `never-publish`
-  where they were `accepted` with a repaired spelling; an https gateway URL is `accepted` as the https URL it is,
-  with no gateway detection; a CID in base16, uppercase base32, base58btc or base36 is converted like a CIDv0; an
-  escaped slash, an empty segment and escapes that are not UTF-8 are refused; a one spelling longer than 2,048
-  bytes or key-shaped is `not-publishable`, checked for every input.
+  `mutable-name` is the SDK's rule for a `bzz://` name, an IPNS key in CID form, an `ipns://` locator and a
+  `web3://` name. The convention uses it for one more name the SDK reports otherwise, and the case's note says so:
+  an Arweave name (the SDK reports `bad-id`).
+- **The writer refuses; it repairs nothing.** `locatorSpelling` is a port of the v2 SDK's writer (`checkLocator` and
+  `canonicalLocator` at sdk-v2 `e65d0b5`, branch `feat/2026-12-01-swarm-release`), function by function. The key rule
+  and the media normalizer it runs beside are unchanged from sdk-v2 main `69fd1f6` (checked: the two functions are
+  identical in the SDK's source at `ff2884a` and `e65d0b5`, and the differential run against `e65d0b5` shows no
+  difference for either). Against the earlier reference: a query or a fragment on a carrier locator, a fragment on any
+  other, and a `0x`-prefixed Swarm reference are `never-publish` where they were `accepted` with a repaired spelling;
+  an https gateway URL is `accepted` as the https URL it is, with no gateway detection; a CID in base16, uppercase
+  base32, base58btc or base36 is converted like a CIDv0; an escaped slash, an empty segment and escapes that are not
+  UTF-8 are refused; a one spelling longer than 2,048 bytes or key-shaped is `not-publishable`, checked for every
+  input.
+- **Two rules the writer gained at `e65d0b5`.** (1) A CIDv1 whose codec is libp2p-key (0x72) is an IPNS key, a
+  pointer its owner moves: `never-publish`, reason `mutable-name`, in every multibase (three vectors: the same key
+  as `k51…`, `bafz…` and `f0172…`). (2) An http(s) host is written as the WHATWG URL parser serializes it:
+  lowercase, the default port and an empty userinfo dropped, escapes in the host decoded; everything after the
+  authority is kept as given (seven vectors: five spellings of `https://example.com/A?x=Y`, `http://example.com:80/a`
+  and a port that is kept, `https://example.com:8443/a`). The parser also puts an IPv4 or IPv6 host in its one form
+  and a non-ASCII name in its `xn--` form; those are probes of the differential run, not vectors.
 - **The differential run.** The SDK's own writer was run over every vector and a probe list of corner cases
   beside `locatorSpelling`: no difference in what is written, none in the key-shape rule, none in the media form.
   One class is set aside and counted: the schemes the SDK has no reader for (`sdkSupported` false in the vectors),
@@ -3005,7 +3025,7 @@ equal; see HARNESS-BUG below).
 | `deploy/plan.json` | `efs-deploy-plan/1`: 80 steps (F0, G1–G20 with thirteen G10 rules and G11 blobs, G20b the activation of revision 2 with the guard capability, R0–R4, thirteen G21 registrations, R5a and R5 the `web3://` gateway's content server and entry point, R6–R11 the three topic readers and their listings, and the seven seed publications G22.root, G22.folder, G22.file, G22.big.0–1, G22.remote, G22.swarm), each with kind, contract, address, initcode hash, constructor arguments, runtime codehash, calldata hash and post-check, plus the predicted addresses, realm ids, the live activation set (`activation`, revision 2) and the genesis one (`genesisActivation`), each with `expectedExecutionSet`, the index manifest, the thirteen Type ids and descriptors, the seed and `planHash`. |
 | `release/release.json` | `efs-contracts-release/1` (design §13). It records the source commit, tree and dirty count; toolchain pins (`bytecode_hash = "none"`, CBOR trailer kept); the build platform; double-build reproducibility (36/36 units with identical runtime and creation code across `out/` and `out/release-ast`); sha256 of all 90 source files the units compile from; and, per unit, `runtimeHash` (immutables zero), `deployedBytecodeHash` (planned immutables), `initcodeHash`, `initcodeWithArgsHash`, address, named immutable offsets (empty for every `profiles/` contract, which is asserted), sizes and budgets. It also covers the profile (thirteen Types with shape, descriptor, ruleId, instance, blob and declaration signature; `RefuseAllPolicy`; the index manifest, families, units, digest specs, work model and stores), `limits`, `layoutId`, `hotAbiId` and its preimage, the readers (addresses, codehashes, kind labels, facets), `statusVocabularyId`, store ABI ids, index profile ids, `constants` (action kinds, capability bits, the three purpose ids with their preimages, the Status and Coverage codes, and the Files form, carrier, hash, alias and target-kind codes with the chunk payload: all parsed from the Solidity sources, so a consumer never types a protocol string; and the media-type and locator bounds with their vectors, `constants.files.mediaType` and `constants.files.locator`), the consumer pragma floor, privileged roles, the error-catalog pointer and hash, the ABI pointers and the vector hashes. Digest = `sha256(file)`. |
 | `test/vectors/media.json` | `efs/vectors/media/1`, written by `tools/release.mjs` (or alone by `node tools/media-vectors.mjs`) and compared byte for byte by `release:check`: `files-content/1` and `files-external/1` bodies with their inputs, release Type ids and record ids, and about forty media strings with the grammar's code and each rule's refusal code (`docs/LARGE-FILES.md` "Media types"). `test/profiles/FilesMediaType.t.sol` asserts it against the rules, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
-| `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 143 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK, each with the `reason` token of the rule that says so, the key-shape rule of an encrypted Swarm reference first), the key-shape rule's verdict `keyShaped` (computed by `tools/locator-key-shape.mjs`) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
+| `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 152 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK, each with the `reason` token of the rule that says so, the key-shape rule of an encrypted Swarm reference first), the key-shape rule's verdict `keyShaped` (computed by `tools/locator-key-shape.mjs`) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
 | `test/vectors/topics.json` | `efs/vectors/topics/1`, written by `tools/release.mjs` (or alone by `node tools/topic-vectors.mjs`) and compared byte for byte by `release:check`: the `topic-word/1` and `text/1` verdicts with their codes, the refused code point table (`TopicProfile.REFUSED`), path ids for 1, 2, 3 and 64 words, `PROPERTY` keys, the purposes and the `EfsTopics` builder encodings, for the release Type ids. `test/profiles/TopicVectors.t.sol` asserts every vector. |
 | `release/errors.json` | `efs-errors/1`: 107 file-level errors from `src/`, each with selector, signature, args, source, retry class (the first word of the trailing comment; required, the generator refuses an error without one) and meaning (the rest of that comment, else the `///` lines above the error). Every selector in `test/snapshots/abi/Errors.json` is reproduced. |
 | `artifacts/<Unit>.json` | `efs-artifact/1` per deployable unit: ABI, method identifiers, creation and runtime bytecode, named immutable offsets. `LedgerCore.json`'s ABI is the union of the kernel ABI with the events and errors of `LedgerApply`, `LedgerIngress` and `LedgerControl`. Interface ABIs are not copied: `abi.interfaces` points at `test/snapshots/abi/` (tools/abi-snapshot.mjs), and storage layouts at `test/snapshots/layout/`. |

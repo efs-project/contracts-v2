@@ -111,9 +111,39 @@ test("a CID in any multibase the SDK reads becomes its CIDv1 in base32, the same
   }
   // a base58btc CIDv1 that this file did not build: it converts to a b… CID
   assert.match(cidV1("zdj7WhuEjrB52m1BisYCtmjH1hSKa7yZ3jEZ9JcXaFRD51wVz"), /^bafy[a-z2-7]+$/);
+  // an IPNS key (codec libp2p-key, 0x72) is a well-formed CID, so cidV1 converts it; that it is no LOCATION is
+  // locatorSpelling's rule, in every multibase
+  const IPNS = ["k51qzi5uqu5dg6lcd99r9gmb963kgugjinxxggwy7o93oagk3f2eg3qcjh7127", "bafzaajaiaejcaaabaibqibiga4eascqlbqgq4dyqcejbgfavcylrqgi2dmob2hq7", "f0172002408011220000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"];
+  for (const key of IPNS) {
+    assert.equal(cidV1(key), IPNS[1], key);
+    assert.deepEqual(locatorSpelling(stringToHex(`ipfs://${key}`)), { class: "never-publish", reason: "mutable-name", canonical: null }, key);
+    assert.deepEqual(locatorSpelling(stringToHex(`ipfs://${key}/a?b`)), { class: "never-publish", reason: "mutable-name", canonical: null }, "the key is refused before the path is looked at");
+  }
+  // a content codec is unaffected: raw (0x55) with an identity multihash
+  assert.deepEqual(locatorSpelling(stringToHex("ipfs://f01550000")), { class: "accepted", reason: null, canonical: "ipfs://bafkqaaa" });
   // not a CID: nothing, a short one, a name, a digit outside the alphabet, digits in the wrong case for the prefix,
   // bytes that are not a whole CIDv1 (version 0, a truncated multihash, a byte too many)
   for (const bad of ["", "Qm", "b", "example.com", "QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMn0", `b${V1.slice(1).toUpperCase()}`, `B${V1.slice(1)}`, "bafy1", `f${HEX.toUpperCase()}`, `F${HEX}`, "f00", "f0170", `f${HEX.slice(0, -2)}`, `f${HEX}00`, `f02${HEX.slice(2)}`]) assert.equal(cidV1(bad), null, bad);
+});
+
+test("an http(s) host is written as the URL parser serializes it; the rest is kept as given", () => {
+  const written = (locator) => locatorSpelling(stringToHex(locator));
+  const one = { class: "accepted", reason: null, canonical: "https://example.com/A?x=Y" };
+  for (const given of ["https://example.com/A?x=Y", "https://@example.com/A?x=Y", "https://:@example.com/A?x=Y", "https://example.com:443/A?x=Y", "https://ex%41mple.com/A?x=Y", "HTTPS://@Example.COM:443/A?x=Y", "https://example.com:0443/A?x=Y"]) assert.deepEqual(written(given), one, given);
+  for (const [given, want] of [
+    ["http://example.com:80/a", "http://example.com/a"], ["https://example.com:8443/a", "https://example.com:8443/a"],
+    // 443 is not http's default, 80 is not https's: kept
+    ["http://example.com:443/a", "http://example.com:443/a"], ["https://example.com:80/a", "https://example.com:80/a"],
+    // an empty port is dropped; a host keeps its trailing dot; an IPv6 host and a non-ASCII name take their one form
+    ["https://example.com:/", "https://example.com/"], ["https://example.com./a", "https://example.com./a"],
+    ["https://[2001:DB8::1]:8443/a", "https://[2001:db8::1]:8443/a"], ["https://[0:0:0:0:0:0:0:1]:443/a", "https://[::1]/a"],
+    ["https://b%C3%BCcher.example/a", "https://xn--bcher-kva.example/a"], ["https://127.1/a", "https://127.0.0.1/a"],
+    // everything after the authority is kept exactly: the path's dot segments, its escapes, the query
+    ["https://Example.com/./a/../B%2f?Q=%zz", "https://example.com/./a/../B%2f?Q=%zz"],
+  ]) assert.deepEqual(written(given), { class: "accepted", reason: null, canonical: want }, given);
+  // credentials are refused, an empty userinfo is not one; a host the parser rejects is no URL
+  for (const given of ["https://user@example.com/", "https://:pass@example.com/", "https://@@example.com/", "http://kite:secret@example.com/"]) assert.equal(written(given).reason, "credential", given);
+  for (const given of ["https://ex%2Fample.com/a", "https://example.com:65536/a", "https://1.2.3.4.5/a"]) assert.equal(written(given).reason, "bad-url", given);
 });
 
 test("the committed vectors: three classes, the bound in one place, and what the committed plan and seed give", () => {
