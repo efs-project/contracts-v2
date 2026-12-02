@@ -49,6 +49,8 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
     bytes32 internal helloRoot;
     bytes32 internal notesChild;
     bytes32 internal bigRoot;
+    bytes32 internal bigDescriptor; // big.bin's files-content/1 record
+    bytes32 internal storedDescriptor; // the descriptor of the last `_store`
     bytes internal bigPayload;
     bytes internal deepPayload;
     bytes32 internal extDescriptor;
@@ -74,6 +76,7 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
         _exec(a, b);
         bigPayload = _payload(40_000, "big");
         bigRoot = _store(address(this), rootDir, "big.bin", bigPayload, CHUNK);
+        bigDescriptor = storedDescriptor;
         deepPayload = _payload(5_000, "deep");
         _store(address(this), rootDir, "deep tree.bin", deepPayload, 64);
         _external("ext.bin", EXT_MEDIA);
@@ -142,6 +145,7 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
         (Action[] memory a, bytes[] memory b, bytes32 descriptor) =
             EfsFiles.storeContent(t, payload, chunk, "");
         (,,, root) = _descriptorOf(b[b.length - 1]);
+        storedDescriptor = descriptor;
         (Action[] memory fa, bytes[] memory fb,,) = EfsFiles.createFileRef(
             t, _principalOf(author), folder, keccak256(bytes(name)), bytes(name), descriptor, true
         );
@@ -186,13 +190,22 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
         internal
         returns (bytes32 descriptor)
     {
+        return _locationOf(name, locator, media, 1234, sha256("remote bytes"));
+    }
+
+    /// The same for bytes of any stated length and digest (the rule takes both as the author's claim).
+    function _locationOf(
+        string memory name,
+        bytes memory locator,
+        bytes memory media,
+        uint256 length,
+        bytes32 digest
+    ) internal returns (bytes32 descriptor) {
         Action[] memory a = new Action[](2);
         bytes[] memory b = new bytes[](2);
         b[0] = EfsFiles.bytesBody("");
         a[0] = EfsFiles.publish(t.bytes_, b[0]);
-        b[1] = EfsFiles.externalBody(
-            Keys.record(t.bytes_, b[0]), 1234, sha256("remote bytes"), locator, media
-        );
+        b[1] = EfsFiles.externalBody(Keys.record(t.bytes_, b[0]), length, digest, locator, media);
         a[1] = EfsFiles.publish(t.external_, b[1]);
         descriptor = Keys.record(t.external_, b[1]);
         if (extDescriptor == 0) extDescriptor = descriptor;
@@ -277,6 +290,13 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
             if (keccak256(bytes(res.headers[i].key)) == keccak256(bytes(key))) {
                 return (true, res.headers[i].value);
             }
+        }
+    }
+
+    /// The header keys of a response in the order served, joined with `, `: one string pins count and order.
+    function _keys(Res memory res) internal pure returns (string memory keys) {
+        for (uint256 i; i < res.headers.length; ++i) {
+            keys = i == 0 ? res.headers[i].key : string.concat(keys, ", ", res.headers[i].key);
         }
     }
 

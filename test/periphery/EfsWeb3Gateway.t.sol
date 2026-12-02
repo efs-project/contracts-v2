@@ -7,9 +7,10 @@ import {EfsWeb3Gateway} from "../../src/periphery/EfsWeb3Gateway.sol";
 import {EfsWeb3Content} from "../../src/periphery/EfsWeb3Content.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {Action, FamilyId, Purpose, TypeId} from "../../src/interfaces/Actions.sol";
+import {Action, ActionKind, FamilyId, Purpose, TypeId} from "../../src/interfaces/Actions.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {IFilesPageReader} from "../../src/interfaces/Readers.sol";
+import {KeyValue} from "../../src/interfaces/IWeb3Gateway.sol";
 import {Status} from "../../src/interfaces/Results.sol";
 
 /// @notice `EfsWeb3Gateway` end to end on the real Files Realm (kernel, registry, generation-1 index, facets, page
@@ -89,7 +90,10 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
     function test_inline_file_with_headers_and_offsets() public view {
         Res memory res = _status(_u(P, "/hello.txt"), 200);
         assertEq(res.body, "hello, web3");
-        assertEq(res.headers.length, 3, "Content-Type, x-efs-record, Content-Length");
+        assertEq(res.headers.length, 3, "an inline 200 carries three headers");
+        assertEq(_keys(res), "Content-Type, x-efs-record, Content-Length");
+        (bool described,) = _header(res, "x-efs-descriptor");
+        assertFalse(described, "inline bytes name no descriptor");
         _headerEq(res, "Content-Type", "text/plain; charset=utf-8");
         _headerEq(res, "Content-Length", "11");
         _headerEq(res, "x-efs-record", vm.toString(helloRoot));
@@ -137,6 +141,12 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         _headerEq(first, "web3-next-chunk", _u(P, "/big.bin?offset=8160"));
         (bool has,) = _header(first, "x-efs-cipher");
         assertFalse(has, "plaintext");
+        // no declared media type, no cipher: the plain descriptor set, then the gateway's next-chunk link
+        assertEq(
+            _keys(first),
+            "Content-Type, x-efs-record, x-efs-descriptor, Content-Length, x-efs-sha256, web3-next-chunk"
+        );
+        _headerEq(first, "x-efs-descriptor", vm.toString(bigDescriptor));
         (bytes memory all, uint256 responses) = _fetchAll(_u(P, "/big.bin"));
         assertEq(responses, 5, "five chunks");
         assertEq(keccak256(all), keccak256(bigPayload), "the concatenated bodies are the file");
@@ -193,10 +203,239 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         assertEq(res.body.length, 0, "an empty body");
         _headerEq(res, "Location", string(LOCATOR));
         _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+        _headerEq(res, "x-efs-descriptor", vm.toString(extDescriptor));
+        _headerEq(res, "x-efs-length", "1234");
         (bool has,) = _header(res, "Content-Length");
         assertFalse(has, "a redirect carries no body length");
+        (has,) = _header(res, "Content-Type");
+        assertFalse(has, "nor a content type: there is no body");
         (has,) = _header(res, "x-efs-record");
         assertTrue(has);
+        (has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has, "its publisher stands behind it");
+    }
+
+    /// The redirect's header set, count and order: (a) with a declared media type six headers, (b) without one
+    /// five. No `Content-Type` (a redirect has no body), whatever the name's extension.
+    function test_a_307_header_set_with_and_without_a_media_type() public {
+        bytes32 d = _location("typed.html", LOCATOR, "image/png");
+        Res memory res = _status(_u(P, "/typed.html"), 307);
+        assertEq(res.headers.length, 6, "a 307 with a media type");
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
+        assertEq(res.headers[0].value, vm.toString(locationRevision));
+        assertEq(res.headers[1].value, vm.toString(d));
+        assertEq(res.headers[2].value, vm.toString(sha256("remote bytes")));
+        assertEq(res.headers[3].value, "1234");
+        assertEq(res.headers[4].value, string(LOCATOR));
+        assertEq(res.headers[5].value, "image/png");
+
+        d = _location("untyped.html", "bzz://efs.eth/untyped", "");
+        res = _status(_u(P, "/untyped.html"), 307);
+        assertEq(res.headers.length, 5, "a 307 without a media type");
+        assertEq(_keys(res), "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location");
+        assertEq(res.headers[1].value, vm.toString(d));
+        // the object link and the revision link answer the same set
+        Res memory byId = _status(string.concat("/~efs/o/", vm.toString(locationFile)), 307);
+        assertEq(keccak256(abi.encode(byId.headers)), keccak256(abi.encode(res.headers)));
+        Res memory byRevision =
+            _status(string.concat("/~efs/v/", vm.toString(locationRevision)), 307);
+        assertEq(keccak256(abi.encode(byRevision.headers)), keccak256(abi.encode(res.headers)));
+    }
+
+    /// `x-efs-length` is the location record's word 4, in decimal, whatever its size: an empty file, a length above
+    /// 2^32 and the largest the rule admits (2^64 - 1). `x-efs-descriptor` is the location record's id.
+    function test_a_307_carries_the_length_word_and_the_descriptor_id() public {
+        uint256[3] memory lengths = [uint256(0), 4_294_967_301, type(uint64).max];
+        string[3] memory decimal = ["0", "4294967301", "18446744073709551615"];
+        string[3] memory names = ["empty.bin", "large.bin", "largest.bin"];
+        for (uint256 i; i < lengths.length; ++i) {
+            bytes32 digest = sha256(abi.encode("claimed bytes", i));
+            bytes32 d = _locationOf(names[i], LOCATOR, "", lengths[i], digest);
+            Res memory res = _status(_u(P, string.concat("/", names[i])), 307);
+            _headerEq(res, "x-efs-length", decimal[i]);
+            _headerEq(res, "x-efs-length", vm.toString(lengths[i]));
+            _headerEq(res, "x-efs-descriptor", vm.toString(d));
+            _headerEq(res, "x-efs-sha256", vm.toString(digest));
+            // the header is the record's own word 4
+            (Status st, bytes32[] memory w) = reads.bodyWords(address(r.ledger), d, 4, 1);
+            assertEq(uint8(st), uint8(Status.PRESENT));
+            assertEq(uint256(w[0]), lengths[i], "word 4 of the location record");
+            // and the revision's last word is the id in x-efs-descriptor
+            (, bytes memory revision) = _bodyOf(locationRevision);
+            assertEq(_lastWord(revision), d, "the revision names that record");
+        }
+    }
+
+    function _bodyOf(bytes32 id) internal view returns (Status st, bytes memory body) {
+        (,, uint32 length,,) = r.hot.recordHeader(id);
+        (st, body) = reads.bodySlice(address(r.ledger), id, 0, length);
+    }
+
+    function _lastWord(bytes memory b) internal pure returns (bytes32 w) {
+        uint256 n = b.length;
+        assembly ("memory-safe") {
+            w := mload(add(b, n))
+        }
+    }
+
+    /// (c) A location record with no live occurrence still redirects, and says so: `x-efs-withdrawn: 1`, the last
+    /// header, present exactly while the record has no live occurrence. It says no publisher of the record stands
+    /// behind it now, not that the bytes are wrong. Another principal's occurrence of the same record takes the
+    /// header away again: the mark is the record's, not one publisher's.
+    function test_a_withdrawn_location_is_a_307_that_says_so() public {
+        bytes memory locator =
+            "bzz://c0ffee0000000000000000000000000000000000000000000000000000000001/";
+        bytes32 d = _location("lapsed.png", locator, "image/png");
+        Res memory before = _status(_u(P, "/lapsed.png"), 307);
+        assertEq(before.headers.length, 6);
+        (, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(d);
+        assertEq(occurrences, 1, "one publisher");
+
+        // the publisher withdraws their occurrence
+        Action[] memory w = new Action[](1);
+        bytes[] memory none = new bytes[](1);
+        w[0].kind = ActionKind.WITHDRAW;
+        w[0].target = bytes32(uint256(first));
+        _exec(w, none);
+        (,,, occurrences,) = r.hot.recordHeader(d);
+        assertEq(occurrences, 0, "no live occurrence");
+
+        Res memory res = _status(_u(P, "/lapsed.png"), 307);
+        assertEq(res.headers.length, 7, "the fullest 307");
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type, x-efs-withdrawn"
+        );
+        assertEq(res.headers[6].value, "1");
+        // everything else is what it was: the location still redirects, byte for byte
+        for (uint256 i; i < before.headers.length; ++i) {
+            assertEq(res.headers[i].key, before.headers[i].key);
+            assertEq(res.headers[i].value, before.headers[i].value);
+        }
+        _headerEq(res, "Location", string(locator));
+        // the same by the object link and by the revision link
+        Res memory other = _status(string.concat("/~efs/o/", vm.toString(locationFile)), 307);
+        assertEq(keccak256(abi.encode(other.headers)), keccak256(abi.encode(res.headers)));
+        other = _status(string.concat("/~efs/v/", vm.toString(locationRevision)), 307);
+        assertEq(keccak256(abi.encode(other.headers)), keccak256(abi.encode(res.headers)));
+
+        // a withdrawn location with no media type: six headers, the mark still last
+        bytes memory bare =
+            "bzz://c0ffee0000000000000000000000000000000000000000000000000000000002/";
+        bytes32 d2 = _location("lapsed.bin", bare, "");
+        (, first,,,) = r.hot.recordHeader(d2);
+        w[0].target = bytes32(uint256(first));
+        _exec(w, none);
+        Res memory untyped = _status(_u(P, "/lapsed.bin"), 307);
+        assertEq(
+            _keys(untyped),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-withdrawn"
+        );
+
+        // anyone publishes the same location again: a live occurrence, and the header is gone
+        Action[] memory a = new Action[](1);
+        bytes[] memory b = new bytes[](1);
+        b[0] = EfsFiles.externalBody(
+            Keys.record(t.bytes_, EfsFiles.bytesBody("")),
+            1234,
+            sha256("remote bytes"),
+            locator,
+            "image/png"
+        );
+        assertEq(Keys.record(t.external_, b[0]), d, "the same record");
+        a[0] = EfsFiles.publish(t.external_, b[0]);
+        _execAs(alice, a, b);
+        (,,, occurrences,) = r.hot.recordHeader(d);
+        assertEq(occurrences, 1, "alice stands behind it now");
+        res = _status(_u(P, "/lapsed.png"), 307);
+        assertEq(
+            keccak256(abi.encode(res.headers)),
+            keccak256(abi.encode(before.headers)),
+            "the redirect of a live location, as before the withdrawal"
+        );
+        (bool has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has);
+        // the other location is still withdrawn
+        (has,) = _header(_status(_u(P, "/lapsed.bin"), 307), "x-efs-withdrawn");
+        assertTrue(has);
+    }
+
+    /// The publisher's own WITHDRAW of the record whose first admission is `first`.
+    function _withdraw(uint64 first) internal {
+        Action[] memory w = new Action[](1);
+        bytes[] memory none = new bytes[](1);
+        w[0].kind = ActionKind.WITHDRAW;
+        w[0].target = bytes32(uint256(first));
+        _exec(w, none);
+    }
+
+    /// The mark is for locations only. A `files-content/1` descriptor whose only occurrence is withdrawn is still
+    /// served 200 with the same headers, in the same order, and no `x-efs-withdrawn`: its bytes are on the chain,
+    /// and a withdrawal erases nothing.
+    function test_a_withdrawn_content_descriptor_is_served_unmarked() public {
+        _declared("kept.txt", "still here", "text/plain");
+        Res memory before = _status(_u(P, "/kept.txt"), 200);
+        bytes32 descriptor;
+        {
+            (bool found, string memory id) = _header(before, "x-efs-descriptor");
+            assertTrue(found);
+            descriptor = vm.parseBytes32(id);
+        }
+        (bytes32 typeId, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(descriptor);
+        assertEq(typeId, t.content, "a files-content/1 record");
+        assertEq(occurrences, 1, "its only occurrence");
+        _withdraw(first);
+        (,,, occurrences,) = r.hot.recordHeader(descriptor);
+        assertEq(occurrences, 0, "no live occurrence");
+
+        Res memory res = _status(_u(P, "/kept.txt"), 200);
+        assertEq(res.body, "still here");
+        assertEq(res.headers.length, 6);
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256"
+        );
+        assertEq(
+            keccak256(abi.encode(res.headers)),
+            keccak256(abi.encode(before.headers)),
+            "the same headers as before the withdrawal"
+        );
+        (bool has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has, "a content descriptor is never marked");
+    }
+
+    /// The mark follows the LOCATION record's occurrences and nothing else: withdrawing the revision record's own
+    /// occurrence leaves the redirect unmarked while the location's occurrence is live.
+    function test_a_withdrawn_revision_leaves_its_live_location_unmarked() public {
+        bytes memory locator =
+            "bzz://c0ffee0000000000000000000000000000000000000000000000000000000003/";
+        bytes32 d = _location("revision.bin", locator, "image/png");
+        bytes32 revision = locationRevision;
+        Res memory before = _status(_u(P, "/revision.bin"), 307);
+        (, uint64 first,, uint64 occurrences,) = r.hot.recordHeader(revision);
+        assertEq(occurrences, 1);
+        _withdraw(first);
+        (,,, occurrences,) = r.hot.recordHeader(revision);
+        assertEq(occurrences, 0, "the revision record has no live occurrence");
+        (,,, occurrences,) = r.hot.recordHeader(d);
+        assertEq(occurrences, 1, "the location record still has its own");
+
+        Res memory res = _status(_u(P, "/revision.bin"), 307);
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
+        assertEq(keccak256(abi.encode(res.headers)), keccak256(abi.encode(before.headers)));
+        (bool has,) = _header(res, "x-efs-withdrawn");
+        assertFalse(has, "the location is not withdrawn");
+        // and the other way round: the location's occurrence withdrawn marks it
+        (, first,,,) = r.hot.recordHeader(d);
+        _withdraw(first);
+        (has,) = _header(_status(_u(P, "/revision.bin"), 307), "x-efs-withdrawn");
+        assertTrue(has, "now the location record has no live occurrence");
     }
 
     function test_external_location_carries_its_declared_media_type() public {
@@ -222,20 +461,12 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
     /// Swarm, IPFS and Arweave locations are served alike (docs/LARGE-FILES.md "Carriers"): the gateway reads no
     /// scheme and returns the locator byte for byte, a path, a query, a fragment and every awkward printable byte
     /// included (a locator holds no control byte, so nothing in it can end a header; `%0d%0a` stays six bytes).
-    /// The redirect's header set is pinned: five headers, `Content-Type` still guessed from the NAME (not the
-    /// declared media type, which travels in `x-efs-media-type`), and `x-efs-record` naming the revision.
+    /// The redirect's header set is pinned: six headers, no `Content-Type` whatever the NAME's extension (the
+    /// declared media type travels in `x-efs-media-type`), `x-efs-record` naming the revision and
+    /// `x-efs-descriptor` the location record.
     function test_a_location_on_any_carrier_is_a_307_with_its_locator_byte_for_byte() public {
         string[7] memory names =
             ["kite.txt", "site.html", "awkward.bin", "ens.pdf", "cid.bin", "upper.bin", "ar.bin"];
-        string[7] memory byName = [
-            "text/plain; charset=utf-8",
-            "text/html; charset=utf-8",
-            "application/octet-stream",
-            "application/pdf",
-            "application/octet-stream",
-            "application/octet-stream",
-            "application/octet-stream"
-        ];
         bytes[7] memory locators = [
             bytes("bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/"),
             "bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/assets/kite%20photo.png?v=2#top",
@@ -246,14 +477,22 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
             "ar://bNbA3TEQVL60xlgCcqdz4ZPHFZ711cZ3hmkpGttDt_U"
         ];
         for (uint256 i; i < names.length; ++i) {
-            _location(names[i], locators[i], "image/png");
+            bytes32 d = _location(names[i], locators[i], "image/png");
             Res memory res = _status(_u(P, string.concat("/", names[i])), 307);
             assertEq(res.body.length, 0);
-            assertEq(res.headers.length, 5, "Content-Type, record, sha256, Location, media type");
-            assertEq(res.headers[0].key, "Content-Type");
-            assertEq(res.headers[0].value, byName[i], "by the name's extension");
+            assertEq(
+                res.headers.length, 6, "record, descriptor, sha256, length, Location, media type"
+            );
+            assertEq(
+                _keys(res),
+                "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+            );
+            (bool typed,) = _header(res, "Content-Type");
+            assertFalse(typed, "no Content-Type on a redirect, whatever the name's extension");
             _headerEq(res, "x-efs-record", vm.toString(locationRevision));
+            _headerEq(res, "x-efs-descriptor", vm.toString(d));
             _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+            _headerEq(res, "x-efs-length", "1234");
             _headerEq(res, "Location", string(locators[i]));
             _headerEq(res, "x-efs-media-type", "image/png");
             // the same answer by the file's object link and by the revision link
@@ -322,15 +561,24 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
             EXT_MEDIA
         );
         a[0] = EfsFiles.publish(t.external_, b[0]);
+        bytes32 swarmRecord = Keys.record(t.external_, b[0]);
         (Action[] memory ea, bytes[] memory eb, bytes32 child) =
-            EfsFiles.editRef(t, file, root, Keys.record(t.external_, b[0]), 1);
+            EfsFiles.editRef(t, file, root, swarmRecord, 1);
         (a, b) = EfsFiles.concat(a, b, ea, eb);
         _exec(a, b);
 
         Res memory res = _status(_u(P, "/moved.bin"), 307);
+        // a child revision's redirect is the same set as a root's, naming the child and the new location record
+        assertEq(
+            _keys(res),
+            "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"
+        );
         _headerEq(res, "Location", string(swarm));
         _headerEq(res, "x-efs-record", vm.toString(child));
+        _headerEq(res, "x-efs-descriptor", vm.toString(swarmRecord));
         _headerEq(res, "x-efs-sha256", vm.toString(sha256("remote bytes")));
+        _headerEq(res, "x-efs-length", "1234");
+        _headerEq(res, "x-efs-media-type", string(EXT_MEDIA));
         res = _status(string.concat("/~efs/o/", vm.toString(file)), 307);
         _headerEq(res, "Location", string(swarm));
         res = _status(string.concat("/~efs/v/", vm.toString(child)), 307);
@@ -360,6 +608,10 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         _headerEq(res, "X-Content-Type-Options", "nosniff");
         _headerEq(res, "Content-Length", "9");
         assertEq(res.headers[0].key, "Content-Type", "Content-Type stays the first header");
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256"
+        );
         // the declaration beats the extension: an author's text/plain under an .html name stays text
         _declared("note.html", "<script>x</script>", "text/plain; charset=utf-8");
         res = _status(_u(P, "/note.html"), 200);
@@ -447,6 +699,74 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         _headerEq(res, "x-efs-cipher", "1");
         _headerEq(res, "x-efs-sha256", vm.toString(sha256(ciphertext)));
         _headerEq(res, "Content-Length", "48");
+        _headerEq(
+            res, "x-efs-descriptor", vm.toString(Keys.record(t.content, EfsFiles.contentBody(c)))
+        );
+    }
+
+    /// (d) The fullest 200: a `files-content/1` descriptor with a declared media type and a cipher, served a
+    /// chunk that is not the last. The content server answers its seven headers (all it can hold) and the
+    /// gateway adds `web3-next-chunk` in an array of its own: eight, in this order.
+    function test_the_fullest_descriptor_200_carries_eight_headers_in_order() public {
+        bytes memory ciphertext = _payload(20_000, "sealed");
+        (Action[] memory a, bytes[] memory b, bytes32 root, bool isSpan) =
+            EfsFiles.chunk(t.bytes_, t.span, ciphertext, CHUNK);
+        assertTrue(isSpan, "three chunks under a span root");
+        EfsFiles.Content memory c = EfsFiles.Content({
+            bytesRef: root,
+            version: 1,
+            carrier: 2,
+            hashAlg: 1,
+            length: 20_000,
+            sha256Digest: sha256(ciphertext),
+            media: "video/mp4",
+            cipher: 1,
+            nonce12: bytes32(bytes12(0x0102030405060708090a0b0c)),
+            plaintextLength: 20_000 - 16,
+            plaintextSha256OrZero: 0
+        });
+        Action[] memory da = new Action[](1);
+        bytes[] memory db = new bytes[](1);
+        db[0] = EfsFiles.contentBody(c);
+        da[0] = EfsFiles.publish(t.content, db[0]);
+        bytes32 descriptor = Keys.record(t.content, db[0]);
+        (a, b) = EfsFiles.concat(a, b, da, db);
+        (Action[] memory fa, bytes[] memory fb, bytes32 file, bytes32 revision) = EfsFiles.createFileRef(
+            t, p, rootDir, keccak256("sealed.mp4"), "sealed.mp4", descriptor, true
+        );
+        (a, b) = EfsFiles.concat(a, b, fa, fb);
+        _publishAll(address(this), a, b);
+
+        Res memory res = _status(_u(P, "/sealed.mp4"), 200);
+        assertEq(res.body.length, CHUNK, "the first chunk");
+        assertEq(res.headers.length, 8, "the fullest 200");
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256, x-efs-cipher, web3-next-chunk"
+        );
+        assertEq(res.headers[0].value, "video/mp4");
+        assertEq(res.headers[1].value, vm.toString(revision));
+        assertEq(res.headers[2].value, vm.toString(descriptor));
+        assertEq(res.headers[3].value, "nosniff");
+        assertEq(res.headers[4].value, "20000");
+        assertEq(res.headers[5].value, vm.toString(sha256(ciphertext)));
+        assertEq(res.headers[6].value, "1");
+        assertEq(res.headers[7].value, _u(P, "/sealed.mp4?offset=8160"));
+        // the content server's own answer is exactly its seven: the array it allocates is full, not overrun
+        (uint16 status,, KeyValue[] memory h, uint256 next) =
+            content.serveRevision(revision, file, "sealed.mp4", 0);
+        assertEq(status, 200);
+        assertEq(h.length, 7, "MAX_HEADERS: the fullest answer of the content server");
+        assertEq(next, CHUNK);
+        // the last chunk: the same seven, no next-chunk link
+        res = _status(_u(P, "/sealed.mp4?offset=16320"), 200);
+        assertEq(res.body.length, 20_000 - 2 * CHUNK);
+        assertEq(
+            _keys(res),
+            "Content-Type, x-efs-record, x-efs-descriptor, X-Content-Type-Options, Content-Length, x-efs-sha256, x-efs-cipher"
+        );
+        (bytes memory all,) = _fetchAll(_u(P, "/sealed.mp4"));
+        assertEq(keccak256(all), keccak256(ciphertext), "the ciphertext, as stored");
     }
 
     // ---- the Lens law -----------------------------------------------------------------------------------------
