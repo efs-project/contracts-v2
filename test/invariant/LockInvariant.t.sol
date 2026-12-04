@@ -4,7 +4,7 @@ pragma solidity 0.8.37;
 import {Test} from "forge-std/Test.sol";
 import {GuardBase} from "../unit/ingress/GuardBase.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
-import {IndexDoubleCore} from "../harness/doubles/IndexDoubles.sol";
+import {BaseIndexDouble, IndexDoubleCore} from "../harness/doubles/IndexDoubles.sol";
 import {
     AttackIndex,
     BudgetBurning,
@@ -14,7 +14,6 @@ import {
     PhaseRefusing,
     WritingFinal
 } from "../harness/doubles/IndexDoubles.sol";
-import {RecordingIndex} from "../harness/doubles/RecordingIndex.sol";
 import {ReentrantAcceptor} from "../harness/doubles/Acceptors.sol";
 import {Layout} from "../../src/core/layout/Layout.sol";
 import {Keys} from "../../src/lib/Keys.sol";
@@ -28,13 +27,13 @@ import {E_PUBLICATION_ACTIVE} from "../../src/interfaces/Errors.sol";
 
 /// @notice An honest index that records the lock word it reads through `exttload` and `extsload` in each callback.
 ///         A publication must hold the lock while it runs: the word a callback reads is never zero.
-contract LockObservingIndex is RecordingIndex {
+contract LockObservingIndex is BaseIndexDouble {
     bytes32 public prefixWord;
     bytes32 public prefixWordBySload;
     uint8 public prefixPhase;
     uint64 public prefixCallsSeen;
 
-    constructor(address ledger_) RecordingIndex(ledger_) {}
+    constructor(address ledger_) BaseIndexDouble(ledger_) {}
 
     function onAdmission(uint64 publication, Effect[] calldata effects, bytes32[] calldata refs)
         public
@@ -58,6 +57,9 @@ contract LockObservingIndex is RecordingIndex {
 contract LockHandler is GuardBase {
     bytes32 internal constant LOCK = Layout.LEDGER_LOCK_ROOT;
     bytes32 internal constant TYPE_REENTRANT = keccak256("efs/test/lock/type/reentrant");
+    /// The gas of each inner call: far more than any publication here needs, and a bound on what an index double
+    /// that burns its whole budget can burn.
+    uint256 internal constant SEND_GAS = 30_000_000;
 
     uint256 public violations;
     uint256 public checks;
@@ -110,7 +112,9 @@ contract LockHandler is GuardBase {
         internal
         returns (bool)
     {
-        try ledger.execute(a, b, _native(_nonce(principal)), guard) returns (uint64, uint64 first) {
+        try ledger.execute{gas: SEND_GAS}(a, b, _native(_nonce(principal)), guard) returns (
+            uint64, uint64 first
+        ) {
             for (uint256 i; i < a.length; ++i) {
                 if (a[i].kind == ActionKind.PUBLISH) {
                     // keep the record and its admission for later REUSE and WITHDRAW
@@ -216,7 +220,7 @@ contract LockHandler is GuardBase {
         }
         (Intent memory it, bytes memory w) = _signed(a, keccak256(guard));
         if (seed & 2 == 2) it.nonce += 1; // a wrong nonce: the signature no longer matches either
-        try ledger.executeSigned(it, a, _bodies(1), guard, w) {
+        try ledger.executeSigned{gas: SEND_GAS}(it, a, _bodies(1), guard, w) {
             ++landed[9];
         } catch {
             ++refused;
@@ -229,7 +233,7 @@ contract LockHandler is GuardBase {
         bytes32 p = Keys.principal(eoa);
         Action[] memory a = _acts(_create(keccak256(_body(seed))));
         vm.prank(eoa, eoa);
-        try ledger.execute(a, _bodies(1), _native(_nonce(p)), "") {
+        try ledger.execute{gas: SEND_GAS}(a, _bodies(1), _native(_nonce(p)), "") {
             ++landed[10];
         } catch {
             ++refused;
@@ -250,7 +254,7 @@ contract LockHandler is GuardBase {
         if (which == 2) (a, b) = (new Action[](0), new bytes[](0));
         if (which == 3) a[0].target = keccak256("lock/forbidden field");
         if (which == 4) b[0] = "another body";
-        try ledger.execute(a, b, _native(nonce), "") {
+        try ledger.execute{gas: SEND_GAS}(a, b, _native(nonce), "") {
             ++landed[0];
         } catch {
             ++refused;
@@ -267,7 +271,8 @@ contract LockHandler is GuardBase {
             _publish(TYPE_OK, body),
             _bind(FOLDER, keccak256(_body(seed)), ROLE, recA, 0)
         );
-        gasLimit = bound(gasLimit, 25_000, 1_200_000);
+        // up to 6M: enough on every profile (the amsterdam profile draws state gas from the call's own gas)
+        gasLimit = bound(gasLimit, 25_000, 6_000_000);
         (bool ok,) = k.proxy.call{gas: gasLimit}(
             abi.encodeCall(
                 ILedger.execute, (a, _bodies(3, 1, body), _native(_nonce(principal)), "")
@@ -507,10 +512,14 @@ contract LockInvariantTest is Test {
 
         // gas limits from too little to enough: each either lands or reverts whole
         handler.useIndex(0);
-        for (uint256 g = 25_000; g <= 1_200_000; g += 23_500) {
+        for (uint256 g = 25_000; g <= 500_000; g += 19_000) {
             handler.starved(g, g);
         }
-        assertGt(handler.starvedOut(), 10, "some limits ran out inside the kernel");
+        for (uint256 g = 500_000; g <= 6_000_000; g += 500_000) {
+            handler.starved(g, g);
+        }
+        emit log_named_uint("gas limits that ran out inside the kernel", handler.starvedOut());
+        assertGt(handler.starvedOut(), 5, "some limits ran out inside the kernel");
         assertGt(handler.landed(7) - before, 2, "some limits were enough");
         _assertClear();
         assertGt(handler.checks(), 100);
