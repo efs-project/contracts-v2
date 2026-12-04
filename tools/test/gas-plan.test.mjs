@@ -7,13 +7,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PURPOSE, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { PURPOSE, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, opensHistoryWord, planVectors, plannedCaps, planner as plannerOf, priceAsNew, purposeOf, shapes, txGasCapOf } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
 const committed = () => JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
 const freeze = (o) => { if (o && typeof o === "object") { Object.values(o).forEach(freeze); Object.freeze(o); } return o; };
 const schedules = (m) => Object.keys(m.profiles);
+/** The planner of a schedule at the cap its vectors use: the protocol's, or, where the cap is a parameter (shanghai),
+ *  the first cap the model names (the one test/vectors/floor-plan.json `schedules` is planned at). */
+const planner = (m, s) => plannerOf(m, s, plannedCaps(m, s) ? { txGasCap: plannedCaps(m, s)[0] } : {});
+/** The constants the cap counts on a schedule: all gas, or execution gas where the profile splits it (amsterdam). */
+const capped = (p) => (p.split ? p.split.executionGas : p.constants);
 
 test("the planner imports nothing but node:assert, so it can use only the model it is given", () => {
   const src = readFileSync(join(root, "tools/gas-plan.mjs"), "utf8");
@@ -183,7 +188,7 @@ test("labels, SAME and BROADER statements are priced from the model alone, on ev
   const model = freeze(formula3());
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const exec = s === "prague" ? p.constants : p.split.executionGas;
+    const exec = capped(p);
     const pl = planner(model, s);
     for (const [cost, first] of Object.entries(STATEMENTS)) {
       for (const c of [p.constants, exec, p.floor.kernel]) assert.ok(Number.isInteger(c[cost]), `${s}: ${cost}`);
@@ -200,7 +205,7 @@ test("labels, SAME and BROADER statements are priced from the model alone, on ev
     assert.equal(c.E, Math.round(exec.fixed + exec.publishNew["text/1"] + exec.perWord + exec.perByte * 24 + exec.bindPropertyFresh));
     const v = p.validation.find((x) => x.key === "validate label new text");
     assert.ok(v, `${s}: the label composite is validated`);
-    assert.ok(Math.abs((s === "prague" ? v.predicted : v.predictedExecutionGas) - c.E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
+    assert.ok(Math.abs((p.split ? v.predictedExecutionGas : v.predicted) - c.E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
   }
 });
 
@@ -259,10 +264,10 @@ test("the stated maximum errors: all gas on every schedule, execution gas on ams
     const over = (field) => { const v = rows.reduce((a, x) => (x[field] > a[field] ? x : a)); return v[field] > 0 ? [Number(v[field].toFixed(2)), v.key] : [0, null]; };
     assert.deepEqual([p.maxOverErrorPercent, p.maxOverErrorComposite], over("errorPercent"), `${s}: maxOverErrorPercent names the largest over-prediction`);
     assert.equal(p.maxAbsErrorPercent, Math.max(p.maxUnderErrorPercent, p.maxOverErrorPercent), `${s}: maxAbsErrorPercent is the larger of under and over`);
-    if (s === "prague") {
-      // prague: the cap counts all gas, so over- and under-predictions of all gas are bounds
+    if (s !== "amsterdam") {
+      // prague and shanghai: the cap counts all gas, so over- and under-predictions of all gas are bounds
       assert.ok(p.maxAbsErrorPercent <= model.planning.headroomPercent, `${s}: the all-gas maximum is inside the headroom`);
-      assert.equal(p.maxAbsExecutionErrorPercent, undefined, "prague has one figure: the cap counts all gas there");
+      assert.equal(p.maxAbsExecutionErrorPercent, undefined, `${s} has one figure: the cap counts all gas there`);
       continue;
     }
     for (const v of p.validation) assert.equal(v.executionErrorPercent, pct(v.predictedExecutionGas, v.measuredExecutionGas), `${s} ${v.key}: executionErrorPercent`);
@@ -310,7 +315,7 @@ test("every list-tier row of the model comes in pairs and the planner reads the 
   assert.equal(model.laterLists.claimEntries, 1024);
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const exec = s === "prague" ? p.constants : p.split.executionGas;
+    const exec = capped(p);
     for (const c of [p.constants, exec, p.floor.kernel]) {
       for (const k of Object.keys(c).filter((x) => x.endsWith("LongNewPlace"))) {
         const row = k.slice(0, -"LongNewPlace".length);
@@ -348,7 +353,7 @@ test("every later row of the committed model states its measured position, and t
       assert.ok(k in model.laterRows.rows, `${s}: ${k} has a measured position`);
     }
     const pl = planner(model, s);
-    const exec = s === "prague" ? c : model.profiles[s].split.executionGas;
+    const exec = capped(model.profiles[s]);
     // the symmetric correction on a yes after a lone no at revision 2 (no → release → yes)
     const yes = (revisionBefore) => [{ kind: "bind", cost: "bindTagAfterNo", first: false, entries: 1, revisionBefore }];
     assert.equal(pl.check(yes(2)).E - pl.check(yes(1)).E, 0 - exec.historyWordOpen + 0, `${s}: revision 2 subtracts one history word`);
@@ -393,7 +398,7 @@ test("a guarded plan is the unguarded plan of the same actions plus exactly the 
   for (const s of schedules(model)) {
     const p = model.profiles[s];
     const pl = planner(model, s);
-    const exec = s === "prague" ? p.guard.constants : p.guard.split.executionGas;
+    const exec = p.guard.split ? p.guard.split.executionGas : p.guard.constants;
     assert.deepEqual(p.guard.kernel, exec, `${s}: the guard is kernel gas only (kernel = execution terms)`);
     if (s === "amsterdam") for (const k of Object.keys(p.guard.constants)) assert.ok(Math.abs(p.guard.constants[k] - p.guard.split.executionGas[k] - p.guard.split.stateGas[k]) <= 1e-3 + 1, `${s}: ${k} = execution + state`);
     const acts = [{ kind: "publish", shape: "files-child/1 form 0", bytes: 114, fresh: true }, { kind: "bind", cost: "bindHeadRebind", first: false }];
@@ -403,7 +408,7 @@ test("a guarded plan is the unguarded plan of the same actions plus exactly the 
       const ge = guardCost(exec, guard);
       const gk = guardCost(p.guard.kernel, guard);
       const estimate = (c) => c.fixed + c.publishNew["files-child/1 form 0"] + c.perWord * 4 + c.perByte * 114 + c.bindHeadRebind;
-      assert.equal(guarded.E, Math.round(estimate(s === "prague" ? p.constants : p.split.executionGas) + ge), `${s}: E carries the guard once`);
+      assert.equal(guarded.E, Math.round(estimate(capped(p)) + ge), `${s}: E carries the guard once`);
       assert.equal(guarded.K, Math.round(estimate(p.floor.kernel) + gk), `${s}: K carries the guard once`);
       assert.ok(Math.abs(guarded.E - plain.E - ge) <= 1 && Math.abs(guarded.K - plain.K - gk) <= 1, `${s}: the difference is the guard's terms (rounding)`);
       for (const k of ["prefixFloor", "finalReserve", "freshSlots", "rewrites"]) assert.equal(guarded[k], plain[k], `${s}: the floor's quote does not change with a guard (${k})`);
@@ -443,5 +448,62 @@ test("every guarded shape has its unguarded twin, and the vectors carry each gua
       assert.equal(row.guardBytes, guardBytes(row.guard));
       assert.ok(row.k <= v.schedules[schedule][twin].k || name === "createsGuarded1x128" || name === "createsGuarded2x128", `${schedule} ${name}: a guard never grows the batch`);
     }
+  }
+});
+
+test("the per-transaction cap: the protocol's where a schedule has one, a parameter where it has none", () => {
+  const model = committed();
+  const by = model.planning.txGasCapBySchedule;
+  if (!by) return; // a model from before the shanghai schedule
+  for (const s of schedules(model)) assert.ok(by[s], `planning.txGasCapBySchedule.${s}`);
+  // prague and amsterdam: EIP-7825's cap, never a parameter
+  for (const s of ["prague", "amsterdam"].filter((x) => model.profiles[x])) {
+    assert.deepEqual([by[s].cap, by[s].parameter], [model.planning.txGasCap, false]);
+    assert.equal(txGasCapOf(model, s), 16_777_216);
+    assert.equal(plannerOf(model, s).txGasCap, 16_777_216);
+    assert.equal(plannerOf(model, s, { txGasCap: 16_777_216 }).budget, plannerOf(model, s).budget, "repeating the protocol cap is allowed");
+    assert.throws(() => plannerOf(model, s, { txGasCap: 30_000_000 }), /not a parameter/);
+    assert.equal(plannedCaps(model, s), null);
+  }
+  // shanghai: no protocol cap, so the planner must be told the chain's per-transaction limit
+  assert.deepEqual([by.shanghai.cap, by.shanghai.parameter], [null, true]);
+  assert.deepEqual(by.shanghai.plannedAt, [16_777_216, 30_000_000, 60_000_000]);
+  assert.throws(() => plannerOf(model, "shanghai"), /no protocol cap; pass txGasCap/);
+  assert.throws(() => plannerOf(model, "shanghai", { txGasCap: 0 }), /pass txGasCap/);
+  const sh = shapes(model);
+  let previous = null;
+  for (const cap of by.shanghai.plannedAt) {
+    const pl = plannerOf(model, "shanghai", { txGasCap: cap });
+    assert.equal(pl.budget, Math.floor((cap * (100 - model.planning.headroomPercent)) / 100));
+    const stated = model.profiles.shanghai.plannedAtCaps[String(cap)];
+    assert.equal(stated.budget, pl.budget);
+    const sizes = {};
+    for (const [name, x] of Object.entries(sh)) {
+      const k = x.fixedK ?? pl.largest(x.of, Math.floor(model.planning.limits.maxActions / x.units), x.guard);
+      sizes[name] = k;
+      assert.deepEqual([stated.shapes[name].k, stated.shapes[name].actions], [k, k * x.units], `shanghai ${name} at ${cap}: the model states the planner's size`);
+      assert.ok(["gas", "maxActions", "maxBindsPerPublication", "maxBodyBytesPerPublication", "maxReadSetPositions", "maxReadSetPrincipals", "maxReadCount", "fixedK"].includes(stated.shapes[name].boundBy), `${name}: boundBy ${stated.shapes[name].boundBy}`);
+      // a larger cap never plans a smaller batch
+      if (previous) assert.ok(k >= previous[name], `shanghai ${name}: ${k} at ${cap} is not below ${previous[name]} at the smaller cap`);
+    }
+    previous = sizes;
+  }
+});
+
+test("the floor-plan vectors name each schedule's cap, and give shanghai's rows at every cap the model names", () => {
+  const model = committed();
+  if (!model.planning.txGasCapBySchedule) return;
+  const v = planVectors(model);
+  assert.deepEqual(Object.keys(v.txGasCap), schedules(model));
+  for (const s of schedules(model)) {
+    const cap = v.txGasCap[s];
+    for (const row of Object.values(v.schedules[s])) assert.equal(row.budget, Math.floor((cap * (100 - model.planning.headroomPercent)) / 100), `${s}: every row is planned at ${cap}`);
+  }
+  assert.equal(v.txGasCap.shanghai, 16_777_216, "shanghai's proved rows are planned at the smallest cap the model names");
+  assert.deepEqual(Object.keys(v.caps), ["shanghai"]);
+  assert.deepEqual(Object.keys(v.caps.shanghai), ["16777216", "30000000", "60000000"]);
+  assert.deepEqual(v.caps.shanghai["16777216"], v.schedules.shanghai);
+  for (const [cap, rows] of Object.entries(v.caps.shanghai)) {
+    for (const [name, row] of Object.entries(rows)) assert.equal(row.k, model.profiles.shanghai.plannedAtCaps[cap].shapes[name].k, `shanghai ${name} at ${cap}`);
   }
 });

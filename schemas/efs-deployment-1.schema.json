@@ -358,7 +358,7 @@
     },
     "chain": {
       "type": "object",
-      "description": "What the chain enforced when this deployment was made: a snapshot, not live truth. txGasCap is the EIP-7825 per-transaction gas limit cap, or null where nothing enforces one; blockGasLimit is the latest block's at deployment. A client reads live values and uses these as defaults.",
+      "description": "What the chain enforced when this deployment was made: a snapshot, not live truth. txGasCap is the EIP-7825 per-transaction gas limit cap, or null where nothing enforces one; on a chain with feeSchedule \"shanghai\" (no EIP-7825) it is the cap the chain is planned at, a parameter, and txGasCapEnforced is false. blockGasLimit is the latest block's at deployment. baseFee is present only when the instance was started with a base fee: fixed is that fee in wei, a decimal string with no leading zero. A client reads live values and uses these as defaults.",
       "required": [
         "hardfork",
         "feeSchedule",
@@ -372,6 +372,29 @@
         },
         "blockGasLimit": {
           "type": "integer"
+        },
+        "hardfork": {
+          "type": "string"
+        },
+        "feeSchedule": {
+          "type": "string"
+        },
+        "txGasCap": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "baseFee": {
+          "type": "object",
+          "required": [
+            "fixed"
+          ],
+          "properties": {
+            "fixed": {
+              "type": "string"
+            }
+          }
         }
       }
     },

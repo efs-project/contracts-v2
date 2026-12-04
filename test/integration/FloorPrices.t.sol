@@ -41,6 +41,29 @@ contract SlotProbe {
         }
     }
 
+    /// The publication lock's pattern in one call (docs/SHANGHAI-PORT.md): a cold read of a zero slot, a write to
+    /// nonzero, a second write of the dirty slot, and the clear back to zero: [read, set, update, clear].
+    function lockPattern(uint256 slot)
+        external
+        returns (uint256 r, uint256 a, uint256 b, uint256 c)
+    {
+        assembly ("memory-safe") {
+            let g := gas()
+            let x := sload(slot)
+            r := sub(g, gas())
+            g := gas()
+            sstore(slot, 1)
+            a := sub(g, gas())
+            g := gas()
+            sstore(slot, 2)
+            b := sub(g, gas())
+            g := gas()
+            sstore(slot, 0)
+            c := sub(g, gas())
+            if x { revert(0, 0) }
+        }
+    }
+
     /// A read of the slot, then (warm) a write of it: [read, write].
     function readThenWrite(uint256 slot, uint256 v) external returns (uint256 r, uint256 w) {
         assembly ("memory-safe") {
@@ -73,12 +96,27 @@ contract ProbeDriver {
         a = P.read(slot);
         b = P.write(slot, v);
     }
+
+    /// The lock pattern inside a transaction that uses about 300,000 gas more, as a publication does, so the
+    /// clear's refund is under EIP-3529's cap of one fifth of the gas used and is reported whole.
+    function lockThenWork(uint256 slot)
+        external
+        returns (uint256 r, uint256 a, uint256 b, uint256 c)
+    {
+        (r, a, b, c) = P.lockPattern(slot);
+        uint256 start = gasleft();
+        bytes32 h;
+        while (start - gasleft() < 300_000) {
+            h = keccak256(abi.encode(h));
+        }
+    }
 }
 
 /// @notice The floor's storage prices (design §10.4, `Limits.floorFreshGas` / `floorRewriteGas`) are the schedule
 ///         table's (tools/deploy-plan.mjs GAS_SCHEDULES, mirrored in test/vectors/gas-schedules.json; docs/GAS-SCHEDULES.md),
-///         and the table is what the EVM charges, measured here on whichever profile runs (prague by default;
-///         `FOUNDRY_PROFILE=amsterdam` for EIP-8037/8038).
+///         and the table is what the EVM charges, measured here on whichever profile runs (shanghai by default, the
+///         release bytes; `FOUNDRY_EVM_VERSION=prague` for Prague; `FOUNDRY_PROFILE=amsterdam` for EIP-8037/8038).
+///         Shanghai's prices are Berlin's, which Prague kept: the same numbers on both.
 ///
 ///         What the floor's "rewrite" stands for: the first write in a transaction of a slot that already holds a
 ///         nonzero value (the index slots that were nonzero and changed, each counted once). It costs the same whether
@@ -111,7 +149,7 @@ contract FloorPricesTest is Test {
     }
 
     function _schedule() internal view returns (string memory) {
-        return _amsterdam() ? "amsterdam" : "prague";
+        return KernelDeploy.schedule();
     }
 
     function _u(string memory schedule, string memory field) internal view returns (uint256) {
@@ -124,8 +162,14 @@ contract FloorPricesTest is Test {
         assertApproxEqAbs(measured, price, TOLERANCE, what);
     }
 
-    /// Both schedules' harness constants and this profile's `s1Limits()` are the table's prices.
+    /// Every schedule's harness constants and this profile's `s1Limits()` are the table's prices. Shanghai has no
+    /// constants of its own in the harness: its prices are Prague's, and the table says so.
     function test_harness_floor_prices_are_the_table() public view {
+        assertEq(KernelDeploy.PRAGUE_FLOOR_FRESH_GAS, _u("shanghai", "freshSlot.executionGas"));
+        assertEq(
+            KernelDeploy.PRAGUE_FLOOR_REWRITE_GAS, _u("shanghai", "rewriteColdSlot.executionGas")
+        );
+        assertEq(_u("shanghai", "freshSlot.stateGas"), 0, "no state gas on shanghai");
         assertEq(KernelDeploy.PRAGUE_FLOOR_FRESH_GAS, _u("prague", "freshSlot.executionGas"));
         assertEq(
             KernelDeploy.PRAGUE_FLOOR_REWRITE_GAS, _u("prague", "rewriteColdSlot.executionGas")
@@ -177,5 +221,35 @@ contract FloorPricesTest is Test {
         (r, w) = driver.twice(7, 0x71, 0x72);
         _near(r, _u(s, "rewriteColdSlot.executionGas"), "first write of an existing slot");
         _near(w, 100, "second write of the slot in the transaction");
+    }
+
+    /// The publication lock is one storage slot read cold while zero, set, rewritten and cleared inside one
+    /// transaction (docs/SHANGHAI-PORT.md). What that costs on this profile, opcode by opcode. Shanghai and Prague:
+    /// 2,100 (cold read) + 20,000 (set) + 100 (each later write) + 100 (the clear), and the clear earns the 19,900
+    /// refund of a slot restored to its original zero (EIP-3529), so the net is about 2,400 for one update, and the
+    /// transaction must be given about 22,300 up front. Amsterdam is logged and its figures asserted below.
+    function test_the_lock_pattern_set_and_cleared_in_one_transaction() public {
+        vm.cool(address(probe));
+        (uint256 r, uint256 a, uint256 b, uint256 c) = driver.lockThenWork(2000);
+        Vm.Gas memory f = vm.lastFrameGas();
+        emit log_named_uint("lock pattern: cold read of the zero slot", r);
+        emit log_named_uint("lock pattern: set (zero to nonzero, warm)", a);
+        emit log_named_uint("lock pattern: update (dirty)", b);
+        emit log_named_uint("lock pattern: clear (back to zero)", c);
+        emit log_named_int("lock pattern: refund counter of the transaction", f.gasRefunded);
+        emit log_named_int("lock pattern: net state gas of the transaction", f.gasStateUsed);
+        assertEq(vm.load(address(probe), bytes32(uint256(2000))), 0, "the slot is zero again");
+        _near(r, 2_100, "lock: cold read");
+        _near(b, 100, "lock: update of the dirty slot");
+        _near(c, 100, "lock: clear");
+        if (_amsterdam()) {
+            // EIP-8037: the set draws a fresh slot's state gas and the clear refills it, so the transaction's net
+            // state gas is zero; Foundry's profile draws the state gas from the frame's own gas while the slot is set
+            assertEq(f.gasStateUsed, 0, "set and cleared in one transaction: no net state gas");
+            return;
+        }
+        _near(a, 20_000, "lock: set");
+        assertEq(f.gasStateUsed, 0, "no state gas on this schedule");
+        assertEq(f.gasRefunded, 19_900, "the clear refunds the set, less one warm access");
     }
 }

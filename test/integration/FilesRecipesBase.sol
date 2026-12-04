@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "../harness/LockCheck.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {FilesFixture} from "../profiles/FilesFixture.sol";
 import {Keys} from "../../src/lib/Keys.sol";
@@ -120,6 +121,7 @@ abstract contract FilesRecipesBase is FilesFixture {
         if (frame.gasStateUsed != 0) {
             emit log_named_int(string.concat(label, " frame state gas"), frame.gasStateUsed);
         }
+        LockCheck.assertClear(address(r.ledger)); // after the frame is read
     }
 
     /// Native execution as `author` (an EOA author is also tx.origin), both expectations bound; no gas log.
@@ -135,6 +137,7 @@ abstract contract FilesRecipesBase is FilesFixture {
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);
         if (author != address(this)) vm.prank(author, author);
         (publication,) = r.ledger.execute(a, b, c, "");
+        LockCheck.assertClear(address(r.ledger));
     }
 
     /// Runs after the expectations are read and before the measured `execute` (`GasModel.t.sol` cools the state

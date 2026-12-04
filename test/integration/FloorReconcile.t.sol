@@ -293,8 +293,7 @@ contract FloorReconcileTest is FloorBase {
         (Action[] memory a, bytes[] memory b) = _recipes("floor-plan file", 1);
         Split memory a1 = _split("A: FloorPlan state, 1 recipe", a, b, true);
         uint256 k = vm.parseJsonUint(
-            json,
-            string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".createFiles.k")
+            json, string.concat(".schedules.", KernelDeploy.schedule(), ".createFiles.k")
         );
         (a, b) = _recipes("floor-plan file", k);
         Split memory ak = _split("A: FloorPlan state, k recipes", a, b, false);
@@ -324,7 +323,7 @@ contract FloorReconcileTest is FloorBase {
     }
 
     function _vec(string memory field) internal view returns (string memory) {
-        return string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", field);
+        return string.concat(".schedules.", KernelDeploy.schedule(), ".", field);
     }
 
     // ---- 2. with the planned gas, can it fail? --------------------------------------------------------------------

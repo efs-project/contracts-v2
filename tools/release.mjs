@@ -33,7 +33,7 @@ import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
 import { planVectors } from "./gas-plan.mjs";
 import { ABI_IDS, idFromSnapshot } from "./abi-id.mjs";
-import { ARTIFACTS_MODE, AST_OUT, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
+import { ARTIFACTS_MODE, AST_OUT, GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-script", "check"]);
 const CHECK = !!o.check && o.check !== "0";
@@ -261,8 +261,13 @@ assert.equal(model.planning?.txGasCap, 16_777_216, `${MODEL}: planning.txGasCap 
 const TX_GAS_CAP = model.planning.txGasCap;
 const HEADROOM_PERCENT = model.planning.headroomPercent; // intrinsic gas, calldata and the model's own error
 // the floor inputs the model publishes are the ones this release's Realm activates (a stale model plans a wrong floor)
-assert.deepEqual(model.profiles.prague.floor.workModel, plan.workModel, `${MODEL}: floor.workModel differs from the plan's work model; run \`pnpm run gas:model\``);
-for (const k of ["floorFreshGas", "floorRewriteGas", "kernelTail"]) assert.equal(model.profiles.prague.floor.limits[k], plan.limits[k], `${MODEL}: prague floor.limits.${k} differs from the plan's limits`);
+// (the release bytes are the Shanghai build, and its Realm's floor prices are Shanghai's, which are Prague's: both
+// profiles must carry the plan's limits)
+for (const s of ["shanghai", "prague"]) {
+  assert.ok(model.profiles[s], `${MODEL}: no ${s} profile; run \`pnpm run gas:model\``);
+  assert.deepEqual(model.profiles[s].floor.workModel, plan.workModel, `${MODEL}: ${s} floor.workModel differs from the plan's work model; run \`pnpm run gas:model\``);
+  for (const k of ["floorFreshGas", "floorRewriteGas", "kernelTail"]) assert.equal(model.profiles[s].floor.limits[k], plan.limits[k], `${MODEL}: ${s} floor.limits.${k} differs from the plan's limits`);
+}
 for (const k of ["maxActions", "maxBindsPerPublication", "maxBodyBytesPerPublication"]) assert.equal(model.planning.limits[k], plan.limits[k], `${MODEL}: planning.limits.${k} differs from the plan's limits`);
 if (model.profiles.amsterdam) assert.deepEqual(model.profiles.amsterdam.floor.workModel, plan.workModel, `${MODEL}: amsterdam floor.workModel differs from the plan's work model`);
 // a Glamsterdam Realm's floor prices (tools/deploy-plan.mjs GAS_SCHEDULES, the single table): a model planned with others is stale
@@ -286,9 +291,10 @@ const shapeCost = (c) => ({
   chunk: publishCost(c, "files-bytes/1", 8192),
   spanNode: publishCost(c, "files-span/1", 96),
 });
-/** `capped`: the constants the cap applies to (all gas today; execution gas only under EIP-8037). */
-const envelopeOf = (capped, total) => {
-  const budget = Math.floor((TX_GAS_CAP * (100 - HEADROOM_PERCENT)) / 100) - capped.fixed;
+/** `capped`: the constants the cap applies to (all gas today; execution gas only under EIP-8037). `cap`: the
+ *  per-transaction gas limit (EIP-7825's unless the schedule has none and the caller names the chain's own). */
+const envelopeOf = (capped, total, cap = TX_GAS_CAP) => {
+  const budget = Math.floor((cap * (100 - HEADROOM_PERCENT)) / 100) - capped.fixed;
   const [costCapped, costTotal] = [shapeCost(capped), shapeCost(total)];
   return Object.fromEntries(Object.entries(SHAPES).map(([k, s]) => {
     const by = { gas: Math.floor(budget / costCapped[k]), maxActions: Math.floor(plan.limits.maxActions / s.actions), maxBodyBytesPerPublication: Math.floor(plan.limits.maxBodyBytesPerPublication / s.bodyBytes) };
@@ -296,13 +302,16 @@ const envelopeOf = (capped, total) => {
     return [k, { count, boundBy: Object.keys(by).find((b) => by[b] === count), gasEach: Math.round(costTotal[k]), gasOfPublication: Math.round(total.fixed + count * costTotal[k]) }];
   }));
 };
-const [mp, ma] = [model.profiles.prague, model.profiles.amsterdam];
+const [mp, ma, ms] = [model.profiles.prague, model.profiles.amsterdam, model.profiles.shanghai];
+const SHANGHAI_CAPS = model.planning.txGasCapBySchedule?.shanghai?.plannedAt;
+assert.ok(Array.isArray(SHANGHAI_CAPS) && SHANGHAI_CAPS.length > 0, `${MODEL}: planning.txGasCapBySchedule.shanghai.plannedAt; run \`pnpm run gas:model\``);
 const gasModel = {
   schema: model.schema, path: MODEL, sha256: sha256(readFileSync(join(root, MODEL))),
-  note: "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running the other. gas(publication) = fixed + Σ actions; a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. Excludes the 21,000 intrinsic cost and calldata, which the caller adds from the encoded transaction. eth_estimateGas on the exact call stays the authority before sending.",
+  note: "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running another. gas(publication) = fixed + Σ actions; a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. Excludes the 21,000 intrinsic cost and calldata, which the caller adds from the encoded transaction. eth_estimateGas on the exact call stays the authority before sending.",
   schedules: {
-    prague: { status: "mainnet and Sepolia today (Fusaka); the cap counts all gas", hardforks: ["prague", "osaka"], constants: mp.constants, floor: mp.floor, maxAbsErrorPercent: mp.maxAbsErrorPercent },
-    ...(ma ? { amsterdam: { status: "EIP-8037/8038 (Glamsterdam); the cap counts execution gas only, and the total must also fit the block", hardforks: ["amsterdam"], constants: ma.constants, executionGas: ma.split?.executionGas ?? null, floor: ma.floor, maxAbsErrorPercent: ma.maxAbsErrorPercent, maxAbsExecutionErrorPercent: ma.maxAbsExecutionErrorPercent } } : {}),
+    prague: { status: "mainnet and Sepolia today (Fusaka); the cap counts all gas. Measured on the source compiled for Prague; the release bytes are the Shanghai build, whose rows are schedules.shanghai (gas/model.json method.releaseBytes)", hardforks: GAS_SCHEDULES.prague.hardforks, txGasCap: GAS_SCHEDULES.prague.txGasCap, constants: mp.constants, floor: mp.floor, maxAbsErrorPercent: mp.maxAbsErrorPercent },
+    ...(ma ? { amsterdam: { status: "EIP-8037/8038 (Glamsterdam); the cap counts execution gas only, and the total must also fit the block", hardforks: GAS_SCHEDULES.amsterdam.hardforks, txGasCap: GAS_SCHEDULES.amsterdam.txGasCap, constants: ma.constants, executionGas: ma.split?.executionGas ?? null, floor: ma.floor, maxAbsErrorPercent: ma.maxAbsErrorPercent, maxAbsExecutionErrorPercent: ma.maxAbsExecutionErrorPercent } } : {}),
+    shanghai: { status: "a chain that stops at Shanghai (Humanode is one): Berlin's storage prices, no state gas, no EIP-7825. The release bytes are compiled for it. The per-transaction cap is a parameter, the chain's own limit (planning.txGasCapBySchedule.shanghai)", hardforks: GAS_SCHEDULES.shanghai.hardforks, txGasCap: GAS_SCHEDULES.shanghai.txGasCap, freshSlotGas: GAS_SCHEDULES.shanghai.freshSlot.executionGas, rewriteColdSlotGas: GAS_SCHEDULES.shanghai.rewriteColdSlot.executionGas, constants: ms.constants, floor: ms.floor, maxAbsErrorPercent: ms.maxAbsErrorPercent, plannedAtCaps: ms.plannedAtCaps },
   },
   planning: model.planning,
   tagLists: model.tagLists,
@@ -310,12 +319,14 @@ const gasModel = {
   reads: { callGasCap: model.reads.callGasCap, marginPercent: model.reads.marginPercent, recommended: Object.fromEntries(Object.entries(model.reads.schedules).map(([k, v]) => [k, v.recommended])) },
   envelope: {
     what: "how many of one shape fit one atomic publication: the smallest of the gas budget and the Realm limits maxActions and maxBodyBytesPerPublication. For user-facing messages; plan with the constants.",
-    txGasCap: TX_GAS_CAP, txGasCapRule: "EIP-7825", headroomPercent: HEADROOM_PERCENT,
+    txGasCap: TX_GAS_CAP, txGasCapRule: "EIP-7825 (prague, amsterdam); on shanghai the cap is the chain's own per-transaction gas limit, and `shanghai` below is keyed by it", headroomPercent: HEADROOM_PERCENT,
     budgetRule: "floor(txGasCap × (100 − headroomPercent) / 100) − fixed, on the gas the cap counts",
     limits: { maxActions: plan.limits.maxActions, maxBodyBytesPerPublication: plan.limits.maxBodyBytesPerPublication },
     shapes: SHAPES,
     prague: envelopeOf(mp.constants, mp.constants),
     ...(ma?.split?.executionGas ? { amsterdam: envelopeOf(ma.split.executionGas, ma.constants) } : {}),
+    // shanghai has no protocol cap: one envelope per cap the model names, keyed by the cap
+    shanghai: Object.fromEntries(SHANGHAI_CAPS.map((cap) => [String(cap), envelopeOf(ms.constants, ms.constants, cap)])),
   },
 };
 assert.equal(gasModel.envelope.prague.chunk.count, 2, "two 8 KB chunks per publication is the release's stated envelope today");

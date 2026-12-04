@@ -115,10 +115,17 @@ export const READER_KINDS = { lens: h("efs/reader/lens/1"), filesPage: h("efs/re
  *  are read from here (LIMITS, GLAMSTERDAM_FLOOR); test/vectors/gas-schedules.json mirrors it for the Solidity suites
  *  (test/integration/FloorPrices.t.sol checks KernelDeploy.s1Limits() against it and measures both prices), and
  *  tools/test/gas-schedules.test.mjs fails when the mirror, the docs table or a floor price differs from it. On
- *  Glamsterdam a cold rewrite of an existing slot costs the same execution gas as a fresh slot (EIP-8038). */
+ *  Glamsterdam a cold rewrite of an existing slot costs the same execution gas as a fresh slot (EIP-8038).
+ *  `hardforks` are the chain rule sets a schedule prices; `txGasCap` is the per-transaction gas limit cap the rules
+ *  enforce (EIP-7825, from Osaka), or null where the rules have none: there the planning cap is a parameter, the
+ *  chain's own per-transaction limit (docs/SHANGHAI-PORT.md; gas/model.json planning.txGasCapBySchedule).
+ *  `shanghai` is a chain that stops at Shanghai (Humanode is one): Berlin's storage prices, which are Prague's, no
+ *  state gas and no EIP-7825 cap. */
 export const GAS_SCHEDULES = {
   prague: {
     name: "Prague/Osaka (Fusaka)",
+    hardforks: ["prague", "osaka"],
+    txGasCap: 16777216,
     freshSlot: { executionGas: 22100, stateGas: 0 },
     rewriteColdSlot: { executionGas: 5000 },
     codeDepositPerByte: { executionGas: 200, stateGas: 0 },
@@ -126,10 +133,21 @@ export const GAS_SCHEDULES = {
   },
   amsterdam: {
     name: "Glamsterdam (EIP-8037 + EIP-8038, with EIP-7954 and EIP-7997)",
+    hardforks: ["amsterdam"],
+    txGasCap: 16777216,
     freshSlot: { executionGas: 12100, stateGas: 97920 },
     rewriteColdSlot: { executionGas: 12100 },
     codeDepositPerByte: { executionGas: 0, stateGas: 1530 },
     newAccount: { executionGas: 0, stateGas: 183600 },
+  },
+  shanghai: {
+    name: "Shanghai (Berlin storage prices; no EIP-7825 cap)",
+    hardforks: ["shanghai"],
+    txGasCap: null,
+    freshSlot: { executionGas: 22100, stateGas: 0 },
+    rewriteColdSlot: { executionGas: 5000 },
+    codeDepositPerByte: { executionGas: 200, stateGas: 0 },
+    newAccount: { executionGas: 25000, stateGas: 0 },
   },
 };
 /** The floor prices of one schedule's Realm (`Limits.floorFreshGas`, `floorRewriteGas`): execution-gas prices only. */

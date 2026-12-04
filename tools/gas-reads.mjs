@@ -3,8 +3,9 @@
 // gas cap (docs/TAG-NUMBERS.md "Reads"). Imported by tools/gas-model.mjs, which writes it beside the publication model
 // and, with `--check 1`, compares the measured rows exactly (gas is deterministic for identical bytecode).
 //
-// It runs test/integration/TopicReadMeasure.t.sol with `--json -vv` under the default profile (prague, out/) and, unless
-// skipped, the `amsterdam` profile (out/amsterdam, cache/amsterdam), reads every "tr <key>: <gas>" line (one cold
+// It runs test/integration/TopicReadMeasure.t.sol with `--json -vv` once per measured fee schedule (tools/gas-runs.mjs:
+// shanghai on the default profile, the release bytes in out/; prague in out/prague; amsterdam in out/amsterdam; the
+// last two unless skipped), reads every "tr <key>: <gas>" line (one cold
 // `view` call each: every account cooled first, the call frame's gas, no intrinsic, no calldata) and fits, per schedule:
 //
 //   mine (exact or below) = opening + openingPerLensAuthor·L + Σ over rows (perRow + perLensIndex·(j + 1))
@@ -24,6 +25,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { root } from "./deploy-plan.mjs";
+import { alarmOf, runEnv } from "./gas-runs.mjs";
 
 export const READS_SUITE = "test/integration/TopicReadMeasure.t.sol";
 const CALL_GAS_CAP = 10_000_000;
@@ -31,10 +33,12 @@ const MARGIN_PERCENT = 10;
 const LENSES = [1, 8, 16, 32, 64];
 const THINGS = 50; // TopicReadMeasure.THINGS
 
+/** The reads suite's watchdog: 55 minutes unless `EFS_GAS_ALARM` says otherwise (it was 90; no run is left longer). */
+const READS_ALARM = alarmOf(3300);
+
 function runReads(profile) {
-  const env = { ...process.env, FOUNDRY_PROFILE: profile, FOUNDRY_GAS_LIMIT: "100000000000" };
-  if (profile !== "default") Object.assign(env, { FOUNDRY_OUT: `out/${profile}`, FOUNDRY_CACHE_PATH: `cache/${profile}` });
-  const r = spawnSync("perl", ["-e", "alarm 5400; exec @ARGV", "forge", "test", "--match-path", READS_SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: 5_400_000, maxBuffer: 256 << 20 });
+  const env = { ...runEnv(profile), FOUNDRY_GAS_LIMIT: "100000000000" };
+  const r = spawnSync("perl", ["-e", `alarm ${READS_ALARM}; exec @ARGV`, "forge", "test", "--match-path", READS_SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: READS_ALARM * 1000, maxBuffer: 256 << 20 });
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}, reads) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));
@@ -139,10 +143,9 @@ function schedule(rows) {
   return { rows, terms, bounds, recommended };
 }
 
-/** The `reads` section: both schedules (amsterdam unless skipped). */
-export function measureReads({ amsterdam }) {
-  const schedules = { prague: schedule(runReads("default")) };
-  if (amsterdam) schedules.amsterdam = schedule(runReads("amsterdam"));
+/** The `reads` section: one entry per measured schedule (tools/gas-runs.mjs `measured`). */
+export function measureReads({ schedules: names }) {
+  const schedules = Object.fromEntries(names.map((name) => [name, schedule(runReads(name))]));
   return {
     note: "Planning only: what one cold topic-reader view call costs (no intrinsic, no calldata) and the bounds that keep one call under callGasCap. Per-row terms are the same on both schedules (reads are not repriced); amsterdam's openings carry about 4k more of cold accounts. The below views' viewed-place check reads only head states (one word per head) and skips what cannot be MASKED: a lens author whose exact scope list at the place is all live (mine) and, with at least 4 lens authors to ask, a viewed position nobody ever stated anything at (both views); mineBelow and everyoneBelow are fitted where those shortcuts never apply (the bounds), mineBelowQuiet and everyoneBelowQuiet where they always do. A skipped entry of `everyone` (nobody says yes) reads its cell and its author-list head and no lens, so its cost does not grow with the lens (it was 49k at a lens of 1, 357k at 64 exact and 1.56M at 64 below when the lens was read first).",
     suite: READS_SUITE,

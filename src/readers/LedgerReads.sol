@@ -484,19 +484,19 @@ contract LedgerReads is ILedgerReads {
         // no overlap in either copy: `o` is the free memory pointer, above `d` and its `limits`; nothing is
         // allocated between reading it and the `return`
         uint256 o;
-        uint256 at;
+        uint256 base;
         uint256 limits;
         assembly ("memory-safe") {
             o := mload(0x40)
-            at := d
+            base := d
             limits := mload(add(d, 0x640))
         }
         unchecked {
-            Mem.copy(o, at, 0x640);
+            Mem.copy(o, base, 0x640);
             Mem.copy(o + 0x640, limits, 0x220);
         }
         assembly ("memory-safe") {
-            mstore(add(o, 0x860), mload(add(at, 0x660)))
+            mstore(add(o, 0x860), mload(add(base, 0x660)))
             return(o, 0x880)
         }
     }
@@ -863,24 +863,24 @@ contract LedgerReads is ILedgerReads {
         // no overlap in any of the four copies: `o` is the free memory pointer, above `r`, its `components` and
         // its `limits`; nothing is allocated between reading it and the `return`
         uint256 o;
-        uint256 at;
+        uint256 base;
         uint256 components;
         uint256 limits;
         assembly ("memory-safe") {
             o := mload(0x40)
             mstore(o, st)
-            at := r
+            base := r
             components := mload(add(r, 0xe0))
             limits := mload(add(r, 0x200))
         }
         unchecked {
-            Mem.copy(o + 0x20, at, 0xe0); // members 0..6
+            Mem.copy(o + 0x20, base, 0xe0); // members 0..6
             Mem.copy(o + 0x100, components, 0x200); // components
-            Mem.copy(o + 0x300, at + 0x100, 0x100); // members 8..15
+            Mem.copy(o + 0x300, base + 0x100, 0x100); // members 8..15
             Mem.copy(o + 0x400, limits, 0x220); // limits
         }
         assembly ("memory-safe") {
-            mstore(add(o, 0x620), mload(add(at, 0x220))) // member 17
+            mstore(add(o, 0x620), mload(add(base, 0x220))) // member 17
             return(o, 0x640)
         }
     }

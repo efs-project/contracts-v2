@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "efs-gas-report/1",
-  "title": "efs-gas-report/1 \u2014 measured \u00a714 rows on both schedules",
-  "description": "Written by tools/gas-report.mjs. prague/amsterdam cells: {gas, frameGas, frameStateGas?} from test/integration/FilesRecipes.t.sol logs; fixtureReceipts: transaction gasUsed on anvil --hardfork prague.",
+  "title": "efs-gas-report/1 \u2014 measured \u00a714 rows on every fee schedule",
+  "description": "Written by tools/gas-report.mjs. prague/amsterdam/shanghai cells: {gas, frameGas, frameStateGas?} from test/integration/FilesRecipes.t.sol logs, null for a schedule the run skipped (shanghai, the release bytes, is always measured); a read row names its schedule and carries its cell under that key; fixtureReceipts: transaction gasUsed of the release bytes on the fixture's anvil.",
   "type": "object",
   "required": [
     "schema",
@@ -36,6 +36,7 @@
           "source",
           "prague",
           "amsterdam",
+          "shanghai",
           "designEstimate"
         ]
       }
@@ -47,7 +48,7 @@
         "required": [
           "row",
           "source",
-          "prague"
+          "schedule"
         ]
       }
     }

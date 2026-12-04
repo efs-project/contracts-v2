@@ -10,7 +10,8 @@
 //
 //   node tools/efs-fixture.mjs up      [--name N] [--port P | --port-range LO-HI] [--chain-id 31337]
 //                                      [--realm-salt 0x… | --fresh] [--ttl 900 | --ttl 0 | --keep] [--no-unlocked]
-//                                      [--hardfork osaka|prague]   (default osaka: the EIP-7825 gas cap is enforced)
+//                                      [--hardfork osaka|prague|shanghai]   (default osaka: the EIP-7825 gas cap is enforced)
+//                                      [--base-fee WEI] [--gas-limit N] [--tx-gas-cap N]   (passed to anvil; see CHAIN RULES)
 //                                      [--state-dir DIR] [--artifacts DIR] [--plan FILE] [--no-verify]
 //                                      [--keep-on-fail] [--write-release] [--json]
 //   node tools/efs-fixture.mjs verify  [--name N] [--documents DIR | --release] [--json]
@@ -45,11 +46,63 @@ export { DEFAULT_RANGES, EXIT, FixtureError, KINDS, allocate, gc as registryGc, 
 /** release/ of the repository the plan's artifacts belong to (this checkout, or a release directory). */
 const relDir = (plan) => join(plan.local.repoRoot, "release");
 export const DEFAULT_TTL = 900;
-/** The local chain's rules. "osaka" is what mainnet and Sepolia run (Fusaka): anvil then enforces EIP-7825's
- *  per-transaction gas limit cap, but only with --enable-tx-gas-limit (measured on anvil 1.8.3: without the flag, or
- *  under prague with it, a 20M-gas transaction is accepted). The contracts are still compiled for prague. */
-export const HARDFORKS = { osaka: { args: ["--hardfork", "osaka", "--enable-tx-gas-limit"], txGasCap: 16_777_216, feeSchedule: "prague" }, prague: { args: ["--hardfork", "prague"], txGasCap: null, feeSchedule: "prague" } };
+/** CHAIN RULES. The local chain's rules. "osaka" is what mainnet and Sepolia run (Fusaka): anvil then enforces
+ *  EIP-7825's per-transaction gas limit cap, but only with --enable-tx-gas-limit (measured on anvil 1.8.3: without
+ *  the flag, or under prague with it, a 20M-gas transaction is accepted). "shanghai" is a chain that stops at
+ *  Shanghai (Humanode is one; docs/SHANGHAI-PORT.md): no EIP-7825, so nothing but the block gas limit bounds a
+ *  transaction, and `txGasCap` there is a planning parameter (`planned: true`), 30,000,000 unless --tx-gas-cap says
+ *  otherwise, and never above the block gas limit. The contracts are compiled for Shanghai and run on all three.
+ *  `feeSchedule` is the key of release.json gasModel.schedules that prices the chain.
+ *  Optional chain flags, all passed to anvil and off by default: --base-fee WEI (the first block's base fee; anvil
+ *  then moves it by EIP-1559), --gas-limit N (the block gas limit) and, on shanghai only, --tx-gas-cap N. */
+export const HARDFORKS = {
+  osaka: { args: ["--hardfork", "osaka", "--enable-tx-gas-limit"], txGasCap: 16_777_216, feeSchedule: "prague" },
+  prague: { args: ["--hardfork", "prague"], txGasCap: null, feeSchedule: "prague" },
+  shanghai: { args: ["--hardfork", "shanghai"], txGasCap: 30_000_000, planned: true, feeSchedule: "shanghai" },
+};
 export const DEFAULT_HARDFORK = "osaka";
+/** The publication lock's slot: the ERC-7201 root of "efs.ledger.lock" (src/core/storage/LedgerStorage.sol LOCK_SLOT;
+ *  vectors/layout.json), computed here so `verify` needs no file for it. */
+export const LOCK_SLOT = toHex((BigInt(keccak256(pad(toHex(BigInt(keccak256(toHex("efs.ledger.lock"))) - 1n), { size: 32 }))) >> 8n) << 8n, { size: 32 });
+/** anvil's default block gas limit (anvil 1.8.3), used to bound a planned cap when --gas-limit is not given. */
+const ANVIL_BLOCK_GAS_LIMIT = 30_000_000;
+/** The gas a funded dev account must be able to pay for at the chain's first base fee: the genesis and the seed use
+ *  about 106M; 2^31 leaves room for a test's own publications and for the base fee rising. */
+const FUNDED_GAS = 2 ** 31;
+
+/** The chain options of one instance, checked: `hardfork`, and the optional `baseFee` (decimal wei string or null),
+ *  `gasLimit` (the block gas limit, or null for anvil's default) and `txGasCap` (the per-transaction cap: the
+ *  protocol's where the hardfork has one, a planned one on shanghai, null where nothing sets one). */
+export function chainOptions(o = {}) {
+  const hardfork = o.hardfork ?? DEFAULT_HARDFORK;
+  const rules = HARDFORKS[hardfork];
+  if (!rules) fail("BAD_OPTION", `--hardfork ${hardfork}: one of ${Object.keys(HARDFORKS).join(", ")}`, EXIT.USAGE);
+  const decimal = (v, what) => {
+    const t = String(v);
+    if (!/^(0|[1-9][0-9]*)$/.test(t)) fail("BAD_OPTION", `${what} must be a decimal number of wei or gas with no sign, no leading zero and no hex (got ${JSON.stringify(v)})`, EXIT.USAGE);
+    return t;
+  };
+  const baseFee = o.baseFee === undefined || o.baseFee === null ? null : decimal(o.baseFee, "--base-fee");
+  const gasLimit = o.gasLimit === undefined || o.gasLimit === null ? null : Number(decimal(o.gasLimit, "--gas-limit"));
+  if (gasLimit !== null && !(Number.isSafeInteger(gasLimit) && gasLimit >= 1_000_000)) fail("BAD_OPTION", `--gas-limit ${o.gasLimit}: a block gas limit of at least 1,000,000`, EXIT.USAGE);
+  let txGasCap = rules.txGasCap;
+  if (rules.planned) {
+    const block = gasLimit ?? ANVIL_BLOCK_GAS_LIMIT;
+    if (o.txGasCap !== undefined && o.txGasCap !== null) {
+      txGasCap = Number(decimal(o.txGasCap, "--tx-gas-cap"));
+      if (!(Number.isSafeInteger(txGasCap) && txGasCap > 0 && txGasCap <= block)) fail("BAD_OPTION", `--tx-gas-cap ${o.txGasCap}: a positive gas amount at most the block gas limit (${block})`, EXIT.USAGE);
+    } else txGasCap = Math.min(rules.txGasCap, block);
+  } else if (o.txGasCap !== undefined && o.txGasCap !== null) {
+    fail("BAD_OPTION", `--tx-gas-cap applies only where the cap is a planning parameter (--hardfork shanghai); under ${hardfork} it is ${rules.txGasCap ?? "not enforced"}`, EXIT.USAGE);
+  }
+  // every dev account can pay for FUNDED_GAS at the first base fee (anvil's default 10,000 ETH is not enough at a
+  // base fee like Humanode's 715,000 gwei, where the genesis alone costs about 75,500 ETH)
+  const need = baseFee === null ? 0n : (BigInt(baseFee) * BigInt(FUNDED_GAS) + 10n ** 18n - 1n) / 10n ** 18n;
+  const balanceEth = need > BigInt(DEFAULT_BALANCE_ETH) ? need.toString() : String(DEFAULT_BALANCE_ETH);
+  return { hardfork, feeSchedule: rules.feeSchedule, baseFee, gasLimit, txGasCap, txGasCapPlanned: !!rules.planned, balanceEth };
+}
+/** The anvil arguments of a chain's options (after --port, --host and --chain-id). */
+const chainArgs = (c) => [...HARDFORKS[c.hardfork].args, ...(c.baseFee === null ? [] : ["--block-base-fee-per-gas", c.baseFee]), ...(c.gasLimit === null ? [] : ["--gas-limit", String(c.gasLimit)])];
 /** anvil's ten default accounts (mnemonic "test test … junk"); index 0 is the fixture key. Public throwaways. */
 export const DEFAULT_ACCOUNTS = [
   "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
@@ -156,7 +209,7 @@ function requireLease(name, home, { live = true } = {}) {
  * directory: a forge build, a snapshot or a committed artifacts/ directory; default $EFS_ARTIFACTS_DIR, else out/),
  * plan (a deploy/plan.json the computed plan must equal), verify (default true: run every verify check before the
  * instance is marked ready), keepOnFail (keep a failed instance for inspection), writeRelease, home, log (a console.log-like function;
- * default: none), generation.
+ * default: none), generation, and the chain's rules (`chainOptions`): hardfork, baseFee, gasLimit, txGasCap.
  * @returns {Promise<object>} the `up` result (tools/RELEASE.md "JSON contract")
  */
 export async function up(o = {}) {
@@ -177,12 +230,12 @@ export async function up(o = {}) {
   if (!isSalt(realmSalt)) fail("BAD_OPTION", `--realm-salt must be 0x + 64 hex digits (got ${realmSalt})`, EXIT.USAGE);
   const ttl = o.keep ? 0 : o.ttl === undefined ? DEFAULT_TTL : toInt(o.ttl, "--ttl");
   const unlocked = o.unlocked !== false;
-  const hardfork = o.hardfork ?? DEFAULT_HARDFORK;
-  if (!HARDFORKS[hardfork]) fail("BAD_OPTION", `--hardfork ${hardfork}: one of ${Object.keys(HARDFORKS).join(", ")}`, EXIT.USAGE);
+  const chainRules = chainOptions(o);
+  const hardfork = chainRules.hardfork;
   const host = o.host ?? "127.0.0.1";
   if (!["127.0.0.1", "::1", "localhost"].includes(host)) fail("BAD_OPTION", `--host ${host}: the fixture binds loopback only (127.0.0.1, ::1)`, EXIT.USAGE);
   const port = o.port === undefined || o.port === null ? undefined : toInt(o.port, "--port");
-  if (o.writeRelease && (chainId !== DEFAULTS.chainId || realmSalt !== DEFAULTS.realmSalt)) fail("NOT_DEFAULT", "--write-release writes the committed sample, which is defined only on the default configuration (chain 31337, the default realm salt)", EXIT.USAGE);
+  if (o.writeRelease && (chainId !== DEFAULTS.chainId || realmSalt !== DEFAULTS.realmSalt || hardfork !== DEFAULT_HARDFORK || chainRules.baseFee !== null || chainRules.gasLimit !== null)) fail("NOT_DEFAULT", "--write-release writes the committed sample, which is defined only on the default configuration (chain 31337, the default realm salt, the default hardfork, no --base-fee and no --gas-limit)", EXIT.USAGE);
   const stateDir = resolve(o.stateDir ?? instanceDir(name, home));
 
   // the plan first: every address and hash is known before anything is deployed (and stale artifacts fail here)
@@ -196,7 +249,7 @@ export async function up(o = {}) {
 
   const meta = {
     chainId, realmSalt, realmId: plan.realm.realmId, ledger: plan.addresses.ledgerProxy, registry: plan.addresses.registryProxy,
-    layoutId: plan.layoutId, checkout: root, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode, plan: planFile, stateDir, unlocked, signerCapable: unlocked, hardfork, txGasCap: HARDFORKS[hardfork].txGasCap, generation: o.generation ?? 1,
+    layoutId: plan.layoutId, checkout: root, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode, plan: planFile, stateDir, unlocked, signerCapable: unlocked, hardfork, txGasCap: chainRules.txGasCap, baseFee: chainRules.baseFee, gasLimit: chainRules.gasLimit, balanceEth: chainRules.balanceEth, generation: o.generation ?? 1,
     deployment: join(stateDir, "efs-deployment.json"), expected: join(stateDir, "expected.json"), journal: join(stateDir, "fixture.json"), log: join(stateDir, "anvil.log"),
   };
   let lease;
@@ -208,7 +261,7 @@ export async function up(o = {}) {
       mkdirSync(stateDir, { recursive: true });
       for (const f of STATE_FILES) rmSync(join(stateDir, f), { force: true });
       log(`efs-fixture: instance ${name} leased port ${lease.port} (${leasePath(name, home)})`);
-      const started = await startAnvil({ lease, chainId, ttl, unlocked, stateDir, hardfork });
+      const started = await startAnvil({ lease, chainId, ttl, unlocked, stateDir, chainRules });
       if (started.ok) { child = started.child; break; }
       // the child's bind is authoritative: someone outside the registry took the port between probe and bind
       release(name, home);
@@ -221,21 +274,21 @@ export async function up(o = {}) {
     lease = update(name, { pid: info.pid, startTime: info.startTime, command: info.command, state: "deploying" }, home);
     writeFileSync(join(stateDir, "anvil.pid"), `${info.pid}\n`);
     const url = lease.url;
-    log(`efs-fixture: anvil pid ${info.pid} on ${url} (chain ${chainId}, hardfork ${hardfork}${HARDFORKS[hardfork].txGasCap ? `, tx gas cap ${HARDFORKS[hardfork].txGasCap}` : ""}, ${ttl ? `ttl ${ttl}s` : "no ttl"}, ${unlocked ? "default accounts unlocked" : "no unlocked accounts"})`);
+    log(`efs-fixture: anvil pid ${info.pid} on ${url} (chain ${chainId}, hardfork ${hardfork}${chainRules.txGasCap ? `, tx gas cap ${chainRules.txGasCap}${chainRules.txGasCapPlanned ? " (planned)" : ""}` : ""}${chainRules.baseFee === null ? "" : `, base fee ${chainRules.baseFee} wei, accounts funded with ${chainRules.balanceEth} ETH`}${chainRules.gasLimit === null ? "" : `, block gas limit ${chainRules.gasLimit}`}, ${ttl ? `ttl ${ttl}s` : "no ttl"}, ${unlocked ? "default accounts unlocked" : "no unlocked accounts"})`);
 
     const { rpc, pub, wallet, account } = clients(url, chainId, { forbid: UNSIGNED });
-    const signer = await signerProbe(url, unlocked);
+    const signer = await signerProbe(url, unlocked, chainRules.balanceEth);
     if (signer.signerCapable !== unlocked) fail("SIGNER", `anvil reports ${signer.accounts} unlocked account(s), expected ${unlocked ? DEFAULT_ACCOUNTS.length : 0}`, EXIT.FAILURE);
     const { journal, factoryMethod } = await deploy({ plan, rpc, pub, wallet, log, instance: { pid: info.pid, log: meta.log } });
     const reads = await readEstimates(rpc, plan, account.address);
     log(`efs-fixture: genesis + registration + seed done (${journal.length} transactions, all eth_sendRawTransaction; factory via ${factoryMethod})`);
 
-    const chain = await chainFacts(pub, hardfork);
+    const chain = await chainFacts(pub, chainRules);
     const deployment = await deploymentDocument({ plan, planHash, pub, url, factoryMethod, journal, account, signer, chain });
     const expected = expectedDocument(plan, deployment);
     writeFileSync(meta.deployment, toJSON(deployment));
     writeFileSync(meta.expected, toJSON(expected));
-    writeFileSync(meta.journal, toJSON({ schema: "efs-fixture-state/1", name, url, port: lease.port, chainId, realmSalt, pid: info.pid, ttl, startedAt: lease.startedAt, factoryMethod, signer, hardfork, rpcCalls: { ...rpc.counts }, journal, reads }));
+    writeFileSync(meta.journal, toJSON({ schema: "efs-fixture-state/1", name, url, port: lease.port, chainId, realmSalt, pid: info.pid, ttl, startedAt: lease.startedAt, factoryMethod, signer, hardfork, feeSchedule: chainRules.feeSchedule, rpcCalls: { ...rpc.counts }, journal, reads }));
 
     // the instance is ready only once every verify check has passed against it
     let verified = { skipped: true };
@@ -277,9 +330,11 @@ export async function up(o = {}) {
 }
 
 /** Spawn the owned anvil under the watchdog and wait until it answers. Returns {ok, child:{info}} or {ok:false, bind, reason}. */
-async function startAnvil({ lease, chainId, ttl, unlocked, stateDir, hardfork }) {
-  const args = ["--port", String(lease.port), "--host", lease.host, "--chain-id", String(chainId), ...HARDFORKS[hardfork].args, "--disable-default-create2-deployer"];
-  if (!unlocked) args.push("--accounts", "0", "--fund-accounts", ...DEFAULT_ACCOUNTS.map((a) => `${a}:${DEFAULT_BALANCE_ETH}`));
+async function startAnvil({ lease, chainId, ttl, unlocked, stateDir, chainRules }) {
+  const args = ["--port", String(lease.port), "--host", lease.host, "--chain-id", String(chainId), ...chainArgs(chainRules), "--disable-default-create2-deployer"];
+  // the dev accounts' balance: anvil's default unless the base fee asks for more (chainOptions)
+  if (!unlocked) args.push("--accounts", "0", "--fund-accounts", ...DEFAULT_ACCOUNTS.map((a) => `${a}:${chainRules.balanceEth}`));
+  else if (chainRules.balanceEth !== String(DEFAULT_BALANCE_ETH)) args.push("--balance", chainRules.balanceEth);
   const logPath = join(stateDir, "anvil.log");
   const fd = openSync(logPath, "w");
   // perl execs anvil, so the pid is anvil's own and SIGALRM ends it after ttl seconds even if `down` never runs
@@ -311,7 +366,7 @@ async function startAnvil({ lease, chainId, ttl, unlocked, stateDir, hardfork })
 }
 
 /** What anvil itself says about signing: unlocked accounts, and whether an unsigned send is refused. */
-async function signerProbe(url, unlocked) {
+async function signerProbe(url, unlocked, balanceEth = String(DEFAULT_BALANCE_ETH)) {
   const rpc = rpcClient(url);
   const accounts = await rpc.call("eth_accounts");
   if (unlocked) {
@@ -322,7 +377,7 @@ async function signerProbe(url, unlocked) {
   try { await rpc.call("eth_sendTransaction", [{ from: DEFAULT_ACCOUNTS[0], to: DEFAULT_ACCOUNTS[1], value: "0x0" }]); } catch (e) { refused = e.rpc?.message ?? e.message; }
   if (refused === null) fail("SIGNER", "anvil accepted an unsigned eth_sendTransaction although it was started with --accounts 0", EXIT.FAILURE);
   const balance = BigInt(await rpc.call("eth_getBalance", [DEFAULT_ACCOUNTS[9], "latest"]));
-  assert.equal(balance, BigInt(DEFAULT_BALANCE_ETH) * 10n ** 18n, "the default accounts are not funded");
+  assert.equal(balance, BigInt(balanceEth) * 10n ** 18n, "the default accounts are not funded");
   return { signerCapable: accounts.length > 0, accounts: accounts.length, unsignedSend: `refused (${refused})`, signing: "local (eth_sendRawTransaction)" };
 }
 
@@ -346,11 +401,20 @@ function seedIds(plan) {
 /** What the chain enforced when the instance was deployed: a snapshot, not live truth. A block gas limit moves and a
  *  later fork changes what the per-transaction cap counts, so a client reads the live values and treats these as
  *  defaults. `txGasCap` is null where nothing enforces one. */
-async function chainFacts(pub, hardfork) {
+async function chainFacts(pub, c) {
   const block = await pub.getBlock({ blockTag: "latest" });
-  const cap = HARDFORKS[hardfork].txGasCap;
+  const cap = c.txGasCap;
+  const enforced = cap !== null && !c.txGasCapPlanned;
+  const rule = cap === null ? null
+    : c.txGasCapPlanned ? "a planning parameter: this chain has no EIP-7825, so nothing but the block gas limit rejects a larger transaction; plan with gas/model.json's shanghai schedule at this cap"
+    : "EIP-7825: a transaction whose gas limit exceeds the cap is rejected";
   // feeSchedule names the key of release.json gasModel.schedules that prices this chain (osaka did not reprice storage)
-  return { hardfork, feeSchedule: HARDFORKS[hardfork].feeSchedule, txGasCap: cap, txGasCapEnforced: cap !== null, txGasCapRule: cap === null ? null : "EIP-7825: a transaction whose gas limit exceeds the cap is rejected", blockGasLimit: Number(block.gasLimit), atBlock: Number(block.number), snapshot: "taken when the instance was deployed; read live values from the chain" };
+  return {
+    hardfork: c.hardfork, feeSchedule: c.feeSchedule, txGasCap: cap, txGasCapEnforced: enforced, txGasCapRule: rule,
+    // only when --base-fee was given: the first block's base fee as the flag said it, a decimal string of wei
+    ...(c.baseFee === null ? {} : { baseFee: { fixed: c.baseFee } }),
+    blockGasLimit: Number(block.gasLimit), atBlock: Number(block.number), snapshot: "taken when the instance was deployed; read live values from the chain",
+  };
 }
 
 function capabilitiesOf(plan, signer, chain) {
@@ -734,11 +798,35 @@ export async function verify(o = {}) {
   // the chain's rules: the recorded snapshot, and the per-transaction gas cap actually enforced (a refused
   // transaction changes no state, so this probe is safe to repeat)
   const hardfork = lease.hardfork ?? "prague";
-  const cap = HARDFORKS[hardfork]?.txGasCap ?? null;
+  const planned = !!HARDFORKS[hardfork]?.planned;
+  // the lease records the cap the instance was started with (a planned cap may come from --tx-gas-cap)
+  const cap = lease.txGasCap !== undefined ? lease.txGasCap : HARDFORKS[hardfork]?.txGasCap ?? null;
+  const enforced = cap !== null && !planned;
   const latest = await pub.getBlock({ blockTag: "latest" });
   eq("instance feeSchedule", dep.chain?.feeSchedule, HARDFORKS[hardfork]?.feeSchedule);
-  eq("instance chain", [dep.chain?.hardfork, dep.chain?.txGasCap, dep.chain?.txGasCapEnforced, dep.chain?.blockGasLimit], [hardfork, cap, cap !== null, Number(latest.gasLimit)]);
-  if (cap !== null) {
+  eq("instance chain", [dep.chain?.hardfork, dep.chain?.txGasCap, dep.chain?.txGasCapEnforced, dep.chain?.blockGasLimit], [hardfork, cap, enforced, Number(latest.gasLimit)]);
+  if (lease.gasLimit !== undefined && lease.gasLimit !== null) eq("instance blockGasLimit (--gas-limit)", Number(latest.gasLimit), lease.gasLimit);
+  eq("instance baseFee", dep.chain?.baseFee ?? null, lease.baseFee === undefined || lease.baseFee === null ? null : { fixed: lease.baseFee });
+  if (lease.baseFee !== undefined && lease.baseFee !== null) {
+    const genesis = await pub.getBlock({ blockNumber: 0n });
+    eq("instance baseFee at the first block", String(genesis.baseFeePerGas), lease.baseFee);
+  }
+  if (cap !== null && planned) eq("instance txGasCap within the block", cap <= Number(latest.gasLimit), true);
+  // the publication lock (docs/SHANGHAI-PORT.md): one word of ordinary storage, zero whenever no publication is
+  // running. Read three ways: the hot read kept for it, the same slot through extsload, and the phase.
+  {
+    const LOCK = LOCK_SLOT;
+    const [viaT, viaS, ph] = await Promise.all([
+      pub.readContract({ address: plan.addresses.ledgerProxy, abi: abiOf("LedgerCore"), functionName: "exttload", args: [LOCK] }),
+      pub.readContract({ address: plan.addresses.ledgerProxy, abi: abiOf("LedgerCore"), functionName: "extsload", args: [LOCK] }),
+      pub.readContract({ address: plan.addresses.ledgerProxy, abi: abiOf("LedgerCore"), functionName: "phase" }),
+    ]);
+    eq("lock word (exttload) is zero", viaT, pad("0x", { size: 32 }));
+    eq("lock word (extsload) is zero", viaS, pad("0x", { size: 32 }));
+    eq("lock word (eth_getStorageAt) is zero", await pub.getStorageAt({ address: plan.addresses.ledgerProxy, slot: LOCK }), pad("0x", { size: 32 }));
+    eq("lock phase is IDLE", Number(ph[0]), 0);
+  }
+  if (enforced) {
     const key = privateKeyToAccount(FIXTURE_KEY);
     const probe = await key.signTransaction({ chainId: lease.chainId, type: "eip1559", to: key.address, value: 0n, gas: BigInt(cap) + 1n, nonce: await pub.getTransactionCount({ address: key.address }), maxFeePerGas: (latest.baseFeePerGas ?? 0n) * 2n + 1_000_000_000n, maxPriorityFeePerGas: 0n });
     let refusal = null;
@@ -1205,7 +1293,8 @@ export async function reset(o = {}) {
   return up({
     name: prev.name, home, log: o.log, port: prev.port, host: prev.host, chainId: o.chainId ?? prev.chainId,
     realmSalt: o.fresh ? undefined : o.realmSalt ?? prev.realmSalt, fresh: !!o.fresh, ttl: o.keep ? 0 : o.ttl ?? prev.ttl ?? DEFAULT_TTL,
-    unlocked: o.unlocked ?? prev.unlocked, hardfork: o.hardfork ?? prev.hardfork, stateDir: prev.stateDir, artifacts: prev.artifacts, plan: o.fresh || o.chainId !== undefined ? undefined : prev.plan ?? undefined,
+    unlocked: o.unlocked ?? prev.unlocked, hardfork: o.hardfork ?? prev.hardfork, baseFee: prev.baseFee ?? undefined, gasLimit: prev.gasLimit ?? undefined,
+    txGasCap: HARDFORKS[o.hardfork ?? prev.hardfork]?.planned ? prev.txGasCap ?? undefined : undefined, stateDir: prev.stateDir, artifacts: prev.artifacts, plan: o.fresh || o.chainId !== undefined ? undefined : prev.plan ?? undefined,
     generation: (prev.generation ?? 1) + 1,
   });
 }
@@ -1213,7 +1302,7 @@ export async function reset(o = {}) {
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
 const COMMANDS = {
-  up: { values: ["name", "port", "port-range", "host", "chain-id", "realm-salt", "ttl", "state-dir", "artifacts", "plan", "home", "hardfork"], flags: ["fresh", "keep", "no-unlocked", "no-unlocked-accounts", "no-verify", "keep-on-fail", "write-release", "json"] },
+  up: { values: ["name", "port", "port-range", "host", "chain-id", "realm-salt", "ttl", "state-dir", "artifacts", "plan", "home", "hardfork", "base-fee", "gas-limit", "tx-gas-cap"], flags: ["fresh", "keep", "no-unlocked", "no-unlocked-accounts", "no-verify", "keep-on-fail", "write-release", "json"] },
   verify: { values: ["name", "documents", "home"], flags: ["release", "json"] },
   status: { values: ["name", "home", "kind"], flags: ["json"] },
   list: { values: ["home", "kind"], flags: ["json"] },
@@ -1223,7 +1312,8 @@ const COMMANDS = {
 };
 const USAGE = `usage: node tools/efs-fixture.mjs <command> [options]   (tools/RELEASE.md)
   up      [--name N] [--port P | --port-range LO-HI] [--chain-id 31337] [--realm-salt 0x… | --fresh]
-          [--ttl 900 | --ttl 0 | --keep] [--no-unlocked] [--hardfork osaka|prague] [--state-dir DIR] [--artifacts DIR] [--plan FILE]
+          [--ttl 900 | --ttl 0 | --keep] [--no-unlocked] [--hardfork osaka|prague|shanghai] [--state-dir DIR] [--artifacts DIR] [--plan FILE]
+          [--base-fee WEI] [--gas-limit N] [--tx-gas-cap N (shanghai only; default 30000000, at most the block gas limit)]
           [--no-verify] [--keep-on-fail] [--write-release] [--json]
   verify  [--name N] [--documents DIR | --release] [--json]
   status  [--name N] [--json]          list [--kind chain|gateway|ui] [--json]
@@ -1266,7 +1356,7 @@ async function main() {
     if (cmd === "up") {
       result = await up({
         name: o.name, port: o.port, portRange: o["port-range"], host: o.host, chainId: o["chain-id"], realmSalt: o["realm-salt"], fresh: o.fresh,
-        ttl: o.ttl, keep: o.keep, unlocked: !(o["no-unlocked"] || o["no-unlocked-accounts"]), hardfork: o.hardfork, stateDir: o["state-dir"], artifacts: o.artifacts, plan: o.plan, verify: !o["no-verify"], keepOnFail: o["keep-on-fail"], writeRelease: o["write-release"], home, log,
+        ttl: o.ttl, keep: o.keep, unlocked: !(o["no-unlocked"] || o["no-unlocked-accounts"]), hardfork: o.hardfork, baseFee: o["base-fee"], gasLimit: o["gas-limit"], txGasCap: o["tx-gas-cap"], stateDir: o["state-dir"], artifacts: o.artifacts, plan: o.plan, verify: !o["no-verify"], keepOnFail: o["keep-on-fail"], writeRelease: o["write-release"], home, log,
       });
       if (!json) log(`efs-fixture: name=${result.name} rpc=${result.rpcUrl} chainId=${result.chainId} pid=${result.pid} state=${result.stateDir}`);
     } else if (cmd === "verify") {

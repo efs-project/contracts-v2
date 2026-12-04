@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "./LockCheck.sol";
 import {Test} from "forge-std/Test.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
 import {
@@ -343,6 +344,7 @@ abstract contract ControlFixture is Test {
         (Action[] memory actions, bytes[] memory bodies) = createActions(salt);
         uint64 nonce = nextNonce();
         (publication,) = ledger.execute(actions, bodies, nativeCtx(nonce, 0), "");
+        LockCheck.assertClear(address(ledger));
         subjectId = Keys.subject(principal, salt);
         markerSubjects.push(subjectId);
         markerNonces.push(nonce);
@@ -354,6 +356,7 @@ abstract contract ControlFixture is Test {
         Native memory ctx = nativeCtx(nextNonce(), 0);
         vm.expectRevert(err);
         ledger.execute(actions, bodies, ctx, "");
+        LockCheck.assertClear(address(ledger));
     }
 
     // =============================================================================================
