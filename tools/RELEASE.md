@@ -609,6 +609,72 @@ Newly done in the list release (items 49 to 59):
 - **The `Index.sol` comment on the later row** (item 50) and **the gateway's header comment on a first segment starting
   `0x`** (item 55): both now say what the code does.
 
+**Found by the 2026-12-04 audit** (three independent audits of main `b2b7e21`: the kernel, ingress, control and
+registry; the index and readers; the gateway and tools). No finding lets an unprivileged author, relayer, Type owner
+or reader admit content as another principal, change an admitted row, leave partial state after a refusal, or stop a
+Realm. Each kernel finding below was written as a test by the auditor and run unmodified by an independent verifier;
+the tests are in `test/known/`, one file per finding. **Those tests pin today's wrong behaviour: a pass there is not
+a passing gate, and each fix must invert its test in the same change.** No fix is made here: every one moves a code
+hash the execution set pins.
+
+Gates (each blocks freezing a Realm; both are one-way doors and want a ruling first):
+
+- **K-1. A Realm with the signed lane (b1) cannot be frozen with the canary the design names**
+  (`test/known/K1_FreezeSignedCanary.t.sol`). Design §8.10 step 7 asks the signed lane's canary to publish a
+  `realm-notice/1` `frozen` notice, but `RealmNoticeRule` admits `frozen` and `migration` only from the controller's
+  contract principal, and a signed-lane author is always a key principal: the freeze reverts `E_CANARY(1)`, and it
+  also refuses to drop b1. Two things do pass and should not be what a freeze relies on: a `successor` notice signed
+  by the final set's `noticePrincipal`, and a signed canary that publishes NO record (`RealmController._signedCanary`
+  reads word `a` of the first admission row without its kind, so one BIND at the native canary's record satisfies
+  it). Switching b1 off in an earlier revision and then freezing native-only is not an answer: it kills the lane the
+  canary exists to prove. The controller's own suite missed this because it registers an accept-everything rule for
+  the notice Type. The ruling needed is what a lane canary publishes: (1) let a key the owner names also publish
+  `frozen`; (2) a notice kind of its own, "this lane works", that any key may publish and that claims nothing
+  (recommended: the lane is proved before the freeze and only the controller can ever announce one); (3) no signed
+  canary (not recommended). Whatever the ruling: `_signedCanary` requires the first row's kind to be PUBLISH, and the
+  controller suite registers the real rule. What moves: `RealmController` (in the execution set; for a new Realm its
+  init code hash is a genesis argument, so the genesis addresses move); with choice (1) or (2) also
+  `RealmNoticeRule`, whose code hash is the notice Type's rule id, so the notice Type id and everything that pins it.
+- **K-2. A CUSTOM (grade 2) Type registered before a chain-id change is dead after the Realm accepts the new id**
+  (`test/known/K2_CustomTypeAfterChainChange.t.sol`). `TypeRegistry._bindingId` folds `block.chainid` into a row
+  written once at registration; `DescribedTypeRule` recomputes it at every acceptance and refuses a difference
+  (`E_BINDING(10)`); `registerDescribed` returns early for an existing row, so a fresh binding signature repairs
+  nothing. After the supported chain-acceptance change (design §8.9) NATIVE and STRUCTURAL Types write again and
+  every grade-2 Type is refused for good. Two fixes: the registry rewrites the binding id of an existing grade-2 row
+  on a valid binding signature for the current chain id (moves the registry implementation only; each creator must
+  act, and a lost key leaves the Type dead); or the wrapper binds to the Realm's origin instead of the chain (moves
+  `DescribedTypeRule`'s code hash, which is the rule id inside every grade-1 and grade-2 Type id, so it must precede
+  the first persistent Realm).
+
+For the next release that changes the kernel (small; each moves `LedgerCore`'s pinned hashes and so the execution
+set):
+
+- **K-3. After a transition expires, anyone can restart its cooldown from the current block**
+  (`test/known/K3_AbortRestartsCooldown.t.sol`). `abortTransition` has no controller gate (by design, so anyone can
+  clear an expired transition) and counts the cooldown from `block.number`, where the two lazy-expiry sites count
+  from the deadline. The controller loses `beginTransition` (the write pause) for up to `maxTransitionBlocks`, once
+  per expired transition; activation itself is not blocked. Fix: when the deadline has passed, the cooldown ends at
+  `deadline + maxTransitionBlocks`.
+- **K-4. Two refusals are untyped panics** (`test/known/K4_LimitsAndGasPanics.t.sol`). (a) `LedgerIngress._accept`
+  computes `gasleft() - kernelTail` unguarded, so a publication that reaches its first rule with less than
+  `kernelTail` gas answers `Panic(0x11)` where `E_GAS` belongs (a window about `kernelTail × 64/63` wide just under
+  the first gas that answers `E_GAS`); a panic has no retry class, `E_GAS` is "resubmit". Fix: compute the available
+  gas as zero there, as `_final` does. (b) `limits.maxRefs` only sizes the publication's reference buffer and no
+  activation checks it: with `maxRefs = 1` a lone two-reference PUBLISH answers `Panic(0x32)` while the same leaf
+  behind a CREATE is admitted. Fix: a typed per-leaf check against the limit, and domain checks for `maxRefs` and
+  `witnessRetention` at activation (read, not run: design §4.2 says 0 and 3..255 are refused for the latter).
+- **K-5. An implementation with another hot ABI id can be activated over a kept index**
+  (`test/known/K5_KeptIndexHotAbi.t.sol`). The hot-ABI membership check exists only on the new-index path; the
+  kept-index path returns before it, and the superset rule of design §8.3 step 5g is implemented nowhere. A missing
+  check: no broken read or write is shown. Fix: when the implementation changes, its supported list must contain
+  every id of the current revision's implementation.
+
+Not concrete, recorded so they are not rediscovered: `CodeScan` walks `0xEF`-prefixed code other than the 23-byte
+designator as legacy code (none can exist under EIP-3541; refusing any runtime that starts `0xEF` is cheap
+hardening before a fork admits EOF); the final floor is checked before the kernel's own O(n) memory growth (a whole
+revert, never partial state; not measured); `E_INDEX_GAS(0, 0)` and `E_WORK_MODEL(1, 0)` are gas shortages with
+unhelpful arguments.
+
 **Open:**
 
 - **Model the kernel's n² term, together with the long-tier rows, at the next regeneration** (item 57). The model's
