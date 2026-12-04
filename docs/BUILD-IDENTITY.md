@@ -8,7 +8,7 @@ emits is part of the protocol's identity. This document states the policy and wh
 | Setting | Value | Why |
 | --- | --- | --- |
 | `solc_version` | `0.8.37` | fixes the via-IR stack-to-memory spill bugs the kernel's stack-discipline code is shaped to trigger; part of every rule's identity through the trailer |
-| `evm_version` | `prague` | transient storage (EIP-1153) and EIP-7702 semantics; release bytes are not compiled for the experimental `amsterdam` target |
+| `evm_version` | `shanghai` (on the Shanghai port branch; `prague` on main) | one bytecode for every chain: the bytes use no opcode later than Shanghai's, so they run on a chain that stops there and on Prague and Glamsterdam chains ([SHANGHAI-PORT.md](SHANGHAI-PORT.md)). On main the target is `prague` (transient storage, EIP-1153). Release bytes are never compiled for the experimental `amsterdam` target |
 | `optimizer` / `via_ir` | on, 200 runs, via-IR | the measured prototype baseline; changing either changes every codehash |
 | `bytecode_hash` | `none` | the runtime code carries **no** metadata hash, so comments, NatSpec, file paths, remappings and non-codegen edits to the source closure do not change a codehash |
 | `cbor_metadata` | `true` | the 3-byte `solc` version trailer stays, so the compiler version remains identity-bearing |

@@ -5,7 +5,7 @@ Run these from the repository root under the pinned Node runtime (`.node-version
 ## checks.mjs
 
 The contributor policy gate, run with `pnpm check`. It asserts the pinned Node and Foundry versions and
-the compiler identity policy (solc 0.8.37, EVM `prague`, via-IR, 200 optimizer runs,
+the compiler identity policy (solc 0.8.37, EVM `shanghai` on the Shanghai port branch and `prague` on main, via-IR, 200 optimizer runs,
 `bytecode_hash = "none"` with the CBOR trailer kept). It also checks the MIT SPDX header on every original
 `.sol` and `.mjs` source, the dependency pins in `soldeer.lock` and their retained licenses, and the import
 direction between `src/` layers. The script calls `forge --version` and `forge config --json` but never
@@ -85,11 +85,28 @@ cases against the file's `totals`, and `tools/test/locator-vectors.test.mjs` tes
 the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs` writes the
 file alone from the current build.
 
+## gas-runs.mjs
+
+How each fee schedule is measured (the Shanghai port, [docs/SHANGHAI-PORT.md](../docs/SHANGHAI-PORT.md)): the Foundry
+environment of its forge run, shared by `gas-model.mjs`, `gas-reads.mjs` and `gas-report.mjs`. `shanghai` is the
+default profile, the release bytes, in `out/`. `prague` is the same source built with `FOUNDRY_EVM_VERSION=prague`
+into `out/prague` and `cache/prague`. `amsterdam` is the `amsterdam` profile in `out/amsterdam` and `cache/amsterdam`.
+No tool builds one target into another's output directory. `--skip-prague 1` and `--skip-amsterdam 1` leave a
+schedule out; `shanghai` is always measured. `EFS_GAS_ALARM` (seconds, at most 3300) sets the watchdog of each forge
+run. Build each target before measuring it, under your own watchdog, so a tool's run only tests:
+
+```sh
+perl -e 'alarm 3300; exec @ARGV' forge build
+FOUNDRY_EVM_VERSION=prague FOUNDRY_OUT=out/prague FOUNDRY_CACHE_PATH=cache/prague perl -e 'alarm 3300; exec @ARGV' forge build
+FOUNDRY_PROFILE=amsterdam FOUNDRY_OUT=out/amsterdam FOUNDRY_CACHE_PATH=cache/amsterdam perl -e 'alarm 3300; exec @ARGV' forge build
+```
+
 ## gas-plan.mjs
 
 The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "The floor and the planning rule"): a
-reference implementation for the SDK's planner that reads only the model it is given (`planner(model, schedule)`:
-`quote`, `check`, `largest`), the history-word correction of a later statement that carries `revisionBefore`
+reference implementation for the SDK's planner that reads only the model it is given (`planner(model, schedule, {
+txGasCap })`: `quote`, `check`, `largest`; `txGasCap` is the chain's per-transaction gas limit, required on
+`shanghai`, which has no EIP-7825 cap, and refused on the other schedules unless it repeats theirs), the history-word correction of a later statement that carries `revisionBefore`
 (`historyWordAdds`, symmetric, from `laterRows`), and the twenty-two shapes `test/integration/FloorPlan.t.sol` proves. `pnpm release` writes
 `test/vectors/floor-plan.json` from it (`planVectors`), `pnpm release:check` compares it byte for byte, and
 `tools/test/gas-plan.test.mjs` tests the rule.
@@ -181,7 +198,12 @@ execution set, manifest, Type id and seed row (exit 1 on any mismatch); `fixture
 `fixture:reset` and `fixture:gc` manage instances; `pnpm fixture:down -- --name N` stops only the anvil that
 instance's lease records, after checking its start time and command line. `--artifacts DIR` deploys from another
 build, a snapshot (`pnpm fixture:snapshot -- --to DIR`) or a committed `artifacts/` directory without a forge build.
-`pnpm gas:report -- --fixture N` writes `gas/report.json` under both gas schedules with that instance's receipts. The
+`pnpm gas:report -- --fixture N` writes `gas/report.json` under every gas schedule with that instance's receipts.
+`up` takes the chain's rules as optional flags, all passed to anvil and none of them on by default: `--hardfork
+osaka|prague|shanghai` (default `osaka`), `--chain-id N`, `--base-fee WEI`, `--gas-limit N` and, on `shanghai` only,
+`--tx-gas-cap N` (the cap the chain is planned at: 30,000,000 unless the flag or a lower block gas limit says
+otherwise). With a base fee the instance funds its accounts for it. `verify` also reads the publication lock and
+fails unless it is zero. The
 committed sample `release/efs-deployment.json` / `release/expected.json` is written only by
 `fixture:up -- --write-release` on the default configuration. Exit codes: 0 ok, 1 mismatch, 2 usage, 3 port or lease
 conflict, 4 not found or dead, 5 other failure. `pnpm test:tools` runs the registry and concurrency tests.

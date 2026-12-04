@@ -1,11 +1,20 @@
 # Gas schedules
 
-EFS contracts are priced on **two** schedules, because the chain is changing under the design:
+EFS contracts are priced on **three** schedules. Two because the chain is changing under the design, and a third,
+on the Shanghai port branch ([SHANGHAI-PORT.md](SHANGHAI-PORT.md)), for chains that stop at Shanghai:
 
 | Schedule | Status (verified 2026-10-13) | Fresh storage slot | Rewrite of an existing slot (cold) | Code deposit | New account |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Prague/Osaka (Fusaka) | mainnet and Sepolia | 22,100 | 5,000 | 200 / byte | 25,000 |
 | Glamsterdam (EIP-8037 + EIP-8038, with EIP-7954 and EIP-7997) | **live on Sepolia since 2026-10-06; no Hoodi or mainnet date; EIPs in Last Call** | ≈ 110,020 (97,920 state gas + 12,100) | 12,100 | 1,530 / byte state gas | 183,600 state gas |
+| Shanghai (a chain that stops there; Humanode is one) | the target the release bytes are compiled for on the Shanghai port branch | 22,100 | 5,000 | 200 / byte | 25,000 |
+
+The Shanghai row has Prague's numbers: storage has been priced this way since Berlin, and neither Cancun nor Prague
+changed it. What differs is around the prices. There is no state-gas dimension, and there is **no EIP-7825**: nothing
+caps one transaction's gas but the block gas limit, so the planning cap on this schedule is a parameter, the chain's
+own per-transaction limit (`gas/model.json` `planning.txGasCapBySchedule.shanghai`; the model gives planned batch
+sizes at 16,777,216, 30,000,000 and 60,000,000). `tools/deploy-plan.mjs` `GAS_SCHEDULES` names each schedule's
+`hardforks` and its `txGasCap` (`null` on shanghai).
 
 The table is the docs copy of one machine-readable table, `tools/deploy-plan.mjs` `GAS_SCHEDULES` (mirrored for the
 Solidity suites in `test/vectors/gas-schedules.json`). The Realm's floor prices are read from it (`floorFreshGas` = the
@@ -82,7 +91,10 @@ Facts from EIP-8037 that matter for the design (read from the EIP text):
   - The EIP text is not consistent on one point that does not touch EFS: it says account-creation costs are no
     longer part of intrinsic gas, and elsewhere that a value transfer to a new account adds to it.
 - A slot set and reset within one transaction, a reverted frame, or a failed `CREATE` produces a state-gas
-  **refill**; the publication lock would be refilled, but the kernel uses transient storage for it anyway.
+  **refill**. On main the kernel's publication lock is transient storage, so this does not touch it. On the Shanghai
+  port branch the lock is one ordinary storage slot, set and cleared in every publication: its state gas is charged
+  when it is set and refilled when it is cleared ([SHANGHAI-PORT.md](SHANGHAI-PORT.md) "As built" has the measured
+  figures on each schedule).
 - Code deposit is state gas at 1,530 gas per byte: a 24 KiB implementation costs ≈ 37.8M to deploy, and every
   "data as code" carrier (descriptor blobs, read-set preimages, signature bytes, per-binding rule instances) is
   repriced 7.65× per byte plus 183,600 per account. Per 32-byte word, code is cheaper than a fresh slot above
@@ -93,7 +105,9 @@ Facts from EIP-8037 that matter for the design (read from the EIP text):
 
 ## How we measure
 
-- Release bytes, sizes and identities come from the `prague` build. `FOUNDRY_PROFILE=amsterdam` recompiles with
+- Release bytes, sizes and identities come from the default build: `prague` on main, `shanghai` on the Shanghai port
+  branch, where the Prague numbers come from the same source built with `FOUNDRY_EVM_VERSION=prague` into
+  `out/prague` (`tools/gas-runs.mjs`). `FOUNDRY_PROFILE=amsterdam` recompiles with
   solc's experimental `amsterdam` target (`experimental = true`) and runs the same suites under the repriced
   schedule; forge-std 1.17.0 exposes `vm.lastFrameGas()` with `gasStateUsed` there (it is zero under prague).
   Those bytes are never shipped or size-gated.

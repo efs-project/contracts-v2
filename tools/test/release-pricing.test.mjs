@@ -38,13 +38,17 @@ test("every release document carries the WorkModel the index's ABI returns, fiel
   };
   for (const [s, sched] of Object.entries(rel.gasModel.schedules)) sources[`release.json gasModel.schedules.${s}.floor.workModel`] = sched.floor.workModel;
   for (const [s, prof] of Object.entries(model.profiles)) sources[`gas/model.json profiles.${s}.floor.workModel`] = prof.floor.workModel;
-  assert.ok(Object.keys(sources).length === 7, `sources: ${Object.keys(sources).join(", ")}`);
+  // three documents, and the three schedules (prague, amsterdam, shanghai) of the release manifest and of the model
+  assert.ok(Object.keys(sources).length === 9, `sources: ${Object.keys(sources).join(", ")}`);
   // the plan's work model stands in for the chain: the fixture proves the chain equals it (verify "pricing")
   assert.deepEqual(priceMismatches("workModel", fields, plan.workModel, sources), []);
-  // the prague floor prices are the Realm's limits (the fixture's chains are prague-priced)
+  // the prague and shanghai floor prices are the Realm's limits (the fixture's chains are priced by one or the other,
+  // and the two schedules have the same storage prices)
   assert.deepEqual(priceMismatches("floor.limits", FLOOR_LIMIT_FIELDS, plan.limits, {
     "release.json gasModel.schedules.prague.floor.limits": rel.gasModel.schedules.prague.floor.limits,
     "gas/model.json profiles.prague.floor.limits": model.profiles.prague.floor.limits,
+    "release.json gasModel.schedules.shanghai.floor.limits": rel.gasModel.schedules.shanghai.floor.limits,
+    "gas/model.json profiles.shanghai.floor.limits": model.profiles.shanghai.floor.limits,
   }), []);
 });
 

@@ -10,7 +10,7 @@ implementation inherits, so `@openzeppelin/upgrades-core` validates it across up
 
 | Contract | Namespaces (`efs.<unit>.<table>`) |
 | --- | --- |
-| `src/core/storage/LedgerStorage.sol` | `ledger.realm`, `ledger.counters`, `ledger.records`, `ledger.subjects`, `ledger.admissions`, `ledger.publications`, `ledger.bindings`, `ledger.principals`, `ledger.revisions`; reserved `ledger.source` (S4) and `ledger.staging` (stage-then-commit); the transient `ledger.lock` |
+| `src/core/storage/LedgerStorage.sol` | `ledger.realm`, `ledger.counters`, `ledger.records`, `ledger.subjects`, `ledger.admissions`, `ledger.publications`, `ledger.bindings`, `ledger.principals`, `ledger.revisions`; reserved `ledger.source` (S4) and `ledger.staging` (stage-then-commit); `ledger.lock`, the publication lock (one word, ordinary storage since the Shanghai port) |
 | `src/types/storage/RegistryStorage.sol` | `registry.types`, `registry.declarations`, `registry.policy`, `registry.roles`, `registry.bindings`, `registry.wrappers`, `registry.catalog`, `registry.control` |
 | `src/index/storage/StoreStorage.sol` | `index.store.posting` (`PostingStore`), `index.store.bitmap` (`BitmapStore`) |
 | `src/index/storage/GenerationStorage.sol` | `index.gen` (one per generation, in its own context) |
@@ -42,8 +42,24 @@ registry +5, index +6, executionSet +7, layoutId +8, domainSeparator +9, indexOb
 revision row is twenty-five words; an admission row is two; a head row two (meta, target); an
 evidence cell thirteen, written sparsely (five words for a native publication).
 
-The transient lock is one word at the `ledger.lock` root: `phase u8@0 | stagedPublication u48@8 |
-admissionFrontier u48@56 | mutationsSnapshot u48@104`, packed by `LedgerStorage._packLock`.
+The publication lock is one word at the `ledger.lock` root: `phase u8@0 | stagedPublication u48@8 |
+admissionFrontier u48@56 | mutationsSnapshot u48@104`, packed by `LedgerStorage._packLock`. It has no struct: the
+slot is the root, and `Layout.unpackLock` reads the word.
+
+**The lock is ordinary storage** (the Shanghai port, [SHANGHAI-PORT.md](SHANGHAI-PORT.md)). It was transient storage
+(EIP-1153); it is now read with `SLOAD` and written with `SSTORE` at the same slot, so the same bytes run on a chain
+that has no transient storage. Three things follow.
+
+- **Nothing clears it at the end of a transaction.** `LedgerCore._final` does, on the one path that returns; every
+  other exit is a revert, which restores the zero word. The comment at that clear lists why no returning path skips
+  it. The rule a reader may rely on: the word is zero whenever no publication is running. The suites check it after
+  every call the shared helpers make (`test/harness/LockCheck.sol`), over random call sequences
+  (`test/invariant/LockInvariant.t.sol`) and on a deployed instance (`efs-fixture verify`).
+- **`exttload` reads storage.** `ILedgerHot.exttload(slot)` keeps its name and selector and returns what
+  `extsload(slot)` returns. A callback that read the lock through it reads the same word as before.
+- **The manifest changed.** `vectors/layout.json` listed the namespace with `transient: true`; it now lists it with
+  `slots: 1`, so `Layout.LAYOUT_ID` moved (`0xb4f18ab4…4baa`, was `0xc59a1669…b212`). No slot of any other
+  namespace moved.
 
 ## The generated `Layout`
 

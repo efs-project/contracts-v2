@@ -2688,7 +2688,7 @@ chains are supported: no fork mode, no RPC keys.
 ```text
 node tools/efs-fixture.mjs up      [--name N] [--port P | --port-range LO-HI] [--chain-id 31337]
                                    [--realm-salt 0x… | --fresh] [--ttl 900 | --ttl 0 | --keep] [--no-unlocked]
-                                   [--hardfork osaka|prague]
+                                   [--hardfork osaka|prague|shanghai] [--base-fee WEI] [--gas-limit N] [--tx-gas-cap N]
                                    [--state-dir DIR] [--artifacts DIR] [--plan FILE] [--no-verify] [--keep-on-fail]
                                    [--write-release] [--json]
 node tools/efs-fixture.mjs verify  [--name N] [--documents DIR | --release] [--json]
@@ -2705,7 +2705,11 @@ every command: --home DIR (the registry; default below)
 | `--name N` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, unique machine-wide. Default for `up`: `$EFS_FIXTURE_NAME`, else `<checkout basename>-<4 random hex>`, printed. Default for the other commands: `$EFS_FIXTURE_NAME`, else the one chain instance this checkout has leased (exit 2 if several, 4 if none). |
 | `--port P` | Use exactly P; exit 3 when it is leased by a live process, bound by anything, or 60742. |
 | `--port-range LO-HI` | Search range when no port is given; default 8600–8999 (the client's proposed gateway range 8546–8599 stays free). |
-| `--chain-id N` | Default 31337. |
+| `--chain-id N` | Default 31337. Passed to anvil, and part of the plan: every address and id is computed per `(chainId, realmSalt)`. |
+| `--hardfork H` | `osaka` (default), `prague` or `shanghai`: the rules anvil runs. See "The chain's rules". |
+| `--base-fee WEI` | The first block's base fee, in wei: a decimal number with no leading zero and no hex. Passed to anvil (`--block-base-fee-per-gas`); anvil then moves it by EIP-1559. Default: anvil's. With it the ten dev accounts are funded for 2^31 gas at that fee when that is more than anvil's 10,000 ETH, and the deployment document records `chain.baseFee: { "fixed": "<wei>" }`. |
+| `--gas-limit N` | The block gas limit, passed to anvil. Default: anvil's (30,000,000). |
+| `--tx-gas-cap N` | `--hardfork shanghai` only: the per-transaction cap the chain is planned at (`chain.txGasCap`). Default 30,000,000, or the block gas limit when that is lower; never above the block gas limit. Refused under `osaka` and `prague`, where the cap is the protocol's or none. |
 | `--realm-salt 0x…` / `--fresh` | The Realm salt (default `keccak256("efs/fixture/realm/1")`) or a random one, so the Realm id is fresh. The plan stays computable offline per `(chainId, realmSalt)`: both are in the lease, the documents and the `up` JSON. |
 | `--ttl S` / `--ttl 0` / `--keep` | The watchdog: anvil runs as `perl -e 'alarm S; exec @ARGV' anvil …` and dies after S seconds (default 900) even if nobody calls `down`. `0` or `--keep` runs anvil without a watchdog, for a dev session; the lease then has `expiresAt: null`. |
 | `--no-unlocked` | Start anvil with `--accounts 0 --fund-accounts <the ten default addresses>:10000`: no unlocked accounts, the same funded addresses (alias `--no-unlocked-accounts`). See "Signing". |
@@ -2714,13 +2718,13 @@ every command: --home DIR (the registry; default below)
 | `--plan FILE` | A `deploy/plan.json` the computed plan must equal (its chain id and salt become the defaults); exit 1 when the `planHash` differs. |
 | `--no-verify` | Skip the in-`up` verify (see "Readiness"). |
 | `--keep-on-fail` | When the in-`up` verify fails, keep the instance (lease state `failed`) for inspection instead of tearing it down. |
-| `--write-release` | Also write the committed sample `release/efs-deployment.json` and `release/expected.json`. Only on the default configuration (chain 31337, the default salt) and this checkout's artifacts, else exit 2. This is the only way anything under `release/` is written by the fixture. |
+| `--write-release` | Also write the committed sample `release/efs-deployment.json` and `release/expected.json`. Only on the default configuration (chain 31337, the default salt, the default hardfork, no `--base-fee` and no `--gas-limit`) and this checkout's artifacts, else exit 2. This is the only way anything under `release/` is written by the fixture. |
 | `--documents DIR` / `--release` | `verify` compares the chain with the documents in DIR (default: the instance's own); `--release` = this checkout's committed sample, which verifies against any default-configuration instance. |
 | `--purge` | `down`: also delete the instance's state files. `gc`: also delete state directories no lease names. |
 | `--json` | Exactly one JSON object on stdout (logs go to stderr), success or failure. |
 
-`reset` is `down` then `up` under the same name, port, chain id, salt, TTL, signing mode, state directory and
-artifacts, with `generation + 1`; `--fresh` picks a new salt and `--chain-id` a new chain (the client's reset policy
+`reset` is `down` then `up` under the same name, port, chain id, salt, TTL, signing mode, hardfork, base fee, block gas
+limit, planned cap, state directory and artifacts, with `generation + 1`; `--fresh` picks a new salt and `--chain-id` a new chain (the client's reset policy
 of a new chain id per reset is the caller's choice).
 
 ### Exit codes
@@ -2868,17 +2872,43 @@ port.
 The fixture's anvil runs `--hardfork osaka --enable-tx-gas-limit` by default, so the local chain enforces what
 mainnet and Sepolia enforce since Fusaka: **a transaction whose gas limit exceeds 16,777,216 (2^24, EIP-7825) is
 refused.** Measured on anvil 1.8.3: `--hardfork osaka` alone does not enforce it, and neither does
-`--enable-tx-gas-limit` under prague; both are needed. The contracts are still compiled for prague and the addresses
-do not change. `--hardfork prague` gives the old behaviour (no cap) for a measurement that needs it.
+`--enable-tx-gas-limit` under prague; both are needed. `--hardfork prague` gives the old behaviour (no cap) for a
+measurement that needs it. On the Shanghai port branch the contracts are compiled for Shanghai and the same bytes
+run under all three hardforks; the addresses do not depend on the hardfork.
 
-`efs-deployment/1` records the rules as `chain: { hardfork, feeSchedule, txGasCap, txGasCapEnforced, blockGasLimit,
-atBlock }`. `feeSchedule` is the key of `release.json` `gasModel.schedules` that prices the chain (`prague` for both
-prague and osaka, which did not reprice storage; each schedule also lists its `hardforks`), so a planner never maps a
-hardfork name to a price list by itself.
+**`--hardfork shanghai`** (the Shanghai port, docs/SHANGHAI-PORT.md) starts a chain that stops at Shanghai, as
+Humanode does: no transient storage, no `MCOPY`, no EIP-7825. Nothing but the block gas limit bounds a transaction
+there, so `chain.txGasCap` is a **planning parameter**, not a rule the chain enforces: 30,000,000 unless
+`--tx-gas-cap` says otherwise, never above the block gas limit, with `txGasCapEnforced: false` and a `txGasCapRule`
+that says so. `chain.feeSchedule` is `"shanghai"`, the key of `release.json` `gasModel.schedules` that prices the
+chain; a planner passes `chain.txGasCap` to the planning rule as the cap (`gas/model.json`
+`planning.txGasCapBySchedule.shanghai`). With `--base-fee` the document also carries `chain.baseFee: { "fixed":
+"<decimal wei>" }`: the first block's base fee as the flag gave it. The harness chain of the SDK is
+
+```sh
+node tools/efs-fixture.mjs up --name <n> --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000
+```
+
+At that base fee the genesis, the registration and the seed cost about 75,500 ETH, more than anvil's default
+balances, so the instance starts anvil with larger ones (`--balance`, or `--fund-accounts` with `--no-unlocked`):
+enough for 2^31 gas at the first base fee. The fixture's own transactions take their fees from the chain (viem's
+EIP-1559 estimate over the latest base fee), so they pay it. The deterministic-deployment factory cannot come from
+its presigned transaction there (it offers 100 gwei a gas): the fixture etches its runtime (`factory.method:
+"anvil_setCode"`), as it does on any chain that refuses that transaction. `tools/test/fixture-shanghai.test.mjs`
+runs exactly this chain and checks the document.
+
+`efs-deployment/1` records the rules as `chain: { hardfork, feeSchedule, txGasCap, txGasCapEnforced, txGasCapRule,
+baseFee?, blockGasLimit, atBlock }` (`baseFee` only when `--base-fee` was given). `feeSchedule` is the key of
+`release.json` `gasModel.schedules` that prices the chain (`prague` for both prague and osaka, which did not reprice
+storage; `shanghai` for shanghai; each schedule also lists its `hardforks`), so a planner never maps a hardfork name
+to a price list by itself.
 It is a **snapshot taken at deployment, not live truth**: a block gas limit moves and a later fork changes what the
 cap counts (after Glamsterdam it counts execution gas only), so a client reads the live block gas limit from the
-chain and treats the document's values as defaults. `verify` compares the snapshot with the chain and proves the
-cap by sending a signed transaction with gas limit cap + 1, which must be refused (a refusal changes no state).
+chain and treats the document's values as defaults. `verify` compares the snapshot with the chain and, where the
+cap is enforced (osaka), proves it by sending a signed transaction with gas limit cap + 1, which must be refused (a
+refusal changes no state); a planned cap (shanghai) is only checked to fit the block. Since the Shanghai port
+`verify` also reads the publication lock three ways (`exttload`, `extsload` and `eth_getStorageAt` of the
+`efs.ledger.lock` slot) and the phase, and fails unless the word is zero and the phase IDLE.
 `tools/test/fixture-gas-cap.test.mjs` shows the consequence: a publication inside every Realm limit (64 records,
 16,384 body bytes, about 28M gas) is refused above the cap, runs out of gas at the cap and is admitted when split
 into four; under `--hardfork prague` the same publication is admitted whole.

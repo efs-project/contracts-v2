@@ -53,7 +53,9 @@ jobs:
           FOUNDRY_PROFILE: ci
       # The committed snapshot (release/, artifacts/, deploy/plan.json) must be the one this commit's sources build.
       - run: pnpm release:check
-      # The planning model (gas/model.json) must be what this commit's prague bytes measure (amsterdam stays local).
+      # The planning model (gas/model.json) must be what this commit's release bytes measure: the default build, which
+      # is the Shanghai build on the Shanghai port branch (the script skips prague and amsterdam, each of which is
+      # another compile and stays local; docs/SHANGHAI-PORT.md "As built" says what a merge would add to CI).
       - run: pnpm gas:model:check
       # Fixture tooling: named instances side by side, each deployed from out/ and verified against the chain.
       - run: pnpm test:tools
