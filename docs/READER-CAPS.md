@@ -2,8 +2,7 @@
 
 Research note, 2026-12-04. Nothing was built, compiled or changed. Only small arithmetic was run.
 
-- Snapshot read: `contracts-v2` main `b2b7e21`, at `/Users/james/Code/EFS/contracts-v2/.claude/worktrees/hunt`. Every path below is relative to that folder unless it says otherwise.
-- This note is saved at `/Users/james/Code/EFS/contracts-v2/.claude/night-1204/reader-caps/NOTE.md` (a git-ignored folder).
+- Snapshot read: a clean checkout of `contracts-v2` main `b2b7e21`. Every path below is relative to the repository root unless it says otherwise.
 - The ruling, as recorded for v1 in planning `Decisions.md:45`: "No read has a fixed look-ahead limit: the caller chooses and pages. Defaults exist only for callers that can't choose, such as a link."
 
 ## Summary
