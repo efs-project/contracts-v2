@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {DigestSpec, Unit, WorkModel} from "../interfaces/Index.sol";
 import {IRealmIndex} from "../interfaces/IRealmIndex.sol";
 import {E_DEPLOYER} from "../interfaces/Errors.sol";
+import {Mem} from "../lib/Mem.sol";
 
 /// @title IndexDeployer — a later generation with its fresh stores, created by one contract's nonces (design §10.1, §8.2)
 /// @notice The `RealmGenesis` pattern for an index generation that needs fresh stores: `run()` creates each fresh
@@ -144,9 +145,18 @@ contract IndexDeployer {
         bytes memory encoded = abi.encode(x);
         bytes memory init = plan.readsInitcode;
         bytes memory code = new bytes(init.length + encoded.length - 32);
+        uint256 dst;
+        uint256 initAt;
+        uint256 argsAt;
         assembly ("memory-safe") {
-            mcopy(add(code, 32), add(init, 32), mload(init))
-            mcopy(add(add(code, 32), mload(init)), add(encoded, 64), sub(mload(encoded), 32))
+            dst := add(code, 32)
+            initAt := add(init, 32)
+            argsAt := add(encoded, 64)
+        }
+        // no overlap, twice: `code` is a new allocation, above all of `init` and of `encoded`
+        unchecked {
+            Mem.copy(dst, initAt, init.length);
+            Mem.copy(dst + init.length, argsAt, encoded.length - 32);
         }
         return _create(code);
     }

@@ -356,8 +356,12 @@ abstract contract LedgerStorage {
         0xc8f8104a8aeeb64ca2e69ce6149d38108a5874c5323ed475213f98156ae60100;
 
     // ---------------------------------------------------------------------------------------------
-    // efs.ledger.lock — the transient publication lock (one word; EIP-1153)
+    // efs.ledger.lock — the publication lock (one word of ordinary storage)
     //   phase u8@0 | stagedPublication u48@8 | admissionFrontier u48@56 | mutationsSnapshot u48@104
+    // The word is in storage, not transient storage, so the same bytes run on a chain that stops at Shanghai
+    // (docs/SHANGHAI-PORT.md). Nothing clears it at the end of a transaction: `LedgerCore._final` does, and a
+    // call that returns with the word nonzero would leave the Realm locked for good. The only writers are
+    // `LedgerCore._run`, `_begin` and `_final`.
     // ---------------------------------------------------------------------------------------------
 
     bytes32 internal constant LOCK_SLOT =
@@ -365,13 +369,13 @@ abstract contract LedgerStorage {
 
     function _lockWord() internal view returns (uint256 word) {
         assembly ("memory-safe") {
-            word := tload(LOCK_SLOT)
+            word := sload(LOCK_SLOT)
         }
     }
 
     function _setLockWord(uint256 word) internal {
         assembly ("memory-safe") {
-            tstore(LOCK_SLOT, word)
+            sstore(LOCK_SLOT, word)
         }
     }
 

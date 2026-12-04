@@ -3,6 +3,7 @@ pragma solidity 0.8.37;
 
 import {Layout} from "../core/layout/Layout.sol";
 import {Keys} from "../lib/Keys.sol";
+import {Mem} from "../lib/Mem.sol";
 import {ActionKind} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
@@ -480,11 +481,22 @@ contract LedgerReads is ILedgerReads {
         d.registryMutations = uint64(uint256(m));
         d.catalogCount = uint64(uint256(c));
         // `d` ABI-encoded (see "returns" below): members 0..49, `limits` (member 50, 17 words), member 51
+        // no overlap in either copy: `o` is the free memory pointer, above `d` and its `limits`; nothing is
+        // allocated between reading it and the `return`
+        uint256 o;
+        uint256 at;
+        uint256 limits;
         assembly ("memory-safe") {
-            let o := mload(0x40)
-            mcopy(o, d, 0x640)
-            mcopy(add(o, 0x640), mload(add(d, 0x640)), 0x220)
-            mstore(add(o, 0x860), mload(add(d, 0x660)))
+            o := mload(0x40)
+            at := d
+            limits := mload(add(d, 0x640))
+        }
+        unchecked {
+            Mem.copy(o, at, 0x640);
+            Mem.copy(o + 0x640, limits, 0x220);
+        }
+        assembly ("memory-safe") {
+            mstore(add(o, 0x860), mload(add(at, 0x660)))
             return(o, 0x880)
         }
     }
@@ -668,9 +680,13 @@ contract LedgerReads is ILedgerReads {
         uint256 first = offset / 32;
         bytes32[] memory words = _words(ledger, id, first, (offset + length + 31) / 32 - first);
         uint256 skip = offset % 32;
+        uint256 dst;
+        uint256 src;
         assembly ("memory-safe") {
-            mcopy(add(out, 32), add(add(words, 32), skip), length)
+            dst := add(out, 32)
+            src := add(add(words, 32), skip)
         }
+        Mem.copy(dst, src, length); // no overlap: `out` was allocated before `words`, so it ends below `words`
     }
 
     /// @inheritdoc ILedgerReads
@@ -844,24 +860,44 @@ contract LedgerReads is ILedgerReads {
     /// Ends the call with `(st, r)` ABI-encoded: `r` with `components` (member 7, 16 words) and `limits`
     /// (member 16, 17 words) copied in place.
     function _return(Status st, Revision memory r) private pure {
+        // no overlap in any of the four copies: `o` is the free memory pointer, above `r`, its `components` and
+        // its `limits`; nothing is allocated between reading it and the `return`
+        uint256 o;
+        uint256 at;
+        uint256 components;
+        uint256 limits;
         assembly ("memory-safe") {
-            let o := mload(0x40)
+            o := mload(0x40)
             mstore(o, st)
-            mcopy(add(o, 0x20), r, 0xe0) // members 0..6
-            mcopy(add(o, 0x100), mload(add(r, 0xe0)), 0x200) // components
-            mcopy(add(o, 0x300), add(r, 0x100), 0x100) // members 8..15
-            mcopy(add(o, 0x400), mload(add(r, 0x200)), 0x220) // limits
-            mstore(add(o, 0x620), mload(add(r, 0x220))) // member 17
+            at := r
+            components := mload(add(r, 0xe0))
+            limits := mload(add(r, 0x200))
+        }
+        unchecked {
+            Mem.copy(o + 0x20, at, 0xe0); // members 0..6
+            Mem.copy(o + 0x100, components, 0x200); // components
+            Mem.copy(o + 0x300, at + 0x100, 0x100); // members 8..15
+            Mem.copy(o + 0x400, limits, 0x220); // limits
+        }
+        assembly ("memory-safe") {
+            mstore(add(o, 0x620), mload(add(at, 0x220))) // member 17
             return(o, 0x640)
         }
     }
 
     /// Ends the call with `(st, x)` ABI-encoded, `x` the struct of `words` members at memory `p`.
     function _returnFlat(Status st, uint256 p, uint256 words) private pure {
+        uint256 o;
         assembly ("memory-safe") {
-            let o := mload(0x40)
+            o := mload(0x40)
             mstore(o, st)
-            mcopy(add(o, 0x20), p, shl(5, words))
+        }
+        // no overlap: `o` is the free memory pointer, above the struct at `p`; nothing is allocated before the
+        // `return`
+        unchecked {
+            Mem.copy(o + 0x20, p, words << 5);
+        }
+        assembly ("memory-safe") {
             return(o, shl(5, add(words, 1)))
         }
     }

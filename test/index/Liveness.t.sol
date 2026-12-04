@@ -80,10 +80,10 @@ contract BreakableReads is IndexReads {
 }
 
 /// @notice A test double of the ledger implementation, etched over it: `setPhase` records a phase (in a slot of its
-///         own, in the proxy's storage; Foundry clears transient storage between a test's top-level calls), and
-///         `activate` writes it into the transient publication lock, as `LedgerCore` would mid-publication, then
-///         delegates to the real `LedgerControl` WITHOUT `LedgerCore`'s `idle` gate, so the control body's own phase
-///         check is reachable.
+///         own, in the proxy's storage), and `activate` writes it into the publication lock, as `LedgerCore` would
+///         mid-publication, then delegates to the real `LedgerControl` WITHOUT `LedgerCore`'s `idle` gate, so the
+///         control body's own phase check is reachable. The lock is ordinary storage (docs/SHANGHAI-PORT.md), so
+///         the double's word stays until the next `activate` writes another: the test ends on IDLE.
 contract UngatedActivation is LedgerStorage {
     address internal immutable CONTROL;
     bytes32 internal constant PHASE_SLOT = keccak256("efs/test/liveness/ungated-phase");

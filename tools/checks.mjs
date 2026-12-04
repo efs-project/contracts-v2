@@ -3,7 +3,7 @@
 //
 // What this gate asserts, and why:
 //   - pinned Node and Foundry so build identity is reproducible;
-//   - the compiler identity policy (D1): solc 0.8.37, EVM prague, `bytecode_hash = "none"` with the
+//   - the compiler identity policy (D1): solc 0.8.37, EVM shanghai, `bytecode_hash = "none"` with the
 //     CBOR trailer kept, so a rule's codehash (and therefore a Type id) never changes because a comment,
 //     a path or a remapping changed;
 //   - every original Solidity and tooling source carries the MIT SPDX header;
@@ -35,7 +35,9 @@ const forgeVersion = command(["--version"]).split("\n")[0].trim();
 assert.equal(forgeVersion, `forge Version: ${read(".foundry-version").trim()}`);
 const config = JSON.parse(command(["config", "--json"]));
 assert.equal(config.solc, "0.8.37");
-assert.equal(config.evm_version, "prague");
+// Shanghai on this branch (docs/SHANGHAI-PORT.md). The suites also run on the same source compiled for Prague
+// (FOUNDRY_EVM_VERSION=prague with its own out/ and cache/) and under the amsterdam profile; neither is a release build.
+assert.equal(config.evm_version, "shanghai");
 assert.equal(config.bytecode_hash, "none", "identity policy D1: no metadata hash in runtime bytes");
 assert.equal(config.cbor_metadata, true, "identity policy D1: keep the 3-byte solc version trailer");
 assert.equal(config.via_ir, true);

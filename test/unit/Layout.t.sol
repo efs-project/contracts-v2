@@ -233,7 +233,7 @@ contract LayoutTest is Test {
     function testLayoutIdIsStable() public pure {
         // Regenerate with `pnpm layout`; a changed id means a one-way door moved.
         assertEq(
-            Layout.LAYOUT_ID, 0xc59a1669be13ef347b3e85757f16896d2f324b1bdbc062719a24496e7173b212
+            Layout.LAYOUT_ID, 0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa
         );
     }
 

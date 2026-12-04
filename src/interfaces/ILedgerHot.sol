@@ -119,5 +119,10 @@ interface ILedgerHot {
     /// At most 256 slots.
     function extsloadBatch(bytes32[] calldata slots) external view returns (bytes32[] memory);
 
+    /// The word a callback reads the publication lock from, at the `efs.ledger.lock` root: `phase u8@0 |
+    /// stagedPublication u48@8 | admissionFrontier u48@56 | mutationsSnapshot u48@104`, zero between publications.
+    /// The lock is one word of ordinary storage (docs/SHANGHAI-PORT.md: the same bytes run on a chain without
+    /// EIP-1153), so this read is an SLOAD and returns what `extsload` returns for the same slot. The name and
+    /// the selector are those of the transient read it replaced.
     function exttload(bytes32 slot) external view returns (bytes32);
 }

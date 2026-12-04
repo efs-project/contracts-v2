@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Keys} from "../lib/Keys.sol";
+import {Mem} from "../lib/Mem.sol";
 import {Purpose} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
@@ -639,9 +640,13 @@ contract EfsWeb3Gateway is IWeb3Gateway {
     /// `b[from:from + n]` (the caller keeps it inside `b`).
     function _cut(bytes memory b, uint256 from, uint256 n) private pure returns (bytes memory out) {
         out = new bytes(n);
+        uint256 dst;
+        uint256 src;
         assembly ("memory-safe") {
-            mcopy(add(out, 32), add(add(b, 32), from), n)
+            dst := add(out, 32)
+            src := add(add(b, 32), from)
         }
+        Mem.copy(dst, src, n); // no overlap: `out` is a new allocation, above all of `b`
     }
 
     function _dec(uint256 v) private pure returns (string memory) {

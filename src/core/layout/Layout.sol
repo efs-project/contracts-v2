@@ -9,7 +9,7 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(unsafe-typecast)
 library Layout {
     bytes32 internal constant LAYOUT_ID =
-        0xc59a1669be13ef347b3e85757f16896d2f324b1bdbc062719a24496e7173b212;
+        0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa;
 
     // ---- efs.ledger.realm — RealmStorage, 18 slot(s)
     bytes32 internal constant LEDGER_REALM_ROOT =
@@ -1042,7 +1042,7 @@ library Layout {
     bytes32 internal constant LEDGER_STAGING_ROOT =
         0xc8f8104a8aeeb64ca2e69ce6149d38108a5874c5323ed475213f98156ae60100;
 
-    // ---- efs.ledger.lock (transient)
+    // ---- efs.ledger.lock (the publication lock: one word of ordinary storage, packed by LedgerStorage._packLock)
     bytes32 internal constant LEDGER_LOCK_ROOT =
         0x4c4f67d80a37938dcd47d00dc4f183f159d48fe29a94186c0984897509322c00;
 
