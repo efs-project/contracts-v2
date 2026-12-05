@@ -504,18 +504,18 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
 
 test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
-  // the execution check, with a cap of 100,000. This chain prices like prague, so a creation's estimate is below the
-  // state gas its code would draw on amsterdam and its execution reads as zero: the creations go through. The first
-  // call with no state to speak of (the activation, G20) is over the cap and is refused before it is broadcast.
+  // the execution check, with a cap of 100,000. The default amsterdam reference (deploy/gas-amsterdam.json) measured
+  // G1's execution part at 348,500 gas, a floor on its execution here: the very first step is refused before it is
+  // broadcast, and nothing is sent.
   await chain({ arachnid: true });
   const out1 = join(tmp, "exec-cap");
   const e = await refused(deploy(options({ out: out1, feeSchedule: "amsterdam", txGasCap: 100_000 })), "GAS_CAP");
-  assert.equal(e.details.step, "G20");
+  assert.equal(e.details.step, "G1");
   assert.match(e.message, /execution part is about [\d,]+ gas .* above the 100,000 cap/);
   const sentBefore = Object.values(JSON.parse(readFileSync(join(out1, "journal.json"), "utf8")).steps).flatMap((x) => x.transactions);
-  assert.equal(await nonce(), sentBefore.length, "the refused step was not broadcast");
-  assert.ok(sentBefore.every((x) => x.status === "success"));
-  // the proof step: the first transaction above 2^24 (a margin of 5 puts G1 there on this prague chain); the node
+  assert.equal(sentBefore.length, 0);
+  await untouched();
+  // the proof step: the first transaction above 2^24 (G1: the reference's measured total, and a margin of 5); the node
   // stops mining, so it is never mined: the run stops at it with PROOF_STEP and sends nothing more
   await chain({ arachnid: true });
   await rpc("evm_setAutomine", [false]);
