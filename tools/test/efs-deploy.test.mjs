@@ -352,20 +352,21 @@ test("waiting for a receipt: an unreachable node and an unmined transaction are 
   assert.equal((await waitReceipt({ rpc: flaky, pub, hash, step: "G1", sender: OWNER, timeoutMs: 5000, pollMs: 10, unreachableMs: 1000 })).blockNumber, "0x1");
 });
 
-test("Humanode: the Safe factory by default, a 48M ceiling on the cap, 30M by default under shanghai", async () => {
+test("Humanode: auto names the Safe factory (refused by this build's registry later), a 48M ceiling on the cap, 30M by default under shanghai", async () => {
   const both = { call: async (method, [address]) => { assert.equal(method, "eth_getCode"); return [FACTORIES.arachnid.address, FACTORIES.safe.address].includes(address) ? FACTORY_RUNTIME() : "0x"; } };
   const lines = [];
   const log = (l) => lines.push(l);
-  // Testnet 5 has both factories; auto is Safe's, because mainnet has no Arachnid proxy and must get the same addresses
+  // Testnet 5 has both factories; auto names Safe's, the one both chains have. This build's registry refuses it
+  // (FACTORY_REGISTRY, before anything is sent): the log says Testnet 5 needs --factory arachnid
   for (const id of [14853, 5234]) {
     const f = await findFactory(both, "auto", { known: CHAIN_RULES[id], log });
     assert.deepEqual([f.kind, f.address], ["safe", FACTORIES.safe.address]);
   }
-  assert.match(lines[0], /Humanode Testnet 5: --factory auto means the safe factory here.*100 gwei.*715,000 gwei.*predict mainnet's addresses/);
-  // given explicitly, Arachnid's is still accepted there, with a warning; on any other chain auto prefers it
+  assert.match(lines[0], /Humanode Testnet 5: --factory auto names the safe factory here.*refused before anything is sent.*Testnet 5 needs --factory arachnid.*mainnet cannot be deployed/);
+  // given explicitly, Arachnid's is accepted there, with a note; on any other chain auto prefers it
   lines.length = 0;
   assert.equal((await findFactory(both, "arachnid", { known: CHAIN_RULES[14853], log })).kind, "arachnid");
-  assert.match(lines[0], /WARNING: Humanode Testnet 5: --factory arachnid was given/);
+  assert.match(lines[0], /NOTE: Humanode Testnet 5: --factory arachnid\./);
   assert.equal((await findFactory(both, "auto")).kind, "arachnid");
 
   // the cap: checked before anything touches the network (no node listens on this port)
@@ -531,4 +532,47 @@ test("amsterdam: a step whose execution part is over the cap is refused unsent; 
     await rpc("anvil_dropAllTransactions", []);
     await rpc("evm_setAutomine", [true]);
   }
+});
+
+test("amsterdam on a node without debug_traceCall: refused before the first send without a measured split; the committed reference lets it run", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const repo = resolve(fileURLToPath(import.meta.url), "../../..");
+  // (i) no amsterdam reference (the prague one is of another schedule): every call's split is unknown, so the run
+  // must not start. Nothing is sent; a dry run says the same and does not fail.
+  await chain({ arachnid: true });
+  const prague = join(repo, "gas/report.json");
+  const e = await refused(deploy(options({ out: join(tmp, "no-debug-refused"), feeSchedule: "amsterdam", testNoDebug: true, gasReference: prague })), "STATE_GAS_UNKNOWN");
+  assert.ok(e.details.missing.some((m) => m.id === "G18"), e.message);
+  assert.match(e.message, /does not serve debug_traceCall.*--gas-reference/);
+  await untouched();
+  const dry = await deploy(options({ dryRun: true, feeSchedule: "amsterdam", testNoDebug: true, gasReference: prague }));
+  assert.equal(dry.stateGasSource.traceCall, false);
+  assert.ok(dry.stateGasSource.missing.length > 0);
+  // (ii) the committed reference, with (iii) one creation's row made stale: the run proceeds; the big call G18 takes
+  // its state and execution from the measured split, the stale creation G1 its static bound (account + code deposit)
+  const ref = JSON.parse(readFileSync(join(repo, "deploy/gas-amsterdam.json"), "utf8"));
+  const g1 = ref.steps.find((s) => s.id === "G1");
+  g1.runtimeBytes += 1;
+  const stalePath = join(tmp, "gas-amsterdam-stale.json");
+  writeFileSync(stalePath, JSON.stringify(ref));
+  const out = join(tmp, "no-debug-reference");
+  const r = await deploy(options({ out, feeSchedule: "amsterdam", testNoDebug: true, gasReference: stalePath, stopAfter: "G18", verify: false }));
+  assert.equal(r.partial, true);
+  const journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  const [t1] = journal.steps.G1.transactions;
+  assert.equal(t1.plannedStateBasis, "the plan: one account and its code deposit");
+  const [t18] = journal.steps.G18.transactions;
+  const g18 = ref.steps.find((s) => s.id === "G18");
+  assert.match(t18.plannedStateBasis, /^measured: /);
+  assert.equal(t18.plannedStateGas, g18.stateGas);
+  assert.equal(t18.plannedExecutionGas, String(g18.executionGas));
+  assert.ok(BigInt(t18.gasLimit) > BigInt(EIP7825_CAP));
+  assert.equal(t18.status, "success");
+  // no state diff was served after mining: no measured split, and the table says so rather than printing zeros
+  assert.equal(t18.stateGas ?? null, null);
+  const table = JSON.parse(readFileSync(join(out, "gas-table.json"), "utf8"));
+  assert.equal(table.totals.stateGas, null);
+  assert.match(table.totals.stateGasBasis, /^no measured split for this run/);
+  assert.equal(table.steps.find((s) => s.id === "G18").planned.executionGas, g18.executionGas);
+  assert.match(readFileSync(join(out, "gas-table.md"), "utf8"), /No measured split for this run/);
 });

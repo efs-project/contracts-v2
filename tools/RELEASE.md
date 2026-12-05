@@ -3031,37 +3031,75 @@ The same plan, run against a JSON-RPC endpoint instead of the fixture's own anvi
 checks (`verifyChain`) from the fixture tools; what it adds is what a real chain needs.
 
 ```text
-EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --owner 0x… --realm-salt 0x… --out DIR
-     [--key-file PATH] [--factory auto|arachnid|safe|0x…] [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
-     [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.2] [--fee-multiplier 2] [--priority-fee WEI]
+EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-salt 0x… --out DIR
+     [--owner 0x…] [--key-file PATH] [--factory auto|arachnid|safe|0x…]
+     [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
+     [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.25] [--fee-multiplier 2] [--priority-fee WEI]
      [--fixed-base-fee [WEI]] [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
-     [--resume] [--dry-run] [--no-verify] [--json] [--i-understand-this-is-a-live-network]
+     [--seed | --no-seed] [--stop-after STEP] [--resume] [--dry-run] [--no-verify] [--json]
+     [--i-understand-this-is-a-live-network]
 ```
 
 - **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
   only with `--i-understand-this-is-a-live-network`. Without it the tool stops before any request. `--dry-run`
   reads the chain and sends nothing, on any RPC. A loopback port that tunnels to a network cannot be told apart.
 - **The key** comes from `EFS_DEPLOY_KEY` or from `--key-file` (a file no other user can read), never from the
-  command line, and is in no log, journal or manifest. `--owner` must be that key's address: the owner holds the
-  controller, signs the thirteen declarations and publishes the seed, so for now the owner is the signer.
+  command line, and is in no log, journal or manifest. An argument that looks like a key is not echoed in an error.
+  `--owner` defaults to the key's address and, when given, must be it: the owner holds the controller, signs the
+  thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
+  no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
+  so the descriptor blobs (G11), the registrations (G21) and the plan hash it shows are not the deployment's.
 - **The methods it sends** are a fixed list of reads plus `eth_sendRawTransaction`. No signing method and no node
-  admin method (`anvil_*`, `evm_*`) is on it; a dry run and the verify pass drop `eth_sendRawTransaction` too.
+  admin method (`anvil_*`, `evm_*`) is on it; a dry run and the verify pass drop `eth_sendRawTransaction` too. The
+  reads include `debug_traceCall` and `debug_traceTransaction`, used only for state gas (below) and only where the
+  node serves them.
 - **The factory** must already be on the chain. `auto` takes Arachnid's proxy when it holds code, else the Safe
   singleton factory, else stops. The runtime code hash is compared with the pinned one before anything is sent. The
-  tool never creates a factory. See "The registry names one factory" above: with this build only Arachnid's works.
+  tool never creates a factory. See "The registry names one factory" above: with this build only Arachnid's works,
+  and a plan through any other factory is refused with `FACTORY_REGISTRY` before anything is sent (`--stop-after`
+  a step before G21 runs the creations alone, for a rehearsal).
 - **Fees.** With a base fee in the latest block: `maxFeePerGas = base fee × --fee-multiplier + tip`, the tip from
-  `--priority-fee` or `eth_maxPriorityFeePerGas`, read again for every transaction. `--fixed-base-fee [WEI]` is for
-  a chain whose base fee is a constant changed only by an upgrade: the chain's current base fee is read and offered
-  with no tip, or WEI when that is larger; never WEI alone. Without a base fee: legacy `gasPrice` from
-  `eth_gasPrice`.
-- **Gas.** Each transaction's limit is `eth_estimateGas × --gas-margin`, or the cap when that is lower and the bare
-  estimate fits. The cap is `--tx-gas-cap` (30,000,000 by default with `--fee-schedule shanghai`) and never above
-  the block gas limit. The tool holds the cap itself on what it signs; it does not rely on the node to refuse. A step
-  whose estimate is above the cap is not sent, and the run stops with the numbers. `--tx-gas-ceiling` is a sanity
-  check on the cap.
-- **Funds.** Before the first transaction the plan's gas is estimated (from `--gas-reference`, else
-  `gas/report.json`'s fixture receipts, else a lower bound from calldata and code size) and multiplied by the fee;
-  a signer that cannot pay stops the run with the shortfall. Each transaction is checked again against its own limit.
+  `--priority-fee` or `eth_maxPriorityFeePerGas`, read again for every transaction. The log states the tip and where
+  it came from; a public node may answer a tip of a few wei. `--fixed-base-fee [WEI]` is for a chain whose base fee
+  is a constant changed only by an upgrade: the chain's current base fee is read and offered with no tip, or WEI when
+  that is larger; never WEI alone. Without a base fee: legacy `gasPrice` from `eth_gasPrice`.
+- **Gas on prague and shanghai.** Each limit is `eth_estimateGas × --gas-margin` (1.25), or the cap when that is
+  lower and the bare estimate fits. The cap is `--tx-gas-cap`: 16,777,216 (EIP-7825) by default, 30,000,000 with
+  `--fee-schedule shanghai`, never above the block gas limit. The tool holds the cap itself on what it signs; it
+  does not rely on the node to refuse. A step whose estimate is above the cap is not sent (`GAS_CAP`).
+- **Gas on amsterdam** (EIP-8037's reservoir; `gasLimitFor`, the SDK's rule). The 16,777,216 cap counts execution
+  gas only; state gas is paid from the part of the limit above it. For each step the tool needs the state part:
+  from the node's simulation of the call (`debug_traceCall`, prestateTracer in diff mode: fresh slots × 97,920,
+  created accounts × 183,600, code bytes × 1,530), else the measured split of the same step in the reference
+  (below), else, for a creation, its account and code deposit. Then execution = max(estimate − state, the
+  reference's execution) and total = max(estimate, the reference's total). The step is refused unsent (`GAS_CAP`)
+  if execution is above the cap or total is above min(2^32 − 1, the block gas limit). The limit is
+  max(estimate × 1.25, total × 1.15) and, when that is above 2^24, at least 2^24 + 1.15 × state. Rewrites of
+  existing slots count as execution. Exactly 2^24 of execution is sent; one more is refused.
+- **No `debug_traceCall`.** Most public endpoints do not serve it. Then a call's state gas can only come from a
+  reference of the same schedule, so before the journal is opened the tool checks every call step of the run: one
+  with no measured split that may be above the cap (not in the reference, a reference of another schedule, or a
+  measured total above the cap) stops the run with `STATE_GAS_UNKNOWN`, listing the steps, and nothing is sent. A
+  dry run reports the same without failing. A creation with no split still uses its static bound; a constructor that
+  writes many slots could then read as over the cap and be refused at its turn.
+- **The reference.** `--gas-reference FILE` is a rehearsal's `gas-table.json`, a fixture journal or
+  `gas/report.json`. By default: `deploy/gas-amsterdam.json` on amsterdam, `gas/report.json` otherwise.
+  `deploy/gas-amsterdam.json` is measured, not generated: the gas table of a run on a fork of Sepolia under
+  `--hardfork amsterdam`, with each step's state and execution split; its `origin` says where it came from. It must
+  be measured again after any change to a contract's code, the seed or the plan's steps: rerun that rehearsal and
+  copy its `gas-table.json`. `pnpm release:check` fails when a creation it measured has another contract or code
+  size than the plan, or a step is not in the plan; a changed call is not detected. A creation row whose code
+  differs is skipped by the tool (its static bound is used instead).
+- **The proof step.** The first transaction whose limit is above 2^24 is a hard checkpoint: the log names it, the
+  journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run
+  stops with `PROOF_STEP` and sends nothing more. A journal that already holds a mined one has had its proof.
+- **Funds.** Before the first transaction the plan's gas is estimated on the target schedule (the reference; a step
+  it lacks counts its lower bound, and a reference of another schedule is only a floor) and multiplied by the fee at
+  the tip actually offered; a signer that cannot pay stops the run with the shortfall (`FUNDS`). Each transaction is
+  checked again against its own limit × `maxFeePerGas`.
+- **Which steps.** `--no-seed` runs the plan without the sample files: the root folder is still published (G22.root),
+  and verify checks it alone; the manifest records `seed.sampleFiles: false`. `--stop-after STEP` stops after that
+  step and writes the journal and gas table but no manifest and no verify (the result says `partial`).
 - **The journal** (`journal.json`) gets each transaction before it is sent: its hash is known once it is signed.
   A receipt completes the entry. `--resume` first settles what the journal calls pending (mined, still in the
   node's pool, dropped, or replaced), then walks the plan again. Every step is looked for on the chain first, so
@@ -3078,31 +3116,44 @@ EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --owner 0x
   `blockGasLimit` and, with `--fixed-base-fee`, `baseFee: { "fixed": "<wei>" }` as the chain reported it; `factory`
   records `address`, `runtimeCodehash`, `method` (`preexisting`), `kind` and `selection`; `evidenceGrade` is
   `local-rehearsal` on loopback and `network-deployment` otherwise.
-- **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas used, the cost
-  at the fee read when the first run started (the fee is stated in the table) and what the receipts say was paid,
-  with totals, the largest transaction and the wall time.
+- **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
+  used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
+  say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
+  step also has its state gas and execution gas, computed from the mined transaction's state diff
+  (`debug_traceTransaction`), and the totals give the state-gas share. Receipts carry no state gas. Where the node
+  serves no state diff the split is `null` (shown as `-`), the table says there is no measured split for the run,
+  and each step's `planned` holds the split its limit was sized from.
 
 Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.json`, `gas-table.json`,
 `gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `OWNER`,
-`BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `FUNDS`, `GAS_CAP`, `ESTIMATE`,
-`REFUSED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`, `PENDING`, `LOCKED`, `JOURNAL_EXISTS`,
-`JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
+`BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `FUNDS`, `STATE_GAS_UNKNOWN`,
+`GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
-an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`), which has not
-been run on a chain. `shanghai` has no schedule in this release: Shanghai charges storage what Prague does, so the
-Realm takes Prague's floor prices, `verify` compares them with Prague's gas-model floor, and the manifest says
-`feeSchedule: "shanghai"`, `gasModelSchedule: "prague"`.
+an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`). `shanghai` has
+no schedule in this release: Shanghai charges storage what Prague does, so the Realm takes Prague's floor prices,
+`verify` compares them with Prague's gas-model floor, and the manifest says `feeSchedule: "shanghai"`,
+`gasModelSchedule: "prague"`.
+
+**Rehearsing amsterdam on anvil.** anvil 1.8.3 started with `--fork-url <Sepolia> --hardfork amsterdam` prices state
+gas as Sepolia does (a fresh slot measured 110,066 gas), so its gas used is the real figure. It does not split the
+limit: it has no execution cap and no reservoir, and it reports no state gas. With `--enable-tx-gas-limit` it
+refuses any limit above 2^24, which Sepolia does not; do not pass it. So a fork rehearsal proves the gas used and
+the state diffs, and the tool's own refusal is what holds the execution cap. Check `anvil_nodeInfo().hardFork` is
+`Amsterdam`. A fork's state saved with `anvil_dumpState` is gzipped hex: gunzip it before saving. Restart it with
+the same `--fork-url`, `--fork-block-number <the dump's block>`, `--hardfork amsterdam` (it must be passed again) and
+`--load-state state.json`.
 
 **Humanode** (chains 14853, Testnet 5, and 5234, mainnet; facts read on 2026-12-04 and kept in `CHAIN_RULES`):
 
-- `--factory auto` means the Safe factory on both. Arachnid's proxy is on Testnet 5 and not on mainnet, and mainnet
-  cannot get it: its presigned transaction offers 100 gwei a gas against a base fee of 715,000 gwei. A Testnet 5
-  rehearsal must predict mainnet's addresses. `--factory arachnid`, given explicitly, is still accepted, with a
-  warning. With this build the Safe factory is refused (`FACTORY_REGISTRY`, above), so today neither chain can take
-  a Realm that mainnet could reproduce.
+- With this build, Humanode Testnet 5 needs `--factory arachnid`. There `--factory auto` names the Safe factory, the
+  one both chains have, and is refused with `FACTORY_REGISTRY` before anything is sent until the registry takes its
+  factory as a constructor value (a later, separate change). Humanode mainnet has no Arachnid proxy and cannot get
+  one (its presigned transaction offers 100 gwei a gas against a base fee of 715,000 gwei), so it cannot be deployed
+  with this build at all.
 - One transaction may carry at most 52,000,000 gas, though the block is 60,000,000, and `eth_estimateGas` there
   overshoots by up to about 10% and can answer above the block limit with no error. The tool's own ceiling for
   `--tx-gas-cap` on these chains is 48,000,000 unless `--tx-gas-ceiling` raises it; the default cap with
@@ -3110,23 +3161,28 @@ Realm takes Prague's floor prices, `verify` compares them with Prague's gas-mode
 - The base fee is a constant of the runtime, changed by upgrade: 10,000 gwei, then 4,300,000 gwei, then, since late
   October 2026, 715,000 gwei. Every cost the tool prints names the fee it was computed at, and can move by a large
   factor at any runtime upgrade.
+- The release is compiled for Prague. Humanode is Shanghai: a step that executes `TSTORE` or `MCOPY` fails there.
 
 ```sh
-# a dry run: reads the chain, prints the plan and its cost, sends nothing
-EFS_DEPLOY_KEY=… node tools/efs-deploy.mjs --rpc https://… --chain-id 14853 --owner 0x… --realm-salt 0x… \
-  --fee-schedule shanghai --fixed-base-fee --dry-run
-# a rehearsal on a local anvil (loopback: no flag needed)
-EFS_DEPLOY_KEY=… node tools/efs-deploy.mjs --rpc http://127.0.0.1:8701 --chain-id 11155111 --owner 0x… \
-  --realm-salt 0x… --tx-gas-cap 16777216 --out /tmp/rehearsal
-# continue a run that stopped
-EFS_DEPLOY_KEY=… node tools/efs-deploy.mjs --rpc http://127.0.0.1:8701 --chain-id 11155111 --owner 0x… \
-  --realm-salt 0x… --tx-gas-cap 16777216 --out /tmp/rehearsal --resume
+# a dry run with no key: reads the chain, prints the plan and its cost, sends nothing
+node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --owner 0x… --realm-salt 0x… \
+  --fee-schedule amsterdam --dry-run
+# Sepolia (amsterdam): a live network, so the long flag; the key from a file
+node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ./deploy.key \
+  --fee-schedule amsterdam --priority-fee 1000000000 --out ./sepolia --i-understand-this-is-a-live-network
+# Humanode Testnet 5 (a build for Shanghai; Arachnid's proxy, with this build's registry)
+node tools/efs-deploy.mjs --rpc https://… --chain-id 14853 --realm-salt 0x… --key-file ./deploy.key \
+  --factory arachnid --fee-schedule shanghai --fixed-base-fee --out ./testnet5 --i-understand-this-is-a-live-network
+# continue a run that stopped: the same command with --resume
 ```
 
 `tools/test/efs-deploy.test.mjs` (in `pnpm test:tools`) starts one anvil on 127.0.0.1 under a watchdog and covers the
-refusals that send nothing, a dry run, a whole verified deployment with its manifest and gas table, the same
-deployment killed with SIGKILL at seven points and resumed each time to the same verified state, the receipt wait,
-and the Humanode rules.
+refusals that send nothing, a dry run with and without a key, a whole verified deployment with its manifest and gas
+table, the same deployment killed with SIGKILL at seven points and resumed each time to the same verified state, the
+receipt wait, the Humanode rules, the Safe factory alone up to the registrations, `--no-seed`, the gas limit rule on
+each schedule (2^24 of execution sent, one more refused), the execution-cap refusal and the proof step on a chain
+that stops mining, and a node without `debug_traceCall` (refused before the first send with no reference; with the
+reference, a big call sized from its measured split and a stale creation row from its static bound).
 
 ## Files
 

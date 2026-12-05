@@ -189,11 +189,16 @@ conflict, 4 not found or dead, 5 other failure. `pnpm test:tools` runs the regis
 ## efs-deploy.mjs
 
 The network deployer: the same plan run against a JSON-RPC endpoint, documented in [RELEASE.md](RELEASE.md) "The
-network deployer". `EFS_DEPLOY_KEY=… pnpm deploy:network -- --rpc URL --chain-id N --owner 0x… --realm-salt 0x… --out
-DIR`. It refuses to send to an RPC that is not loopback without `--i-understand-this-is-a-live-network`, takes its key
-only from the environment or `--key-file`, uses a CREATE2 factory that is already on the chain after checking its
-runtime code hash, keeps every transaction under `--tx-gas-cap`, checks the signer's balance first, journals every
-transaction before sending it, resumes with `--resume`, verifies with the fixture's checks and writes the
-`efs-deployment.json` manifest and a per-step gas table. `--dry-run` reads the chain and sends nothing. It reuses the
-fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a local anvil
-before any network; nothing in this repository authorizes a deployment.
+network deployer". `EFS_DEPLOY_KEY=… pnpm deploy:network -- --rpc URL --chain-id N --realm-salt 0x… --out DIR`. It
+refuses to send to an RPC that is not loopback without `--i-understand-this-is-a-live-network`, takes its key only
+from the environment or `--key-file` (the owner is the signer), uses a CREATE2 factory that is already on the chain
+after checking its runtime code hash, sizes each gas limit for the fee schedule (under the cap on prague and
+shanghai; on amsterdam the cap bounds execution gas only, and state gas comes from `debug_traceCall` or the measured
+split in `deploy/gas-amsterdam.json`), sends the first transaction above 2^24 as a proof step, checks the signer's
+balance first, journals every transaction before sending it, resumes with `--resume`, verifies with the fixture's
+checks and writes the `efs-deployment.json` manifest and a per-step gas table. `--dry-run` reads the chain and sends
+nothing, and needs no key when `--owner` is given; `--no-seed` leaves out the sample files; `--stop-after STEP` stops
+early. With this build, Humanode Testnet 5 needs `--factory arachnid`; `auto` (Safe) is refused before anything is
+sent until the registry takes its factory as a constructor value, and Humanode mainnet cannot be deployed at all. It
+reuses the fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a
+local anvil before any network; nothing in this repository authorizes a deployment.

@@ -378,6 +378,17 @@ if (CHECK) {
   emit("deploy/plan.json", toJSON(planDocument(plan)));
   const committed = new Set(readdirSync(join(root, "artifacts")).filter((f) => f.endsWith(".json")).map((f) => `artifacts/${f}`));
   for (const f of committed) if (!generated.has(f)) drift.push(`${f}: committed but no longer generated`);
+  // deploy/gas-amsterdam.json is measured, not generated (a rehearsal's gas table); this checks only that each
+  // creation it measured is the same code, by contract and runtime size. A changed call is not detected.
+  const gasRefPath = join(root, "deploy/gas-amsterdam.json");
+  if (existsSync(gasRefPath)) {
+    const ref = JSON.parse(readFileSync(gasRefPath, "utf8"));
+    for (const r of ref.steps ?? []) {
+      const step = plan.steps.find((x) => x.id === r.id);
+      if (!step) drift.push(`deploy/gas-amsterdam.json: step ${r.id} is not in the plan: rerun the amsterdam rehearsal and copy its gas-table.json there`);
+      else if (step.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) drift.push(`deploy/gas-amsterdam.json: ${r.id} measured ${r.contract} at ${r.runtimeBytes} bytes; the plan creates ${step.contract} at ${step.runtimeBytes}: rerun the amsterdam rehearsal and copy its gas-table.json there`);
+    }
+  }
   // the committed sample deployment names this manifest and this plan
   const sample = join(root, "release/efs-deployment.json");
   if (existsSync(sample)) {

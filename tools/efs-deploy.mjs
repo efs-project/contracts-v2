@@ -8,8 +8,9 @@
 //   EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-salt 0x… --out DIR
 //        [--owner 0x…]                          the controller owner and declaration key: the signer (the default)
 //        [--key-file PATH]                      the signing key: this file, or the EFS_DEPLOY_KEY variable; never argv
-//        [--factory auto|arachnid|safe|0x…]     default auto: Arachnid's proxy when it is there, else Safe's; on the
-//                                               two Humanode chains auto is Safe's (CHAIN_RULES below says why)
+//        [--factory auto|arachnid|safe|0x…]     default auto: Arachnid's proxy when it is there, else Safe's. With
+//                                               this build Humanode Testnet 5 needs --factory arachnid; auto (Safe)
+//                                               is refused there before anything is sent (CHAIN_RULES below)
 //        [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]     recorded in the manifest (default prague)
 //        [--tx-gas-cap N] [--gas-margin 1.25]   the EIP-7825 cap (default 16,777,216; shanghai 30,000,000). On
 //                                               prague and shanghai no transaction's gas limit is above it; on
@@ -17,7 +18,9 @@
 //        [--tx-gas-ceiling N]                   a sanity check only: the cap may not be above it (Humanode: 48,000,000
 //                                               unless given; the chain itself refuses above 52,000,000)
 //        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]
-//        [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
+//        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
+//        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
+//                                               deploy/gas-amsterdam.json, else gas/report.json)
 //        [--seed | --no-seed] [--stop-after STEP] [--resume] [--dry-run] [--no-verify] [--json]
 //        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
 //
@@ -54,8 +57,11 @@ export const FEE_SCHEDULES = { prague: { like: "prague" }, amsterdam: { like: "a
  *  probe of both chains the same night.
  *   - factory: Arachnid's proxy is on Testnet 5 and NOT on mainnet, and mainnet cannot get it: its presigned
  *     transaction offers 100 gwei a gas against a base fee of 715,000 gwei. The Safe singleton factory is on both.
- *     A Testnet 5 rehearsal must predict mainnet's addresses, so `auto` means Safe's factory on both chains
- *     (the integration owner's ruling, 2026-12-04); `--factory arachnid` given explicitly still works on Testnet 5.
+ *     `auto` names Safe's factory on both chains, so that a Testnet 5 run would predict mainnet's addresses. But
+ *     this build's TypeRegistry admits rule instances only through Arachnid's proxy (TypeRegistry.FACTORY is a
+ *     constant), so with this build `auto` (Safe) is refused with FACTORY_REGISTRY before anything is sent, until
+ *     the registry takes its factory as a constructor value (a later, separate change). Humanode Testnet 5 needs
+ *     `--factory arachnid` with this build; Humanode mainnet cannot be deployed with this build at all.
  *   - txGasLimit: one transaction may carry at most 52,000,000 gas (the runtime's weight limit for a normal
  *     extrinsic), though the block is 60,000,000. `eth_estimateGas` there answers figures above the block limit with
  *     no error and overshoots by up to about 10%, so the node is never trusted to refuse an over-size step.
@@ -212,7 +218,7 @@ export async function findFactory(rpc, choice, { known = null, log = () => {} } 
   if (choice === "auto" && known?.factory) {
     // a chain where `auto` is ruled: the factory its sibling chain also has
     const found = await at(factoryOf(known.factory));
-    log(`efs-deploy: ${known.name}: --factory auto means the ${known.factory} factory here. Arachnid's proxy is ${known.arachnid} on this chain and ${known.arachnid === "present" ? "absent" : "present"} on ${known.sibling}; mainnet cannot get it (its presigned transaction offers 100 gwei a gas against a 715,000 gwei base fee), and a Testnet 5 rehearsal must predict mainnet's addresses. --factory arachnid, given explicitly, is still accepted.`);
+    log(`efs-deploy: ${known.name}: --factory auto names the ${known.factory} factory here, the one both Humanode chains have (Arachnid's proxy is ${known.arachnid} on this chain and ${known.arachnid === "present" ? "absent" : "present"} on ${known.sibling}). This build's registry admits rule instances only through Arachnid's proxy, so the ${known.factory} factory is refused before anything is sent. With this build, Humanode Testnet 5 needs --factory arachnid, and Humanode mainnet cannot be deployed at all.`);
     if (!found.present) fail("FACTORY_MISSING", `${known.name}: the ${known.factory} factory ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
     if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
     return { ...found, selection: `auto (${known.name}: ${known.factory})` };
@@ -229,7 +235,7 @@ export async function findFactory(rpc, choice, { known = null, log = () => {} } 
     fail("FACTORY_MISSING", `no CREATE2 factory on this chain: neither Arachnid's proxy (${FACTORIES.arachnid.address}) nor the Safe singleton factory (${FACTORIES.safe.address}) holds code. Arachnid's is created by a presigned transaction that offers 100 gwei a gas, so it can be mined only where the base fee is at or below that; Safe's is created per chain by Safe (github.com/safe-global/safe-singleton-factory). Nothing was sent.`, EXIT.FAILURE, { seen });
   }
   const found = await at(factoryOf(choice));
-  if (known?.factory && found.kind !== known.factory) log(`efs-deploy: WARNING: ${known.name}: --factory ${choice} was given. Addresses created through it cannot be reproduced on ${known.sibling} unless that chain has the same factory (Arachnid's proxy is ${known.arachnid} here); the ruled default on this chain is the ${known.factory} factory.`);
+  if (known?.factory && found.kind !== known.factory) log(`efs-deploy: NOTE: ${known.name}: --factory ${choice}. Addresses created through it cannot be reproduced on ${known.sibling} unless that chain has the same factory (Arachnid's proxy is ${known.arachnid} here). With this build that is expected: the registry admits rule instances only through Arachnid's proxy.`);
   if (!found.present) fail("FACTORY_MISSING", `--factory ${choice}: ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
   if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
   return { ...found, selection: choice };
@@ -394,6 +400,29 @@ function readReference(path, plan) {
  *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
 export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
 
+/** On a reservoir schedule, before the journal is opened and before anything is sent: does the node simulate a
+ *  call's state diff (debug_traceCall with prestateTracer in diff mode)? If not, a call's state gas can come only
+ *  from a measured split in a reference of the same schedule (a creation still has its static bound: its account
+ *  and code deposit). `missing` lists the call steps of this run that could draw more than the cap in all and have
+ *  no such split: a step the reference does not hold, a reference of another schedule, or a measured total above
+ *  the cap without a split. Each would be refused at its turn, so the run must not start. */
+export async function stateGasPreflight({ rpc, owner, steps, done, reference, cap, feeSchedule, like }) {
+  const probe = await simulatedStateGas(rpc, { from: owner, to: owner, data: "0x" });
+  const traceCall = probe !== null;
+  const sameSchedule = !!reference && (reference.schedule === feeSchedule || reference.schedule === like);
+  const missing = [];
+  if (!traceCall) {
+    for (const step of steps) {
+      if (step.kind === "FACTORY" || step.kind === "CREATE2" || done.has(step.id)) continue;
+      if (sameSchedule && reference.split.has(step.id)) continue;
+      const measured = reference?.steps.get(step.id);
+      const why = !reference ? "no reference" : !sameSchedule ? `the reference is ${reference.schedule ?? "of an unknown"} schedule` : measured === undefined ? "not in the reference" : measured > cap ? `measured ${n(measured)} gas, no split` : null;
+      if (why) missing.push({ id: step.id, what: step.label ?? step.contract, why });
+    }
+  }
+  return { traceCall, reference: sameSchedule ? reference.path.split("/").slice(-2).join("/") : null, missing };
+}
+
 function estimatePlan({ steps, reference, like, feeSchedule, done }) {
   const rows = [];
   // a reference measured on another schedule is still a floor; a creation's lower bound on this schedule (its code
@@ -530,7 +559,8 @@ async function diagnose(rpc, call) {
  * pollMs, gasReference, artifacts, out, resume, dryRun, verify (default true), live), plus `env` (default
  * process.env, read for EFS_DEPLOY_KEY) and `log`. `testKill: {step, at}` ends the process with SIGKILL at one point
  * of one step ("before-send", "after-send": sent and in the journal, receipt not yet read; "after-step"); only the
- * tests use it. Returns the result object the CLI prints; throws FixtureError {code, message, exitCode, details}.
+ * tests use it; `testNoDebug: true` makes the tool behave as on a node without debug_traceCall and
+ * debug_traceTransaction (it never sends them). Returns the result object the CLI prints; throws FixtureError {code, message, exitCode, details}.
  */
 export async function deploy(options = {}) {
   const log = options.log ?? (() => {});
@@ -542,7 +572,10 @@ export async function deploy(options = {}) {
     usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and the declaration key and publishes the seed, so the owner is the signer: activation, the thirteen declarations and the seed all need its key. Leave --owner out to use the signer.`);
   }
   const owner = account?.address ?? o.owner;
-  const rpcOptions = { allow: new Set(o.dryRun ? READ_METHODS : SEND_METHODS), timeoutMs: o.loopback ? 60_000 : 30_000 };
+  // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
+  // endpoints are; the tool then never sends either method
+  const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
+  const rpcOptions = { allow: new Set(allowed), timeoutMs: o.loopback ? 60_000 : 30_000 };
   const { rpc, pub } = clients(o.rpc, o.chainId, { ...rpcOptions, key, pollingInterval: o.pollMs });
   const started = Date.now();
 
@@ -598,6 +631,7 @@ export async function deploy(options = {}) {
   for (const [id, s] of Object.entries(journalOnDisk?.steps ?? {})) if (s.state === "done") done.add(id);
   const estimate = estimatePlan({ steps: runSteps, reference, like, feeSchedule: o.feeSchedule, done });
   const need = BigInt(estimate.total) * fees.start.expected;
+  const preflight = reservoir ? await stateGasPreflight({ rpc, owner, steps: runSteps, done, reference, cap: o.txGasCap ?? EIP7825_CAP, feeSchedule: o.feeSchedule, like }) : null;
   const needAtCeiling = BigInt(estimate.total) * fees.start.ceiling;
   const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, planHash: planDoc.planHash };
   const summary = {
@@ -605,7 +639,7 @@ export async function deploy(options = {}) {
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
     hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
-    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null,
+    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, ...(preflight ? { stateGasSource: preflight } : {}),
     estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), reference: estimate.reference, weak: estimate.weak },
   };
   log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
@@ -619,6 +653,14 @@ export async function deploy(options = {}) {
   if (fees.start.mode === "eip1559") log(`efs-deploy: tip ${fees.start.tip} wei (${gwei(fees.start.tip)}) a gas, from ${fees.tipSource}; every transaction offers it. The cost above is at base fee + tip; a funds check per transaction asks for its gas limit × maxFeePerGas`);
   const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
   if (feeNote) log(`efs-deploy: ${feeNote}`);
+  if (preflight) {
+    log(`efs-deploy: state gas before each send: ${preflight.traceCall ? "the node simulates each call (debug_traceCall prestateTracer)" : `the node does not serve debug_traceCall: ${preflight.reference ? `the measured split in ${preflight.reference}` : "no reference with a measured split"}`}`);
+    if (preflight.missing.length) {
+      const message = `the node at ${summary.rpc} does not serve debug_traceCall, and ${preflight.missing.length} call step(s) of this run may draw more than the ${n(o.txGasCap ?? EIP7825_CAP)} cap in all but have no measured state and execution split in a ${o.feeSchedule} reference: ${preflight.missing.map((m) => `${m.id} (${m.why})`).join(", ")}. Without the split all of a call's gas counts as execution, so each of them would be refused at its turn, after the steps before it were paid for. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain under the same schedule, or use a node that serves debug_traceCall.`;
+      if (!o.dryRun) fail("STATE_GAS_UNKNOWN", `${message} Nothing was sent.`, EXIT.FAILURE, { missing: preflight.missing });
+      log(`efs-deploy: WOULD STOP: ${message}`);
+    }
+  }
   if (balance < need) {
     const shortfall = need - balance;
     const message = `the signer ${owner} holds ${eth(balance)} (${balance} wei); the plan needs about ${n(estimate.total)} gas × ${fees.start.expected} wei (${gwei(fees.start.expected)}) = ${eth(need)} (${need} wei). Short by ${eth(shortfall)} (${shortfall} wei).`;
@@ -674,7 +716,7 @@ export async function deploy(options = {}) {
       let split = null;
       if (reservoir) {
         const measured = reference?.split.get(step.id) ?? null;
-        const simulated = await simulatedStateGas(rpc, call);
+        const simulated = preflight?.traceCall ? await simulatedStateGas(rpc, call) : null;
         const bound = staticStateGas(step);
         const st = simulated ?? (measured ? { stateGas: measured.state, basis: `measured: ${reference.path.split("/").slice(-2).join("/")}` } : bound);
         split = { state: st.stateGas, basis: st.basis, model: measured ? { execution: measured.execution, total: measured.total } : null };
@@ -942,6 +984,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
       ...(split ? { stateDiff: ["freshSlots", "accounts", "codeBytes"].reduce((m, k) => ({ ...m, [k]: txs.reduce((x, t) => x + (t.stateDiff?.[k] ?? 0), 0) }), {}) } : {}),
       gasUsed: txs.length ? gasUsed : null,
       stateGas: sg, executionGas: sg === null ? null : gasUsed - sg,
+      ...(sg === null && txs.some((t) => t.plannedStateGas !== undefined) ? { planned: { stateGas: txs.reduce((x, t) => x + (t.plannedStateGas ?? 0), 0), executionGas: txs.reduce((x, t) => x + Number(t.plannedExecutionGas ?? 0), 0), basis: txs[0].plannedStateBasis } } : {}),
       gasLimit: txs.length ? txs.reduce((x, t) => Math.max(x, Number(t.gasLimit)), 0) : null,
       costAtFeeWei: txs.length ? (BigInt(gasUsed) * feePerGas).toString() : null, paidWei: txs.length ? paid.toString() : null,
       note: entry?.state === "done" && !txs.length ? `not sent: ${entry.recognised ?? "already on the chain"}` : entry?.state === "failed" ? `failed${entry.failure ? ` at ${entry.failure.at}` : ""}` : txs.some((t) => t.status === "reverted") ? "includes a reverted transaction" : undefined,
@@ -956,7 +999,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
     ...(reservoir ? {
       stateGas: stateKnown ? stateGas : null, executionGas: stateKnown ? totalGas - stateGas : null,
       stateGasShare: stateKnown && totalGas ? Number((stateGas / totalGas).toFixed(4)) : null,
-      stateGasBasis: stateKnown ? "computed from each transaction's state diff (debug_traceTransaction prestateTracer): fresh slots × 97,920, accounts × 183,600, code bytes × 1,530; receipts carry no state gas" : "the node did not serve state diffs for every transaction",
+      stateGasBasis: stateKnown ? "computed from each transaction's state diff (debug_traceTransaction prestateTracer): fresh slots × 97,920, accounts × 183,600, code bytes × 1,530; receipts carry no state gas" : "no measured split for this run: the node did not serve a state diff (debug_traceTransaction) for every transaction. stateGas and executionGas are null, not zero; a step's `planned` holds the split its gas limit was sized from (a simulation, a reference's measurement or the static bound)",
       executionOverCap,
     } : {}),
   };
@@ -974,7 +1017,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
     "",
     `Plan \`${j.planHash}\`, factory \`${j.factory}\`, fee schedule ${o.feeSchedule}, hardfork ${o.hardfork}. Fee: ${j.fee.line}.`,
     `Cost is gas used × ${feePerGas} wei (at ${j.fee.feePerGas} a gas), in units of 10^18 wei. Paid is what the receipts say was charged.`,
-    ...(reservoir ? [`State gas is computed from each transaction's state diff (fresh slots × 97,920, accounts × 183,600, code bytes × 1,530); execution is gas used less state gas, the part EIP-7825's ${n(o.txGasCap ?? EIP7825_CAP)} cap counts.`] : []),
+    ...(reservoir ? [stateKnown ? `State gas is computed from each transaction's state diff (fresh slots × 97,920, accounts × 183,600, code bytes × 1,530); execution is gas used less state gas, the part EIP-7825's ${n(o.txGasCap ?? EIP7825_CAP)} cap counts.` : `No measured split for this run: the node did not serve a state diff for every transaction, so state gas and execution show "-" where it is missing. gas-table.json gives each such step the planned split its gas limit was sized from.`] : []),
     ...(j.fee.note ? [`Note: ${j.fee.note}.`] : []),
     "",
     row(["Step", "What", "Txs", "Gas limit", "Gas used", ...(reservoir ? ["State gas", "Execution"] : []), `Cost at ${j.fee.feePerGas}`, "Paid", "Note"]),
@@ -1005,9 +1048,10 @@ const USAGE = `usage: EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL -
                              with --owner and no key computes every address that follows from that owner
   --key-file PATH            the signing key, in a file only its owner can read (else the EFS_DEPLOY_KEY variable)
   --factory auto|arachnid|safe|0x…     default auto: Arachnid's proxy when it is on the chain, else Safe's.
-                             On Humanode (chains 14853 and 5234) auto is the Safe factory: mainnet has no Arachnid
-                             proxy and cannot get one (its presigned transaction offers 100 gwei against a 715,000
-                             gwei base fee), and a Testnet 5 rehearsal must predict mainnet's addresses.
+                             With this build, Humanode Testnet 5 (14853) needs --factory arachnid. There auto names
+                             the Safe factory, which is refused before anything is sent until the registry takes its
+                             factory as a constructor value. Humanode mainnet (5234) has no Arachnid proxy and cannot
+                             be deployed with this build at all.
   --fee-schedule prague|amsterdam|shanghai   default prague        --hardfork NAME   default: the fee schedule's name
   --tx-gas-cap N             the per-transaction cap (default 16,777,216; 30,000,000 with --fee-schedule shanghai).
                              prague and shanghai: no transaction's gas limit is above it; the tool holds this itself
@@ -1023,7 +1067,9 @@ const USAGE = `usage: EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL -
                              Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
                              total cost can move by a large factor at any runtime upgrade.
   --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
-  --gas-reference FILE       per-step gas of an earlier run, for the estimate (default gas/report.json)
+  --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
+                             state gas where the node has no debug_traceCall (default by schedule:
+                             deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
   --artifacts DIR            default $EFS_ARTIFACTS_DIR, else out/ of this checkout
   --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
@@ -1058,13 +1104,14 @@ async function main() {
   try {
     const o = parseCli(process.argv.slice(2));
     if (o.seed && o["no-seed"]) throw new FixtureError("USAGE", "--seed and --no-seed: give one", EXIT.USAGE);
-    // the tests' only hook: EFS_DEPLOY_TEST_KILL=<step id>:<before-send|after-send|after-step> ends this process with SIGKILL there
+    // the tests' hooks: EFS_DEPLOY_TEST_KILL=<step id>:<before-send|after-send|after-step> ends this process with SIGKILL
+    // there; EFS_DEPLOY_TEST_NO_DEBUG=1 never sends debug_traceCall or debug_traceTransaction, like a public endpoint
     const [killStep, killAt] = (process.env.EFS_DEPLOY_TEST_KILL ?? "").split(":");
     const result = await deploy({
       rpc: o.rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
       receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
-      verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, log,
+      verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", log,
     });
     if (json) print(result);
     process.exitCode = EXIT.OK;
