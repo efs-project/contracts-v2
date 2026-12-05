@@ -185,3 +185,15 @@ build, a snapshot (`pnpm fixture:snapshot -- --to DIR`) or a committed `artifact
 committed sample `release/efs-deployment.json` / `release/expected.json` is written only by
 `fixture:up -- --write-release` on the default configuration. Exit codes: 0 ok, 1 mismatch, 2 usage, 3 port or lease
 conflict, 4 not found or dead, 5 other failure. `pnpm test:tools` runs the registry and concurrency tests.
+
+## efs-deploy.mjs
+
+The network deployer: the same plan run against a JSON-RPC endpoint, documented in [RELEASE.md](RELEASE.md) "The
+network deployer". `EFS_DEPLOY_KEY=… pnpm deploy:network -- --rpc URL --chain-id N --owner 0x… --realm-salt 0x… --out
+DIR`. It refuses to send to an RPC that is not loopback without `--i-understand-this-is-a-live-network`, takes its key
+only from the environment or `--key-file`, uses a CREATE2 factory that is already on the chain after checking its
+runtime code hash, keeps every transaction under `--tx-gas-cap`, checks the signer's balance first, journals every
+transaction before sending it, resumes with `--resume`, verifies with the fixture's checks and writes the
+`efs-deployment.json` manifest and a per-step gas table. `--dry-run` reads the chain and sends nothing. It reuses the
+fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a local anvil
+before any network; nothing in this repository authorizes a deployment.

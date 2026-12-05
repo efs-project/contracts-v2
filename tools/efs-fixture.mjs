@@ -33,7 +33,7 @@ import { concat as concatHex, createPublicClient, createWalletClient, custom, de
 import { privateKeyToAccount } from "viem/accounts";
 import {
   ADMIN_SLOT, DEFAULTS, FACTORY, FACTORY_RUNTIME, FIXTURE_KEY, IMPLEMENTATION_SLOT,
-  FLOOR_LIMIT_FIELDS, buildPlan, domainSeparator, executionSet, jsonable, keys, limitsProfileId, planDocument, priceMismatches, root, toJSON, validate,
+  FLOOR_LIMIT_FIELDS, buildPlan, domainSeparator, executionSet, factoryOf, jsonable, keys, limitsProfileId, planDocument, priceMismatches, root, toJSON, validate,
 } from "./deploy-plan.mjs";
 import {
   DEFAULT_RANGES, EXIT, FixtureError, allocate, assertName, defaultName, gc as registryGc, instanceDir, leasePath, list as registryList,
@@ -64,14 +64,22 @@ const STATE_FILES = ["anvil.pid", "anvil.log", "fixture.json", "efs-deployment.j
 
 // ---- JSON-RPC with call counting -----------------------------------------------------------------------------------
 
-function rpcClient(url, { forbid = new Set(), timeoutMs = 60_000 } = {}) {
+/** `forbid`: methods refused before anything is sent. `allow`: when given, the only methods that may be sent (the
+ *  network deployer's list). A failure to reach the node, or a reply that is not JSON, is thrown with
+ *  `transport: true`, so a caller can tell "the node is unreachable" from "the node answered with an error". */
+function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 } = {}) {
   let id = 0;
   const counts = {};
   let envelopes = 0;
   const post = async (body) => {
     envelopes++;
-    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-    return res.json();
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      return await res.json();
+    } catch (e) {
+      e.transport = true;
+      throw e;
+    }
   };
   const unwrap = (method, j) => {
     if (j.error) {
@@ -81,7 +89,10 @@ function rpcClient(url, { forbid = new Set(), timeoutMs = 60_000 } = {}) {
     }
     return j.result;
   };
-  const guard = (method) => { if (forbid.has(method)) throw new Error(`${method} refused: the fixture signs every transaction locally (eth_sendRawTransaction)`); };
+  const guard = (method) => {
+    if (forbid.has(method)) throw new Error(`${method} refused: the fixture signs every transaction locally (eth_sendRawTransaction)`);
+    if (allow && !allow.has(method)) throw new Error(`${method} refused: not one of the methods this tool sends (${[...allow].join(", ")})`);
+  };
   const call = async (method, params = []) => {
     guard(method);
     counts[method] = (counts[method] ?? 0) + 1;
@@ -101,12 +112,13 @@ function rpcClient(url, { forbid = new Set(), timeoutMs = 60_000 } = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function clients(url, chainId, opts = {}) {
+/** `opts.key`: the local signing key (default the fixture key); the other options are rpcClient's. */
+function clients(url, chainId, { key = FIXTURE_KEY, pollingInterval = 50, ...opts } = {}) {
   const rpc = rpcClient(url, opts);
   const chain = defineChain({ id: chainId, name: `efs-fixture-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [url] } } });
   const transport = custom({ request: ({ method, params }) => rpc.call(method, params) });
-  const account = privateKeyToAccount(FIXTURE_KEY);
-  const pub = createPublicClient({ chain, transport, pollingInterval: 50 });
+  const account = privateKeyToAccount(key);
+  const pub = createPublicClient({ chain, transport, pollingInterval });
   const wallet = createWalletClient({ chain, transport, account });
   return { rpc, pub, wallet, account, chain };
 }
@@ -401,39 +413,46 @@ export async function receiptOrReport(pub, hash, { step = "?", sender = null, pi
   try {
     return await pub.waitForTransactionReceipt({ hash, timeout: timeoutMs });
   } catch (e) {
-    const ask = async (method, params = []) => { try { return await pub.request({ method, params }); } catch (x) { return `ERROR ${x.shortMessage ?? x.message}`.slice(0, 200); } };
-    const tx = await ask("eth_getTransactionByHash", [hash]);
-    const rc = await ask("eth_getTransactionReceipt", [hash]);
-    let alive = null;
-    if (pid !== null) { try { process.kill(pid, 0); alive = true; } catch { alive = false; } }
-    let logTail = null;
-    if (logPath) { try { logTail = readFileSync(logPath, "utf8").trim().split("\n").slice(-25); } catch (x) { logTail = `unreadable: ${x.message}`; } }
-    const found = {
-      step, hash, error: e.name, anvilPid: pid, anvilAlive: alive,
-      transaction: tx && typeof tx === "object" ? { blockNumber: tx.blockNumber, nonce: tx.nonce, gas: tx.gas, from: tx.from } : tx,
-      receipt: rc && typeof rc === "object" ? { blockNumber: rc.blockNumber, status: rc.status, gasUsed: rc.gasUsed } : rc,
-      head: await ask("eth_blockNumber"),
-      nonceLatest: sender ? await ask("eth_getTransactionCount", [sender, "latest"]) : null,
-      noncePending: sender ? await ask("eth_getTransactionCount", [sender, "pending"]) : null,
-      txpool: await ask("txpool_content"),
-      logTail,
-    };
+    const found = await whatTheChainKnew(pub, hash, { step, sender, pid, logPath, error: e.name });
     throw new Error(`no receipt for ${hash} within ${timeoutMs / 1000} s at step "${step}"; what the chain knew:\n${JSON.stringify(found, null, 2)}`, { cause: e });
   }
 }
 
+/** What the node says about a transaction that has no receipt: the transaction by hash, its receipt, the head, the
+ *  sender's latest and pending nonces and the pool's content; with `pid` and `logPath`, whether that anvil is alive
+ *  and the tail of its log. Every question is asked on its own, so an unreachable node shows as ERROR lines. */
+export async function whatTheChainKnew(pub, hash, { step = "?", sender = null, pid = null, logPath = null, error = null, pool = true } = {}) {
+  const ask = async (method, params = []) => { try { return await pub.request({ method, params }); } catch (x) { return `ERROR ${x.shortMessage ?? x.message}`.slice(0, 200); } };
+  const tx = await ask("eth_getTransactionByHash", [hash]);
+  const rc = await ask("eth_getTransactionReceipt", [hash]);
+  let alive = null;
+  if (pid !== null) { try { process.kill(pid, 0); alive = true; } catch { alive = false; } }
+  let logTail = null;
+  if (logPath) { try { logTail = readFileSync(logPath, "utf8").trim().split("\n").slice(-25); } catch (x) { logTail = `unreadable: ${x.message}`; } }
+  return {
+    step, hash, error, anvilPid: pid, anvilAlive: alive,
+    transaction: tx && typeof tx === "object" ? { blockNumber: tx.blockNumber, nonce: tx.nonce, gas: tx.gas, from: tx.from } : tx,
+    receipt: rc && typeof rc === "object" ? { blockNumber: rc.blockNumber, status: rc.status, gasUsed: rc.gasUsed } : rc,
+    head: await ask("eth_blockNumber"),
+    nonceLatest: sender ? await ask("eth_getTransactionCount", [sender, "latest"]) : null,
+    noncePending: sender ? await ask("eth_getTransactionCount", [sender, "pending"]) : null,
+    txpool: pool ? await ask("txpool_content") : null,
+    logTail,
+  };
+}
+
 async function deploy({ plan, rpc, pub, wallet, log, instance = {} }) {
-  const { read } = bind(plan);
   const journal = [];
-  const record = async (step, hash) => {
+  const record = async (step, hash, publication) => {
     const r = await receiptOrReport(pub, hash, { step: step.id, sender: wallet.account.address, pid: instance.pid ?? null, logPath: instance.log ?? null });
     assert.equal(r.status, "success", `${step.id} reverted (${hash})`);
-    journal.push({ id: step.id, label: step.label ?? step.contract, txHash: hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash, gasUsed: Number(r.gasUsed) });
+    journal.push({ id: step.id, label: step.label ?? step.contract, txHash: hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash, gasUsed: Number(r.gasUsed), publication });
     return r;
   };
   const codeAt = async (a) => (await pub.getCode({ address: a })) ?? "0x";
 
   // F0: the deterministic-deployment factory from its public presigned transaction
+  assert.equal(plan.factory, FACTORY.address, "the fixture creates Arachnid's factory; a plan for another factory is run by tools/efs-deploy.mjs");
   let factoryMethod = "presigned-tx";
   if ((await codeAt(FACTORY.address)) === "0x") {
     const fund = await wallet.sendTransaction({ to: FACTORY.deployer, value: FACTORY.fundWei });
@@ -449,49 +468,93 @@ async function deploy({ plan, rpc, pub, wallet, log, instance = {} }) {
   } else factoryMethod = "preexisting";
   assert.equal(await codeAt(FACTORY.address), FACTORY_RUNTIME(), "factory runtime != the presigned transaction's runtime");
 
-  const send = async (step, to, data) => record(step, await wallet.sendTransaction({ to, data }));
-  const ledger = plan.addresses.ledgerProxy;
-  for (const step of plan.steps) {
-    if (step.kind === "FACTORY") continue;
-    if (step.kind === "CREATE2" || step.id.startsWith("G11.")) {
-      if ((await codeAt(step.address)) === "0x") await send(step, step.kind === "CREATE2" ? FACTORY.address : step.to, step.data);
-      const code = await codeAt(step.address);
-      assert.equal(keccak256(code), step.runtimeCodehash, `${step.id} ${step.contract}: runtime codehash differs from the plan`);
-    } else if (step.id === "G18") {
-      if ((await read(pub, step.to, "RealmGenesis", "controller")) === zeroAddress) await send(step, step.to, step.data);
-      for (const c of step.creates) assert.equal(keccak256(await codeAt(c.address)), c.runtimeCodehash, `G18 ${c.label}: runtime codehash differs from the plan`);
-    } else if (step.id === "G20") {
-      if ((await read(pub, ledger, "LedgerCore", "revision")) === 0) await send(step, step.to, step.data);
-      // on a resumed deployment the Realm may already be past genesis (G20b); the genesis set is checked only while it is live
-      if ((await read(pub, ledger, "LedgerCore", "revision")) === 1) assert.equal(await read(pub, ledger, "LedgerCore", "executionSet"), plan.genesisActivation.expectedExecutionSet, "G20 executionSet");
-    } else if (step.id === "G20b") {
-      if ((await read(pub, ledger, "LedgerCore", "revision")) === 1) await send(step, step.to, step.data);
-      assert.equal(await read(pub, ledger, "LedgerCore", "revision"), plan.activation.revision, "G20b revision");
-      assert.equal(await read(pub, ledger, "LedgerCore", "executionSet"), plan.activation.expectedExecutionSet, "G20b executionSet");
-    } else if (["R3", "R4", "R9", "R10", "R11"].includes(step.id)) {
-      const [l, kind, reader] = step.args;
-      const listed = await read(pub, step.to, "ReaderDirectory", "readers", [l, kind, 0, 16]);
-      if (!listed[0].some((x) => x.toLowerCase() === reader.toLowerCase())) await send(step, step.to, step.data);
-    } else if (step.id.startsWith("G21.")) {
-      await send(step, step.to, step.data);
-    } else if (step.kind === "EXECUTE") {
-      // already done: its subject exists, or (a chunk-only publication) its last record does
-      if (step.marker?.subject && (await read(pub, ledger, "LedgerCore", "subjectCreatedAt", [step.marker.subject])) !== 0n) continue;
-      if (step.marker?.record && (await read(pub, ledger, "LedgerCore", "recordHeader", [step.marker.record]))[0] !== pad("0x", { size: 32 })) continue;
-      await execute(pub, wallet, plan, step, instance);
-      const r = await pub.getTransactionReceipt({ hash: step.txHash });
-      journal.push({ id: step.id, label: step.label, txHash: step.txHash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash, gasUsed: Number(r.gasUsed), publication: step.publication });
-    }
-  }
+  await runPlanSteps({
+    plan, pub, sender: wallet.account.address,
+    send: async (step, { to, data, publication }) => record(step, await wallet.sendTransaction({ to, data }), publication),
+  });
   return { journal, factoryMethod };
 }
 
-/** One native publication with both expectations bound (design Q22; `EfsNative.currentBind`). */
-async function execute(pub, wallet, plan, step, instance = {}) {
+/**
+ * Every step of the plan after F0, in order, against the chain behind `pub`. Each step is first looked for on the
+ * chain: a step whose effect is already there is not sent again, so a run that stopped anywhere can be run again
+ * and ends in the same state. A step that is needed goes through `send(step, {to, data, publication})`, which must
+ * resolve with the receipt once the transaction is mined with status "success" (and reject otherwise).
+ *   - CREATE2 and G11 (a descriptor blob): the address holds no code → send; then its code hash must be the plan's
+ *     (an address that already holds other code stops the run);
+ *   - G18: RealmGenesis.controller() is zero → send; then the five creations' code hashes;
+ *   - G20, G20b: the ledger's revision; then the execution set;
+ *   - R3… (a ReaderDirectory listing): the reader is not listed yet → send;
+ *   - G21 (a registration): the Type has no row yet → send; then its rule instance must be the plan's;
+ *   - EXECUTE (a seed publication): its marker (the subject it creates, or its last record) is absent → send.
+ * `onStep(step, {sent, receipt, why})` is called after each step. Used by the fixture's `up` and by the network
+ * deployer (tools/efs-deploy.mjs), which differ only in how a transaction is sent.
+ */
+export async function runPlanSteps({ plan, pub, sender, send, onStep = () => {} }) {
+  const { read } = bind(plan);
+  const codeAt = async (a) => (await pub.getCode({ address: a })) ?? "0x";
+  const ledger = plan.addresses.ledgerProxy;
+  const tx = (step, more = {}) => send(step, { to: step.to, data: step.data, ...more });
+  for (const step of plan.steps) {
+    if (step.kind === "FACTORY") continue;
+    let receipt = null;
+    let why = "already on the chain";
+    if (step.kind === "CREATE2" || step.id.startsWith("G11.")) {
+      const before = await codeAt(step.address);
+      if (before === "0x") receipt = await tx(step, step.kind === "CREATE2" ? { to: plan.factory } : {});
+      const code = receipt ? await codeAt(step.address) : before;
+      assert.equal(keccak256(code), step.runtimeCodehash, `${step.id} ${step.contract}: ${receipt ? "the created runtime's" : `${step.address} already holds other code; its`} codehash differs from the plan`);
+      why = "the address holds the planned code";
+    } else if (step.id === "G18") {
+      if ((await read(pub, step.to, "RealmGenesis", "controller")) === zeroAddress) receipt = await tx(step);
+      for (const c of step.creates) assert.equal(keccak256(await codeAt(c.address)), c.runtimeCodehash, `G18 ${c.label}: runtime codehash differs from the plan`);
+      why = "RealmGenesis has run";
+    } else if (step.id === "G20") {
+      if ((await read(pub, ledger, "LedgerCore", "revision")) === 0) receipt = await tx(step);
+      // on a resumed deployment the Realm may already be past genesis (G20b); the genesis set is checked only while it is live
+      if ((await read(pub, ledger, "LedgerCore", "revision")) === 1) assert.equal(await read(pub, ledger, "LedgerCore", "executionSet"), plan.genesisActivation.expectedExecutionSet, "G20 executionSet");
+      why = "the ledger is past revision 0";
+    } else if (step.id === "G20b") {
+      if ((await read(pub, ledger, "LedgerCore", "revision")) === 1) receipt = await tx(step);
+      assert.equal(await read(pub, ledger, "LedgerCore", "revision"), plan.activation.revision, "G20b revision");
+      assert.equal(await read(pub, ledger, "LedgerCore", "executionSet"), plan.activation.expectedExecutionSet, "G20b executionSet");
+      why = `the ledger is at revision ${plan.activation.revision}`;
+    } else if (["R3", "R4", "R9", "R10", "R11"].includes(step.id)) {
+      const [l, kind, reader] = step.args;
+      const listed = await read(pub, step.to, "ReaderDirectory", "readers", [l, kind, 0, 16]);
+      if (!listed[0].some((x) => x.toLowerCase() === reader.toLowerCase())) receipt = await tx(step);
+      why = "the reader is listed";
+    } else if (step.id.startsWith("G21.")) {
+      const instance = plan.profile.find((p) => p.typeId === step.typeId).instance;
+      const row = async () => (await read(pub, step.to, "TypeRegistry", "typeInfo", [step.typeId])).mandatory;
+      if ((await row()) === zeroAddress) receipt = await tx(step);
+      assert.equal((await row()).toLowerCase(), instance.toLowerCase(), `${step.id} ${step.type}: the registry's rule instance differs from the plan`);
+      why = "the Type is registered";
+    } else if (step.kind === "EXECUTE") {
+      // already done: its subject exists, or (a chunk-only publication) its last record does
+      const done = (step.marker?.subject && (await read(pub, ledger, "LedgerCore", "subjectCreatedAt", [step.marker.subject])) !== 0n)
+        || (step.marker?.record && (await read(pub, ledger, "LedgerCore", "recordHeader", [step.marker.record]))[0] !== pad("0x", { size: 32 }));
+      if (!done) {
+        const p = await publication(pub, plan, step, sender);
+        receipt = await send(step, { to: ledger, data: p.data, publication: p.publication });
+        step.txHash = receipt.transactionHash;
+        step.publication = p.publication;
+        step.nonce = p.nonce;
+        step.ctx = p.ctx;
+      }
+      why = "its marker (the subject it creates, or its last record) is on the ledger";
+    }
+    await onStep(step, { sent: !!receipt, receipt, why });
+  }
+}
+
+/** One native publication with both expectations bound (design Q22; `EfsNative.currentBind`): its calldata for the
+ *  ledger as it stands now, and the publication number a simulation returns. */
+async function publication(pub, plan, step, sender) {
   const { read, abiOf } = bind(plan);
   const ledger = plan.addresses.ledgerProxy;
   const actions = step.actions.map((a) => ({ ...a, expectedRevision: BigInt(a.expectedRevision) }));
-  const principal = keys.principal(wallet.account.address);
+  const principal = keys.principal(sender);
   const [nonce] = await read(pub, ledger, "LedgerCore", "nonceOf", [principal]);
   const ctx = {
     nonce,
@@ -500,15 +563,9 @@ async function execute(pub, wallet, plan, step, instance = {}) {
     expectedAcceptanceProfile: await read(pub, plan.addresses.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]),
   };
   const data = encodeFunctionData({ abi: abiOf("LedgerCore"), functionName: "execute", args: [actions, step.bodies, ctx, "0x"] });
-  const sim = await pub.call({ account: wallet.account.address, to: ledger, data });
-  const [publication] = decodeFunctionResult({ abi: abiOf("LedgerCore"), functionName: "execute", data: sim.data });
-  const hash = await wallet.sendTransaction({ to: ledger, data });
-  const r = await receiptOrReport(pub, hash, { step: step.id, sender: wallet.account.address, pid: instance.pid ?? null, logPath: instance.log ?? null });
-  assert.equal(r.status, "success", `${step.id} reverted`);
-  step.txHash = hash;
-  step.publication = Number(publication);
-  step.nonce = Number(nonce);
-  step.ctx = jsonable(ctx);
+  const sim = await pub.call({ account: sender, to: ledger, data });
+  const [number] = decodeFunctionResult({ abi: abiOf("LedgerCore"), functionName: "execute", data: sim.data });
+  return { data, publication: Number(number), nonce: Number(nonce), ctx: jsonable(ctx) };
 }
 
 /** The seeded folder's first page through FilesPageReader.listDirectory and the seeded file's record through
@@ -535,7 +592,10 @@ async function readEstimates(rpc, plan, from) {
   return out;
 }
 
-async function deploymentDocument({ plan, planHash, pub, url, factoryMethod, journal, account, signer, chain }) {
+/** The `efs-deployment/1` document of a deployed plan, read back from the chain. The network deployer
+ *  (tools/efs-deploy.mjs) calls it too and then replaces the fields that describe the fixture itself (factory, actors,
+ *  signing, rpc, chain, evidenceGrade). */
+export async function deploymentDocument({ plan, planHash, pub, url, factoryMethod, journal, account, signer, chain }) {
   const { read } = bind(plan);
   const a = plan.addresses;
   const relPath = join(relDir(plan), "release.json");
@@ -628,7 +688,7 @@ async function listedReaders(pub, plan) {
   return out;
 }
 
-function expectedDocument(plan, deployment) {
+export function expectedDocument(plan, deployment) {
   const s = plan.seed;
   const t = deployment.typeIds;
   const records = [
@@ -700,21 +760,50 @@ async function readTree(read, pub, plan, id, out = { chunks: 0, spans: 0 }) {
  * "release" = the committed sample), home, log. Returns {ok, failures, …}; ok false = exit 1.
  */
 export async function verify(o = {}) {
-  const log = o.log ?? quiet;
   const home = o.home ?? registryHome();
   const lease = requireLease(resolveName(o.name, home), home);
-  const docDir = o.documents ? resolve(root, o.documents) : lease.stateDir;
+  const hardfork = lease.hardfork ?? "prague";
+  const cap = HARDFORKS[hardfork]?.txGasCap ?? null;
+  return verifyChain({
+    name: lease.name, url: lease.url, chainId: lease.chainId, realmSalt: lease.realmSalt, artifacts: lease.artifacts,
+    docDir: o.documents ? resolve(root, o.documents) : lease.stateDir,
+    missingHint: o.documents ? "" : ` (instance ${lease.name} has not finished up: state ${lease.state})`,
+    signerCapable: lease.signerCapable,
+    // the chain's rules: the recorded snapshot, and the per-transaction gas cap actually enforced (a refused
+    // transaction changes no state, so this probe is safe to repeat on a local chain)
+    rules: { hardfork, feeSchedule: HARDFORKS[hardfork]?.feeSchedule, txGasCap: cap, txGasCapEnforced: cap !== null },
+    probeTxGasCap: cap !== null,
+    planFile: lease.plan ?? null,
+    extraDocuments: [[leasePath(lease.name, home), "efs-fixture-lease-1.schema.json"]],
+    log: o.log,
+  });
+}
+
+/**
+ * The checks of `verify`, against any chain: `url` and `chainId`, the plan's parameters (`realmSalt`, `artifacts`,
+ * and `planOptions` for a plan that is not the fixture's: factory, key, floorSchedule), and the documents in `docDir`
+ * (efs-deployment.json and expected.json). `rules` is what the deployment document must say about the chain
+ * (hardfork, feeSchedule, txGasCap, txGasCapEnforced) and `signerCapable` what the node must say about unlocked
+ * accounts. `probeTxGasCap` sends one signed transaction above the cap, which must be refused: a local chain only,
+ * never a network (the network deployer passes false). `strictBlockGasLimit: false` leaves the block gas limit out
+ * of the comparison (it moves on a live chain). `gasModelSchedule` names the release's gas-model schedule whose floor
+ * prices the Realm must have (default `rules.feeSchedule`). Sends nothing else; every other check is a read.
+ */
+export async function verifyChain({
+  name, url, chainId, realmSalt, artifacts, planOptions = {}, docDir, missingHint = "", signerCapable, rules, probeTxGasCap = false, strictBlockGasLimit = true,
+  gasModelSchedule = rules.feeSchedule, planFile: planFileOption = null, extraDocuments = [], rpcOptions = { forbid: UNSIGNED }, label = "efs-fixture verify", log = quiet,
+}) {
   const depPath = join(docDir, "efs-deployment.json");
   const expPath = join(docDir, "expected.json");
-  for (const p of [depPath, expPath]) if (!existsSync(p)) fail("NO_DOCUMENTS", `${p} is missing${o.documents ? "" : ` (instance ${lease.name} has not finished up: state ${lease.state})`}`, EXIT.NOT_FOUND);
+  for (const p of [depPath, expPath]) if (!existsSync(p)) fail("NO_DOCUMENTS", `${p} is missing${missingHint}`, EXIT.NOT_FOUND);
   const dep = JSON.parse(readFileSync(depPath, "utf8"));
   const exp = JSON.parse(readFileSync(expPath, "utf8"));
-  if (dep.chainId !== lease.chainId || dep.realmSalt !== lease.realmSalt) {
-    fail("DOCUMENTS_MISMATCH", `${depPath} describes chain ${dep.chainId} / salt ${dep.realmSalt}, instance ${lease.name} runs chain ${lease.chainId} / salt ${lease.realmSalt}`, EXIT.MISMATCH);
+  if (dep.chainId !== chainId || dep.realmSalt !== realmSalt) {
+    fail("DOCUMENTS_MISMATCH", `${depPath} describes chain ${dep.chainId} / salt ${dep.realmSalt}, instance ${name} runs chain ${chainId} / salt ${realmSalt}`, EXIT.MISMATCH);
   }
-  const { rpc, pub } = clients(lease.url, lease.chainId, { forbid: UNSIGNED });
+  const { rpc, pub } = clients(url, chainId, rpcOptions);
   let plan;
-  try { plan = await buildPlan({ chainId: lease.chainId, realmSalt: lease.realmSalt, artifacts: lease.artifacts }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`, EXIT.FAILURE); }
+  try { plan = await buildPlan({ chainId, realmSalt, artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`, EXIT.FAILURE); }
   const a = plan.addresses;
   const { read, abiOf } = bind(plan);
   const REL = relDir(plan);
@@ -727,20 +816,18 @@ export async function verify(o = {}) {
   };
   const code = async (addr) => (await pub.getCode({ address: addr })) ?? "0x";
 
-  // 0. the instance: its lease, its chain id and what anvil says about signing
-  eq("instance chainId", Number(await rpc.call("eth_chainId")), lease.chainId);
-  const unlocked = (await rpc.call("eth_accounts")).length;
-  eq("instance signerCapable", unlocked > 0, lease.signerCapable);
-  // the chain's rules: the recorded snapshot, and the per-transaction gas cap actually enforced (a refused
-  // transaction changes no state, so this probe is safe to repeat)
-  const hardfork = lease.hardfork ?? "prague";
-  const cap = HARDFORKS[hardfork]?.txGasCap ?? null;
+  // 0. the instance: its chain id, what the node says about signing, and the chain's rules as recorded
+  eq("instance chainId", Number(await rpc.call("eth_chainId")), chainId);
+  // a node that does not serve eth_accounts holds no account
+  const unlocked = (await rpc.call("eth_accounts").catch((e) => { if (e.transport) throw e; return []; })).length;
+  eq("instance signerCapable", unlocked > 0, signerCapable);
+  const { hardfork, txGasCap: cap } = rules;
   const latest = await pub.getBlock({ blockTag: "latest" });
-  eq("instance feeSchedule", dep.chain?.feeSchedule, HARDFORKS[hardfork]?.feeSchedule);
-  eq("instance chain", [dep.chain?.hardfork, dep.chain?.txGasCap, dep.chain?.txGasCapEnforced, dep.chain?.blockGasLimit], [hardfork, cap, cap !== null, Number(latest.gasLimit)]);
-  if (cap !== null) {
+  eq("instance feeSchedule", dep.chain?.feeSchedule, rules.feeSchedule);
+  eq("instance chain", [dep.chain?.hardfork, dep.chain?.txGasCap, dep.chain?.txGasCapEnforced, ...(strictBlockGasLimit ? [dep.chain?.blockGasLimit] : [])], [hardfork, cap, rules.txGasCapEnforced, ...(strictBlockGasLimit ? [Number(latest.gasLimit)] : [])]);
+  if (probeTxGasCap) {
     const key = privateKeyToAccount(FIXTURE_KEY);
-    const probe = await key.signTransaction({ chainId: lease.chainId, type: "eip1559", to: key.address, value: 0n, gas: BigInt(cap) + 1n, nonce: await pub.getTransactionCount({ address: key.address }), maxFeePerGas: (latest.baseFeePerGas ?? 0n) * 2n + 1_000_000_000n, maxPriorityFeePerGas: 0n });
+    const probe = await key.signTransaction({ chainId, type: "eip1559", to: key.address, value: 0n, gas: BigInt(cap) + 1n, nonce: await pub.getTransactionCount({ address: key.address }), maxFeePerGas: (latest.baseFeePerGas ?? 0n) * 2n + 1_000_000_000n, maxPriorityFeePerGas: 0n });
     let refusal = null;
     try { await rpc.call("eth_sendRawTransaction", [probe]); } catch (e) { refusal = e.rpc?.message ?? e.message; }
     eq("instance txGasCap-enforced", refusal !== null, true);
@@ -750,10 +837,11 @@ export async function verify(o = {}) {
   // 1. the plan reproduces from the artifacts, and the published documents agree with it
   const planHash = planDocument(plan).planHash;
   eq("documents planHash", dep.planHash, planHash);
-  const planFile = lease.plan ?? join(plan.local.repoRoot, "deploy/plan.json");
+  const planFile = planFileOption ?? join(plan.local.repoRoot, "deploy/plan.json");
   if (existsSync(planFile)) {
     const onDisk = JSON.parse(readFileSync(planFile, "utf8"));
-    if (onDisk.chainId === plan.chainId && onDisk.realmSalt === plan.realmSalt) eq("documents deploy/plan.json", onDisk.planHash, planHash);
+    // the file is this plan's only when every parameter is the same (the committed one: Arachnid's factory, the fixture key)
+    if (onDisk.chainId === plan.chainId && onDisk.realmSalt === plan.realmSalt && onDisk.factory === plan.factory && onDisk.owner === plan.owner && JSON.stringify(onDisk.limits) === JSON.stringify(plan.limits)) eq("documents deploy/plan.json", onDisk.planHash, planHash);
   }
   eq("documents ledger", dep.ledger, a.ledgerProxy);
   eq("documents executionSet", exp.executionSet, plan.activation.expectedExecutionSet);
@@ -767,7 +855,7 @@ export async function verify(o = {}) {
   const docs = [
     [planFile, "efs-deploy-plan-1.schema.json"], [join(REL, "release.json"), "efs-contracts-release-1.schema.json"], [join(REL, "errors.json"), "efs-errors-1.schema.json"],
     [join(plan.local.repoRoot, "gas/report.json"), "efs-gas-report-1.schema.json"], [depPath, "efs-deployment-1.schema.json"], [expPath, "efs-fixture-expected-1.schema.json"],
-    [leasePath(lease.name, home), "efs-fixture-lease-1.schema.json"],
+    ...extraDocuments,
   ];
   for (const [file, schema] of docs) {
     if (!existsSync(file)) continue;
@@ -777,8 +865,10 @@ export async function verify(o = {}) {
   }
 
   // 2. every address and runtime: byte-exact against the artifact with the planned immutables
-  eq("code factory", await code(FACTORY.address), FACTORY_RUNTIME());
-  eq("code factory-codehash", keccak256(FACTORY_RUNTIME()), "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989");
+  // the plan's factory (Arachnid's for the fixture) holds the pinned runtime: every known factory has the same 69 bytes
+  const factory = factoryOf(plan.factory);
+  eq("code factory", await code(factory.address), FACTORY_RUNTIME());
+  eq("code factory-codehash", keccak256(FACTORY_RUNTIME()), factory.runtimeCodehash);
   const harness = plan.local.harnessFactoryRuntime;
   const harnessNote = harness === null ? "not present (a release directory without the test harness)" : harness === FACTORY_RUNTIME() ? "matches" : `differs (${(harness.length - 2) / 2} bytes vs ${(FACTORY_RUNTIME().length - 2) / 2}; see HARNESS-BUG in tools/RELEASE.md)`;
   for (const [label, u] of Object.entries(plan.units)) {
@@ -957,7 +1047,7 @@ export async function verify(o = {}) {
     const floorSources = {};
     for (const [s, sched] of Object.entries(relModel?.schedules ?? {})) wmSources[`release.json gasModel.schedules.${s}.floor.workModel`] = sched.floor?.workModel;
     for (const [s, prof] of Object.entries(model?.profiles ?? {})) wmSources[`gas/model.json profiles.${s}.floor.workModel`] = prof.floor?.workModel;
-    const sched = HARDFORKS[hardfork]?.feeSchedule;
+    const sched = gasModelSchedule;
     floorSources[`release.json gasModel.schedules.${sched}.floor.limits`] = relModel?.schedules?.[sched]?.floor?.limits;
     if (model) floorSources[`gas/model.json profiles.${sched}.floor.limits`] = model.profiles?.[sched]?.floor?.limits;
     const misses = [
@@ -1106,16 +1196,16 @@ export async function verify(o = {}) {
   if (coldCalls > 9 || coldEnvelopes > 2) failures.push(`coldpin bound: ${coldCalls} calls / ${coldEnvelopes} envelopes`);
 
   const total = Object.values(checked).reduce((x, y) => x + y, 0);
-  log(`efs-fixture verify ${lease.name}: ${total} checks (${Object.entries(checked).map(([k, v]) => `${k} ${v}`).join(", ")})`);
-  log(`efs-fixture verify: documents ${pretty(docDir)}; test/harness/doubles/Factory.sol RUNTIME ${harnessNote}`);
-  log(`efs-fixture verify: describe() fields not compared: ${uncheckedDescribe.length ? uncheckedDescribe.join(", ") : "none"}`);
-  log(`efs-fixture verify: cold pin = ${coldCalls} logical calls in ${coldEnvelopes} HTTP envelopes (${Object.entries(coldCounts).map(([k, v]) => `${k}×${v}`).join(", ")}); design bound ≤ 9 calls, ≤ 2 envelopes`);
+  log(`${label} ${name}: ${total} checks (${Object.entries(checked).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+  log(`${label}: documents ${pretty(docDir)}; test/harness/doubles/Factory.sol RUNTIME ${harnessNote}`);
+  log(`${label}: describe() fields not compared: ${uncheckedDescribe.length ? uncheckedDescribe.join(", ") : "none"}`);
+  log(`${label}: cold pin = ${coldCalls} logical calls in ${coldEnvelopes} HTTP envelopes (${Object.entries(coldCounts).map(([k, v]) => `${k}×${v}`).join(", ")}); design bound ≤ 9 calls, ≤ 2 envelopes`);
   if (failures.length) {
-    log(`efs-fixture verify: ${failures.length} mismatch(es):`);
+    log(`${label}: ${failures.length} mismatch(es):`);
     for (const f of failures) log(`  ${f}`);
-  } else log("efs-fixture verify: OK — every address, runtime, describe() field, executionSet(), manifestHash(), Type id and seed row matches");
+  } else log(`${label}: OK — every address, runtime, describe() field, executionSet(), manifestHash(), Type id and seed row matches`);
   return {
-    ok: failures.length === 0, command: "verify", name: lease.name, rpcUrl: lease.url, chainId: lease.chainId, documents: docDir,
+    ok: failures.length === 0, command: "verify", name, rpcUrl: url, chainId, documents: docDir,
     checks: total, byGroup: checked, failures, uncheckedDescribe, harnessFactory: harnessNote,
     coldPin: { calls: coldCalls, envelopes: coldEnvelopes, counts: coldCounts, bound: { calls: 9, envelopes: 2 } },
   };

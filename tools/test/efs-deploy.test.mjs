@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT
+// The network deployer (tools/efs-deploy.mjs), rehearsed on one local anvil that this file starts on 127.0.0.1 under
+// a watchdog and stops by its own pid. The chain is started with --disable-default-create2-deployer, so it has no
+// factory until a test places one with anvil_setCode; every case starts from a snapshot of that empty chain.
+//
+//   - the refusals that send nothing: an RPC that is not loopback, a key on the command line, a wrong chain id, an
+//     owner that is not the signer, no factory, a factory with other code, the Safe factory alone (this build's
+//     TypeRegistry registers rule instances only from Arachnid's address), an unfunded signer, a gas cap too small;
+//   - a dry run; a whole deployment, verified, with its manifest valid against the schema; running it again;
+//   - the same deployment killed (SIGKILL) at seven points and resumed each time, ending in the same verified state;
+//   - the receipt wait: an unreachable node and an unmined transaction are two different failures;
+//   - what the tool knows about Humanode: the Safe factory by default, the gas ceiling, the fixed base fee.
+//
+// The signing key is the public fixture key (tools/deploy-plan.mjs FIXTURE_KEY), handed over in the environment.
+//
+//   node --test tools/test/efs-deploy.test.mjs
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { privateKeyToAccount } from "viem/accounts";
+import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, validate } from "../deploy-plan.mjs";
+import { CHAIN_RULES, LIVE_FLAG, deploy, findFactory, isLoopback, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
+
+const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
+const CHAIN_ID = 3133710;
+const OWNER = privateKeyToAccount(FIXTURE_KEY).address;
+const SALT = DEFAULTS.realmSalt;
+const tmp = mkdtempSync(join(tmpdir(), "efs-deploy-test-"));
+const env = { EFS_DEPLOY_KEY: FIXTURE_KEY };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let anvil = null; // {pid, startTime, command}
+let url = null;
+let empty = null; // snapshot id of the chain with no factory
+let planError = null;
+let whole = null; // the uninterrupted deployment, for the resumed one to equal
+
+const rpc = async (method, params = []) => {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const j = await res.json();
+  if (j.error) throw new Error(`${method}: ${j.error.message}`);
+  return j.result;
+};
+const nonce = async () => Number(await rpc("eth_getTransactionCount", [OWNER, "latest"]));
+/** Nothing has been sent since the snapshot: the signer's nonce and the head are where they started. */
+const untouched = async () => assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], [0, 0], "a refusal sends nothing");
+/** Back to the empty chain, then the factories this case wants. */
+async function chain({ arachnid = false, safe = false } = {}) {
+  assert.equal(await rpc("evm_revert", [empty]), true);
+  empty = await rpc("evm_snapshot");
+  if (arachnid) await rpc("anvil_setCode", [FACTORIES.arachnid.address, FACTORY_RUNTIME()]);
+  if (safe) await rpc("anvil_setCode", [FACTORIES.safe.address, FACTORY_RUNTIME()]);
+}
+const options = (more = {}) => ({ rpc: url, chainId: CHAIN_ID, owner: OWNER, realmSalt: SALT, env, ...more });
+const refused = async (promise, code) => {
+  const e = await promise.then(() => null, (x) => x);
+  assert.ok(e, `expected ${code}, but the call succeeded`);
+  assert.equal(e.code, code, e.message);
+  return e;
+};
+
+before(async () => {
+  try { await buildPlan(); } catch (e) { planError = e.message.split("\n")[0]; return; }
+  const home = join(tmp, "registry");
+  for (let attempt = 0; attempt < 5 && !anvil; attempt++) {
+    const lease = await allocate({ kind: "chain", name: `efs-deploy-test-${attempt}`, range: [8700, 8799], ttl: 900, home });
+    const fd = openSync(join(tmp, `anvil-${attempt}.log`), "w");
+    // perl execs anvil, so the pid is anvil's own and it ends after 900 s whatever happens to this test
+    const child = spawn("perl", ["-e", "alarm 900; exec @ARGV", "anvil", "--host", "127.0.0.1", "--port", String(lease.port), "--chain-id", String(CHAIN_ID), "--hardfork", "prague", "--gas-limit", "60000000", "--disable-default-create2-deployer"], { detached: true, stdio: ["ignore", fd, fd] });
+    closeSync(fd);
+    child.unref();
+    url = `http://127.0.0.1:${lease.port}`;
+    for (let i = 0; i < 200 && child.exitCode === null; i++) {
+      await sleep(50);
+      const p = procInfo(child.pid);
+      if (!p || !/^(\S*\/)?anvil\s/.test(p.command)) continue;
+      try { if (Number(await rpc("eth_chainId")) === CHAIN_ID) { anvil = p; break; } } catch { /* not listening yet */ }
+    }
+    release(lease.name, home);
+    if (!anvil) { try { process.kill(child.pid, "SIGKILL"); } catch { /* it never started: the port was taken */ } }
+  }
+  assert.ok(anvil, "anvil did not start on any port from 8700 to 8799");
+  assert.equal(await rpc("eth_getCode", [FACTORIES.arachnid.address, "latest"]), "0x", "the chain starts without a factory");
+  empty = await rpc("evm_snapshot");
+});
+
+after(async () => {
+  // only the anvil this file started, and only while that pid is still that process
+  if (anvil && procMatches(anvil)) {
+    process.kill(anvil.pid, "SIGTERM");
+    for (let i = 0; i < 50 && procInfo(anvil.pid); i++) await sleep(100);
+    if (procInfo(anvil.pid)) process.kill(anvil.pid, "SIGKILL");
+  }
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+test("a loopback RPC is 127.0.0.0/8, ::1 or localhost; anything else is a network", () => {
+  for (const u of ["http://127.0.0.1:8545", "http://localhost:8545", "http://[::1]:8545", "https://127.9.9.9"]) assert.equal(isLoopback(u), true, u);
+  for (const u of ["https://rpc.example.org", "http://127.0.0.1.example.org:8545", "http://10.0.0.5:8545", "http://0.0.0.0:8545", "ws://127.0.0.1:8545", "not a url"]) assert.equal(isLoopback(u), false, u);
+  assert.equal(shownRpc("http://127.0.0.1:8545/x"), "http://127.0.0.1:8545/x");
+  assert.ok(!shownRpc("https://rpc.example.org/v2/SECRET?key=SECRET").includes("SECRET"), "a provider key in the path or query is never written down");
+});
+
+test("an RPC that is not loopback is refused without the long flag, and nothing is fetched", async () => {
+  const real = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
+  try {
+    const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 14853, owner: OWNER, realmSalt: SALT, out: join(tmp, "live"), env }), "LIVE_NETWORK");
+    assert.match(e.message, new RegExp(LIVE_FLAG));
+    assert.ok(!e.message.includes("SECRET"));
+    assert.equal(fetched, 0);
+  } finally { globalThis.fetch = real; }
+});
+
+test("the key comes from the environment or a file only its owner can read, never from the command line", async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const cli = (args, e = {}) => spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--dry-run", ...args], { encoding: "utf8", env: { PATH: process.env.PATH, ...e } });
+  const onArgv = cli(["--key", FIXTURE_KEY]);
+  assert.equal(onArgv.status, 2);
+  assert.match(onArgv.stderr, /never given on the command line/);
+  const none = cli([]);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /BAD_KEY: no signing key/);
+  const bad = cli([], { EFS_DEPLOY_KEY: "0x1234" });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /not 64 hex digits/);
+  for (const r of [onArgv, none, bad]) assert.ok(!(r.stdout + r.stderr).includes(FIXTURE_KEY.slice(2)), "the key is never printed");
+  // a key file: refused while other users can read it, read once only its owner can; both ways at once is refused
+  await chain({ arachnid: true });
+  const file = join(tmp, "key");
+  writeFileSync(file, `${FIXTURE_KEY}\n`, { mode: 0o644 });
+  assert.match((await refused(deploy(options({ dryRun: true, keyFile: file, env: {} })), "BAD_KEY")).message, /readable by other users/);
+  chmodSync(file, 0o600);
+  assert.equal((await deploy(options({ dryRun: true, keyFile: file, env: {} }))).owner, OWNER);
+  await refused(deploy(options({ dryRun: true, keyFile: file })), "BAD_KEY");
+});
+
+test("before anything is sent: chain id, owner, factory, funds and the gas cap", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const out = (name) => join(tmp, name);
+
+  // the chain is not the one named
+  await chain({ arachnid: true });
+  const wrongChain = await refused(deploy({ ...options({ out: out("chain") }), chainId: CHAIN_ID + 1 }), "CHAIN_ID");
+  assert.deepEqual(wrongChain.details, { expected: CHAIN_ID + 1, got: CHAIN_ID });
+  await untouched();
+
+  // the owner is the signer
+  await refused(deploy({ ...options({ out: out("owner") }), owner: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" }), "OWNER");
+  await untouched();
+
+  // no factory at all; a named factory that is not there
+  await chain();
+  assert.match((await refused(deploy(options({ out: out("nofactory") })), "FACTORY_MISSING")).message, /neither Arachnid's proxy .* nor the Safe singleton factory/);
+  await refused(deploy(options({ out: out("nosafe"), factory: "safe" })), "FACTORY_MISSING");
+  await untouched();
+
+  // a factory whose runtime is not the pinned one (one byte changed)
+  const other = `${FACTORY_RUNTIME().slice(0, -2)}00`;
+  await rpc("anvil_setCode", [FACTORIES.arachnid.address, other]);
+  const wrongCode = await refused(deploy(options({ out: out("code") })), "FACTORY_CODE");
+  assert.equal(wrongCode.details.factory.pinnedRuntimeCodehash, FACTORY_RUNTIME_CODEHASH);
+  assert.notEqual(wrongCode.details.factory.runtimeCodehash, FACTORY_RUNTIME_CODEHASH);
+  await untouched();
+
+  // the Safe factory alone: auto finds it, and stops, because this build's TypeRegistry registers a NATIVE rule
+  // only at CREATE2(Arachnid's address, …); found by running it once, where it failed at G21.0 with E_INSTANCE
+  await chain({ safe: true });
+  const safeOnly = await refused(deploy(options({ out: out("safe") })), "FACTORY_REGISTRY");
+  assert.equal(safeOnly.details.factory.kind, "safe");
+  assert.deepEqual(safeOnly.details.registry, { admitted: [FACTORIES.arachnid.address], admitsPlanFactory: false });
+  assert.match(safeOnly.message, /holds no code on this chain/);
+  await refused(deploy(options({ out: out("safe-named"), factory: "safe" })), "FACTORY_REGISTRY");
+  await untouched();
+
+  // an unfunded signer: the shortfall is stated
+  await chain({ arachnid: true });
+  await rpc("anvil_setBalance", [OWNER, "0x2386f26fc10000"]); // 0.01
+  const poor = await refused(deploy(options({ out: out("funds") })), "FUNDS");
+  assert.equal(BigInt(poor.details.balanceWei), 10n ** 16n);
+  assert.equal(BigInt(poor.details.shortfallWei), BigInt(poor.details.needWei) - 10n ** 16n);
+  assert.equal(BigInt(poor.details.needWei), BigInt(poor.details.gas) * BigInt(poor.details.feePerGasWei));
+  assert.match(poor.message, /Short by/);
+  await untouched();
+
+  // a step that cannot fit one transaction stops the run before it is sent, with the numbers
+  await chain({ arachnid: true });
+  const capped = await refused(deploy(options({ out: out("cap"), txGasCap: 1_000_000 })), "GAS_CAP");
+  assert.equal(capped.details.step, "G1");
+  assert.equal(capped.details.cap, "1000000");
+  assert.ok(BigInt(capped.details.estimated) > 1_000_000n);
+  assert.match(capped.message, /needs an estimated [\d,]+ gas, and one transaction may carry 1,000,000/);
+  await untouched();
+});
+
+test("a dry run reads the chain and sends nothing", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true, safe: true });
+  const r = await deploy(options({ dryRun: true, out: join(tmp, "dry"), txGasCap: 16_777_216 }));
+  assert.equal(r.ok, true);
+  assert.equal(r.command, "dry-run");
+  assert.equal(r.sent, 0);
+  assert.equal(r.factoryKind, "arachnid", "auto prefers Arachnid's proxy when both factories are there");
+  assert.equal(r.steps.length, 79);
+  assert.equal(r.estimate.gas, r.steps.reduce((x, s) => x + s.gas, 0));
+  assert.equal(BigInt(r.estimate.costWei), BigInt(r.estimate.gas) * (BigInt(r.fee.baseFeePerGas) + BigInt(r.fee.maxPriorityFeePerGas)));
+  assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], [0, 0]);
+  const plan = JSON.parse(readFileSync(join(tmp, "dry", "plan.json"), "utf8"));
+  assert.equal(plan.planHash, r.planHash);
+  assert.deepEqual(validate(plan, "efs-deploy-plan-1.schema.json"), []);
+});
+
+/** What two deployments of one plan must agree on: everything but when and in which transaction. */
+const stable = (dep) => ({
+  planHash: dep.planHash, realmId: dep.realmId, ledger: dep.ledger, registry: dep.registry, factory: dep.factory, executionSet: dep.activation.executionSet, typeIds: dep.typeIds, root: dep.root,
+  contracts: Object.fromEntries(Object.entries(dep.contracts).map(([k, c]) => [k, [c.address, c.runtimeCodehash]])),
+  seed: dep.seed.transactions.map((s) => [s.id, s.publication]), listed: dep.readers.listed,
+  // not the block it finished at, nor the base fee the chain reported then (anvil's falls from block to block)
+  chain: { ...dep.chain, atBlock: 0, baseFee: null },
+});
+
+test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a gas table; then nothing left to do", { timeout: 600_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true, safe: true });
+  const out = join(tmp, "whole");
+  const baseFee = BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).baseFeePerGas);
+  const r = await deploy(options({ out, txGasCap: 16_777_216, feeSchedule: "prague", fixedBaseFee: true }));
+  assert.equal(r.ok, true);
+  assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
+  assert.ok(r.verified.checks > 600);
+  assert.equal(r.sent, 79);
+  assert.equal(await nonce(), 79);
+
+  // the manifest: the efs-deployment/1 shape, with the chain's rules and the factory
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(JSON.parse(readFileSync(r.expected, "utf8")), "efs-fixture-expected-1.schema.json"), []);
+  assert.deepEqual(dep.factory, { address: FACTORIES.arachnid.address, method: "preexisting", kind: "arachnid", selection: "auto", runtimeCodehash: FACTORY_RUNTIME_CODEHASH });
+  assert.deepEqual([dep.chain.feeSchedule, dep.chain.hardfork, dep.chain.txGasCap, dep.chain.blockGasLimit, dep.chain.baseFee], ["prague", "prague", 16_777_216, 60_000_000, { fixed: baseFee.toString() }]);
+  assert.equal(dep.evidenceGrade, "local-rehearsal");
+  assert.deepEqual([dep.chainId, dep.actors.owner, dep.controller.owner], [CHAIN_ID, OWNER, OWNER]);
+  // contract addresses do not depend on the chain id: they are the committed plan's (chain 31337, the same salt)
+  const committed = await buildPlan();
+  assert.equal(dep.ledger, committed.addresses.ledgerProxy);
+  assert.notEqual(dep.realmId, committed.realm.realmId);
+  assert.ok(!JSON.stringify(dep).includes(FIXTURE_KEY.slice(2)));
+
+  // the journal and the gas table: one mined transaction per step, each offering the fixed base fee and no tip
+  const journal = JSON.parse(readFileSync(r.journal, "utf8"));
+  const txs = Object.values(journal.steps).flatMap((s) => s.transactions);
+  assert.equal(txs.length, 79);
+  assert.ok(Object.values(journal.steps).every((s) => s.state === "done" && s.transactions.length === 1 && s.transactions[0].status === "success"));
+  assert.ok(txs.every((x) => x.maxFeePerGas === baseFee.toString() && x.maxPriorityFeePerGas === "0" && BigInt(x.gasLimit) <= 16_777_216n));
+  const gas = JSON.parse(readFileSync(r.gasTable, "utf8"));
+  assert.equal(gas.totals.gasUsed, txs.reduce((x, y) => x + y.gasUsed, 0));
+  assert.equal(gas.totals.transactions, 79);
+  assert.equal(BigInt(gas.totals.costAtFeeWei), BigInt(gas.totals.gasUsed) * baseFee);
+  assert.equal(gas.totals.largest.gasUsed, Math.max(...txs.map((x) => x.gasUsed)));
+  const md = readFileSync(r.gasTableMarkdown, "utf8");
+  assert.equal(md.split("\n").filter((l) => /^\| (G|R)\d/.test(l)).length, 79);
+  assert.match(md, /\| \*\*Total\*\* \| 79 of 79 steps done \| 79 \|/);
+  whole = stable(dep);
+
+  // the directory holds a run: starting over needs --resume or another directory
+  await refused(deploy(options({ out, txGasCap: 16_777_216, fixedBaseFee: true })), "JOURNAL_EXISTS");
+  // resumed with other parameters, the journal is refused
+  await refused(deploy(options({ out, txGasCap: 16_777_216, fixedBaseFee: true, resume: true, realmSalt: `0x${"11".repeat(32)}` })), "JOURNAL_MISMATCH");
+  // resumed as it is: every step is found on the chain, nothing is sent, and it verifies again
+  const again = await deploy(options({ out, txGasCap: 16_777_216, fixedBaseFee: true, resume: true }));
+  assert.deepEqual([again.ok, again.sent, again.verified.ok, await nonce()], [true, 0, true, 79]);
+  assert.deepEqual(stable(JSON.parse(readFileSync(again.manifest, "utf8"))), whole);
+  // a new directory on the same chain: the journal is empty, the chain is not; still nothing is sent
+  const elsewhere = await deploy(options({ out: join(tmp, "whole-2"), txGasCap: 16_777_216, fixedBaseFee: true }));
+  assert.deepEqual([elsewhere.ok, elsewhere.sent, elsewhere.verified.ok, elsewhere.totals.transactions, await nonce()], [true, 0, true, 0, 79]);
+});
+
+test("killed at seven points and resumed each time, the deployment ends in the same verified state", { timeout: 600_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  if (!whole) return t.skip("the whole deployment did not finish");
+  await chain({ arachnid: true, safe: true });
+  const out = join(tmp, "killed");
+  const run = (kill, resume) => spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--out", out, "--tx-gas-cap", "16777216", "--fixed-base-fee", "--json", ...(resume ? ["--resume"] : [])],
+    { encoding: "utf8", maxBuffer: 256 << 20, env: { ...process.env, ...env, ...(kill ? { EFS_DEPLOY_TEST_KILL: kill } : {}) } });
+  // a creation, a descriptor blob, the genesis call, an activation, a registration and two seed publications; before
+  // the send, between the send and the receipt, and after the step
+  const kills = ["G2:after-send", "G11.3:before-send", "G18:after-send", "G20:after-step", "G21.5:after-send", "G22.big.0:after-send", "G22.swarm:before-send"];
+  let sentBefore = 0;
+  kills.forEach((k, i) => {
+    const r = run(k, i > 0);
+    assert.equal(r.signal, "SIGKILL", `run ${i + 1} (${k}) was to die by SIGKILL: exit ${r.status}\n${r.stderr.slice(-2000)}`);
+    const journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+    const sent = Object.values(journal.steps).flatMap((s) => s.transactions).length;
+    assert.ok(sent > sentBefore || k.endsWith("before-send"), `run ${i + 1} (${k}) sent nothing new`);
+    sentBefore = sent;
+    const [step, at] = k.split(":");
+    // killed between the send and the receipt: the journal knows the hash and calls it pending
+    if (at === "after-send") assert.equal(journal.steps[step].transactions.at(-1).state, "pending");
+    if (at === "before-send") assert.equal((journal.steps[step]?.transactions ?? []).length, 0);
+    if (at === "after-step") assert.equal(journal.steps[step].state, "done");
+  });
+  const last = run(null, true);
+  assert.equal(last.status, 0, last.stderr.slice(-3000));
+  const r = JSON.parse(last.stdout);
+  assert.equal(r.ok, true);
+  assert.equal(r.verified.ok, true);
+  assert.equal(r.runs, kills.length + 1);
+  // nothing was sent twice: one mined, successful transaction per step, and the signer's nonce says the same
+  const journal = JSON.parse(readFileSync(r.journal, "utf8"));
+  const txs = Object.values(journal.steps).flatMap((s) => s.transactions);
+  assert.equal(txs.length, 79);
+  assert.ok(txs.every((x) => x.state === "mined" && x.status === "success"));
+  assert.equal(await nonce(), 79);
+  assert.equal(r.totals.transactions, 79);
+  assert.deepEqual(stable(JSON.parse(readFileSync(r.manifest, "utf8"))), whole);
+  assert.ok(!(last.stdout + last.stderr + JSON.stringify(journal)).includes(FIXTURE_KEY.slice(2)), "the key is in no output and not in the journal");
+});
+
+test("waiting for a receipt: an unreachable node and an unmined transaction are different failures", async () => {
+  const hash = `0x${"ab".repeat(32)}`;
+  const pub = { request: async () => null };
+  // the node does not answer at all
+  const down = { call: async () => { const e = new Error("fetch failed", { cause: { code: "ECONNREFUSED" } }); e.transport = true; throw e; } };
+  const e1 = await refused(waitReceipt({ rpc: down, pub, hash, step: "G1", sender: OWNER, timeoutMs: 5000, pollMs: 10, unreachableMs: 100 }), "NODE_UNREACHABLE");
+  assert.match(e1.message, /has not answered .*ECONNREFUSED/);
+  // the node answers, and has no receipt
+  let asked = 0;
+  const idle = { call: async () => { asked++; return null; } };
+  const e2 = await refused(waitReceipt({ rpc: idle, pub, hash, step: "G1", sender: OWNER, timeoutMs: 400, pollMs: 10, unreachableMs: 100 }), "NOT_MINED");
+  assert.ok(asked >= 2, "it asked again before giving up");
+  assert.match(e2.message, /the node answers, but .* has no receipt/);
+  assert.equal(e2.details.found.hash, hash);
+  // a node that drops out and comes back is neither: the receipt arrives
+  let n = 0;
+  const flaky = { call: async () => { if (++n < 4) { const e = new Error("fetch failed"); e.transport = true; throw e; } return { blockNumber: "0x1", status: "0x1", gasUsed: "0x5208" }; } };
+  assert.equal((await waitReceipt({ rpc: flaky, pub, hash, step: "G1", sender: OWNER, timeoutMs: 5000, pollMs: 10, unreachableMs: 1000 })).blockNumber, "0x1");
+});
+
+test("Humanode: the Safe factory by default, a 48M ceiling on the cap, 30M by default under shanghai", async () => {
+  const both = { call: async (method, [address]) => { assert.equal(method, "eth_getCode"); return [FACTORIES.arachnid.address, FACTORIES.safe.address].includes(address) ? FACTORY_RUNTIME() : "0x"; } };
+  const lines = [];
+  const log = (l) => lines.push(l);
+  // Testnet 5 has both factories; auto is Safe's, because mainnet has no Arachnid proxy and must get the same addresses
+  for (const id of [14853, 5234]) {
+    const f = await findFactory(both, "auto", { known: CHAIN_RULES[id], log });
+    assert.deepEqual([f.kind, f.address], ["safe", FACTORIES.safe.address]);
+  }
+  assert.match(lines[0], /Humanode Testnet 5: --factory auto means the safe factory here.*100 gwei.*715,000 gwei.*predict mainnet's addresses/);
+  // given explicitly, Arachnid's is still accepted there, with a warning; on any other chain auto prefers it
+  lines.length = 0;
+  assert.equal((await findFactory(both, "arachnid", { known: CHAIN_RULES[14853], log })).kind, "arachnid");
+  assert.match(lines[0], /WARNING: Humanode Testnet 5: --factory arachnid was given/);
+  assert.equal((await findFactory(both, "auto")).kind, "arachnid");
+
+  // the cap: checked before anything touches the network (no node listens on this port)
+  const dead = { rpc: "http://127.0.0.1:1", owner: OWNER, realmSalt: SALT, out: join(tmp, "humanode"), env, feeSchedule: "shanghai" };
+  for (const chainId of [14853, 5234]) {
+    assert.match((await refused(deploy({ ...dead, chainId, txGasCap: 48_000_001 }), "BAD_OPTION")).message, /above the ceiling 48,000,000 .*the chain refuses above 52,000,000/);
+    assert.match((await refused(deploy({ ...dead, chainId, txGasCap: 52_000_001, txGasCeiling: 52_000_000 }), "BAD_OPTION")).message, /above the ceiling 52,000,000 \(--tx-gas-ceiling\)/);
+    // at or under the ceiling the options pass, and the run goes on to the node, which is not there
+    for (const more of [{ txGasCap: 48_000_000 }, { txGasCap: 52_000_000, txGasCeiling: 52_000_000 }, {}]) await refused(deploy({ ...dead, chainId, ...more }), "NODE_UNREACHABLE");
+    // without the shanghai default there is no cap, and Humanode needs one
+    await refused(deploy({ ...dead, chainId, feeSchedule: "prague" }), "BAD_OPTION");
+  }
+  // elsewhere a ceiling is only what --tx-gas-ceiling says
+  await refused(deploy({ ...dead, chainId: 1, txGasCap: 60_000_000 }), "NODE_UNREACHABLE");
+  await refused(deploy({ ...dead, chainId: 1, txGasCap: 60_000_000, txGasCeiling: 50_000_000 }), "BAD_OPTION");
+});
+
+test("a fixed base fee is read from the chain: the offer is the larger of it and the stated fee", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const onChain = BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).baseFeePerGas).toString();
+  const fee = async (fixedBaseFee) => (await deploy(options({ dryRun: true, fixedBaseFee, feeSchedule: "shanghai" })));
+  const alone = await fee(true);
+  assert.deepEqual([alone.fee.feeMode, alone.fee.baseFeePerGas, alone.fee.maxFeePerGas, alone.fee.maxPriorityFeePerGas], ["fixed-base-fee", onChain, onChain, "0"]);
+  // stated lower than the chain's (the fee rose at an upgrade): the chain's is offered, never the stated one alone
+  assert.equal((await fee("1")).fee.maxFeePerGas, onChain);
+  // stated higher: the offer covers it, and the cost is still counted at what the chain reports
+  const higher = await fee((BigInt(onChain) * 5n).toString());
+  assert.deepEqual([higher.fee.baseFeePerGas, higher.fee.maxFeePerGas, higher.fee.statedBaseFeePerGas], [onChain, (BigInt(onChain) * 5n).toString(), (BigInt(onChain) * 5n).toString()]);
+  assert.equal(BigInt(higher.estimate.costWei), BigInt(higher.estimate.gas) * BigInt(onChain));
+  // --fee-schedule shanghai brings its own cap; the fee schedule is priced like prague in this release
+  assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.gasModelSchedule], [30_000_000, "the default for --fee-schedule shanghai", "prague"]);
+  await refused(deploy(options({ dryRun: true, fixedBaseFee: "1 gwei" })), "BAD_OPTION");
+  await untouched();
+});
+
+test("the factory is a parameter of the plan; the default is the committed plan", async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const [byDefault, byName, safe] = [await buildPlan(), await buildPlan({ factory: "arachnid" }), await buildPlan({ factory: "safe" })];
+  const committed = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/plan.json"), "utf8"));
+  assert.equal(planDocument(byDefault).planHash, committed.planHash);
+  assert.equal(planDocument(byName).planHash, committed.planHash);
+  assert.equal(safe.factory, FACTORIES.safe.address);
+  assert.notEqual(planDocument(safe).planHash, committed.planHash);
+  // every CREATE2 address follows from the factory; the Type ids do not (a Type id names code, not an address)
+  for (const s of safe.steps.filter((x) => x.kind === "CREATE2")) assert.notEqual(s.address, byDefault.steps.find((x) => x.id === s.id).address, s.id);
+  assert.deepEqual(safe.profile.map((p) => p.typeId), byDefault.profile.map((p) => p.typeId));
+  assert.deepEqual(safe.steps[0], { id: "F0", kind: "FACTORY", contract: "SafeSingletonFactory", address: FACTORIES.safe.address, factoryKind: "safe", runtimeCodehash: FACTORY_RUNTIME_CODEHASH, postCheck: safe.steps[0].postCheck });
+  // this build's registry names Arachnid's address as a constant, so only that plan can register its Types
+  assert.deepEqual([byDefault.local.registryFactory.admitsPlanFactory, safe.local.registryFactory.admitsPlanFactory], [true, false]);
+  // a Glamsterdam Realm activates with the amsterdam floor prices; nothing else moves
+  const amsterdam = await buildPlan({ floorSchedule: "amsterdam" });
+  assert.deepEqual([amsterdam.limits.floorFreshGas, amsterdam.limits.floorRewriteGas, amsterdam.limits.kernelTail], [12100, 12100, byDefault.limits.kernelTail]);
+  assert.deepEqual(Object.keys(amsterdam.limits), Object.keys(byDefault.limits));
+});
