@@ -3159,9 +3159,10 @@ EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-sa
   generous with state gas and hide execution gas from the cap check. A reference of another release, or one that
   names none, keeps its per-step totals for the estimate and loses its split, so on a node without
   `debug_traceCall` the run stops with `STATE_GAS_UNKNOWN` before anything is sent. `pnpm release:check` fails when
-  the committed reference's digest is not this release's, when a creation it measured has another contract or code
-  size than the plan, or when one of its steps is not in the plan. So every release that is stamped again needs the
-  amsterdam rehearsal run again (a fork of Sepolia, about 16 minutes, a Sepolia RPC to read from). A creation row
+  a creation it measured has another contract or code size than the plan, or when one of its steps is not in the
+  plan. When the committed reference names another release it prints a `WARNING` and still passes: a release is not
+  held for a rehearsal that needs a fork of Sepolia (about 16 minutes, a Sepolia RPC to read from). The warning
+  means the next Sepolia deployment needs the amsterdam rehearsal run again on that release first. A creation row
   whose code differs is skipped by the tool (its static bound is used instead).
 - **The proof step.** The first transaction whose limit is above 2^24 is a hard checkpoint: the log names it, the
   journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run

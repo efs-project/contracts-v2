@@ -8,7 +8,7 @@
     "chainId": 11155111,
     "date": "2026-12-05",
     "contracts": "the Solidity of main b2b7e21, default FOUNDRY_PROFILE (prague, via-IR)",
-    "regenerate": "after any change to a contract's code, the seed, or the plan's steps: rerun the rehearsal and copy its gas-table.json here. `pnpm release:check` fails when a creation measured here is no longer the plan's contract at the same code size, or when a step measured here has left the plan; and when `releaseDigest` here is not sha256(release/release.json). efs-deploy uses the state and execution split only when that digest is its checkout's"
+    "regenerate": "after any change to a contract's code, the seed, or the plan's steps: rerun the rehearsal and copy its gas-table.json here. `pnpm release:check` fails when a creation measured here is no longer the plan's contract at the same code size, or when a step measured here has left the plan; and warns, without failing, when `releaseDigest` here is not sha256(release/release.json). efs-deploy uses the state and execution split only when that digest is its checkout's"
   },
   "releaseDigest": "0xf4f742732340240bda8a3ca82218c3bf153c77cab1b34e1822cd016b8dd2851f",
   "chainId": 11155111,
