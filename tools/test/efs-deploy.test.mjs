@@ -242,8 +242,10 @@ test("before anything is sent: chain id, owner, factory, funds and the gas cap",
   const poor = await refused(deploy(options({ out: out("funds") })), "FUNDS");
   assert.equal(BigInt(poor.details.balanceWei), 10n ** 16n);
   assert.equal(BigInt(poor.details.shortfallWei), BigInt(poor.details.needWei) - 10n ** 16n);
-  assert.equal(BigInt(poor.details.needWei), BigInt(poor.details.gas) * BigInt(poor.details.feePerGasWei));
-  assert.match(poor.message, /Short by/);
+  // priced at the most a transaction offers, × 1.25; the expected cost at base fee + tip is stated beside it
+  assert.equal(BigInt(poor.details.needWei), (BigInt(poor.details.gas) * BigInt(poor.details.maxFeePerGasWei) * 125n + 99n) / 100n);
+  assert.equal(BigInt(poor.details.expectedCostWei), BigInt(poor.details.gas) * BigInt(poor.details.feePerGasWei));
+  assert.match(poor.message, /expected cost [\d.]+ at .*; balance required [\d.]+ \(\d+ wei\), the gas at .* × 1.25. Short by/);
   await untouched();
 
   // steps the reference shows cannot fit one transaction stop the run before the journal opens, all of them named
@@ -821,5 +823,27 @@ test("a network gets the committed artifacts/ set, checked against release/relea
     const local = await deploy({ rpc: url, chainId: CHAIN_ID, owner: live.owner, realmSalt: SALT, dryRun: true, env: {} });
     assert.equal(r.planHash, local.planHash, "the committed set plans what out/ plans");
   } finally { p.restore(); }
+  await untouched();
+});
+
+test("off loopback a weak estimate stops the run unless --accept-weak-estimate; a dry run reports it", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const bare = join(tmp, "reference-empty-weak.json");
+  writeFileSync(bare, JSON.stringify({ fixtureReceipts: { journal: [] } }));
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  try {
+    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" };
+    const weak = await deploy({ ...live, gasReference: bare });
+    assert.ok(weak.estimate.weak.length > 0);
+    assert.ok(weak.wouldStop.includes("WEAK_ESTIMATE"), JSON.stringify(weak.wouldStop));
+    assert.ok(!(await deploy({ ...live, gasReference: bare, acceptWeakEstimate: true })).wouldStop.includes("WEAK_ESTIMATE"));
+    // the committed reference is not weak; the balance (none) is what would stop it
+    const strong = await deploy(live);
+    assert.deepEqual([strong.estimate.weak, strong.wouldStop], [[], ["FUNDS"]]);
+    assert.equal(BigInt(strong.estimate.requiredBalanceWei), (BigInt(strong.estimate.costAtMaxFeeWei) * 125n + 99n) / 100n);
+  } finally { p.restore(); }
+  // on loopback a weak estimate is only reported
+  assert.ok(!(await deploy(options({ dryRun: true, gasReference: bare }))).wouldStop.includes("WEAK_ESTIMATE"));
   await untouched();
 });

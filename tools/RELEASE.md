@@ -3190,9 +3190,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run
   stops with `PROOF_STEP` and sends nothing more. A journal that already holds a mined one has had its proof.
 - **Funds.** Before the first transaction the plan's gas is estimated on the target schedule (the reference; a step
-  it lacks counts its lower bound, and a reference of another schedule is only a floor) and multiplied by the fee at
-  the tip actually offered; a signer that cannot pay stops the run with the shortfall (`FUNDS`). Each transaction is
-  checked again against its own limit × `maxFeePerGas`.
+  it lacks counts its lower bound, and a reference of another schedule is only a floor). The log states two
+  figures: the expected cost (the gas at base fee + tip) and the balance required: the gas at the most a
+  transaction offers (`maxFeePerGas`, or `gasPrice`) × 1.25. A signer holding less than the balance required stops
+  the run with the shortfall (`FUNDS`). Each transaction is checked again against its own limit × `maxFeePerGas`.
+  On an RPC that is not loopback a weak estimate (steps counted at their lower bound, a reference of another
+  schedule, or a reference whose split is not trusted) stops the run before anything is sent (`WEAK_ESTIMATE`)
+  unless `--accept-weak-estimate` is given; a dry run lists what would stop the run in `wouldStop`.
 - **Which steps.** `--no-seed` runs the plan without the sample files: the root folder is still published (G22.root),
   and verify checks it alone; the manifest records `seed.sampleFiles: false`. `--stop-after STEP` stops after that
   step and writes the journal and gas table but no manifest and no verify (the result says `partial`).
@@ -3247,7 +3251,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 `gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
-`BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `FUNDS`, `STATE_GAS_UNKNOWN`,
+`BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
 `GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 

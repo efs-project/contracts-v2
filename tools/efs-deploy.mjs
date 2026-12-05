@@ -23,6 +23,7 @@
 //        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]   --priority-fee is required off
 //                                               loopback when blocks carry a base fee
 //        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
+//        [--accept-weak-estimate]               off loopback a weak estimate is refused without it
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
 //                                               deploy/gas-amsterdam.json, else gas/report.json)
 //        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
@@ -747,6 +748,8 @@ export async function deploy(options = {}) {
   const need = BigInt(estimate.total) * fees.start.expected;
   const preflight = reservoir ? await stateGasPreflight({ rpc, owner, steps: runSteps, done, reference, cap: o.txGasCap ?? EIP7825_CAP, feeSchedule: o.feeSchedule, like }) : null;
   const needAtCeiling = BigInt(estimate.total) * fees.start.ceiling;
+  // the balance the run asks for: the estimate at the most a transaction offers (maxFeePerGas, or gasPrice), × 1.25
+  const required = (needAtCeiling * 125n + 99n) / 100n;
   const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, planHash: planDoc.planHash };
   const summary = {
     rpc: shownRpc(o.rpc), loopback: o.loopback, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
@@ -754,7 +757,8 @@ export async function deploy(options = {}) {
     hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
     seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
-    estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), reference: estimate.reference, weak: estimate.weak },
+    wouldStop: [],
+    estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), requiredBalanceWei: required.toString(), reference: estimate.reference, weak: estimate.weak },
   };
   log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
   log(`efs-deploy: factory ${factory.kind} ${factory.address} (${factory.selection}), runtime code hash ${factory.runtimeCodehash} = pinned`);
@@ -763,7 +767,7 @@ export async function deploy(options = {}) {
   if (key === null) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
   log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
   log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}${gasModelSchedule !== o.feeSchedule ? ` (priced like ${gasModelSchedule})` : ""}`);
-  log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps = ${eth(need)} at ${gwei(fees.start.expected)} a gas (${eth(needAtCeiling)} at ${gwei(fees.start.ceiling)}, the most a transaction offers)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
+  log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (at ${gwei(fees.start.ceiling)}, the most a transaction offers, × 1.25)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
   if (fees.start.mode === "eip1559") log(`efs-deploy: tip ${fees.start.tip} wei (${gwei(fees.start.tip)}) a gas, from ${fees.tipSource}; every transaction offers it. The cost above is at base fee + tip; a funds check per transaction asks for its gas limit × maxFeePerGas`);
   const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
   if (feeNote) log(`efs-deploy: ${feeNote}`);
@@ -773,6 +777,7 @@ export async function deploy(options = {}) {
       const message = `the node at ${summary.rpc} does not serve debug_traceCall, and ${preflight.missing.length} call step(s) of this run may draw more than the ${n(o.txGasCap ?? EIP7825_CAP)} cap in all but have no measured state and execution split in a ${o.feeSchedule} reference: ${preflight.missing.map((m) => `${m.id} (${m.why})`).join(", ")}. Without the split all of a call's gas counts as execution, so each of them would be refused at its turn, after the steps before it were paid for. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain under the same schedule, or use a node that serves debug_traceCall.`;
       if (!o.dryRun) fail("STATE_GAS_UNKNOWN", `${message} Nothing was sent.`, EXIT.FAILURE, { missing: preflight.missing });
       log(`efs-deploy: WOULD STOP: ${message}`);
+      summary.wouldStop.push("STATE_GAS_UNKNOWN");
     }
   }
   const overCap = planCapCheck({ steps: runSteps, done, reference, reservoir, cap: o.txGasCap, blockGasLimit, feeSchedule: o.feeSchedule, like });
@@ -781,11 +786,20 @@ export async function deploy(options = {}) {
     const message = `${overCap.length} step(s) of this run cannot fit one transaction, by ${reference.path.split("/").slice(-2).join("/")}: ${overCap.map((x) => `${x.id} (${x.what}): ${x.detail}`).join("; ")}. Each would be refused at its turn, after the steps before it were paid for, so the run does not start.${o.txGasCap !== null ? ` (--tx-gas-cap ${n(o.txGasCap)}: ${o.txGasCapSource}.)` : ""} Raise the cap only where the chain allows it, or deploy a build whose steps fit.`;
     if (!o.dryRun) fail("GAS_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { step: overCap[0].id, steps: overCap, cap: o.txGasCap, blockGasLimit: blockGasLimit.toString() });
     log(`efs-deploy: WOULD STOP: ${message}`);
+    summary.wouldStop.push("GAS_CAP");
   }
-  if (balance < need) {
-    const shortfall = need - balance;
-    const message = `the signer ${owner} holds ${eth(balance)} (${balance} wei); the plan needs about ${n(estimate.total)} gas × ${fees.start.expected} wei (${gwei(fees.start.expected)}) = ${eth(need)} (${need} wei). Short by ${eth(shortfall)} (${shortfall} wei).`;
-    if (!o.dryRun) fail("FUNDS", `${message} Nothing was sent.`, EXIT.FAILURE, { balanceWei: balance.toString(), needWei: need.toString(), shortfallWei: shortfall.toString(), gas: estimate.total, feePerGasWei: fees.start.expected.toString() });
+  // a weak estimate (lower bounds, a reference of another schedule or release) cannot be trusted with real money
+  if (!o.loopback && estimate.weak.length && !o.acceptWeakEstimate) {
+    const message = `the estimate is weak: ${estimate.weak.join("; ")}. On a network the balance check is only as good as the estimate, so the run does not start. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain, or, knowing the cost may be higher than shown, --accept-weak-estimate.`;
+    if (!o.dryRun) fail("WEAK_ESTIMATE", `${message} Nothing was sent.`, EXIT.FAILURE, { weak: estimate.weak });
+    log(`efs-deploy: WOULD STOP: ${message}`);
+    summary.wouldStop.push("WEAK_ESTIMATE");
+  }
+  if (balance < required) {
+    const shortfall = required - balance;
+    const message = `the signer ${owner} holds ${eth(balance)} (${balance} wei). The plan is about ${n(estimate.total)} gas: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (${required} wei), the gas at ${gwei(fees.start.ceiling)} (the most a transaction offers) × 1.25. Short by ${eth(shortfall)} (${shortfall} wei).`;
+    if (!o.dryRun) fail("FUNDS", `${message} Nothing was sent.`, EXIT.FAILURE, { balanceWei: balance.toString(), needWei: required.toString(), expectedCostWei: need.toString(), shortfallWei: shortfall.toString(), gas: estimate.total, feePerGasWei: fees.start.expected.toString(), maxFeePerGasWei: fees.start.ceiling.toString(), margin: 1.25 });
+    summary.wouldStop.push("FUNDS");
     log(`efs-deploy: NOT ENOUGH FUNDS: ${message}`);
     summary.shortfallWei = shortfall.toString();
   }
@@ -1261,7 +1275,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
 const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
-const FLAGS = ["resume", "replace", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
+const FLAGS = ["resume", "replace", "accept-weak-estimate", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
@@ -1293,6 +1307,8 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
                              total cost can move by a large factor at any runtime upgrade.
   --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
+  --accept-weak-estimate     off loopback, a weak estimate (steps counted at their lower bound, a reference of
+                             another schedule or release) is refused unless this is given
   --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
                              state gas where the node has no debug_traceCall (default by schedule:
                              deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
@@ -1342,7 +1358,7 @@ async function main() {
     const result = await deploy({
       rpc: o.rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", log,
     });
     if (json) print(result);
