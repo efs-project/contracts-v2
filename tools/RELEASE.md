@@ -7,7 +7,7 @@ public. Run everything from the repository root under Node 24.21.0 (`eval "$(fnm
 ## Commands
 
 ```sh
-# 1. the identity build (default profile: prague, via-IR, bytecode_hash = "none") and the double build with ASTs
+# 1. the identity build (default profile: shanghai on this branch, via-IR, bytecode_hash = "none") and the double build with ASTs
 perl -e 'alarm 600; exec @ARGV' forge build
 FOUNDRY_OUT=out/release-ast FOUNDRY_CACHE_PATH=cache/release-ast perl -e 'alarm 900; exec @ARGV' forge build --ast
 
@@ -49,6 +49,10 @@ pnpm scripts: `release`, `release:check`, `plan`, `fixture:up`, `fixture:verify`
 tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --json`).
 
 ## What changes for a consumer in this release
+
+**On branch `fable/2026-12-04-shanghai-port` the committed documents are a PROPOSAL, not a re-vendor point.** They
+are the Swarm release's source with the port's two changes (the lock in storage, `Mem.copy` for `mcopy`), compiled
+for Shanghai, and "The Shanghai port" below describes them. Everything from here to that section describes `main`.
 
 **This release IS a re-vendor point: the Swarm release** (items 71 to 78, against `19891fe`, the guard release).
 Re-vendor `release/`, `artifacts/` (one unit changed: `EfsWeb3Content.json`), `deploy/plan.json`, `schemas/` (the
@@ -2675,6 +2679,173 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 | seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
 | seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | new |
 | plan steps | `80` | yes (was `79`) |
+
+### The Shanghai port (a PROPOSAL on branch `fable/2026-12-04-shanghai-port`, against `b2b7e21`)
+
+**This is not a release and not a re-vendor point.** It is a branch, built so that the owner can decide between one
+bytecode compiled for Shanghai and two editions ([docs/SHANGHAI-PORT.md](../docs/SHANGHAI-PORT.md) "The
+decision"), and so that a disposable preview can run on a chain that stops at Shanghai (Humanode Testnet 5). Nothing
+here is merged into `main`. An SDK that wants to run against this build vendors it from the branch head and treats
+every value below as provisional.
+
+One piece: the release bytes are compiled for Shanghai (`evm_version = "shanghai"`), so they use no opcode later than
+Shanghai's and run unchanged on Shanghai, Prague and Glamsterdam chains. The kernel's behaviour changed in two places
+and nowhere else: the publication lock is one word of ordinary storage (`SLOAD`/`SSTORE` where it was
+`TLOAD`/`TSTORE`), and each of the 16 `mcopy` sites calls one forward copy, `Mem.copy`. Nothing under
+`src/profiles/` changed, and no rule's code did: **the 13 Type ids did not move.**
+
+What a consumer must change, as one list:
+
+- **A third fee schedule, `shanghai`** (`gas/model.json` `profiles.shanghai`; `release.json`
+  `gasModel.schedules.shanghai`; `test/vectors/gas-schedules.json` `schedules.shanghai`, `hardforks:
+  ["shanghai"]`). Berlin's storage prices (a fresh slot 22,100, a cold rewrite 5,000), no state-gas dimension, and
+  **no EIP-7825 cap**: `txGasCap` is `null` there, and the planning cap is a parameter, the chain's own
+  per-transaction limit (`planning.txGasCapBySchedule.shanghai`, `parameter: true`). The reference planner takes it
+  as `planner(model, "shanghai", { txGasCap })` and refuses to plan without it; on `prague` and `amsterdam` it
+  refuses a cap other than the protocol's. Planned batch sizes are given at 16,777,216, 30,000,000 and 60,000,000
+  (`profiles.shanghai.plannedAtCaps`, `test/vectors/floor-plan.json` `caps.shanghai`); they are examples, not
+  limits. The `schedules.shanghai` rows of `floor-plan.json` are the ones planned at 16,777,216, the cap
+  `FloorPlan.t.sol` proves.
+- **Which schedule prices a chain** is `chain.feeSchedule` of the deployment document, never the hardfork name:
+  `prague` for prague and osaka, `amsterdam` for amsterdam, `shanghai` for shanghai.
+- **Every row of `prague` and `amsterdam` moved too.** They are re-measured on this branch's source compiled for
+  their own targets (`out/prague`, `out/amsterdam`). The release bytes are the Shanghai build, so on a Prague chain
+  those bytes cost what the `shanghai` rows say (Prague prices every opcode they use as Shanghai does; measured by
+  `test/integration/OneBytecode.t.sol`, the same gas to the unit under shanghai, cancun, prague and osaka rules).
+  `gas/model.json` `pragueAgainstShanghai` states the difference row by row.
+- **The layout id moved** to `0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa` (was `0xc59a1669…b212`): `vectors/layout.json` lists `efs.ledger.lock`
+  with `slots: 1` and no `transient` flag. Nothing else in the layout moved; the slot and the packing of the lock
+  word are the same.
+- **`exttload(bytes32)` reads storage.** Its name and selector are kept (the hot ABI id did not move); it returns
+  what `extsload` returns for the same slot. A client that read the lock with `exttload` keeps working. A client
+  may now also read the lock with `eth_getStorageAt` at `0x4c4f67d8…2c00`: it is zero whenever no publication is
+  running, on every block.
+- **The lock costs gas.** Per publication, before refunds, about 23,600 more than on `main` (measured; a cold read of
+  the zero slot, the set, three updates and the clear); the clear earns a 19,900 refund at the end of the transaction
+  (EIP-3529, capped at a fifth of the gas used). The model excludes refunds, so it errs high by that much. The
+  transaction must be given the gross amount: `eth_estimateGas` includes it.
+- **On a Glamsterdam chain, carry the lock's state gas.** The lock's slot is set fresh and cleared in every
+  publication, so its fresh-slot state gas (97,920) is drawn while the publication runs and refilled at the clear.
+  The net state gas of a publication does not show it, and `gas/model.json` does not either. A sender gives a
+  publication its execution gas, its net state gas and 97,920 more. It is state gas, so it does not count against the
+  cap, and no planned batch size changes. Measured: one create-file recipe sent without it was 2,461 gas short
+  (`test/integration/FloorReconcile.t.sol`).
+- **Every deployed address and the execution sets moved**, because every kernel unit's runtime did (identity table
+  below). Every Type id, record id and subject id did not.
+- **The fixture's chain flags** (`tools/efs-fixture.mjs up`, all optional, defaults unchanged): `--hardfork
+  osaka|prague|shanghai`, `--chain-id N`, `--base-fee WEI`, `--gas-limit N`, and on shanghai only `--tx-gas-cap N`
+  (default 30,000,000, never above the block gas limit). With a base fee the dev accounts are funded for 2^31 gas
+  at it. The deployment document's `chain` gains `feeSchedule: "shanghai"`, `txGasCap` (the planned cap) with
+  `txGasCapEnforced: false`, `txGasCapRule`, and `baseFee: { "fixed": "<decimal wei>" }` when `--base-fee` was
+  given (all optional in the schema). `verify` also reads the lock word and fails unless it is zero. A
+  Humanode-like chain for a harness: `up --hardfork shanghai --chain-id 14853 --base-fee 715000000000000
+  --gas-limit 60000000`.
+
+What did not move: every Type id (13 of 13), every rule's runtime code (13 of 13), every record and subject id of
+the seed, the hot ABI id and the store ABI ids, `release/errors.json`, and the vectors `ids.json`, `media.json`,
+`names.json`, `numbers.json`, `topics.json` and `locators.json`. The sizes, test totals, gas deltas and the kernel
+tail are in [docs/SHANGHAI-PORT.md](../docs/SHANGHAI-PORT.md) "As built".
+
+### The identity table of the Shanghai port (this branch against `b2b7e21`)
+
+Read from `release/release.json`, `deploy/plan.json`, `release/efs-deployment.json` and `release/expected.json` of
+this branch (default fixture configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`), against the same
+files at `b2b7e21`. A runtime codehash that moved where the code did not (`PostingStore`, `BitmapStore`,
+`TransparentUpgradeableProxy`) is an embedded address.
+
+| pin | this build | moved against `b2b7e21` |
+|---|---|---|
+| release digest (sha256(release/release.json)) | `0xe1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81` | yes (was `0xf4f74273…851f`) |
+| plan hash | `0xa12a330f878dd392eaa53316fcb3bb463b300a9e2fc16b61ea89ead9b5176c94` | yes (was `0x01266b40…981c`) |
+| execution set (the live set: revision 2, capability b0) | `0x6093881a53a2377d033a8784e9f1c049b950dbaedd8708ff51d606e0b347d851` | yes (was `0xbc587f0e…3b75`) |
+| genesis execution set (revision 1) | `0x5dee4fb7089dd87993b05c3b5857845e6fd082dba3258057b17db94ea7fbe8bd` | yes (was `0x35a59781…9854`) |
+| index obligations | `0x250ed2fe377f6b489284b3642e0434fb8c2b66c56bfb5b0dd600a62eda783598` | yes (was `0xa1a5dfec…40b9`) |
+| index manifest hash | `0x6c46dec3d88cf20d4230bf246dad2e2148ced3c768961a1ccb284cd4f45976e7` | yes (was `0xfc9d3bb3…4ecb`) |
+| layout id | `0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa` | yes (was `0xc59a1669…b212`) |
+| ABI id efs/ledger-hot/2 | `0xf37d24d0ced96ce84fa2a8dd011fc0594eec8f33e3212c27762b76fc9e469856` | no |
+| store ABI ids (posting / bitmap) | `0x420c69c26d04ae5ba1cacc694d440d5257b35567851f953775e889406066128a / 0x2d01560e82c334b2278e6228309ae5d2129bc4d82e60e7111ee8b9276987ba36` | no |
+| status vocabulary id | `0xd873af00e96f1b685c8cf256f1c6cdd79cc546a37704b0b913b514bfdb690f87` | no |
+| index profiles (physical / callback) | `0xf1a66910b8581e422a4a869642fe887d6c155cc77ef864866a30f805a9ab9844 / 0x0170a72e63033910e7e9aa5fbd48365d7106fe7a86d547762cebeaf2e533929c` | no |
+| limits profile id | `0xb52ff16cc1562ad12f4db14bdf87874da17a06b33eb927deb9ee890a2bd21183` | no |
+| realm id | `0x2c3845775f6e693cc7ed1ec2b0a37a439258be026f3b7558affd5e78c059d6ad` | yes (was `0xb0bc374c…1d0e`) |
+| realm origin | `0x2b95b741d86cef794adcb64093aa806ad1b01d72c719b0fecec8b7e88ebebc66` | yes (was `0x04508ea4…6d65`) |
+| domain separator | `0x3b9d1b22894e9e6bfc971b91072871777998b93e85a18dc10a0b0f1b922fe76a` | yes (was `0xdd27eb3c…42f9`) |
+| ledger proxy | `0x7a9A496390A13935166f242cc01Bb1665196cb30` | yes (was `0xBfe0D63f…03C5`) |
+| registry proxy | `0xb468B9b3fb177AF09015Fc66965f5EBe14c35C17` | yes (was `0x2286f131…074D`) |
+| `gas/model.json` sha256 | `0x47b1de60602002ca20e7b47a92abd8742514d198133769769c6a0bec4c5572bd` | yes (was `0x8c054dcc…08fa`) |
+| `release/errors.json` sha256 | `0x6f74cddca908d1110cce98dc57ee46473b799c5092efb84c85f67c90fe951500` | no |
+| `vectors/layout.json` sha256 | `0xb1f6f58a2c55b36e58476fd5d02adcb5dff8cbc8eaca4424b051f42161e737a8` | yes (was `0xfaf24b13…07e8`) |
+| `test/vectors/ids.json` sha256 | `0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1` | no |
+| `test/vectors/floor-plan.json` sha256 | `0xe00e91614df6ac44673dc72e26aeb0f225bbb25c87342e9109570856ee76b921` | yes (was `0x5d397bc3…1431`) |
+| `test/vectors/gas-schedules.json` sha256 | `0x4912d7ffee41a51de96f4b6b4e36fbcaea2df143e2e9ac21759dca1223568795` | yes (was `0xe1c5d225…6170`) |
+| `test/vectors/media.json` sha256 | `0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206` | no |
+| `test/vectors/names.json` sha256 | `0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70` | no |
+| `test/vectors/numbers.json` sha256 | `0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf` | no |
+| `test/vectors/topics.json` sha256 | `0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692` | no |
+| `test/vectors/locators.json` sha256 | `0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c` | no |
+| Type id `files-root/1` | `0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c` | no |
+| Type id `files-child/1` | `0xac734de0aa9841fab3eb4903db9ac72ff7fcdb722838b85978106322acf04120` | no |
+| Type id `files-directory/1` | `0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba` | no |
+| Type id `files-name/3` | `0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d` | no |
+| Type id `files-bytes/1` | `0x9e6efb2374eb521d6f32e828be5cfc1b801c3d139bd0d65fe20c03123bb938f0` | no |
+| Type id `files-content/1` | `0xca1cd7e79576ec700b74d301e12f0ada3c15fe92727cfd1ca6853dda1bbb5dfe` | no |
+| Type id `files-external/1` | `0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386` | no |
+| Type id `directory-alias/1` | `0x0c48b987487897968c6b3688da60e3c6db8e645aac2b481b3a1cc36789aecb61` | no |
+| Type id `realm-notice/1` | `0xc9efe343865f6f02915f75a1793e2a303b257cbe4bbd4a128ab936cc18cf5c24` | no |
+| Type id `files-span/1` | `0xda1abbbbdcaac315756b708a21cb7bcab21bdca7ddcf994eca8597d20fa2debd` | no |
+| Type id `topic-word/1` | `0xe742938125784d985d5eab20872be5045976e9fc0807804f173ece59a3fb3859` | no |
+| Type id `topic/1` | `0x275a99cc5a7334c2ffd88257784015ec18f18ec8ffcd6b3e12233e5e3f67bfde` | no |
+| Type id `text/1` | `0x0b71fa4391f889f8a5c5b80499ad7b3921ec96111ed99aa0d60410a3bdb26a06` | no |
+| `LedgerIngress` (address, runtime codehash) | `0x6e7090aA6981C4225904Ecc8e2b77e9edF700679 / 0xb8be4c743e4064ff92fae39ec90b71e34bd6ec71d7a36186dd0578796bb63e23` | yes (was `0x30C74eB1…2D58 / 0x66e46be6…041f`) |
+| `LedgerApply` (address, runtime codehash) | `0x4Eb1ab68E26a13a5aFB7dc4866eEAd6d6eA88343 / 0x7d788fac98935e8c48d36d9e4886246093bef0a0eb20d445a7d28db275637669` | no |
+| `LedgerControl` (address, runtime codehash) | `0x6c4528193c77Df171b1a7481750DfF57ec094237 / 0xea50e8d101759318132970ee3be3c6c092fbacccdde2a88aac95300b301b702e` | yes (was `0xE7535F4D…6B5d / 0xe8684aee…c106`) |
+| `LedgerCore` (address, runtime codehash) | `0x205195E847A66adD2A30398bff614557528CF313 / 0x2d39307da28e76cf5460966d0e01cc96afa9f2f766250454a307fcda38becef8` | yes (was `0x16aCCC3F…2692 / 0x08060600…b5a1`) |
+| `LedgerReads` (address, runtime codehash) | `0xe289F49A25808e46c103d2D210f2f0D6FE4E232a / 0xc359019bc1d5968282e0644d1633e8b03c87dae072f4bb7cd4829e88f1c8f21c` | yes (was `0x76E3Fb2D…9366 / 0x7aafb133…1657`) |
+| `LedgerViews` (address, runtime codehash) | `0xC70CC125b1BEb69ed0bC67dB35e764CD21dbEcF8 / 0x8bf30389f4ac927c5f3af6c7d421589417c5e534249fbdbcb282517147c57c25` | yes (was `0x54d177c7…D4cB / 0x24642309…16e7`) |
+| `DescriptorStore` (address, runtime codehash) | `0xdD13148b5d7cbFdE29C52a1D3C9D22e969BDE71c / 0x96d412de94866a8ce21410434df2a38eb4e3573169f024ddf9669887df72f5dc` | no |
+| `IndexReplayDecoder` (address, runtime codehash) | `0xa61EBb49d040389E8452F99FD8c42E1fec591792 / 0x31a6e9c628e98bd06781b7fbff5b5aab21b22c5c4f98d668a791283f378bfe5c` | yes (was `0x5fdA1ac3…d3f4 / 0xf183f5c8…dd03`) |
+| `ReaderDirectory` (address, runtime codehash) | `0x77865D8B084589021D9695865475cBED4fc16c31 / 0xb929f9e1714d97a570f12cf66daeeff6f06cfb10b373c1a1b22cc51238c31b5f` | no |
+| `TypeRegistry` (address, runtime codehash) | `0x728d9DA0A50C9d3A53971442111Bd9b152233C61 / 0xaeda341c9f5145aca9254560dcd78e29f852f946c1f04c62ac20362d788651e0` | yes (was `0x0A5eFCc7…08C9 / 0xa7e9307a…78d3`) |
+| `RealmGenesis` (address, runtime codehash) | `0x700344C89C3878C159AA1877FeeD2C2323275DEB / 0xa6a4a4cf2c9240849e7234a0752d5b6d600893fc5e34f3e0781fbc1ca67ca5a9` | yes (was `0x1B23A404…7457 / 0x38095a53…9528`) |
+| `RealmController` (address, runtime codehash) | `0xdC46F91723963263983B231cc68f7F7bF3B8DeEb / 0x654c3c6dba7451a4e3cb95263e2b5699c6a1e12751cbf6c90b47190a9ac0eabd` | yes (was `0x96d683FE…E898 / 0x9bca8d25…d157`) |
+| `PostingStore` (address, runtime codehash) | `0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84 / 0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a` | yes (was `0x445Adc28…87C9 / 0x256dff59…4ee5`) |
+| `BitmapStore` (address, runtime codehash) | `0x40551d56E41374049Af952691652106a9F7E0C10 / 0x92f9f1ce289cff0ccfdda9c6ca72926749719f4eaaba97d8fa9e51b92eb55f6d` | yes (was `0x05864467…9a5F / 0xb60edaff…5084`) |
+| `IndexReads` (address, runtime codehash) | `0xe91A615b999960DA5A76Bbbcdbefaf4FaacE9691 / 0xe02a1325795895209704d2ee3132c5c184eccde9cd8d32cec11aebc4c6a2264d` | yes (was `0xCd1C862A…Aa69 / 0x37a201ce…368a`) |
+| `RealmIndex` (address, runtime codehash) | `0x3FB544A97De3172fED776FE34b437B51FB9D8862 / 0xa850084d87739a6244f8df6cb4d858a605b2172ec0c733cc349cbfc36da10ecc` | yes (was `0x37A79310…D568 / 0x3dd317e6…1b92`) |
+| `FilesFinalValidator` (address, runtime codehash) | `0x5232Bb9c585F8d992d80dA5f477371bFEe49182B / 0xeb744b64ca0d1d994bc0a1b260382c55b768b53fbbc55ba7bbac9fa7e1cb1619` | no |
+| `FilesRootRule` (address, runtime codehash) | `0xd65df37B79581dEdC752ECDf3325bD91e54c561E / 0xcb7ba484cea9625fa2a8cbc35f81b312a1c936f2c69339e325fa5c4a7b5a9f39` | no |
+| `FilesChildRule` (address, runtime codehash) | `0x4d670A2Ef8915ccb1347b6BcC01C1efd073fB6A8 / 0x38d96ac3bc562bdc7adf3708808ab74c2420b46a2df59af8107e4e952f90f9d4` | no |
+| `FilesDirectoryRule` (address, runtime codehash) | `0x5A266C0a5428e3caDe9F4c5a8B830DCBDf478615 / 0xaea9d912818cd9f49a7b8426807494ca91551040ec499ec6dfaec6e40ad6bfd2` | no |
+| `FilesNameRule` (address, runtime codehash) | `0x0558440B6fb7A98665c3Ff1b2eDC4830C135aE7F / 0x80c8f4aa1066d240d09f1c110c60a94cdbf16e157d5f5721116e00077d169308` | no |
+| `FilesBytesRule` (address, runtime codehash) | `0xdD9AE013bf2CCaf784626D70bcab5Be307b07e40 / 0x26b7e1529674fd83c36fbe5ccc9dab915a2f1821d853c707a2cd187e68066d2c` | no |
+| `FilesContentRule` (address, runtime codehash) | `0x24a5E41C539FB0e1FF5924239fE23D3bF86De11E / 0x9989c5027fc25da8bceb23b0b5dab216bb1f33c2f8b8fd5d04bc8485bcc712a9` | no |
+| `FilesExternalContentRule` (address, runtime codehash) | `0x9A0B471E27F1CDC8478E214c301aA6Aa4F189FaF / 0x637f6861202f82a7432588841d9a5544375dac5d0e77710db9b7b986f7f06f55` | no |
+| `DirectoryAliasRule` (address, runtime codehash) | `0x60B6B7611961E258dC8FF63b37830281Ce0F4bDa / 0xc10493df425c8ccfa89ee4f6948a0a85bacc0426127510fa337562fe68ddb667` | no |
+| `RealmNoticeRule` (address, runtime codehash) | `0xB0be8d1E04D0B5D5268C05a6330c3254d6e5df34 / 0x52b5a16a788796687ec4607ff1ef59c4d99140c5eea9f583e8239b9d79b0ddcc` | no |
+| `RefuseAllPolicy` (address, runtime codehash) | `0xeba0FBaa0F4bE2a8444C994783120094fFe2BBB1 / 0xefcebe5a8ee27ed2e419e3753d17a6ad67a87fe257797ad10652bd3bc44b2a44` | no |
+| `TransparentUpgradeableProxy` (address, runtime codehash) | `0x7a9A496390A13935166f242cc01Bb1665196cb30 / 0x1a244284914541f330ec9194d9587ea1dff874fee4c33fda5e1f37e26ad273b0` | yes (was `0xBfe0D63f…03C5 / 0x63a4ca1c…1664`) |
+| `ProxyAdmin` (address, runtime codehash) | `0xb2C8247E09fAac350a1dB389fEdc6803f2973b13 / 0x13021671104ae49d9e2b17f95c714a8df8afa7eb69989abcec6034501241a0b8` | yes (was `0x7b58aB6F…2eEd / 0xf32a01cd…52b2`) |
+| `LensReader` (address, runtime codehash) | `0xF32a1AcC647Aa37B5dA0397ACBc89181a1FABB59 / 0x5bab016f6ea108b76b8900aba3eb4e2c991e674fad486b27d897b56652cf6b22` | yes (was `0x76aC4EaE…3a13 / 0xe273b886…f4c3`) |
+| `FilesPageReader` (address, runtime codehash) | `0xF72EE3855824294fec10085537A4b16a68A9fA02 / 0x70c15784edd33b21b9aac7af095b122ac1710c31d7a90388fe1318f30fa7e2cf` | yes (was `0x16Fb0a61…2dEf / 0xcace635e…a48f`) |
+| `TopicMineReader` (address, runtime codehash) | `0xdE1674a43728686479F2ed3f040e0EA3cdfcb4E7 / 0x3859f4ee6d135e67d594caf2cd2a60d94641a4e528d18ef0849c9bce1122f7f5` | yes (was `0x6DaF20f4…aA38 / 0x7e75f416…40ee`) |
+| `TopicEveryoneReader` (address, runtime codehash) | `0xea41843a91E7cEbFdde319DF76a54be1447DDB7f / 0x753b37119d6ac5e4ecbc0ca61ee2c0585dd7e7db35450c97fdd1b849bac8d0e3` | yes (was `0x7d97EA09…Cd98 / 0xffd8db4d…6187`) |
+| `TopicLookupReader` (address, runtime codehash) | `0x22C215e716EEeeC52D88A2C749B9f67238E6922F / 0x61b49f3b0af730b0e72367445209be3f5b88f1057be2746fcc423d954130f7b9` | yes (was `0x06d4E948…aE20 / 0x32ae3d9d…3555`) |
+| `FilesSpanRule` (address, runtime codehash) | `0x248C3f75c03d525c1813e6dCeDFAd10E2193a8b7 / 0x15a6e10285c6953d9157a023a600f567b5cd2dfb807070c85517f6774fb8e5f6` | no |
+| `KeysView` (address, runtime codehash) | `0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F / 0xaede6581bd6c30cad13acfdab4ccf0792e45c4e1686c453545d4559831201ab3` | no |
+| `EfsWeb3Content` (address, runtime codehash) | `0x0F9ee67AcF5e893781f5B987015E20E2704FAED6 / 0x46a2b2caf90a23d6ff2134b98f28c16a4a07e643a2ebd6cf7f330db24bfdf06e` | yes (was `0x185F202D…81F1 / 0x4fa72b62…19ea`) |
+| `EfsWeb3Gateway` (address, runtime codehash) | `0x77118B9A38e43CDD59260514E73437AefBe494A7 / 0x1ab154f0d799d4dc83a12a23d4636868855d5c0ef6e121649a1a7a2379f4d791` | yes (was `0x012d9f83…181E / 0x3a949bc0…5354`) |
+| `TopicWordRule` (address, runtime codehash) | `0x131C5d9fEf6aa4477bFBDD3EdDf4B4D3F9F21450 / 0xee656292391d6fd99176abf04a8875989c323535087836c801e6a24d15c7edac` | no |
+| `TopicRule` (address, runtime codehash) | `0x7fb25Cdd0840Fcd5dB5b6eFE32cC80A99336aeda / 0x6c3de3abe7422d0f0150b084e5a14ea4918c75f7f681ba9da0424f2460b6d69a` | no |
+| `TextRule` (address, runtime codehash) | `0xD10088139D60Be3faB03FD3012F3706C3Ac69485 / 0xb839d97202882243312d2792eebda9be94bb272490e3d652c73f2a1a9a0661a5` | no |
+| seed version | `efs-fixture-seed/5` | no |
+| seed root directory record / principal | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037 / 0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266` | no |
+| seed counts (admissions / records / bindings / publications) | `33 / 20 / 9 / 7` | no |
+| seed file `readme.txt` (subject / HEAD record / location record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6` | no |
+| seed file `big.bin` (subject / HEAD record / location record) | `0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e / 0xebc3a9818efbd7ddc6404e9631df1e819575aa221e4ee32ee7d32b8ce1a70953` | no |
+| seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
+| seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | no |
+| plan steps | `80` | no |
+| toolchain evmVersion | `shanghai` | yes (was `prague`) |
 
 ## The fixture: many instances at once
 
