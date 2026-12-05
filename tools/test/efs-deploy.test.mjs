@@ -512,8 +512,10 @@ test("a fixed base fee is read from the chain: the offer is the larger of it and
   const higher = await fee((BigInt(onChain) * 5n).toString());
   assert.deepEqual([higher.fee.baseFeePerGas, higher.fee.maxFeePerGas, higher.fee.statedBaseFeePerGas], [onChain, (BigInt(onChain) * 5n).toString(), (BigInt(onChain) * 5n).toString()]);
   assert.equal(BigInt(higher.estimate.costWei), BigInt(higher.estimate.gas) * BigInt(onChain));
-  // --fee-schedule shanghai brings its own cap; the fee schedule is priced like prague in this release
-  assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.gasModelSchedule], [30_000_000, "the default for --fee-schedule shanghai", "prague"]);
+  // --fee-schedule shanghai brings its own cap; the floor prices are the release's own shanghai schedule where it has
+  // one (the Shanghai build), else prague's
+  const ownSchedule = JSON.parse(readFileSync(join(REPO, "release/release.json"), "utf8")).gasModel?.schedules?.shanghai ? "shanghai" : "prague";
+  assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.gasModelSchedule], [30_000_000, "the default for --fee-schedule shanghai", ownSchedule]);
   await refused(deploy(options({ dryRun: true, fixedBaseFee: "1 gwei" })), "BAD_OPTION");
   await untouched();
 });
