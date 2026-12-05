@@ -432,12 +432,20 @@ test("the gas limit: capped on prague and shanghai, never clamped at 2^24 under 
   assert.deepEqual([over.ok, over.bound], [false, BigInt(EIP7825_CAP)]);
   // a cap above the block gas limit is the block gas limit
   assert.equal(gasLimitFor({ reservoir: false, cap: 30_000_000, blockGasLimit: 20_000_000n, estimate: 19_000_000, margin: 1.25 }).gas, 20_000_000n);
-  // the reservoir: a 59M publication (a 16 KiB body on Glamsterdam) gets the estimate × margin, far above 2^24
-  const big = gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: block, estimate: 59_276_591, margin: 1.25 });
-  assert.deepEqual([big.ok, big.gas], [true, 74_095_739n]);
-  // at most the block gas limit; an estimate above it is refused
-  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 59_000_000, margin: 1.25 }).gas, 60_000_000n);
-  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 60_000_001, margin: 1.25 }).ok, false);
+  // the reservoir: a 59M publication (a 16 KiB body on Glamsterdam, about 50M of it state gas) gets the estimate ×
+  // margin, far above 2^24, and at least 2^24 + 1.15 × its state gas
+  const big = gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: block, estimate: 59_276_591, margin: 1.25, state: 50_135_040 });
+  assert.deepEqual([big.ok, big.gas, big.execution], [true, 74_432_512n, 9_141_551n]);
+  // execution exactly at the cap is sent; one more is refused, by the estimate less state gas or by a measurement
+  const at = (more) => gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: block, estimate: EIP7825_CAP + 30_000_000, margin: 1.25, state: 30_000_000, ...more });
+  assert.deepEqual([at({}).ok, at({}).execution], [true, BigInt(EIP7825_CAP)]);
+  assert.deepEqual([at({ state: 29_999_999 }).ok, at({ state: 29_999_999 }).execution], [false, BigInt(EIP7825_CAP) + 1n]);
+  assert.equal(at({ model: { execution: EIP7825_CAP + 1, total: EIP7825_CAP + 30_000_000 } }).ok, false, "a measured execution floors the reading");
+  // a node whose estimate leaves state gas out cannot hide an overrun: with no state known, all of it is execution
+  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: block, estimate: 20_000_000, margin: 1.25 }).ok, false);
+  // at most the block gas limit; a total above it is refused
+  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 59_000_000, margin: 1.25, state: 50_000_000 }).gas, 60_000_000n);
+  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 60_000_001, margin: 1.25, state: 50_000_000 }).ok, false);
 });
 
 test("a dry run without the key: every address that follows from the owner, nothing sent", { timeout: 60_000 }, async (t) => {
@@ -491,4 +499,36 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
   assert.equal(dep.seed.sampleFiles, false);
   assert.ok(dep.seed.transactions.find((x) => x.id === "G22.root").txHash);
   assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
+});
+
+test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  // the execution check, with a cap of 100,000. This chain prices like prague, so a creation's estimate is below the
+  // state gas its code would draw on amsterdam and its execution reads as zero: the creations go through. The first
+  // call with no state to speak of (the activation, G20) is over the cap and is refused before it is broadcast.
+  await chain({ arachnid: true });
+  const out1 = join(tmp, "exec-cap");
+  const e = await refused(deploy(options({ out: out1, feeSchedule: "amsterdam", txGasCap: 100_000 })), "GAS_CAP");
+  assert.equal(e.details.step, "G20");
+  assert.match(e.message, /execution part is about [\d,]+ gas .* above the 100,000 cap/);
+  const sentBefore = Object.values(JSON.parse(readFileSync(join(out1, "journal.json"), "utf8")).steps).flatMap((x) => x.transactions);
+  assert.equal(await nonce(), sentBefore.length, "the refused step was not broadcast");
+  assert.ok(sentBefore.every((x) => x.status === "success"));
+  // the proof step: the first transaction above 2^24 (a margin of 5 puts G1 there on this prague chain); the node
+  // stops mining, so it is never mined: the run stops at it with PROOF_STEP and sends nothing more
+  await chain({ arachnid: true });
+  await rpc("evm_setAutomine", [false]);
+  try {
+    const out = join(tmp, "proof");
+    const p = await refused(deploy(options({ out, feeSchedule: "amsterdam", gasMargin: 5, receiptTimeout: 2 })), "PROOF_STEP");
+    assert.deepEqual([p.details.step, p.details.cause], ["G1", "NOT_MINED"]);
+    const journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+    const txs = Object.values(journal.steps).flatMap((x) => x.transactions);
+    assert.equal(txs.length, 1, "nothing after the proof step");
+    assert.ok(BigInt(txs[0].gasLimit) > BigInt(EIP7825_CAP));
+    assert.deepEqual([journal.proofStep.id, journal.proofStep.state], ["G1", "failed: NOT_MINED"]);
+  } finally {
+    await rpc("anvil_dropAllTransactions", []);
+    await rpc("evm_setAutomine", [true]);
+  }
 });

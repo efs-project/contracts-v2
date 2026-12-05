@@ -267,31 +267,36 @@ async function feeReader(rpc, o) {
     const max = scale(block.baseFee) + tip;
     return { mode: "eip1559", baseFee: block.baseFee, tip, multiplier: o.feeMultiplier, expected: block.baseFee + tip, ceiling: max, tx: { type: "eip1559", maxFeePerGas: max, maxPriorityFeePerGas: tip } };
   };
-  return { first, start: await of(first), now: async () => { const b = await baseOf(); return { block: b, fee: await of(b) }; } };
+  const tipSource = first.baseFee === null ? "legacy gasPrice" : o.fixedBaseFee ? "0 (--fixed-base-fee)" : o.priorityFee !== null ? "--priority-fee" : "the node's eth_maxPriorityFeePerGas (--priority-fee WEI sets it)";
+  return { first, tipSource, start: await of(first), now: async () => { const b = await baseOf(); return { block: b, fee: await of(b) }; } };
 }
 
 // ---- gas: the limit of one transaction -----------------------------------------------------------------------------
 
 /**
- * The gas limit to sign for one transaction, or a refusal, from the node's estimate. The SDK's rule (sdk-v2
- * packages/sdk/src/actions/gaslimit.ts `gasLimitOf`, the branch without planner figures), so a deployment and the
- * SDK's sends size limits the same way:
- *   - not a reservoir schedule (prague, shanghai): EIP-7825 caps the gas limit itself. The limit is the estimate ×
- *     margin, or the cap when that is lower and the bare estimate fits; an estimate above the cap is refused. The
- *     cap is never above the block gas limit.
+ * The gas limit to sign for one transaction, or a refusal. The SDK's rule (sdk-v2 packages/sdk/src/actions/
+ * gaslimit.ts `gasLimitOf`), so a deployment and the SDK's sends size limits the same way:
+ *   - not a reservoir schedule (prague, shanghai): one budget. EIP-7825 (or the chain) caps the gas limit itself.
+ *     The limit is the estimate × margin, or the cap when that is lower and the bare estimate fits; an estimate
+ *     above the cap is refused. The cap is never above the block gas limit.
  *   - a reservoir schedule (amsterdam, EIP-8037): the cap bounds execution gas only; whatever the limit holds above
- *     2^24 is the reservoir that state gas is drawn from first. So the limit is NEVER clamped at the cap: a contract
- *     deployment pays 1,530 gas a byte of state gas, and a 16 KiB body about 50M, legally above 2^24. The limit is the
- *     estimate × margin, at most the ceiling (the block gas limit, and 2^32 − 1); an estimate above the ceiling is
- *     refused. A Glamsterdam node's eth_estimateGas counts state gas (docs/GAS-SCHEDULES.md, measured on Sepolia),
- *     and it fails to estimate a transaction whose execution cannot fit the cap, so nothing here refuses for the
- *     execution part: the node does (a step it cannot estimate stops with ESTIMATE). Success is monotone in the
- *     limit, so a limit at or above the estimate runs.
- * Returns {ok: true, gas, rule} or {ok: false, bound, detail}.
+ *     2^24 is the reservoir that state gas is drawn from first. The step's state gas (`state`: fresh slots, created
+ *     accounts and code deposit at the EIP-8037 prices; a rewrite is execution gas) and, where a measurement of the
+ *     same step exists, its execution and total gas (`model`) give
+ *       execution = max(estimate − state, model.execution)   the smallest reading the estimate allows, floored by
+ *                                                             the measurement, so an estimate that leaves out state
+ *                                                             gas cannot hide an overrun;
+ *       total     = max(estimate, model.total).
+ *     Refused when execution > cap or total > the ceiling (the block gas limit, and 2^32 − 1). Otherwise
+ *       limit = max(estimate × margin, total × 1.15); once above the cap, at least cap + 1.15 × state, so the
+ *     reservoir alone holds the state gas and execution keeps the whole cap; at most the ceiling. Never clamped at
+ *     the cap: a contract deployment pays 1,530 gas a byte of state gas, legally above 2^24.
+ * Returns {ok: true, gas, rule, execution?, state?} or {ok: false, bound, detail, execution?}.
  */
-export function gasLimitFor({ reservoir, cap, blockGasLimit, estimate, margin }) {
+export function gasLimitFor({ reservoir, cap, blockGasLimit, estimate, margin, state = null, model = null }) {
   const e = BigInt(estimate);
-  const margined = (e * BigInt(Math.round(margin * 1000)) + 999n) / 1000n;
+  const up = (x, f) => (BigInt(x) * BigInt(Math.round(f * 1000)) + 999n) / 1000n;
+  const margined = up(e, margin);
   const block = BigInt(blockGasLimit);
   if (!reservoir) {
     const c = cap !== null && cap !== undefined && BigInt(cap) < block ? BigInt(cap) : block;
@@ -299,18 +304,34 @@ export function gasLimitFor({ reservoir, cap, blockGasLimit, estimate, margin })
     if (e > c) return { ok: false, bound: c, detail: `it needs an estimated ${n(e)} gas, and one transaction may carry ${n(c)} (${which})` };
     return { ok: true, gas: margined > c ? c : margined, rule: margined > c ? `the estimate × ${margin} is above ${which}; ${which}, which the bare estimate fits` : `the estimate × ${margin}` };
   }
+  const c = BigInt(cap ?? EIP7825_CAP);
   const ceiling = block < TX_GAS_HARD_MAX ? block : TX_GAS_HARD_MAX;
-  if (e > ceiling) return { ok: false, bound: ceiling, detail: `it needs an estimated ${n(e)} gas in all, and no transaction here may carry more than ${n(ceiling)} (the block gas limit)` };
-  return { ok: true, gas: margined > ceiling ? ceiling : margined, rule: `reservoir: the estimate × ${margin}, never clamped at the ${n(cap ?? EIP7825_CAP)} execution cap${margined > ceiling ? "; the block gas limit" : ""}` };
+  const st = BigInt(state ?? 0);
+  const execution = [e > st ? e - st : 0n, BigInt(model?.execution ?? 0)].reduce((x, y) => (x > y ? x : y));
+  const total = [e, BigInt(model?.total ?? 0)].reduce((x, y) => (x > y ? x : y));
+  if (execution > c) return { ok: false, bound: c, execution, detail: `its execution part is about ${n(execution)} gas (estimate ${n(e)} less ${n(st)} of state gas${model?.execution ? `, at least the ${n(model.execution)} measured` : ""}), above the ${n(c)} cap that EIP-7825 sets on execution gas` };
+  if (total > ceiling) return { ok: false, bound: ceiling, execution, detail: `it needs about ${n(total)} gas in all, and no transaction here may carry more than ${n(ceiling)} (the block gas limit)` };
+  let gas = [margined, up(total, 1.15)].reduce((x, y) => (x > y ? x : y));
+  if (gas > c) { const floor = c + up(st, 1.15); if (floor > gas) gas = floor; }
+  const clamped = gas > ceiling;
+  return { ok: true, gas: clamped ? ceiling : gas, execution, state: st, rule: `reservoir: max(estimate × ${margin}, total × 1.15)${gas > c ? `, at least ${n(c)} + 1.15 × state` : ""}, never clamped at the ${n(c)} execution cap${clamped ? "; the block gas limit" : ""}` };
 }
 
-/** State gas a mined transaction drew under EIP-8037, from the node's state diff (debug_traceTransaction with
- *  prestateTracer in diff mode): fresh storage slots × 97,920, created accounts × 183,600, deployed code bytes ×
- *  1,530 (GAS_SCHEDULES.amsterdam). A computation from the diff, not a figure the chain reports: receipts carry no
- *  state gas. Best effort: null when the node does not serve the trace. */
-export async function stateGasOf(rpc, hash, schedule = GAS_SCHEDULES.amsterdam) {
+/** The state gas a call would draw, from the node's simulation of it (debug_traceCall with prestateTracer in diff
+ *  mode), counted like stateGasOf. Null when the node does not serve it (most public endpoints do not). */
+export async function simulatedStateGas(rpc, call, schedule = GAS_SCHEDULES.amsterdam) {
   let t;
-  try { t = await rpc.call("debug_traceTransaction", [hash, { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  try { t = await rpc.call("debug_traceCall", [call, "latest", { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  return countStateGas(t, schedule, "simulated (debug_traceCall prestateTracer)");
+}
+
+/** A lower bound on a step's state gas from the plan alone: a creation's account and code deposit. */
+export function staticStateGas(step, schedule = GAS_SCHEDULES.amsterdam) {
+  if (step.kind !== "CREATE2") return { stateGas: 0, basis: "no static bound for a call" };
+  return { stateGas: schedule.newAccount.stateGas + step.runtimeBytes * schedule.codeDepositPerByte.stateGas, basis: "the plan: one account and its code deposit" };
+}
+
+function countStateGas(t, schedule, basis) {
   if (!t?.pre || !t?.post) return null;
   const zero = (v) => v === undefined || v === null || /^0x0*$/.test(v);
   let freshSlots = 0, accounts = 0, codeBytes = 0;
@@ -320,7 +341,17 @@ export async function stateGasOf(rpc, hash, schedule = GAS_SCHEDULES.amsterdam) 
     for (const [slot, v] of Object.entries(post.storage ?? {})) if (!zero(v) && zero(pre.storage?.[slot])) freshSlots++;
   }
   const stateGas = freshSlots * schedule.freshSlot.stateGas + accounts * schedule.newAccount.stateGas + codeBytes * schedule.codeDepositPerByte.stateGas;
-  return { stateGas, freshSlots, accounts, codeBytes, basis: "computed from the state diff (debug_traceTransaction prestateTracer)" };
+  return { stateGas, freshSlots, accounts, codeBytes, basis };
+}
+
+/** State gas a mined transaction drew under EIP-8037, from the node's state diff (debug_traceTransaction with
+ *  prestateTracer in diff mode): fresh storage slots × 97,920, created accounts × 183,600, deployed code bytes ×
+ *  1,530 (GAS_SCHEDULES.amsterdam). A computation from the diff, not a figure the chain reports: receipts carry no
+ *  state gas. Best effort: null when the node does not serve the trace. */
+export async function stateGasOf(rpc, hash, schedule = GAS_SCHEDULES.amsterdam) {
+  let t;
+  try { t = await rpc.call("debug_traceTransaction", [hash, { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  return countStateGas(t, schedule, "computed from the state diff (debug_traceTransaction prestateTracer)");
 }
 
 // ---- gas: the estimate before anything is sent ---------------------------------------------------------------------
@@ -341,14 +372,27 @@ function lowerBound(step, like) {
 
 /** Per-step gas from an earlier run of the same plan: this tool's gas-table.json, a fixture journal (fixture.json)
  *  or gas/report.json (its `fixtureReceipts.journal`: the fixture's receipts on the release's default plan). */
-function readReference(path) {
+function readReference(path, plan) {
   const j = JSON.parse(readFileSync(path, "utf8"));
   const rows = j.schema === GAS_TABLE_SCHEMA ? j.steps : j.fixtureReceipts?.journal ?? j.journal;
   assert.ok(Array.isArray(rows), `${path}: no per-step gas (expected a gas-table.json, a fixture.json or gas/report.json)`);
   const out = new Map();
-  for (const r of rows) if (r.gasUsed !== null && r.gasUsed !== undefined) out.set(r.id, (out.get(r.id) ?? 0) + Number(r.gasUsed));
-  return { path, schedule: j.schema === GAS_TABLE_SCHEMA ? j.chain?.feeSchedule ?? null : "prague", steps: out };
+  const split = new Map();
+  const stale = [];
+  for (const r of rows) {
+    if (r.gasUsed === null || r.gasUsed === undefined) continue;
+    // a creation measured for other code is no measurement of this one (the size of the code decides its cost)
+    const step = plan?.steps.find((x) => x.id === r.id);
+    if (step?.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) { stale.push(r.id); continue; }
+    out.set(r.id, (out.get(r.id) ?? 0) + Number(r.gasUsed));
+    if (r.stateGas !== null && r.stateGas !== undefined) split.set(r.id, { total: Number(r.gasUsed), execution: Number(r.executionGas), state: Number(r.stateGas) });
+  }
+  return { path, schedule: j.schema === GAS_TABLE_SCHEMA ? j.chain?.feeSchedule ?? null : "prague", steps: out, split, stale, measuredAt: j.measuredAt ?? null };
 }
+/** The per-step reference a schedule is estimated from when --gas-reference is not given: prague and shanghai the
+ *  fixture's receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run
+ *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
+export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
 
 function estimatePlan({ steps, reference, like, feeSchedule, done }) {
   const rows = [];
@@ -367,6 +411,7 @@ function estimatePlan({ steps, reference, like, feeSchedule, done }) {
   else if (!sameSchedule) weak.push(`the reference was measured on the ${reference.schedule ?? "unknown"} schedule, this chain is ${feeSchedule}: the estimate is far too low for storage-heavy steps (on amsterdam a fresh slot costs about five times as much). Pass --gas-reference with the gas-table.json of a rehearsal on a fork of this chain`);
   const bounds = rows.filter((r) => r.basis === "lower-bound").length;
   if (reference && bounds) weak.push(`${bounds} step(s) are not in the reference and count as lower bounds`);
+  if (reference?.stale.length) weak.push(`the reference measured other code for ${reference.stale.join(", ")}: lower bounds there`);
   return { rows, total: rows.reduce((x, r) => x + r.gas, 0), reference: reference?.path ?? null, weak };
 }
 
@@ -541,9 +586,9 @@ export async function deploy(options = {}) {
   const balance = BigInt(await rpc.call("eth_getBalance", [owner, "latest"]));
   const nonceLatest = Number(await rpc.call("eth_getTransactionCount", [owner, "latest"]));
   const reference = (() => {
-    const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, "gas/report.json");
+    const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, REFERENCE_BY_SCHEDULE[like] ?? REFERENCE_BY_SCHEDULE.prague);
     if (!existsSync(path)) { if (o.gasReference) usage("BAD_OPTION", `--gas-reference ${path} does not exist`); return null; }
-    try { return readReference(path); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
+    try { return readReference(path, plan); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
   })();
   // steps whose contract is already there cost nothing (a resumed run, or shared units someone deployed before)
   const creations = plan.steps.filter((s) => s.kind === "CREATE2" || s.id.startsWith("G11."));
@@ -571,6 +616,7 @@ export async function deploy(options = {}) {
   log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
   log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}${gasModelSchedule !== o.feeSchedule ? ` (priced like ${gasModelSchedule})` : ""}`);
   log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps = ${eth(need)} at ${gwei(fees.start.expected)} a gas (${eth(needAtCeiling)} at ${gwei(fees.start.ceiling)}, the most a transaction offers)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
+  if (fees.start.mode === "eip1559") log(`efs-deploy: tip ${fees.start.tip} wei (${gwei(fees.start.tip)}) a gas, from ${fees.tipSource}; every transaction offers it. The cost above is at base fee + tip; a funds check per transaction asks for its gas limit × maxFeePerGas`);
   const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
   if (feeNote) log(`efs-deploy: ${feeNote}`);
   if (balance < need) {
@@ -623,10 +669,20 @@ export async function deploy(options = {}) {
         journal.save();
         fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node cannot estimate it: ${e.rpc?.message ?? e.message}. The same call: ${why.call}.${Array.isArray(why.haltedAt) && why.haltedAt.length ? ` The trace stops on ${why.haltedAt.map((h) => `${h.op} (depth ${h.depth}, pc ${h.pc})`).join(", ")}.` : ""}`, EXIT.FAILURE, { step: step.id, ...entry.failure });
       }
-      const limit = gasLimitFor({ reservoir, cap: o.txGasCap, blockGasLimit: block.gasLimit, estimate: estimated, margin: o.gasMargin });
+      // on a reservoir schedule: the step's state gas, from a simulation where the node serves one, else from the
+      // reference's measurement of the same step, else the plan's lower bound; the measurement also floors execution
+      let split = null;
+      if (reservoir) {
+        const measured = reference?.split.get(step.id) ?? null;
+        const simulated = await simulatedStateGas(rpc, call);
+        const bound = staticStateGas(step);
+        const st = simulated ?? (measured ? { stateGas: measured.state, basis: `measured: ${reference.path.split("/").slice(-2).join("/")}` } : bound);
+        split = { state: st.stateGas, basis: st.basis, model: measured ? { execution: measured.execution, total: measured.total } : null };
+      }
+      const limit = gasLimitFor({ reservoir, cap: o.txGasCap, blockGasLimit: block.gasLimit, estimate: estimated, margin: o.gasMargin, state: split?.state ?? null, model: split?.model ?? null });
       if (!limit.ok) {
         entry.state = "failed";
-        entry.failure = { at: "gas cap", estimated: estimated.toString(), cap: limit.bound.toString() };
+        entry.failure = { at: "gas cap", estimated: estimated.toString(), cap: limit.bound.toString(), ...(split ? { stateGas: split.state, stateBasis: split.basis, execution: limit.execution?.toString() } : {}) };
         journal.save();
         fail("GAS_CAP", `step ${step.id} (${entry.what}) was not sent: ${limit.detail}${o.txGasCap !== null && !reservoir ? ` (--tx-gas-cap ${n(o.txGasCap)}: ${o.txGasCapSource})` : ""}; block gas limit ${n(block.gasLimit)}. It cannot fit one transaction.`, EXIT.FAILURE, { step: step.id, estimated: estimated.toString(), cap: limit.bound.toString(), txGasCap: o.txGasCap, blockGasLimit: block.gasLimit.toString() });
       }
@@ -635,39 +691,55 @@ export async function deploy(options = {}) {
       if (have < gas * fee.ceiling) {
         fail("FUNDS", `step ${step.id} (${entry.what}) was not sent: a transaction of ${n(gas)} gas offering ${fee.ceiling} wei a gas needs ${eth(gas * fee.ceiling)}; the signer holds ${eth(have)}. Short by ${eth(gas * fee.ceiling - have)} (${gas * fee.ceiling - have} wei). Fund ${account.address} and run again with --resume.`, EXIT.FAILURE, { step: step.id, balanceWei: have.toString(), needWei: (gas * fee.ceiling).toString(), shortfallWei: (gas * fee.ceiling - have).toString() });
       }
+      // the proof step: the first transaction whose gas limit is above 2^24 goes out as a hard checkpoint; if it is
+      // not mined, or reverts, nothing else is sent. A journal that already holds a mined one has had its proof.
+      const proof = gas > BigInt(EIP7825_CAP) && !Object.values(journal.j.steps).some((x) => x.transactions.some((t) => t.status === "success" && BigInt(t.gasLimit) > BigInt(EIP7825_CAP)));
+      if (proof) {
+        journal.j.proofStep = { id: step.id, gasLimit: gas.toString(), state: "sending" };
+        log(`efs-deploy: PROOF STEP ${step.id} (${entry.what}): the first transaction with a gas limit above ${n(EIP7825_CAP)} (${n(gas)}${split ? `; about ${n(split.state)} state gas, ${n(limit.execution)} execution` : ""}). The run waits for it and stops if it is not mined or reverts; nothing else is sent until it is in a block.`);
+      }
       const nonce = Math.max(nextNonce, Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"])));
       const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
       const hash = keccak256(raw);
       // on record before it leaves: a run that dies after this line still knows the hash
-      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: estimated.toString(), gasLimitRule: limit.rule, ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending" };
+      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: estimated.toString(), gasLimitRule: limit.rule, ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending" };
       entry.transactions.push(tx);
       entry.state = "pending";
       delete entry.failure;
       journal.save();
-      try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
-        if (e.transport) fail("NODE_UNREACHABLE", `step ${step.id}: the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}); ${hash} may or may not have reached it. It is in the journal as pending. Run again with --resume.`, EXIT.FAILURE, { step: step.id, hash });
-        if (!/already known|already imported|known transaction/i.test(e.message)) {
-          tx.state = "refused";
-          tx.error = e.rpc?.message ?? e.message;
+      let r;
+      try {
+        try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
+          if (e.transport) fail("NODE_UNREACHABLE", `step ${step.id}: the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}); ${hash} may or may not have reached it. It is in the journal as pending. Run again with --resume.`, EXIT.FAILURE, { step: step.id, hash });
+          if (!/already known|already imported|known transaction/i.test(e.message)) {
+            tx.state = "refused";
+            tx.error = e.rpc?.message ?? e.message;
+            entry.state = "failed";
+            journal.save();
+            fail("REFUSED", `step ${step.id} (${entry.what}): the node refused the transaction: ${tx.error}`, EXIT.FAILURE, { step: step.id, hash, error: tx.error });
+          }
+        }
+        sent++;
+        nextNonce = nonce + 1;
+        kill(step, "after-send");
+        r = await waitReceipt({ rpc, pub, hash, step: step.id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false });
+        mined(tx, r);
+        if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, step.id);
+        journal.save();
+        log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} ${tx.status === "success" ? "ok " : "REVERTED"} ${n(tx.gasUsed).padStart(11)} gas (limit ${n(gas)}${tx.stateGas !== undefined && tx.stateGas !== null ? `; state ${n(tx.stateGas)}, execution ${n(tx.executionGas)}` : ""}) block ${tx.blockNumber} ${hash}`);
+        if (tx.status !== "success") {
           entry.state = "failed";
           journal.save();
-          fail("REFUSED", `step ${step.id} (${entry.what}): the node refused the transaction: ${tx.error}`, EXIT.FAILURE, { step: step.id, hash, error: tx.error });
+          const why = await diagnose(rpc, call);
+          fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${hash}, block ${tx.blockNumber}, ${n(tx.gasUsed)} of ${n(gas)} gas). The same call now: ${why.call}.`, EXIT.FAILURE, { step: step.id, hash, gasUsed: tx.gasUsed, gasLimit: gas.toString(), ...why });
         }
-      }
-      sent++;
-      nextNonce = nonce + 1;
-      kill(step, "after-send");
-      const r = await waitReceipt({ rpc, pub, hash, step: step.id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false });
-      mined(tx, r);
-      if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, step.id);
-      journal.save();
-      log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} ${tx.status === "success" ? "ok " : "REVERTED"} ${n(tx.gasUsed).padStart(11)} gas (limit ${n(gas)}${tx.stateGas !== undefined && tx.stateGas !== null ? `; state ${n(tx.stateGas)}, execution ${n(tx.executionGas)}` : ""}) block ${tx.blockNumber} ${hash}`);
-      if (tx.status !== "success") {
-        entry.state = "failed";
+      } catch (e) {
+        if (!proof || !(e instanceof FixtureError)) throw e;
+        journal.j.proofStep.state = `failed: ${e.code}`;
         journal.save();
-        const why = await diagnose(rpc, call);
-        fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${hash}, block ${tx.blockNumber}, ${n(tx.gasUsed)} of ${n(gas)} gas). The same call now: ${why.call}.`, EXIT.FAILURE, { step: step.id, hash, gasUsed: tx.gasUsed, gasLimit: gas.toString(), ...why });
+        fail("PROOF_STEP", `the proof step ${step.id} (${entry.what}, gas limit ${n(gas)}, above ${n(EIP7825_CAP)}) did not go through: ${e.code}: ${e.message}\nNothing else was sent. Find out why this chain did not take a transaction above 2^24 before going on; run again with --resume once it is understood.`, e.exitCode, { step: step.id, hash, cause: e.code, causeDetails: e.details });
       }
+      if (proof) { journal.j.proofStep.state = "mined"; journal.j.proofStep.hash = hash; journal.save(); log(`efs-deploy: proof step ${step.id} mined in block ${tx.blockNumber}: this chain takes a gas limit of ${n(gas)}`); }
       return { ...r, transactionHash: hash };
     };
 
@@ -865,7 +937,9 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
       if (t.executionOverCap) executionOverCap.push({ id: step.id, executionGas: t.executionGas, hash: t.hash });
     }
     steps.push({
-      id: step.id, what: step.label ?? step.contract, kind: step.kind, state: entry?.state ?? "not reached", transactions: txs.length,
+      id: step.id, what: step.label ?? step.contract, kind: step.kind, contract: step.contract, ...(step.kind === "CREATE2" ? { runtimeBytes: step.runtimeBytes } : {}),
+      state: entry?.state ?? "not reached", transactions: txs.length,
+      ...(split ? { stateDiff: ["freshSlots", "accounts", "codeBytes"].reduce((m, k) => ({ ...m, [k]: txs.reduce((x, t) => x + (t.stateDiff?.[k] ?? 0), 0) }), {}) } : {}),
       gasUsed: txs.length ? gasUsed : null,
       stateGas: sg, executionGas: sg === null ? null : gasUsed - sg,
       gasLimit: txs.length ? txs.reduce((x, t) => Math.max(x, Number(t.gasLimit)), 0) : null,
@@ -889,6 +963,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
   const wallMs = j.runs.reduce((x, r) => x + (r.wallMs ?? 0), 0);
   const doc = {
     schema: GAS_TABLE_SCHEMA, chainId: j.chainId, planHash: j.planHash, factory: j.factory, owner: j.owner,
+    measuredAt: { client: summary.client ?? null, firstBlock: summary.atBlock, chainId: j.chainId, hardfork: o.hardfork },
     chain: { feeSchedule: o.feeSchedule, hardfork: o.hardfork, txGasCap: o.txGasCap, blockGasLimit: summary.blockGasLimit, gasLimitRule: summary.gasLimitRule },
     fee: { ...j.fee, note: "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice" },
     runs: j.runs.length, wallMs, totals, steps,
