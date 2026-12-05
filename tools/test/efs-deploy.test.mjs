@@ -622,17 +622,20 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
 test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   // the execution check, with a cap of 100,000. The default amsterdam reference (deploy/gas-amsterdam.json) measured
-  // G1's execution part at 348,500 gas: the whole plan is checked before the journal opens, and nothing is sent.
+  // G1's execution part well above that (the figure is read from the file: it is the release's own): the whole plan
+  // is checked before the journal opens, and nothing is sent.
+  const ref = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/gas-amsterdam.json"), "utf8"));
+  const g1Execution = ref.steps.find((x) => x.id === "G1").executionGas;
+  assert.ok(g1Execution > 100_000);
   await chain({ arachnid: true });
   const out1 = join(tmp, "exec-cap");
   const e = await refused(deploy(options({ out: out1, feeSchedule: "amsterdam", txGasCap: 100_000 })), "GAS_CAP");
   assert.equal(e.details.step, "G1");
-  assert.match(e.message, /G1 \([^)]*\): measured execution 348,500 gas, above the 100,000 cap on execution gas/);
+  assert.match(e.message, new RegExp(`G1 \\([^)]*\\): measured execution ${g1Execution.toLocaleString("en-US")} gas, above the 100,000 cap on execution gas`));
   assert.ok(!existsSync(join(out1, "journal.json")));
   await untouched();
   // a LATER step over the cap (G18's measured execution raised above 2^24 in a copy of the reference, the same
   // release): refused before the journal opens, G18 named, nothing sent, so G1 to G17 are not paid for first
-  const ref = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/gas-amsterdam.json"), "utf8"));
   const g18 = ref.steps.find((x) => x.id === "G18");
   g18.executionGas = EIP7825_CAP + 1;
   g18.gasUsed = g18.stateGas + g18.executionGas;
