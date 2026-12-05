@@ -41,29 +41,6 @@ contract SlotProbe {
         }
     }
 
-    /// The publication lock's pattern in one call (docs/SHANGHAI-PORT.md): a cold read of a zero slot, a write to
-    /// nonzero, a second write of the dirty slot, and the clear back to zero: [read, set, update, clear].
-    function lockPattern(uint256 slot)
-        external
-        returns (uint256 r, uint256 a, uint256 b, uint256 c)
-    {
-        assembly ("memory-safe") {
-            let g := gas()
-            let x := sload(slot)
-            r := sub(g, gas())
-            g := gas()
-            sstore(slot, 1)
-            a := sub(g, gas())
-            g := gas()
-            sstore(slot, 2)
-            b := sub(g, gas())
-            g := gas()
-            sstore(slot, 0)
-            c := sub(g, gas())
-            if x { revert(0, 0) }
-        }
-    }
-
     /// A read of the slot, then (warm) a write of it: [read, write].
     function readThenWrite(uint256 slot, uint256 v) external returns (uint256 r, uint256 w) {
         assembly ("memory-safe") {
@@ -103,7 +80,12 @@ contract ProbeDriver {
         external
         returns (uint256 r, uint256 a, uint256 b, uint256 c)
     {
-        (r, a, b, c) = P.lockPattern(slot);
+        // [read, set, update, clear], each in a call of its own: the optimizer removes a store that a later store
+        // of the same slot overwrites, so the four cannot be measured inside one assembly block
+        r = P.read(slot);
+        a = P.write(slot, 1);
+        b = P.write(slot, 2);
+        c = P.write(slot, 0);
         uint256 start = gasleft();
         bytes32 h;
         while (start - gasleft() < 300_000) {

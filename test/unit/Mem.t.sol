@@ -70,22 +70,49 @@ contract MemTest is Test {
         assertEq(keccak256(source), sourceBefore, "the source is intact");
     }
 
-    function test_every_length_from_0_to_96_at_several_alignments() public pure {
+    /// `_case` with its memory given back afterwards: 2,425 cases each allocate their buffers, and without this the
+    /// quadratic memory cost of all of them together runs the test out of gas.
+    function _scoped(uint256 length, uint256 at, uint256 from, bytes32 seed) internal pure {
+        uint256 m;
+        assembly ("memory-safe") {
+            m := mload(0x40)
+        }
+        _case(length, at, from, seed);
+        assembly ("memory-safe") {
+            mstore(0x40, m)
+        }
+    }
+
+    /// Every length from `lo` to `hi` at five alignments of the destination and five of the source.
+    function _lengths(uint256 lo, uint256 hi) internal pure {
         uint8[5] memory aligns = [0, 1, 7, 16, 31];
-        for (uint256 length; length <= 96; ++length) {
+        for (uint256 length = lo; length <= hi; ++length) {
             for (uint256 a; a < aligns.length; ++a) {
                 for (uint256 b; b < aligns.length; ++b) {
-                    _case(length, aligns[a], aligns[b], bytes32(length << 16 | a << 8 | b));
+                    _scoped(length, aligns[a], aligns[b], bytes32(length << 16 | a << 8 | b));
                 }
             }
         }
+    }
+
+    // every length from 0 to 96, in three tests so that each stays well inside the test gas limit
+    function test_every_length_from_0_to_32_at_several_alignments() public pure {
+        _lengths(0, 32);
+    }
+
+    function test_every_length_from_33_to_64_at_several_alignments() public pure {
+        _lengths(33, 64);
+    }
+
+    function test_every_length_from_65_to_96_at_several_alignments() public pure {
+        _lengths(65, 96);
     }
 
     function test_a_10000_byte_buffer_at_several_alignments() public pure {
         uint8[4] memory aligns = [0, 1, 13, 31];
         for (uint256 a; a < aligns.length; ++a) {
             for (uint256 b; b < aligns.length; ++b) {
-                _case(10_000, aligns[a], aligns[b], bytes32(uint256(0xbeef00) | a << 4 | b));
+                _scoped(10_000, aligns[a], aligns[b], bytes32(uint256(0xbeef00) | a << 4 | b));
             }
         }
         _case(9_984, 0, 0, "whole words only"); // 312 words, no partial word

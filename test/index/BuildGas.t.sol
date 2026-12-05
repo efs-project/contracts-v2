@@ -365,8 +365,11 @@ contract BuildGasTest is HeadAuthorsBase {
             "CREATE",
             "HEAD mask (touches the list)"
         ];
-        // about 25% over the measured marginal leaf (the same on both schedules for the first three)
-        uint32[4] memory leafBand = [uint32(37_400), 30_200, 13_800, 68_600];
+        // about 25% over the largest measured marginal leaf. Since the Shanghai port the release bytes are the
+        // dearest: solc writes a copy loop where it had MCOPY (five sites in RealmIndex, IndexReplayDecoder and
+        // IndexReads), measured 34,338 / 30,549 / 15,483 / 52,110 against the Prague build's 29,874 / 24,132 /
+        // 11,019 / 47,646 (the same source, the same prices)
+        uint32[4] memory leafBand = [uint32(43_000), 38_200, 19_400, 68_600];
         for (uint8 w; w < 4; ++w) {
             Cost[2] memory e;
             Cost[2] memory el;
