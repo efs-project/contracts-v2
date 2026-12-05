@@ -33,12 +33,12 @@
 // transaction is signed locally and written to the journal before it is sent. Afterwards it writes the deployment
 // manifest and runs every `verify` check (reads only). A dry run needs no key when --owner is given.
 //
-// Files in --out: journal.json, plan.json, efs-deployment.json, expected.json, gas-table.json, gas-table.md,
-// verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
+// Files in --out: journal.json, plan.json, efs-deployment.json and expected.json (written as *.unverified.json and
+// renamed only once verify passes), gas-table.json, gas-table.md, verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, keccak256, size } from "viem";
@@ -48,6 +48,11 @@ import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChai
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
+/** The manifest's names in --out: verified, and before verify (or with --no-verify on loopback). */
+export const MANIFEST = "efs-deployment.json";
+export const EXPECTED = "expected.json";
+export const UNVERIFIED_MANIFEST = "efs-deployment.unverified.json";
+export const UNVERIFIED_EXPECTED = "expected.unverified.json";
 export const JOURNAL_SCHEMA = "efs-deploy-journal/1";
 export const GAS_TABLE_SCHEMA = "efs-deploy-gas/1";
 /** The fee schedules the tool knows by name. A schedule that the release prices itself (a key of GAS_SCHEDULES and
@@ -179,6 +184,7 @@ function checkOptions(o) {
   if (!loopback && !o.dryRun && !o.live) {
     fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
+  if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
   const int = (v, flag, { min = 0 } = {}) => {
     const x = Number(v);
     if (!Number.isSafeInteger(x) || x < min) usage("BAD_OPTION", `${flag} must be an integer ≥ ${min} (got ${JSON.stringify(v)})`);
@@ -855,7 +861,11 @@ export async function deploy(options = {}) {
   }
 
   // 6. the manifest, read back from the chain; 7. verify: the fixture's checks, reads only
-  const paths = { manifest: join(o.out, "efs-deployment.json"), expected: join(o.out, "expected.json"), journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
+  // the manifest and expected.json are written under a temporary name, verified there, and take their real names
+  // only once verify passes: an efs-deployment.json in --out is always a verified one
+  const final = { manifest: join(o.out, MANIFEST), expected: join(o.out, EXPECTED) };
+  const unverified = { manifest: join(o.out, UNVERIFIED_MANIFEST), expected: join(o.out, UNVERIFIED_EXPECTED) };
+  const paths = { ...final, journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
   let verified = { skipped: true };
   let outcome = "FAILURE";
   try {
@@ -887,18 +897,31 @@ export async function deploy(options = {}) {
     const expected = expectedDocument(plan, deployment);
     const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-1.schema.json");
     if (schemaErrors.length) fail("MANIFEST", `the deployment manifest does not validate against schemas/efs-deployment-1.schema.json: ${schemaErrors.join("; ")}`);
-    writeFileSync(paths.manifest, toJSON(deployment));
-    writeFileSync(paths.expected, toJSON(expected));
+    // an older verified manifest in --out no longer describes this run until this one is verified
+    for (const p of Object.values(final)) rmSync(p, { force: true });
+    writeFileSync(unverified.manifest, toJSON(deployment));
+    writeFileSync(unverified.expected, toJSON(expected));
     if (o.verify !== false) {
       const t0 = Date.now();
       const v = await verifyChain({
         name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
-        signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
+        docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
         probeTxGasCap: false, strictBlockGasLimit: o.loopback, gasModelSchedule, planFile: paths.plan, seed: o.seed,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
       });
       verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
       writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
+      if (v.ok) {
+        renameSync(unverified.manifest, final.manifest);
+        renameSync(unverified.expected, final.expected);
+      } else {
+        // verify.json keeps the failures; no manifest is left that a reader could take for a deployment
+        for (const p of Object.values(unverified)) rmSync(p, { force: true });
+        paths.manifest = paths.expected = null;
+      }
+    } else {
+      Object.assign(paths, unverified);
+      log(`efs-deploy: --no-verify: the manifest is ${unverified.manifest}, not verified; run again with --resume (without --no-verify) to verify it and give it its name`);
     }
     outcome = verified.skipped ? "deployed" : verified.ok ? "verified" : "VERIFY_FAILED";
   } catch (e) {
@@ -910,13 +933,13 @@ export async function deploy(options = {}) {
   }
   const gas = writeGasTable({ o, journal: journal.j, plan, summary, runSteps });
   log(`efs-deploy: ${gas.totals.transactions} transactions, ${n(gas.totals.gasUsed)} gas, ${eth(gas.totals.costAtFeeWei)} at ${journal.j.fee.feePerGas} a gas (paid ${eth(gas.totals.paidWei)}); largest ${gas.totals.largest?.id ?? "-"} ${gas.totals.largest ? n(gas.totals.largest.gasUsed) : ""}; ${(gas.wallMs / 1000).toFixed(1)} s over ${gas.runs} run(s)`);
-  log(`efs-deploy: manifest ${paths.manifest}; gas table ${gas.paths.markdown}`);
+  log(`efs-deploy: ${paths.manifest ? `manifest ${paths.manifest}` : `no manifest (verify failed; ${paths.verify} lists the failures)`}; gas table ${gas.paths.markdown}`);
   const result = {
     ok: verified.skipped || verified.ok, command: "deploy", ...summary, sent, resumed: !!o.resume,
     out: o.out, ...paths, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs,
     addresses: plan.addresses, root: plan.seed.root, verified,
   };
-  if (!result.ok) fail("VERIFY_FAILED", `the deployment is on the chain, but ${verified.failures.length} of ${verified.checks} verify checks failed:\n  ${verified.failures.join("\n  ")}`, EXIT.MISMATCH, result);
+  if (!result.ok) fail("VERIFY_FAILED", `the deployment is on the chain, but ${verified.failures.length} of ${verified.checks} verify checks failed, so no efs-deployment.json was written (${paths.verify} lists the failures):\n  ${verified.failures.join("\n  ")}`, EXIT.MISMATCH, result);
   return result;
 }
 
@@ -1115,7 +1138,8 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
-  --no-verify                skip the verify checks                      --json      one JSON object on stdout
+  --no-verify                skip the verify checks: loopback only; the manifest stays efs-deployment.unverified.json
+                             until a --resume without it verifies it       --json      one JSON object on stdout
   --${LIVE_FLAG}   required to send to an RPC that is not loopback
   exit: 0 ok, 1 a verify check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure`;
 

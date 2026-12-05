@@ -790,15 +790,17 @@ export async function verify(o = {}) {
  * of the comparison (it moves on a live chain). `gasModelSchedule` names the release's gas-model schedule whose floor
  * prices the Realm must have (default `rules.feeSchedule`). `seed: false` is a deployment of the root folder without
  * the sample files (tools/efs-deploy.mjs --no-seed): the checks that read the sample files back are left out, and
- * the files are checked to be absent. Sends nothing else; every other check is a read.
+ * the files are checked to be absent. `docName` and `expectedName` are the two documents' file names in `docDir`
+ * (tools/efs-deploy.mjs verifies its manifest under a temporary name before it takes the real one). Sends nothing
+ * else; every other check is a read.
  */
 export async function verifyChain({
   name, url, chainId, realmSalt, artifacts, planOptions = {}, docDir, missingHint = "", signerCapable, rules, probeTxGasCap = false, strictBlockGasLimit = true,
   gasModelSchedule = rules.feeSchedule, planFile: planFileOption = null, extraDocuments = [], rpcOptions = { forbid: UNSIGNED }, label = "efs-fixture verify", log = quiet,
-  seed = true,
+  seed = true, docName = "efs-deployment.json", expectedName = "expected.json",
 }) {
-  const depPath = join(docDir, "efs-deployment.json");
-  const expPath = join(docDir, "expected.json");
+  const depPath = join(docDir, docName);
+  const expPath = join(docDir, expectedName);
   for (const p of [depPath, expPath]) if (!existsSync(p)) fail("NO_DOCUMENTS", `${p} is missing${missingHint}`, EXIT.NOT_FOUND);
   const dep = JSON.parse(readFileSync(depPath, "utf8"));
   const exp = JSON.parse(readFileSync(expPath, "utf8"));

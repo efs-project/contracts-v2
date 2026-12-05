@@ -3188,8 +3188,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
 - **Receipts** are waited for with a bounded poll. The node not answering for 30 seconds is `NODE_UNREACHABLE`
   (nothing is known; resume later). The node answering with no receipt until `--receipt-timeout` is `NOT_MINED`,
   with what the node knows about the transaction, the head and the signer's nonces.
-- **Afterwards** it writes `efs-deployment.json` (the `efs-deployment/1` shape the SDK reads, valid against the
-  schema) and `expected.json`, then runs every `verify` check with reads only. The gas cap probe, which sends a
+- **Afterwards** it writes the manifest (the `efs-deployment/1` shape the SDK reads, valid against the schema) and
+  `expected.json` under temporary names, `efs-deployment.unverified.json` and `expected.unverified.json`, runs every
+  `verify` check against them with reads only, and renames them to `efs-deployment.json` and `expected.json` only
+  when every check passes. When a check fails, both temporary files are deleted and `verify.json` lists the
+  failures (`VERIFY_FAILED`): an `efs-deployment.json` in `--out` is always a verified one. `--no-verify` is refused
+  on an RPC that is not loopback; on loopback it leaves `efs-deployment.unverified.json`, and a later `--resume`
+  without `--no-verify` verifies it and gives it its name. The gas cap probe, which sends a
   transaction, is the fixture's alone. `chain` records `hardfork`, `feeSchedule`, `gasModelSchedule`, `txGasCap`,
   `blockGasLimit` and, with `--fixed-base-fee`, `baseFee: { "fixed": "<wei>" }` as the chain reported it; `factory`
   records `address`, `runtimeCodehash`, `method` (`preexisting`), `kind` and `selection`; `evidenceGrade` is
@@ -3202,7 +3207,8 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   serves no state diff the split is `null` (shown as `-`), the table says there is no measured split for the run,
   and each step's `planned` holds the split its limit was sized from.
 
-Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.json`, `gas-table.json`,
+Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.json` (both only after verify passed;
+`efs-deployment.unverified.json` and `expected.unverified.json` with `--no-verify` on loopback), `gas-table.json`,
 `gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `OWNER`,

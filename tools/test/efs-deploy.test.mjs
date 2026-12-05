@@ -122,6 +122,18 @@ test("an RPC that is not loopback is refused without the long flag, and nothing 
   } finally { globalThis.fetch = real; }
 });
 
+test("--no-verify on an RPC that is not loopback is refused before anything is fetched", async () => {
+  const real = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
+  try {
+    const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: OWNER, realmSalt: SALT, out: join(tmp, "live-nv"), env, live: true, verify: false }), "BAD_OPTION");
+    assert.match(e.message, /--no-verify is refused/);
+    assert.equal(e.exitCode, 2);
+    assert.equal(fetched, 0);
+  } finally { globalThis.fetch = real; }
+});
+
 test("the key comes from the environment or a file only its owner can read, never from the command line", async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const cli = (args, e = {}) => spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--dry-run", ...args], { encoding: "utf8", env: { PATH: process.env.PATH, ...e } });
@@ -304,6 +316,28 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   // a new directory on the same chain: the journal is empty, the chain is not; still nothing is sent
   const elsewhere = await deploy(options({ out: join(tmp, "whole-2"), txGasCap: 16_777_216, fixedBaseFee: true }));
   assert.deepEqual([elsewhere.ok, elsewhere.sent, elsewhere.verified.ok, elsewhere.totals.transactions, await nonce()], [true, 0, true, 0, 79]);
+
+  // --no-verify (loopback only): the manifest keeps its temporary name; a resume without it verifies and renames
+  const unchecked = join(tmp, "whole-unverified");
+  const nv = await deploy(options({ out: unchecked, txGasCap: 16_777_216, fixedBaseFee: true, verify: false }));
+  assert.deepEqual([nv.ok, nv.verified.skipped, nv.manifest], [true, true, join(unchecked, "efs-deployment.unverified.json")]);
+  assert.deepEqual(["efs-deployment.json", "expected.json", "efs-deployment.unverified.json", "expected.unverified.json"].map((f) => existsSync(join(unchecked, f))), [false, false, true, true]);
+  const checked = await deploy(options({ out: unchecked, txGasCap: 16_777_216, fixedBaseFee: true, resume: true }));
+  assert.equal(checked.verified.ok, true);
+  assert.deepEqual(["efs-deployment.json", "expected.json", "efs-deployment.unverified.json", "expected.unverified.json"].map((f) => existsSync(join(unchecked, f))), [true, true, false, false]);
+
+  // a failing verify leaves no manifest at all: the ledger's ProxyAdmin is given another owner behind the tool's back
+  const snap = await rpc("evm_snapshot");
+  try {
+    await rpc("anvil_setStorageAt", [dep.proxies.ledger.proxyAdmin, "0x0", `0x${"00".repeat(12)}${"77".repeat(20)}`]);
+    const bad = join(tmp, "whole-verify-failed");
+    const f = await refused(deploy(options({ out: bad, txGasCap: 16_777_216, fixedBaseFee: true })), "VERIFY_FAILED");
+    assert.match(f.message, /no efs-deployment.json was written/);
+    assert.deepEqual(["efs-deployment.json", "expected.json", "efs-deployment.unverified.json", "expected.unverified.json", "verify.json"].map((x) => existsSync(join(bad, x))), [false, false, false, false, true]);
+    assert.ok(JSON.parse(readFileSync(join(bad, "verify.json"), "utf8")).failures.length > 0);
+  } finally {
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
 });
 
 test("killed at seven points and resumed each time, the deployment ends in the same verified state", { timeout: 600_000 }, async (t) => {
