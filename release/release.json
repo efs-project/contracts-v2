@@ -3,14 +3,14 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "1571eb867c9c03550b1a294b5a28f1a6c6ba8086",
-    "tree": "c808f1992e6d49e5fee3ddefc601c12d67ef44bc",
-    "dirty": 0,
+    "commit": "6b028eaec7b521ab4952030b1a04302ccc0e97b7",
+    "tree": "800b6b46cb41e6459a7c2be59473ac5ec71796dd",
+    "dirty": 22,
     "standardJsonInputHash": null
   },
   "toolchain": {
     "solc": "0.8.37+commit.f401782d",
-    "evmVersion": "prague",
+    "evmVersion": "shanghai",
     "optimizer": {
       "enabled": true,
       "runs": 200
@@ -38,13 +38,13 @@
   },
   "files": {
     "src/core/LedgerIngress.sol": "0xa9291e24af00a7a175e66998d1a83b67c5333ec18697f4843a80d0ac0dbc7816",
-    "src/core/layout/Layout.sol": "0x7d20b949922e092744c75bf42dd4f9b42bad6a9a91b164d03b187c86434bbcb4",
-    "src/core/storage/LedgerStorage.sol": "0x4f6914894ee60e13645d6e1de6b697180c5f179f22d5981311400308d6ecb363",
+    "src/core/layout/Layout.sol": "0xe1598f2229c6418c5d1250d265ee86f68684fc4fe8351e85ba4f3a085214bfae",
+    "src/core/storage/LedgerStorage.sol": "0x72c77ece31658cc77d92ee941b92b22367bd213550fc25c60649720003d0a26f",
     "src/interfaces/Actions.sol": "0xa056d2894b8142e607a4d9e47bf623a009ea3edb74a9821ce00900567f1b6c50",
     "src/interfaces/Errors.sol": "0xebdfadcc830f1e29b5d156bb58dc6a0984183d164d660d0b1aba6bd130b3a6a7",
     "src/interfaces/IAcceptor.sol": "0x7d6949f47c4a6213d8953aba8371f5bea1e07d98bde065550822ead75fd3d7e0",
     "src/interfaces/ILedgerCommitments.sol": "0x89d8765c16e85f2c574565e583dda1aef555614ec4bafe8cfb1af37ae4612c89",
-    "src/interfaces/ILedgerHot.sol": "0x1b70d70b5656436f46ff9f388895376515aef3bb533d1bf8f3b79e29881b53b5",
+    "src/interfaces/ILedgerHot.sol": "0xf28a4574895d50ffcf6e6142bc1e5bea0999c2e627b275289a3bd20a4a8c7663",
     "src/interfaces/IRealmIndex.sol": "0x78bade9e082cb5a86790a5e304d85a320a194f8c2edd87d2bd17ef45e84c97d1",
     "src/interfaces/ITypeRegistry.sol": "0x0f7323f9c6f9982c1e2d37fefb2792ee04dd5bb5e7853f7928986709d594eb1c",
     "src/interfaces/Index.sol": "0x75aa277c31b5f2c1f4807a43fb85ea17d6b659d820d1df404491272171e75b6c",
@@ -53,21 +53,22 @@
     "src/interfaces/internal/ILedgerIngress.sol": "0x7aad49de79a6fe1094cc6ec8c803c48ffbeed794d750179eae6555e6d715a709",
     "src/lib/CodePins.sol": "0x242d70fb6037dec503ba3d29628bdde56bf61c158e4ff73b2edfe0473378ae4e",
     "src/lib/Keys.sol": "0x5b8bc6d8240d68378ee84ff21a0b44217585c52c5244f629ae739e068071e2ab",
-    "src/core/LedgerApply.sol": "0xa5700945c7f0872ffd21660b47cd0c7d090e194eccf18f47c25df1f6b6c41662",
+    "src/core/LedgerApply.sol": "0xb1fc26def496bf70a4e06f7d415d2a86515d7b7fa078b2d4d4ac42bacce66547",
     "src/interfaces/internal/ILedgerApply.sol": "0xadaf77f23f5342abd00c0b20085548cb9527c4ed2dacb85aa63cc71fd5d1278d",
     "src/core/LedgerControl.sol": "0xf2d6d06e18d2af01dbaf956e6061810565f4b7bd105234c846649114be745c78",
     "src/interfaces/IIndexReads.sol": "0x03808e971cff00832bef8eccb6d5c2cf3399c69be3aae9d35b24c1beb1c58077",
     "src/interfaces/ILedgerControl.sol": "0x30c58e8e4682bfedcda8ecd83ee4e2811cb185060fcc9a976051541a8c5f02e6",
     "src/interfaces/IPostingStore.sol": "0xf8b8f37d917745c337412839034ed35fb72cf5942ae9516e40289d59695b3ca3",
     "src/interfaces/internal/ILedgerControlDelegate.sol": "0x54e2b3a9d4b1cce67ce7dd28adaedc5b7d32aee4baa9da52c6c0a8fc1b1934ae",
-    "src/lib/CodeScan.sol": "0xb44e1da7e8fcba74f6499d7c825ab0923c2f22b898587cb8c58fdd1d709bcd61",
+    "src/lib/CodeScan.sol": "0x0cf54a873080fe32c3b02883dbbe8dd990d035f1556ff01d4ecef73dc26dee97",
+    "src/lib/Mem.sol": "0x3ea522b2a7741cf9b4cb572135fd48a9498c5d919b1bbd1658992a6758e175e4",
     "dependencies/@openzeppelin-contracts-5.6.1/proxy/utils/Initializable.sol": "0xf527a063813c2bf60c153fb08e38539578935402894fcc36fac42324ca325d3b",
     "dependencies/@openzeppelin-contracts-upgradeable-5.6.1/proxy/utils/Initializable.sol": "0xa8b2a4ade9afe90f8e5026906c69911489389f2a892c5e4fe3de5cb918869251",
-    "src/core/LedgerCore.sol": "0xcd894fea5a9484b0c1d24c0cf8f1eda70c5ddeee2b7e48126a4cc57b47108ad7",
+    "src/core/LedgerCore.sol": "0xce50b5f5c33343a3f660067cd6fa2ede0a2bcf7f90109cc8d62ca3ca98e61c71",
     "src/interfaces/ILedger.sol": "0xace730dca541bbc770887b9cfcc6672c5e735a2f8838abefec83bd08af860873",
     "src/interfaces/ILedgerReads.sol": "0x87689135a2344dd389b91612d44e8e19a3e0f03190f7d54514c2e30cccfeeb29",
     "src/interfaces/Views.sol": "0x7a51777b0972c3814e7a2d00f275a5b8a1c7de472956b4270cbc6301bae2dab2",
-    "src/readers/LedgerReads.sol": "0xd67b64caae8e903d25ccf43a0df8f3d76b3fdd53aefbc42d7408c5f5f872c0d9",
+    "src/readers/LedgerReads.sol": "0xc2f429b0baeb940d0c36ab36e8329765e4e16d0b13a59206c137349a1671e76e",
     "src/interfaces/ILedgerViews.sol": "0x687ca724473d7e3e17e3ae1897492e89ccea9c3a7906952c7831da40736e2ac5",
     "src/readers/LedgerViews.sol": "0xd3b1716680b773ad601273b3f81ae7b9aece575762797c100feb2ad1f24b96df",
     "src/interfaces/internal/IDescriptorStore.sol": "0xfac9904c8cb6f5598b9355cfe0b92991c1364df99f6deb8c74a2a01d8aa8a7bd",
@@ -118,8 +119,8 @@
     "src/profiles/DirectoryAliasRule.sol": "0x1570214f1e21e82565b7ee47b0dee43464274d042ac03f88b3aab152861668a8",
     "src/profiles/RealmNoticeRule.sol": "0x0deaf5e2bacc58d532d2808c3c9d7efa768d23e7404504891a9be9596f99e97c",
     "src/profiles/RefuseAllPolicy.sol": "0xe8f9d2843d2c6f71273a4865e4e1a2b04ab09aa3d413609a21b900187c261d3a",
-    "src/readers/LensReader.sol": "0x7960c4a5738bc328794c46cf672fb1f055bd49093f67f8f73248c77655a2c5f4",
-    "src/readers/FilesPageReader.sol": "0xb7d2033a3f7ebe95ff81a317628024218b8d7785f48876a5cbfff00012a7b5a8",
+    "src/readers/LensReader.sol": "0xe67d5d58f68fa633bc93bb188960e2b7e1d983c8b7adac270a137d431e2e3eec",
+    "src/readers/FilesPageReader.sol": "0x54406f1748ee257d4a47502ca7cb04993f5c4b6c1f34924f36dfebbf6fd2123b",
     "src/readers/TopicMineReader.sol": "0xbc3e3ab94d6f1aefb7714da78adfc42b73edb7e14db03a79e1251d760d185f91",
     "src/readers/TopicReaderBase.sol": "0x3ea2087c6c5724c9a99c469a5d25889ecc093b0c64ad635f2bf66b9dc58adc97",
     "src/readers/TopicEveryoneReader.sol": "0x8ea8d871970bcf5a85a88affa8de6b3d61a6437af8605dc963f552f2990b78a9",
@@ -129,8 +130,8 @@
     "src/periphery/KeysView.sol": "0xdd6cdae729a297ac6859171a801c89b21af429bbf085a89970aac2a1825a48f7",
     "src/interfaces/IWeb3Content.sol": "0xd48c566e3c816c419b5ffe6682d8556b68e92f3beb2ed66ac897805f95e67501",
     "src/interfaces/IWeb3Gateway.sol": "0x7fdbf781f32df3fa09aaa04f6790c3623e01eba96a26ab35388857dcff0f22ce",
-    "src/periphery/EfsWeb3Content.sol": "0x0038ab307dbfb12ad7ea0a0aa9707b913ffec324962fb1987ca26f58c61d8f62",
-    "src/periphery/EfsWeb3Gateway.sol": "0x93208889b92bde1affe7de236ff5434e091d051a9119e01f3045d168bd039248",
+    "src/periphery/EfsWeb3Content.sol": "0x421b05c0c2d7807645ba1a9c1a8de131023761758355bcd096799d4d176e5595",
+    "src/periphery/EfsWeb3Gateway.sol": "0x25b096a01f6413575e87ecf25136f981cae0ffc278e9b4a410eaa0f3f49f2bdc",
     "src/profiles/TopicProfile.sol": "0x6b466a78cbe7f54c1674de6ed8eb29898fdee47b4c9b1eeaab9507bf4a4794f9",
     "src/profiles/TopicWordRule.sol": "0x14a9d00614d2382094c00ddd68552d02c327db71b42626b8c77024b637eb8cd4",
     "src/profiles/TopicRule.sol": "0xc9c538e054c8e4d6a2fc8cf9165e70590fa454d4ea148732ff2d411915759eb0",
@@ -139,11 +140,11 @@
   "contracts": {
     "LedgerIngress": {
       "source": "src/core/LedgerIngress.sol",
-      "runtimeHash": "0x1f846fc90f3e17c76f7584d69674366bb71bc67469ba714ed5eb2be4100cbad4",
-      "deployedBytecodeHash": "0x66e46be64c258da040dbf8f001a6cf34e623dd9b4fb98f75826da782da7c041f",
-      "initcodeHash": "0xb1ae939b8a174b56b2378e80d04e4503ae5cca381d57ca9f38e068e5a8f766c9",
-      "initcodeWithArgsHash": "0x1ea5aa1f084681a006fb0af4c3c74d8d120b282c328acfe261d3a70ba8aa6583",
-      "address": "0x30C74eB10B83bd40e4D579aD1053D4c81dB32D58",
+      "runtimeHash": "0x5167217779b9d17d33b8ba59ef1ffdb4b70647d997be64197f4d21eb6079225d",
+      "deployedBytecodeHash": "0xb8be4c743e4064ff92fae39ec90b71e34bd6ec71d7a36186dd0578796bb63e23",
+      "initcodeHash": "0x26e8a1371ac688c88061339a6bd17b49867d6e96b976011cd585b4c0db143298",
+      "initcodeWithArgsHash": "0xf1fedf6c9692d942637ba95b12d69f159ee981a5951f0088e31a62a0fcd56764",
+      "address": "0x6e7090aA6981C4225904Ecc8e2b77e9edF700679",
       "realmSpecific": false,
       "planStep": "G1",
       "immutables": [
@@ -151,23 +152,23 @@
           "name": "SELF",
           "offsets": [
             2119,
-            2885,
-            6529,
-            7883,
-            8674
+            2882,
+            6526,
+            7880,
+            8671
           ]
         },
         {
           "name": "SIGNATURE_STORE",
           "offsets": [
-            10647
+            10644
           ]
         }
       ],
       "sizes": {
-        "runtime": 19027,
-        "initcode": 19199,
-        "initcodeWithArgs": 19231
+        "runtime": 19058,
+        "initcode": 19230,
+        "initcodeWithArgs": 19262
       },
       "budget": {
         "runtime": 19660,
@@ -203,11 +204,11 @@
     },
     "LedgerControl": {
       "source": "src/core/LedgerControl.sol",
-      "runtimeHash": "0x17237931836363cbb848ddcae76f21ff6de38630a38e02e995711c6b4420b727",
-      "deployedBytecodeHash": "0xe8684aee2878a85db878cbec8af8fde38ffb3ceb66a865e8c6816d0def6ec106",
-      "initcodeHash": "0x8ac9eb5b425422f017ab89d6f57a1c32481f98291be30f215dc9f82077fa091e",
-      "initcodeWithArgsHash": "0x72a6ce0f1df28c93ce2d4628393f1f72279f21faef1c8d1cd43caf155d89c5d0",
-      "address": "0xE7535F4D849a37e6b2ade25e7220737722016B5d",
+      "runtimeHash": "0xc6c0c2264b152863314141578e04861d82c6bef276a55f604cc9ec5060063f45",
+      "deployedBytecodeHash": "0xea50e8d101759318132970ee3be3c6c092fbacccdde2a88aac95300b301b702e",
+      "initcodeHash": "0x95821cca3dec77c5733292f9e753b6ab764c13e59cc4677dfb14da480921c6f3",
+      "initcodeWithArgsHash": "0xa2c1b2237d56c86e3acde9f3eb88049a2c4960f068f20447f05798bfafb24a50",
+      "address": "0x6c4528193c77Df171b1a7481750DfF57ec094237",
       "realmSpecific": false,
       "planStep": "G2c",
       "immutables": [
@@ -230,7 +231,7 @@
           "offsets": [
             3069,
             5915,
-            16423
+            16447
           ]
         },
         {
@@ -259,9 +260,9 @@
         }
       ],
       "sizes": {
-        "runtime": 18363,
-        "initcode": 18664,
-        "initcodeWithArgs": 18760
+        "runtime": 18387,
+        "initcode": 18688,
+        "initcodeWithArgs": 18784
       },
       "budget": {
         "runtime": 19660,
@@ -270,75 +271,75 @@
     },
     "LedgerCore": {
       "source": "src/core/LedgerCore.sol",
-      "runtimeHash": "0xc0a2037a861f9f7f24a8ddbb2231839a135d8d3ede27202760c7a962538cf296",
-      "deployedBytecodeHash": "0x0806060003db340a491efa65ea562c16f379aaad7db350797bcdcb89cbc0b5a1",
-      "initcodeHash": "0x1f309624d340dc174ace8569ca5d903b0aeb21961dc9048c9fd105ddfaccd211",
-      "initcodeWithArgsHash": "0xf663a47acf5fad58ac7ca52ff962a732f1a36b37f0231798a1bc68f3c58d303f",
-      "address": "0x16aCCC3Ff676bC80F566b139f6bC14B9F8F72692",
+      "runtimeHash": "0x22f470f02e12b0a3e592d222c586d083c90079d1c30b9fe19ac8e3077d3ea863",
+      "deployedBytecodeHash": "0x2d39307da28e76cf5460966d0e01cc96afa9f2f766250454a307fcda38becef8",
+      "initcodeHash": "0x63ae568d0cdc219dc950531ef1ff8ae9e8aa61bef30c4521d8f1948bd8cf56b9",
+      "initcodeWithArgsHash": "0x274f51f8b42e4afa207bbf96068bea7bcbd3c09fbae65ece3ef516b548fa58cd",
+      "address": "0x205195E847A66adD2A30398bff614557528CF313",
       "realmSpecific": false,
       "planStep": "G13",
       "immutables": [
         {
           "name": "APPLY",
           "offsets": [
-            5023,
-            7159,
-            10609,
-            13940
+            4997,
+            7133,
+            10600,
+            13960
           ]
         },
         {
           "name": "APPLY_CODEHASH",
           "offsets": [
-            3452,
-            7193
+            3426,
+            7167
           ]
         },
         {
           "name": "CONTROL",
           "offsets": [
-            4020,
-            6112
+            3994,
+            6086
           ]
         },
         {
           "name": "CONTROL_CODEHASH",
           "offsets": [
-            3186,
-            6147
+            3160,
+            6121
           ]
         },
         {
           "name": "HOT_ABI_ID",
           "offsets": [
-            3546,
-            5406
+            3520,
+            5380
           ]
         },
         {
           "name": "INGRESS",
           "offsets": [
-            2463,
-            4675,
-            5336,
-            7087,
-            7747,
-            11084,
-            14002
+            2437,
+            4649,
+            5310,
+            7061,
+            7721,
+            11088,
+            14022
           ]
         },
         {
           "name": "INGRESS_CODEHASH",
           "offsets": [
-            3819,
-            7121
+            3793,
+            7095
           ]
         }
       ],
       "sizes": {
-        "runtime": 15029,
-        "initcode": 15876,
-        "initcodeWithArgs": 16004
+        "runtime": 15083,
+        "initcode": 15930,
+        "initcodeWithArgs": 16058
       },
       "budget": {
         "runtime": 19660,
@@ -347,18 +348,18 @@
     },
     "LedgerReads": {
       "source": "src/readers/LedgerReads.sol",
-      "runtimeHash": "0x7aafb133b4b1b130b239da67027f7de118918861850b94584b68c101e0b71657",
-      "deployedBytecodeHash": "0x7aafb133b4b1b130b239da67027f7de118918861850b94584b68c101e0b71657",
-      "initcodeHash": "0x57d35c00e890e79776b321d908435d3d97cf9aeb9977d4767b958de55b88d6f0",
-      "initcodeWithArgsHash": "0x57d35c00e890e79776b321d908435d3d97cf9aeb9977d4767b958de55b88d6f0",
-      "address": "0x76E3Fb2DF9cbce48C4819b2C51c17216668E9366",
+      "runtimeHash": "0xc359019bc1d5968282e0644d1633e8b03c87dae072f4bb7cd4829e88f1c8f21c",
+      "deployedBytecodeHash": "0xc359019bc1d5968282e0644d1633e8b03c87dae072f4bb7cd4829e88f1c8f21c",
+      "initcodeHash": "0x2e657145c858fb0192d9501a2a5d0c3035f51c3d4cbe2e5340a76d0c9ae4ae0d",
+      "initcodeWithArgsHash": "0x2e657145c858fb0192d9501a2a5d0c3035f51c3d4cbe2e5340a76d0c9ae4ae0d",
+      "address": "0xe289F49A25808e46c103d2D210f2f0D6FE4E232a",
       "realmSpecific": false,
       "planStep": "G3",
       "immutables": [],
       "sizes": {
-        "runtime": 14286,
-        "initcode": 14312,
-        "initcodeWithArgs": 14312
+        "runtime": 14585,
+        "initcode": 14611,
+        "initcodeWithArgs": 14611
       },
       "budget": {
         "runtime": 19660,
@@ -367,11 +368,11 @@
     },
     "LedgerViews": {
       "source": "src/readers/LedgerViews.sol",
-      "runtimeHash": "0x24642309b6289562d6d0803dcf2c7ac29e44489a6f735fcbbb0673d56a2a16e7",
-      "deployedBytecodeHash": "0x24642309b6289562d6d0803dcf2c7ac29e44489a6f735fcbbb0673d56a2a16e7",
-      "initcodeHash": "0xfcc5527b15d721a29a799bd0430ca0c43879b794f259e3d201f065dee3c40638",
-      "initcodeWithArgsHash": "0xfcc5527b15d721a29a799bd0430ca0c43879b794f259e3d201f065dee3c40638",
-      "address": "0x54d177c72277283a97f5c7A11ceD8b948B30D4cB",
+      "runtimeHash": "0x8bf30389f4ac927c5f3af6c7d421589417c5e534249fbdbcb282517147c57c25",
+      "deployedBytecodeHash": "0x8bf30389f4ac927c5f3af6c7d421589417c5e534249fbdbcb282517147c57c25",
+      "initcodeHash": "0xe7dbed1409740f0da1654f6e6fe399cfcd9d0bcf4e5f33dc96e7d96e5d190f20",
+      "initcodeWithArgsHash": "0xe7dbed1409740f0da1654f6e6fe399cfcd9d0bcf4e5f33dc96e7d96e5d190f20",
+      "address": "0xC70CC125b1BEb69ed0bC67dB35e764CD21dbEcF8",
       "realmSpecific": false,
       "planStep": "G4",
       "immutables": [],
@@ -407,11 +408,11 @@
     },
     "IndexReplayDecoder": {
       "source": "src/index/IndexReplayDecoder.sol",
-      "runtimeHash": "0xed3087e787ef13ae8f12640e9b19a4caff6e58f322a3bf1f8e3593dcb6f47bcd",
-      "deployedBytecodeHash": "0xf183f5c83d76686f23bc41f8f4e6f6f06447adc54da83f5f2751128ebf00dd03",
-      "initcodeHash": "0xccc4bf66037c280565a29ec08ba637b728932858d0238477edf6e0c86f901c77",
-      "initcodeWithArgsHash": "0xccc4bf66037c280565a29ec08ba637b728932858d0238477edf6e0c86f901c77",
-      "address": "0x5fdA1ac334D046E3666FceBe45dBd3F5DaFdd3f4",
+      "runtimeHash": "0xe42a348125ce56edd2270b9965c7fa1ca83012b74f405a2699553d233995874b",
+      "deployedBytecodeHash": "0x31a6e9c628e98bd06781b7fbff5b5aab21b22c5c4f98d668a791283f378bfe5c",
+      "initcodeHash": "0x7d15f81173eb8f2dc18d9f300a85ca6d7690e3e0784111c8e238b5a972c9bb87",
+      "initcodeWithArgsHash": "0x7d15f81173eb8f2dc18d9f300a85ca6d7690e3e0784111c8e238b5a972c9bb87",
+      "address": "0xa61EBb49d040389E8452F99FD8c42E1fec591792",
       "realmSpecific": false,
       "planStep": "G7",
       "immutables": [
@@ -419,14 +420,14 @@
           "name": "LAYOUT_ID",
           "offsets": [
             155,
-            1512
+            1546
           ]
         }
       ],
       "sizes": {
-        "runtime": 5578,
-        "initcode": 5655,
-        "initcodeWithArgs": 5655
+        "runtime": 5611,
+        "initcode": 5688,
+        "initcodeWithArgs": 5688
       },
       "budget": {
         "runtime": 19660,
@@ -455,26 +456,26 @@
     },
     "TypeRegistry": {
       "source": "src/types/TypeRegistry.sol",
-      "runtimeHash": "0xac3b7a8758eb84997cd3a477963d4bf78f12b3394abd8b326de0d19f25f7444c",
-      "deployedBytecodeHash": "0xa7e9307a6ef01411f232895f1ae4a5f40b095b5c8da8788a259ffc06846178d3",
-      "initcodeHash": "0x6252ea290fba8039c45d38573aaaa1fccfdc2bf25230ab161124721c48d34a58",
-      "initcodeWithArgsHash": "0xf452df53e88ac4ca1922787ceea1b9108776a48f438bbc83cc48505d1ba9f696",
-      "address": "0x0A5eFCc70026787b94bf6872A8148CA1A29C08C9",
+      "runtimeHash": "0x42c8ac9588e1faa6743c99b6c264b5f137c83f9ed7260f9606b62e64b62925a9",
+      "deployedBytecodeHash": "0xaeda341c9f5145aca9254560dcd78e29f852f946c1f04c62ac20362d788651e0",
+      "initcodeHash": "0xe82570f30b582a3cd9facac54918c14adf78ec7e74dd6f2417a36c369a7081f0",
+      "initcodeWithArgsHash": "0x7f5e5358b4b1772460cb90e44fae65f338d0c302070493d7fbf9d4672420956c",
+      "address": "0x728d9DA0A50C9d3A53971442111Bd9b152233C61",
       "realmSpecific": false,
       "planStep": "G14",
       "immutables": [
         {
           "name": "DESCRIPTOR_STORE",
           "offsets": [
-            876,
-            12677
+            908,
+            12709
           ]
         }
       ],
       "sizes": {
-        "runtime": 15516,
-        "initcode": 15838,
-        "initcodeWithArgs": 15870
+        "runtime": 15548,
+        "initcode": 15870,
+        "initcodeWithArgs": 15902
       },
       "budget": {
         "runtime": 19660,
@@ -483,11 +484,11 @@
     },
     "RealmGenesis": {
       "source": "src/control/RealmGenesis.sol",
-      "runtimeHash": "0xb68cc57e0afcf66d48f730ba4e1b1fa4e8c1c9ea581c0cc342a7cb1e8128f44d",
-      "deployedBytecodeHash": "0x38095a53568bfa1e1f7408baa49c8fe96cfd532e6a7ba681c5fa6dd9b7529528",
-      "initcodeHash": "0x755aac83a972c11fbf2c173803c0546a28b3bccadda740f554f52fca37f7d3d2",
-      "initcodeWithArgsHash": "0x6fa988ab0e52a889da02d9ab86cc2ef29bfa2f79ed00483214235de1eb24b42a",
-      "address": "0x1B23A4045B88604c813FB7a61Ea3763669987457",
+      "runtimeHash": "0xcccb12c34166fc1d957690f00f495a6cf3f34c70c7e5ad986b840b08fb22bb25",
+      "deployedBytecodeHash": "0xa6a4a4cf2c9240849e7234a0752d5b6d600893fc5e34f3e0781fbc1ca67ca5a9",
+      "initcodeHash": "0x43bebe02142be4217abd7cefc75d3c8463dd8094a0787feeb194286cd29b5c86",
+      "initcodeWithArgsHash": "0x422ef48eeb40d656b6351cbd2d27ef830cb634beed153719dd16d542c1e8a948",
+      "address": "0x700344C89C3878C159AA1877FeeD2C2323275DEB",
       "realmSpecific": true,
       "planStep": "G15",
       "immutables": [
@@ -585,9 +586,9 @@
         }
       ],
       "sizes": {
-        "runtime": 5121,
-        "initcode": 5627,
-        "initcodeWithArgs": 5979
+        "runtime": 5157,
+        "initcode": 5663,
+        "initcodeWithArgs": 6015
       },
       "budget": {
         "runtime": 19660,
@@ -596,11 +597,11 @@
     },
     "RealmController": {
       "source": "src/control/RealmController.sol",
-      "runtimeHash": "0x9fe567055dcbcee1d03c4a109c3c547ddd40f67b092472a59e0db827350e6c76",
-      "deployedBytecodeHash": "0x9bca8d252c52e02d86801d7058f2957da7d5d26be3fb7c706433c4ab6610d157",
-      "initcodeHash": "0x28840800b23ecd55344f5bc2b4f8ecf5da93b7400fef932b8257a957a8a48ed1",
+      "runtimeHash": "0x4aa1b0b4645cd0d5a8620ae378e61558b6f4a72a764f1551d00f3cb9d072b388",
+      "deployedBytecodeHash": "0x654c3c6dba7451a4e3cb95263e2b5699c6a1e12751cbf6c90b47190a9ac0eabd",
+      "initcodeHash": "0xfaafeb4068d107a45540b840b2103c2ade99e204329852b4b74e9f4c928c85bc",
       "initcodeWithArgsHash": null,
-      "address": "0x96d683FE78383A574AB78bD1322A9cED48E0E898",
+      "address": "0xdC46F91723963263983B231cc68f7F7bF3B8DeEb",
       "realmSpecific": true,
       "planStep": "G18",
       "immutables": [
@@ -688,8 +689,8 @@
         }
       ],
       "sizes": {
-        "runtime": 17013,
-        "initcode": 17745,
+        "runtime": 17040,
+        "initcode": 17772,
         "initcodeWithArgs": null
       },
       "budget": {
@@ -700,10 +701,10 @@
     "PostingStore": {
       "source": "src/index/PostingStore.sol",
       "runtimeHash": "0x6fd126a680927100d0e73c5c6976a425b96c54fbfb98dd22fa93b19122e0b88d",
-      "deployedBytecodeHash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5",
+      "deployedBytecodeHash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a",
       "initcodeHash": "0x52f49e4fcab5b8918a7907174e7aafd91bb68faea67b06c65dc9e2ced3ef044b",
-      "initcodeWithArgsHash": "0x3155dc6fdc1ea2e4d92276d55e721b5a8f677614bdb90fa7f41d237308167881",
-      "address": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
+      "initcodeWithArgsHash": "0xc140d5692f9c34ed8e054fce4b78b9ea1bd144cb5c1505e52d81f8a1795f6b31",
+      "address": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
       "realmSpecific": true,
       "planStep": "G16",
       "immutables": [
@@ -837,10 +838,10 @@
     "BitmapStore": {
       "source": "src/index/BitmapStore.sol",
       "runtimeHash": "0x88d4418eff93324ea1568f016115a0e724756e59467e25902ba8c9da6730d864",
-      "deployedBytecodeHash": "0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084",
-      "initcodeHash": "0xcb3f6572fc1840f8fc80ae7afd619e268654739e8a0b26b7af578b24fd4815aa",
-      "initcodeWithArgsHash": "0x8bbb718e6ee7281417afce5d8b0c8f375bf6c70d53fc6da379bb753d7881ba12",
-      "address": "0x058644673E3eb00D6B6773A5EA66e4b261b29a5F",
+      "deployedBytecodeHash": "0x92f9f1ce289cff0ccfdda9c6ca72926749719f4eaaba97d8fa9e51b92eb55f6d",
+      "initcodeHash": "0x3cedeb2c92b192390fbf12cea36ecac582dd3d42e8dc7dfaf3749300e6cd32bc",
+      "initcodeWithArgsHash": "0x713e3a425c96e46e20d241f32f59be16406b94ce24d1bafc152633f6ea050f14",
+      "address": "0x40551d56E41374049Af952691652106a9F7E0C10",
       "realmSpecific": true,
       "planStep": "G17",
       "immutables": [
@@ -897,8 +898,8 @@
       ],
       "sizes": {
         "runtime": 7904,
-        "initcode": 8851,
-        "initcodeWithArgs": 9075
+        "initcode": 8882,
+        "initcodeWithArgs": 9106
       },
       "budget": {
         "runtime": 19660,
@@ -907,102 +908,102 @@
     },
     "IndexReads": {
       "source": "src/index/IndexReads.sol",
-      "runtimeHash": "0x9ec6f46266859b010362c84c4b83a34a96de74d695cbd89357728e7b7598fc66",
-      "deployedBytecodeHash": "0x37a201ce8653b36c8acf45713046d295b3c403b3d27fcebad988bced6f67368a",
-      "initcodeHash": "0xbdff761ad9f3c43dd28914c81f311c82c92ba1633ebdfe7bbd0f9f64a58fc963",
-      "initcodeWithArgsHash": "0x51dee651d3a07c502e4e628b44407e0260181e7c136a176750e6fac61a40078a",
-      "address": "0xCd1C862AFeFF0b07f118C6b99d621952EEb9Aa69",
+      "runtimeHash": "0x3ecf517ad30219697b567b5b26242eaf127405defcb615df97106aa1b016344e",
+      "deployedBytecodeHash": "0xe02a1325795895209704d2ee3132c5c184eccde9cd8d32cec11aebc4c6a2264d",
+      "initcodeHash": "0x62da4fb48d37b4c5cd0ff9ecb519c0ceec4ad3848b7fcf01fb8ec295997d6707",
+      "initcodeWithArgsHash": "0x894d6deb7b58c2a2a8ddd700d28ea852dffc4ade87ec8c76e9280a388c9c84bc",
+      "address": "0xe91A615b999960DA5A76Bbbcdbefaf4FaacE9691",
       "realmSpecific": true,
       "planStep": "G19a",
       "immutables": [
         {
           "name": "BITMAP",
           "offsets": [
-            3384,
-            10142,
-            10557
+            3951,
+            10427,
+            10842
           ]
         },
         {
           "name": "F_BY_RECORD",
           "offsets": [
-            5772
+            6339
           ]
         },
         {
           "name": "F_DIGEST",
           "offsets": [
-            8565
+            8850
           ]
         },
         {
           "name": "HOT_ABI_ID",
           "offsets": [
-            1162,
-            1744
+            1431,
+            2013
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
-            1517,
-            1595,
-            1667,
-            3612,
-            4810,
-            6167,
-            6921,
-            8820,
-            9048,
-            9194,
-            9955,
-            11432
+            1786,
+            1864,
+            1936,
+            4179,
+            5377,
+            6734,
+            7488,
+            9105,
+            9333,
+            9479,
+            10240,
+            11717
           ]
         },
         {
           "name": "LIVE_COPY",
           "offsets": [
-            3079,
-            9771
+            3617,
+            10056
           ]
         },
         {
           "name": "LIVE_COPY_CODEHASH",
           "offsets": [
-            1104,
-            9902
+            1373,
+            10187
           ]
         },
         {
           "name": "POSTING",
           "offsets": [
-            4557,
-            5922,
-            6692,
-            8701,
-            10096,
-            10504
+            5124,
+            6489,
+            7259,
+            8986,
+            10381,
+            10789
           ]
         },
         {
           "name": "TOPIC_TYPE",
           "offsets": [
-            913,
-            2927
+            1182,
+            3465
           ]
         },
         {
           "name": "TOPIC_WORD_TYPE",
           "offsets": [
-            2962,
-            3023
+            3500,
+            3561
           ]
         }
       ],
       "sizes": {
-        "runtime": 12960,
-        "initcode": 25737,
-        "initcodeWithArgs": 27657
+        "runtime": 13245,
+        "initcode": 26066,
+        "initcodeWithArgs": 27986
       },
       "budget": {
         "runtime": 19660,
@@ -1011,11 +1012,11 @@
     },
     "RealmIndex": {
       "source": "src/index/RealmIndex.sol",
-      "runtimeHash": "0x529c06fb6ed08c95a97931bbb7f9e187656bba7bb683b8479c34a754b518db17",
-      "deployedBytecodeHash": "0x3dd317e6d4dfe7c8a46895f0bfb8e551129e8863f30548c156b69d0725391b92",
-      "initcodeHash": "0xee3663e0827d097a5a02c2928db890d58a341903d1a3992f4ba7967368d29eda",
-      "initcodeWithArgsHash": "0x218eef690b6de6b93058372010d1a1bf994ba99a418dbd51685eabe23505734a",
-      "address": "0x37A793109EAa3767947def459CA11FDa4eF1D568",
+      "runtimeHash": "0x6a45055e0fb63d83810b94cddd5d2096b5dcc584209baa1828ca03a02a9a9992",
+      "deployedBytecodeHash": "0xa850084d87739a6244f8df6cb4d858a605b2172ec0c733cc349cbfc36da10ecc",
+      "initcodeHash": "0xfbd96843b95a34a841e6d1022ae29e7a65e689929c1c95167e102309ae9ae890",
+      "initcodeWithArgsHash": "0xd1509721cc1b0814d5c25fc1e3f2880b98ca63b227beb13834b9db959891245d",
+      "address": "0x3FB544A97De3172fED776FE34b437B51FB9D8862",
       "realmSpecific": true,
       "planStep": "G19",
       "immutables": [
@@ -1025,14 +1026,14 @@
             541,
             7578,
             7668,
-            12533
+            12570
           ]
         },
         {
           "name": "BUILT_HOOKS",
           "offsets": [
             485,
-            12492
+            12529
           ]
         },
         {
@@ -1041,119 +1042,119 @@
             3038,
             4885,
             6623,
-            8159,
-            8386
+            8196,
+            8423
           ]
         },
         {
           "name": "F_BACKLINK",
           "offsets": [
-            10704,
-            11166
+            10741,
+            11203
           ]
         },
         {
           "name": "F_BY_AUTHOR",
           "offsets": [
-            9726,
-            11565
+            9763,
+            11602
           ]
         },
         {
           "name": "F_BY_RECORD",
           "offsets": [
-            9898,
-            10053,
-            12199,
-            12342
+            9935,
+            10090,
+            12236,
+            12379
           ]
         },
         {
           "name": "F_BY_TYPE",
           "offsets": [
-            9611,
-            11509
+            9648,
+            11546
           ]
         },
         {
           "name": "F_DIGEST",
           "offsets": [
-            11729
+            11766
           ]
         },
         {
           "name": "F_HEAD_AUTHORS",
           "offsets": [
-            14080,
-            15004
+            14117,
+            15041
           ]
         },
         {
           "name": "F_HISTORY",
           "offsets": [
-            10431
+            10468
           ]
         },
         {
           "name": "F_LIVE_SCOPE",
           "offsets": [
-            12805,
-            13123
+            12842,
+            13160
           ]
         },
         {
           "name": "F_PLACE",
           "offsets": [
-            14831
+            14868
           ]
         },
         {
           "name": "F_PLACE_BELOW",
           "offsets": [
-            17948
+            17985
           ]
         },
         {
           "name": "F_POSITION_AUTHORS",
           "offsets": [
-            14122,
-            14510
+            14159,
+            14547
           ]
         },
         {
           "name": "F_REFERENCE_POSITION",
           "offsets": [
-            11677
+            11714
           ]
         },
         {
           "name": "F_ROLE_PLACES",
           "offsets": [
-            14746
+            14783
           ]
         },
         {
           "name": "F_ROLE_SCOPE",
           "offsets": [
-            10595
+            10632
           ]
         },
         {
           "name": "F_SCOPE",
           "offsets": [
-            12670
+            12707
           ]
         },
         {
           "name": "F_SCOPE_BELOW",
           "offsets": [
-            17875
+            17912
           ]
         },
         {
           "name": "F_UNIQUE_BY_TYPE",
           "offsets": [
-            11638
+            11675
           ]
         },
         {
@@ -1165,11 +1166,11 @@
             4621,
             6719,
             7166,
-            8075,
-            8312,
-            11763,
-            12271,
-            17544
+            8112,
+            8349,
+            11800,
+            12308,
+            17581
           ]
         },
         {
@@ -1184,11 +1185,11 @@
             2970,
             7527,
             7621,
-            9538,
-            10332,
-            12124,
-            14443,
-            15161
+            9575,
+            10369,
+            12161,
+            14480,
+            15198
           ]
         },
         {
@@ -1197,7 +1198,7 @@
             3107,
             3210,
             4764,
-            8468
+            8505
           ]
         },
         {
@@ -1210,15 +1211,15 @@
         {
           "name": "TOPIC_T",
           "offsets": [
-            14673,
-            17631,
-            18379
+            14710,
+            17668,
+            18416
           ]
         },
         {
           "name": "WORD_T",
           "offsets": [
-            18016
+            18053
           ]
         },
         {
@@ -1235,9 +1236,9 @@
         }
       ],
       "sizes": {
-        "runtime": 18733,
-        "initcode": 25814,
-        "initcodeWithArgs": 25910
+        "runtime": 18770,
+        "initcode": 25880,
+        "initcodeWithArgs": 25976
       },
       "budget": {
         "runtime": 19660,
@@ -1437,10 +1438,10 @@
     "TransparentUpgradeableProxy": {
       "source": "dependencies/@openzeppelin-contracts-5.6.1/proxy/transparent/TransparentUpgradeableProxy.sol",
       "runtimeHash": "0xc4ddd8038761914d6bf91bd99ce988c014962f260dc993d6f84506d3a4b18738",
-      "deployedBytecodeHash": "0x63a4ca1c06a88336a85eee37080f91b5a96b8792eade6945233c5ce60c3f1664",
-      "initcodeHash": "0xca5351612286ac2bd48096bf434523675b8877a83369c98716520f0cf891ad8e",
+      "deployedBytecodeHash": "0x1a244284914541f330ec9194d9587ea1dff874fee4c33fda5e1f37e26ad273b0",
+      "initcodeHash": "0xef79992f354a613de634a334f2f1a94b31a5920f6ef86fb1f72715bb15d1c9b7",
       "initcodeWithArgsHash": null,
-      "address": "0xBfe0D63fe8bEe7e225ed521756f9AA15f68e03C5",
+      "address": "0x7a9A496390A13935166f242cc01Bb1665196cb30",
       "realmSpecific": true,
       "planStep": "G18",
       "immutables": [
@@ -1453,42 +1454,42 @@
       ],
       "sizes": {
         "runtime": 720,
-        "initcode": 2605,
+        "initcode": 2656,
         "initcodeWithArgs": null
       },
       "budget": null
     },
     "ProxyAdmin": {
       "source": "dependencies/@openzeppelin-contracts-5.6.1/proxy/transparent/ProxyAdmin.sol",
-      "runtimeHash": "0xf32a01cd7613147ce1fce81b16c52ddeb9377c8a9ec26c61cbfca5f1251752b2",
-      "deployedBytecodeHash": "0xf32a01cd7613147ce1fce81b16c52ddeb9377c8a9ec26c61cbfca5f1251752b2",
-      "initcodeHash": "0xb2563a4ddd1ef9c4209405cfbd4f62fd8335d8d87d9938db03493f8b4ed1932e",
+      "runtimeHash": "0x13021671104ae49d9e2b17f95c714a8df8afa7eb69989abcec6034501241a0b8",
+      "deployedBytecodeHash": "0x13021671104ae49d9e2b17f95c714a8df8afa7eb69989abcec6034501241a0b8",
+      "initcodeHash": "0xad5294d89689ef337c4328ce79aae3eb7bca585b978c3e5f3e1bf28a8356640f",
       "initcodeWithArgsHash": null,
-      "address": "0x7b58aB6F3717cFbC99A6AD4a21c5Ea79E6ee2eEd",
+      "address": "0xb2C8247E09fAac350a1dB389fEdc6803f2973b13",
       "realmSpecific": true,
       "planStep": "G18",
       "immutables": [],
       "sizes": {
-        "runtime": 838,
-        "initcode": 1047,
+        "runtime": 865,
+        "initcode": 1074,
         "initcodeWithArgs": null
       },
       "budget": null
     },
     "LensReader": {
       "source": "src/readers/LensReader.sol",
-      "runtimeHash": "0x279cf7f68e77137b3f29d76a18a43191c383587d9f80599e5a0293bcdc7a24eb",
-      "deployedBytecodeHash": "0xe273b886d1b079ecf6a3ce28f209ae6fde6d11ab17d82936ef4d7f21205ff4c3",
-      "initcodeHash": "0xb5ab8dd471b9da824160d2bbd95a3ef21e7eb4faa2b897913cdb8dfac5220b29",
-      "initcodeWithArgsHash": "0x4b8c1a75f551703b808ac8bdc3e7565381d76037acd396981df53e6e23a78d9f",
-      "address": "0x76aC4EaEF8dC01614C1Bc7c1D4882927D9593a13",
+      "runtimeHash": "0x85711d90f165568d00efaba92487fa74a18fab74e72e07110e39ef193be53df6",
+      "deployedBytecodeHash": "0x5bab016f6ea108b76b8900aba3eb4e2c991e674fad486b27d897b56652cf6b22",
+      "initcodeHash": "0xbd59c573612f9c16457aadc1d3d052c8531181e0f4162f5beba6bdfc7c742b30",
+      "initcodeWithArgsHash": "0x4ed41c4e4d5f4e70c07c92ac4642cca07a1bf472b5ff5b6c29bf3375f5ee452c",
+      "address": "0xF32a1AcC647Aa37B5dA0397ACBc89181a1FABB59",
       "realmSpecific": true,
       "planStep": "R1",
       "immutables": [
         {
           "name": "F_SCOPE",
           "offsets": [
-            11985
+            12093
           ]
         },
         {
@@ -1501,40 +1502,40 @@
           "name": "LEDGER",
           "offsets": [
             1389,
-            2078,
-            6756,
-            7397,
-            7919,
-            9572,
-            10070,
-            11587,
-            14874,
-            16671
+            2108,
+            6786,
+            7427,
+            7949,
+            9602,
+            10099,
+            11695,
+            14982,
+            16779
           ]
         },
         {
           "name": "READS",
           "offsets": [
             426,
-            2132,
-            10431,
-            11270,
-            16637
+            2162,
+            10460,
+            11378,
+            16745
           ]
         },
         {
           "name": "VIEWS",
           "offsets": [
-            2891,
-            8029,
-            14950
+            2921,
+            8059,
+            15058
           ]
         }
       ],
       "sizes": {
-        "runtime": 17399,
-        "initcode": 17970,
-        "initcodeWithArgs": 18066
+        "runtime": 17507,
+        "initcode": 18109,
+        "initcodeWithArgs": 18205
       },
       "budget": {
         "runtime": 19660,
@@ -1543,11 +1544,11 @@
     },
     "FilesPageReader": {
       "source": "src/readers/FilesPageReader.sol",
-      "runtimeHash": "0x6bd68e20de3bdc14aee42e505361ee41e3ffe35c64dc58cb522ab01aac47741e",
-      "deployedBytecodeHash": "0xcace635ef5e5086d1fb867cbed954ecb1d4e40ef23bed0b3b6351df8cc8da48f",
-      "initcodeHash": "0x5304361e4b79e3bc91a62343a42316f9fe511396d46322ad127f942a25f61d6c",
-      "initcodeWithArgsHash": "0x888abd147d67a6443f4cf5114433448e58744298f8374d999d53724bc7647731",
-      "address": "0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf",
+      "runtimeHash": "0x0c7937801ed18e38f290e7e9c6239447b0cf1d85e2bf74a60c32f8e2cbf79bd4",
+      "deployedBytecodeHash": "0x70c15784edd33b21b9aac7af095b122ac1710c31d7a90388fe1318f30fa7e2cf",
+      "initcodeHash": "0x7b41a0907c09bb39e251fae1a5904bd406421ad6d957bb1e0b3bf2231968a850",
+      "initcodeWithArgsHash": "0x3bac9532df98533fe24e4559c2d210ff676e493615fffe6aaaf6e17059dbfd0c",
+      "address": "0xF72EE3855824294fec10085537A4b16a68A9fA02",
       "realmSpecific": true,
       "planStep": "R2",
       "immutables": [
@@ -1555,63 +1556,63 @@
           "name": "CHILD_TYPE",
           "offsets": [
             910,
-            12261
+            12372
           ]
         },
         {
           "name": "LAYOUT",
           "offsets": [
-            1786,
-            5490
+            1813,
+            5517
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
             1344,
-            2683,
-            5167,
-            8780,
-            10299,
-            11472,
-            12024
+            2710,
+            5194,
+            8807,
+            10326,
+            11499,
+            12135
           ]
         },
         {
           "name": "NAME_TYPE",
           "offsets": [
             968,
-            11394
+            11421
           ]
         },
         {
           "name": "READS",
           "offsets": [
             311,
-            5249,
-            10262,
-            12086
+            5276,
+            10289,
+            12197
           ]
         },
         {
           "name": "ROOT_TYPE",
           "offsets": [
             1223,
-            12221
+            12332
           ]
         },
         {
           "name": "VIEWS",
           "offsets": [
             1276,
-            8856
+            8883
           ]
         }
       ],
       "sizes": {
-        "runtime": 12676,
-        "initcode": 13246,
-        "initcodeWithArgs": 13438
+        "runtime": 12787,
+        "initcode": 13357,
+        "initcodeWithArgs": 13549
       },
       "budget": {
         "runtime": 19660,
@@ -1620,180 +1621,180 @@
     },
     "TopicMineReader": {
       "source": "src/readers/TopicMineReader.sol",
-      "runtimeHash": "0x89477ecc448c3cbe30e871221c1ec9da632771eeb547d789285d5e8c6d07fee3",
-      "deployedBytecodeHash": "0x7e75f416febaa61b200e90163c81dee5c49a45a53cf9e3a7e43ce08f674740ee",
-      "initcodeHash": "0xf78c5460aefe59b1d3567942ea149212c16f1928cd82a8680c7081731a9f5255",
-      "initcodeWithArgsHash": "0x7358d5d5c9588d6f71b666db4091633eeb5667abb6edeaeffe79db677f33ff8a",
-      "address": "0x6DaF20f45f52bd80e81399C6626F1d59F4CBaA38",
+      "runtimeHash": "0x10ca3b429ddc89332113bf5db4df7cec6fe82176c87cbae3ce53f7f537454b8c",
+      "deployedBytecodeHash": "0x3859f4ee6d135e67d594caf2cd2a60d94641a4e528d18ef0849c9bce1122f7f5",
+      "initcodeHash": "0x310438ccb7efdf9a6ddc6c1facef31cef235be8046db1f72f585a29c044127ff",
+      "initcodeWithArgsHash": "0x25e87702f339c744bf5d2b95a2185d71726dfce4ea72fb3e4e774f3818eec32d",
+      "address": "0xdE1674a43728686479F2ed3f040e0EA3cdfcb4E7",
       "realmSpecific": true,
       "planStep": "R6",
       "immutables": [
         {
           "name": "LAYOUT",
           "offsets": [
-            1413,
-            10671
+            1439,
+            10697
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
-            1292,
-            2034,
-            2228,
-            6081,
-            9952,
-            13766
+            1318,
+            2060,
+            2254,
+            6107,
+            9978,
+            13792
           ]
         },
         {
           "name": "READS",
           "offsets": [
             143,
-            2296
+            2322
           ]
         },
         {
           "name": "VIEWS",
           "offsets": [
-            1224,
-            6136,
-            13729
+            1250,
+            6162,
+            13755
           ]
         }
       ],
       "sizes": {
-        "runtime": 15461,
-        "initcode": 15930,
-        "initcodeWithArgs": 16026
+        "runtime": 15487,
+        "initcode": 15956,
+        "initcodeWithArgs": 16052
       },
       "budget": null
     },
     "TopicEveryoneReader": {
       "source": "src/readers/TopicEveryoneReader.sol",
-      "runtimeHash": "0x7fbf2a83929c7b892f7fd7e9a937711ebc3925cda60963fe8a0a8cfcc3ca23d2",
-      "deployedBytecodeHash": "0xffd8db4d768751309a0356e518cc5ca1a577000aae6d256d17c3459cee066187",
-      "initcodeHash": "0x0b24e76fa59e1999dfbee726d8bbcaa2a0dd751c600a6d2127e3bb646e7c7fe6",
-      "initcodeWithArgsHash": "0x3beb5e03fcb78fabb9c316300033c0d2cf268b0955ae4150de4f63b1bb602cf0",
-      "address": "0x7d97EA09063231DE65FC6375A0DE76A4d375Cd98",
+      "runtimeHash": "0x3c70c5611ed2b9f662a4a3dd22c4d7a25acee36d427e7b754f3b5e8953029ecd",
+      "deployedBytecodeHash": "0x753b37119d6ac5e4ecbc0ca61ee2c0585dd7e7db35450c97fdd1b849bac8d0e3",
+      "initcodeHash": "0x4f0fddabe1756bae9bac591b54b72405327759f7a43030ab69a2d14dce1e46bf",
+      "initcodeWithArgsHash": "0xacf87dfcfea7c928e83657b19319f5f0c414f7086ca79edf82e489ed192b570f",
+      "address": "0xea41843a91E7cEbFdde319DF76a54be1447DDB7f",
       "realmSpecific": true,
       "planStep": "R7",
       "immutables": [
         {
           "name": "LAYOUT",
           "offsets": [
-            1901,
-            9101
+            1927,
+            9127
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
             453,
-            1780,
-            2818,
-            6513,
-            8353,
-            9943,
-            10541,
-            15077
+            1806,
+            2844,
+            6539,
+            8379,
+            9969,
+            10567,
+            15103
           ]
         },
         {
           "name": "READS",
           "offsets": [
-            1446,
-            2873
+            1472,
+            2899
           ]
         },
         {
           "name": "VIEWS",
           "offsets": [
-            1712,
-            6593,
-            10677,
-            12525,
-            15040
+            1738,
+            6619,
+            10703,
+            12551,
+            15066
           ]
         }
       ],
       "sizes": {
-        "runtime": 16688,
-        "initcode": 17186,
-        "initcodeWithArgs": 17282
+        "runtime": 16714,
+        "initcode": 17212,
+        "initcodeWithArgs": 17308
       },
       "budget": null
     },
     "TopicLookupReader": {
       "source": "src/readers/TopicLookupReader.sol",
-      "runtimeHash": "0x61cff0352016be93db1b5020cb21ec6f3aa560e5d10d68c098ac5d3d2bb85b88",
-      "deployedBytecodeHash": "0x32ae3d9d1ec674143b91b9ec62a2672bd226a910452dc9ecb0a5a2511b623555",
-      "initcodeHash": "0x8b2af0824ca3d21f104ce9f8e60c586bae648c6a06bf80480c3329cebbda078c",
-      "initcodeWithArgsHash": "0xa8e1ce43f60d936a3d36a5e46255e96b9e68fe6e0ff64550660cfb71b690fb7b",
-      "address": "0x06d4E948c027Df63c93A6C8e534897b09a77aE20",
+      "runtimeHash": "0x02992f28091f4a106f7b44a4e4841c1045aef434233fc8bee9e3bce8826174cb",
+      "deployedBytecodeHash": "0x61b49f3b0af730b0e72367445209be3f5b88f1057be2746fcc423d954130f7b9",
+      "initcodeHash": "0x62117942aad519771dfbe95778502f78c3e893b9708573233893111ea129409c",
+      "initcodeWithArgsHash": "0x511f928821f6fa36b856b0abb98cb168eb44e4fde938f0d8c31446139835158e",
+      "address": "0x22C215e716EEeeC52D88A2C749B9f67238E6922F",
       "realmSpecific": true,
       "planStep": "R8",
       "immutables": [
         {
           "name": "LAYOUT",
           "offsets": [
-            2930,
-            16484
+            2960,
+            16514
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
-            2660,
-            3686,
-            6150,
-            8104,
-            10207,
-            11400,
-            12763,
-            13812,
-            14999,
-            15752
+            2690,
+            3716,
+            6180,
+            8134,
+            10237,
+            11430,
+            12793,
+            13842,
+            15029,
+            15782
           ]
         },
         {
           "name": "READS",
           "offsets": [
             724,
-            8172,
-            12115,
-            13193,
-            14940
+            8202,
+            12145,
+            13223,
+            14970
           ]
         },
         {
           "name": "TOPIC_TYPE",
           "offsets": [
             373,
-            11523,
-            12883,
-            15387
+            11553,
+            12913,
+            15417
           ]
         },
         {
           "name": "VIEWS",
           "offsets": [
             2014,
-            4483
+            4513
           ]
         },
         {
           "name": "WORD_TYPE",
           "offsets": [
             315,
-            15281
+            15311
           ]
         }
       ],
       "sizes": {
-        "runtime": 17081,
-        "initcode": 17663,
-        "initcodeWithArgs": 17823
+        "runtime": 17111,
+        "initcode": 17693,
+        "initcodeWithArgs": 17853
       },
       "budget": null
     },
@@ -1833,11 +1834,11 @@
     },
     "EfsWeb3Content": {
       "source": "src/periphery/EfsWeb3Content.sol",
-      "runtimeHash": "0x4b44667b5aeb4c8abe9728c1ebca50045b4701613f159d31936addec874ad7b3",
-      "deployedBytecodeHash": "0x4fa72b62fd3b0d3272297b475de0a636d2ec5099959aaa26f2e8d938055619ea",
-      "initcodeHash": "0x44c3772217777b233ce3414241d33716ee1bbdffd35a34b6e180087f64cba1e8",
-      "initcodeWithArgsHash": "0xf9395cac0cc547f806ae589c63fee24b699f28131977e1d79a1427f336cc0547",
-      "address": "0x185F202Da31CFc4194aa159de4646D5Df06881F1",
+      "runtimeHash": "0xf5ee4ed73c5d378da6691e0a583efa16a21ba715f6b6d2093e5f3d1019846dbb",
+      "deployedBytecodeHash": "0x46a2b2caf90a23d6ff2134b98f28c16a4a07e643a2ebd6cf7f330db24bfdf06e",
+      "initcodeHash": "0x9c3f029a006f4ff4f2131c8d474a64791bfbe099d283764cffed95803c5f8d1f",
+      "initcodeWithArgsHash": "0x955128947f87ad782f0ce613383b3ba4c3009b0ae4259c3f1416cea53550a4f9",
+      "address": "0x0F9ee67AcF5e893781f5B987015E20E2704FAED6",
       "realmSpecific": true,
       "planStep": "R5a",
       "immutables": [
@@ -1845,93 +1846,93 @@
           "name": "BYTES_TYPE",
           "offsets": [
             777,
-            7894,
-            8873
+            8089,
+            9068
           ]
         },
         {
           "name": "CHILD_TYPE",
           "offsets": [
             661,
-            2688
+            2722
           ]
         },
         {
           "name": "CONTENT_TYPE",
           "offsets": [
             719,
-            6007
+            6122
           ]
         },
         {
           "name": "EXTERNAL_TYPE",
           "offsets": [
             835,
-            5967
+            6082
           ]
         },
         {
           "name": "LAYOUT",
           "offsets": [
             508,
-            1596
+            1630
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
             891,
-            1529,
-            3093,
-            3427,
-            3596,
-            5853,
-            7855,
-            8803
+            1563,
+            3127,
+            3460,
+            3629,
+            5968,
+            8050,
+            8998
           ]
         },
         {
           "name": "READS",
           "offsets": [
             564,
-            3170,
-            3505,
-            3675,
-            6100,
-            7785,
-            9009
+            3204,
+            3538,
+            3708,
+            6215,
+            7980,
+            9204
           ]
         },
         {
           "name": "ROOT_TYPE",
           "offsets": [
             959,
-            1680
+            1714
           ]
         },
         {
           "name": "SPAN_TYPE",
           "offsets": [
             450,
-            7821,
-            8912
+            8016,
+            9107
           ]
         }
       ],
       "sizes": {
-        "runtime": 9371,
-        "initcode": 10081,
-        "initcodeWithArgs": 10337
+        "runtime": 9566,
+        "initcode": 10276,
+        "initcodeWithArgs": 10532
       },
       "budget": null
     },
     "EfsWeb3Gateway": {
       "source": "src/periphery/EfsWeb3Gateway.sol",
-      "runtimeHash": "0x0d1ec26d8c0b8e89872b81393b1ddad134dcefaa45c92b0a421545510dfb837c",
-      "deployedBytecodeHash": "0x3a949bc084fbb0803329d6463c79d7a6af914a40124dde6e2595467380c15354",
-      "initcodeHash": "0x9934ee300f8ef90e409ab0e9bd554cc4560cfdbeb36b55e5f8b3df245db1796d",
-      "initcodeWithArgsHash": "0x67a2c97cdaa009f46c525728132a7b1d53e8432c54a44ccfbe8ea16631dd556f",
-      "address": "0x012d9f8301561D51fD513077A1B8b8ab7F62181E",
+      "runtimeHash": "0x1c607c3c2fe1b3eae1e92ca3256a47aa5f9e6944534e4552014af75d20ab38bc",
+      "deployedBytecodeHash": "0x1ab154f0d799d4dc83a12a23d4636868855d5c0ef6e121649a1a7a2379f4d791",
+      "initcodeHash": "0x4fc2184eacf8f9ffa96cec01aa2e39aa4ac483719e51ae2eb5aea9e3719e09a0",
+      "initcodeWithArgsHash": "0xc1415644845e577bc6a3aabf246d66fb911982e3293963e09d707c23c5009ca0",
+      "address": "0x77118B9A38e43CDD59260514E73437AefBe494A7",
       "realmSpecific": true,
       "planStep": "R5",
       "immutables": [
@@ -1939,55 +1940,55 @@
           "name": "CONTENT",
           "offsets": [
             562,
-            7509,
-            8872
+            7541,
+            8916
           ]
         },
         {
           "name": "CONTENT_CODEHASH",
           "offsets": [
             1062,
-            7545,
-            8907
+            7577,
+            8951
           ]
         },
         {
           "name": "DIRECTORY_TYPE",
           "offsets": [
             714,
-            4521,
-            4821
+            4553,
+            4853
           ]
         },
         {
           "name": "LAYOUT",
           "offsets": [
             297,
-            4126
+            4158
           ]
         },
         {
           "name": "LEDGER",
           "offsets": [
             891,
-            4051,
-            6833,
-            10267
+            4083,
+            6865,
+            10229
           ]
         },
         {
           "name": "PAGER",
           "offsets": [
             796,
-            10956
+            10969
           ]
         },
         {
           "name": "READS",
           "offsets": [
             353,
-            4917,
-            5271
+            4949,
+            5303
           ]
         },
         {
@@ -2004,9 +2005,9 @@
         }
       ],
       "sizes": {
-        "runtime": 15565,
-        "initcode": 16501,
-        "initcodeWithArgs": 16725
+        "runtime": 15618,
+        "initcode": 16554,
+        "initcodeWithArgs": 16778
       },
       "budget": null
     },
@@ -2308,13 +2309,13 @@
     "wrappers": [],
     "index": {
       "generation": 1,
-      "address": "0x37A793109EAa3767947def459CA11FDa4eF1D568",
-      "runtimeCodehash": "0x3dd317e6d4dfe7c8a46895f0bfb8e551129e8863f30548c156b69d0725391b92",
+      "address": "0x3FB544A97De3172fED776FE34b437B51FB9D8862",
+      "runtimeCodehash": "0xa850084d87739a6244f8df6cb4d858a605b2172ec0c733cc349cbfc36da10ecc",
       "reads": {
-        "address": "0xCd1C862AFeFF0b07f118C6b99d621952EEb9Aa69",
-        "runtimeCodehash": "0x37a201ce8653b36c8acf45713046d295b3c403b3d27fcebad988bced6f67368a"
+        "address": "0xe91A615b999960DA5A76Bbbcdbefaf4FaacE9691",
+        "runtimeCodehash": "0xe02a1325795895209704d2ee3132c5c184eccde9cd8d32cec11aebc4c6a2264d"
       },
-      "manifestHash": "0xfc9d3bb351c59d20629a8076b4075167b6945c28e93de93ae87f44f6527c4ecb",
+      "manifestHash": "0x6c46dec3d88cf20d4230bf246dad2e2148ced3c768961a1ccb284cd4f45976e7",
       "families": [
         {
           "familyId": "0x6e9951606fbc96e12b5da9d5c55cec8c09a145840b260cb897a2b8f4be21fca4",
@@ -2325,8 +2326,8 @@
           "liveSemantics": 2,
           "recipe": "0xff3a04d62b9cfe92e046e9050e5aee15c743934495b3715a3bd78e5c3ec8846d",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x560952b497304e11301908fe1bbe8ca18178a20d5bce17e0ec8da1c608a69237",
@@ -2337,8 +2338,8 @@
           "liveSemantics": 2,
           "recipe": "0xe239254463efc7c73f22255dab1c40d297c676c65524a071c9b1bb84d4c98838",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x5de43022a254f387c552254d6e5375271682998ee1cc4f17f444f299f902f31e",
@@ -2349,8 +2350,8 @@
           "liveSemantics": 3,
           "recipe": "0xf6a2ca712e033e9ee50967dd5dd306d26f1bdfaa5a76bd7c365b9ce10fa9fd42",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x7bd99cbefd8ad97668b4865fbe1068eea555b3bbd565088df08d3c4349675048",
@@ -2361,8 +2362,8 @@
           "liveSemantics": 1,
           "recipe": "0x5b4d1b59d59abf6fce3d1ce4b45ecd4d59f3cea81fa3443cf749506f6ea4a250",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x785d20da3fabd29416b11b5d7a7178f738ce04296b5b3dc16d60719df4411781",
@@ -2373,8 +2374,8 @@
           "liveSemantics": 1,
           "recipe": "0x947f5d7b254172c86cbaa9f1893fa4c92e9074fcf9971412f793b59333eb453e",
           "fromAdmission": "1",
-          "store": "0x058644673E3eb00D6B6773A5EA66e4b261b29a5F",
-          "storeCodehash": "0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084"
+          "store": "0x40551d56E41374049Af952691652106a9F7E0C10",
+          "storeCodehash": "0x92f9f1ce289cff0ccfdda9c6ca72926749719f4eaaba97d8fa9e51b92eb55f6d"
         },
         {
           "familyId": "0xe01d4c32df6ffe583ade88330c78f0042e0610248808bd523bfa1f37c8d73996",
@@ -2385,8 +2386,8 @@
           "liveSemantics": 1,
           "recipe": "0xe916f9a4af598bcd2438c173faa399f3497a6907ce4b79e702bead885b2263e1",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0xf0fdfb2a411a0a6c445888d6a34da36825ccf203fe7b21e34d447b38c970cde5",
@@ -2397,8 +2398,8 @@
           "liveSemantics": 2,
           "recipe": "0x9b11af34d3068c6d6dc9faefeed567accfc8a0afd8d5b2edf5199e45d0fa0f7d",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x88058113d0725ef3df2100c84d50c542bc76be3c3e9a3c844ea7c500771d2c1e",
@@ -2409,8 +2410,8 @@
           "liveSemantics": 1,
           "recipe": "0xadefae3329287b2bdde3aa2046f7c89ec7a6f613a274d0316dd4a516d807e0fb",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x94f3e0f72302096cb78037a199a0bc975964c6509ab700a2e7a1c12a487c4f7b",
@@ -2421,8 +2422,8 @@
           "liveSemantics": 1,
           "recipe": "0xe97d9312dc8487ffb1484668535d2974f4fbf78bcac0e25361953535779ffb92",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x34e61531e3e8c02ee4471e81c318661b5372716ad88f1d2aa1176c8b333ec547",
@@ -2433,8 +2434,8 @@
           "liveSemantics": 1,
           "recipe": "0xe690e9308fd6c4d830baa73cc00880e055dd4b45a69a6d96308c3b1e8f22c0bf",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x3f6c616797d01274636ac8a7e9ccd07da288ca143c35ef12db01dc76f8b6f0ea",
@@ -2445,8 +2446,8 @@
           "liveSemantics": 1,
           "recipe": "0xf35bbe1ea5561e7770d9d97388bf00606e9208608205aea4c9363a6e487e2e65",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x930992982a76179452d218203f2a3392e4da31222ac1a8f9ae247594a3b14000",
@@ -2457,8 +2458,8 @@
           "liveSemantics": 2,
           "recipe": "0x42c8cc1813f93694a3bba25ba06ba05415217879028679022700fa73e0b210b9",
           "fromAdmission": "18446744073709551615",
-          "store": "0x058644673E3eb00D6B6773A5EA66e4b261b29a5F",
-          "storeCodehash": "0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084"
+          "store": "0x40551d56E41374049Af952691652106a9F7E0C10",
+          "storeCodehash": "0x92f9f1ce289cff0ccfdda9c6ca72926749719f4eaaba97d8fa9e51b92eb55f6d"
         },
         {
           "familyId": "0xfa1f2b56a78c17244967a75b3bc174474a9c20cbaca24ed28b3ac65ef0a8eaa4",
@@ -2469,8 +2470,8 @@
           "liveSemantics": 2,
           "recipe": "0xa1232225b08ba308eea724402b4eec657a54f883bfcbf2b0573ac9820bd2eb32",
           "fromAdmission": "1",
-          "store": "0x058644673E3eb00D6B6773A5EA66e4b261b29a5F",
-          "storeCodehash": "0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084"
+          "store": "0x40551d56E41374049Af952691652106a9F7E0C10",
+          "storeCodehash": "0x92f9f1ce289cff0ccfdda9c6ca72926749719f4eaaba97d8fa9e51b92eb55f6d"
         },
         {
           "familyId": "0x64f2802ca2cf5ba899f88d43de8d8eb830d1a71089795d6d9e9e5a80a226bc6a",
@@ -2481,8 +2482,8 @@
           "liveSemantics": 4,
           "recipe": "0xa3b65da14a9d82391a20a14abc14e9735931e40c4c88aec366ca2bc3914f8b46",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x6ba31a5e97a75866345ec3d0dee5f3fa527b99d45799b00038ec0932cba3f7b2",
@@ -2493,8 +2494,8 @@
           "liveSemantics": 4,
           "recipe": "0xc77204476e166e2a79feaeb667e5269be5307ed9cad39f336648391c6d69e500",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0x4201126ed628afea054dd796c1fec72d9add0ba292ed6bc1347bb41d728f16b9",
@@ -2505,8 +2506,8 @@
           "liveSemantics": 1,
           "recipe": "0xe58b89a243d964f5173230c9af45448a5b65b2d7457aeb451e58469654cb9227",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0xc169b15288a6aef65707d0c30e1afa9d3465b8fafeea46aa760f057967bbde09",
@@ -2517,8 +2518,8 @@
           "liveSemantics": 3,
           "recipe": "0xba47c2b0c5e9cc7144e2c82571305882a84766ec410302e14f5a39d683f7beed",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0xca7c5d4aa35584ebeb752753db7d5aaefbb2b972642f2019cd3bc57bdb104247",
@@ -2529,8 +2530,8 @@
           "liveSemantics": 1,
           "recipe": "0x750bf6cd090aee63a56b1c863bae16bf3d5c9c2f106cf205fe6bebae18bb47cc",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         },
         {
           "familyId": "0xd09cf038b483bc20ecd786809b77a653a8554e6c938108cba163338955d06bf8",
@@ -2541,8 +2542,8 @@
           "liveSemantics": 3,
           "recipe": "0x03efb4111f9a7e54cf93bee69ba8e9ca5e4e0f6316aa65fda1c584d1acd318c6",
           "fromAdmission": "1",
-          "store": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-          "storeCodehash": "0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5"
+          "store": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+          "storeCodehash": "0x52767efdb87748b4b6eb2ddba06e30664a8108247459d9b36504b537a942c57a"
         }
       ],
       "units": [
@@ -2604,8 +2605,8 @@
         "surchargeComputeLater": 10000
       },
       "stores": {
-        "posting": "0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9",
-        "bitmap": "0x058644673E3eb00D6B6773A5EA66e4b261b29a5F"
+        "posting": "0x7efA7143c9677d4A21Ed8Ae3Cd025a0eea83Dd84",
+        "bitmap": "0x40551d56E41374049Af952691652106a9F7E0C10"
       }
     },
     "limits": {
@@ -2627,56 +2628,56 @@
       "floorRewriteGas": 5000,
       "kernelTail": 20000
     },
-    "layoutId": "0xc59a1669be13ef347b3e85757f16896d2f324b1bdbc062719a24496e7173b212",
+    "layoutId": "0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa",
     "hotAbiId": "0xf37d24d0ced96ce84fa2a8dd011fc0594eec8f33e3212c27762b76fc9e469856",
     "hotAbiIdName": "efs/ledger-hot/2",
     "readers": {
       "lens": {
-        "address": "0x76aC4EaEF8dC01614C1Bc7c1D4882927D9593a13",
+        "address": "0xF32a1AcC647Aa37B5dA0397ACBc89181a1FABB59",
         "kind": "0x88b206ade76a1d3cb58bcd2afda4651746fc0a87ff0ca1b68af3eb90d7a061df",
         "kindLabel": "efs/reader/lens/1",
-        "runtimeCodehash": "0xe273b886d1b079ecf6a3ce28f209ae6fde6d11ab17d82936ef4d7f21205ff4c3"
+        "runtimeCodehash": "0x5bab016f6ea108b76b8900aba3eb4e2c991e674fad486b27d897b56652cf6b22"
       },
       "filesPage": {
-        "address": "0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf",
+        "address": "0xF72EE3855824294fec10085537A4b16a68A9fA02",
         "kind": "0x4106b30a41b472b2a423aba94a3280fa97bcb4c21854f05bd34a3ecdcb0018f1",
         "kindLabel": "efs/reader/files-page/1",
-        "runtimeCodehash": "0xcace635ef5e5086d1fb867cbed954ecb1d4e40ef23bed0b3b6351df8cc8da48f"
+        "runtimeCodehash": "0x70c15784edd33b21b9aac7af095b122ac1710c31d7a90388fe1318f30fa7e2cf"
       },
       "topicMine": {
-        "address": "0x6DaF20f45f52bd80e81399C6626F1d59F4CBaA38",
+        "address": "0xdE1674a43728686479F2ed3f040e0EA3cdfcb4E7",
         "kind": "0x3439e3188028f62d9f43b2a2d841a095228b686ef5a40c481fa627709f5063ff",
         "kindLabel": "efs/reader/topic-mine/1",
-        "runtimeCodehash": "0x7e75f416febaa61b200e90163c81dee5c49a45a53cf9e3a7e43ce08f674740ee"
+        "runtimeCodehash": "0x3859f4ee6d135e67d594caf2cd2a60d94641a4e528d18ef0849c9bce1122f7f5"
       },
       "topicEveryone": {
-        "address": "0x7d97EA09063231DE65FC6375A0DE76A4d375Cd98",
+        "address": "0xea41843a91E7cEbFdde319DF76a54be1447DDB7f",
         "kind": "0x68aaa9609069121630b7359eb69e483bfd5d3b3f0e5d64f89738946befda2e80",
         "kindLabel": "efs/reader/topic-everyone/1",
-        "runtimeCodehash": "0xffd8db4d768751309a0356e518cc5ca1a577000aae6d256d17c3459cee066187"
+        "runtimeCodehash": "0x753b37119d6ac5e4ecbc0ca61ee2c0585dd7e7db35450c97fdd1b849bac8d0e3"
       },
       "topicLookup": {
-        "address": "0x06d4E948c027Df63c93A6C8e534897b09a77aE20",
+        "address": "0x22C215e716EEeeC52D88A2C749B9f67238E6922F",
         "kind": "0xf3cd735b4b2424d82c3a8b98d2f57d1c3b27b90a11e7b03917a2ba39ebf58682",
         "kindLabel": "efs/reader/topic-lookup/1",
-        "runtimeCodehash": "0x32ae3d9d1ec674143b91b9ec62a2672bd226a910452dc9ecb0a5a2511b623555"
+        "runtimeCodehash": "0x61b49f3b0af730b0e72367445209be3f5b88f1057be2746fcc423d954130f7b9"
       },
       "web3Gateway": {
-        "address": "0x012d9f8301561D51fD513077A1B8b8ab7F62181E",
-        "runtimeCodehash": "0x3a949bc084fbb0803329d6463c79d7a6af914a40124dde6e2595467380c15354",
+        "address": "0x77118B9A38e43CDD59260514E73437AefBe494A7",
+        "runtimeCodehash": "0x1ab154f0d799d4dc83a12a23d4636868855d5c0ef6e121649a1a7a2379f4d791",
         "resolveMode": "5219",
         "rootDirectory": "0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037",
-        "pager": "0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf",
+        "pager": "0xF72EE3855824294fec10085537A4b16a68A9fA02",
         "content": {
-          "address": "0x185F202Da31CFc4194aa159de4646D5Df06881F1",
-          "runtimeCodehash": "0x4fa72b62fd3b0d3272297b475de0a636d2ec5099959aaa26f2e8d938055619ea"
+          "address": "0x0F9ee67AcF5e893781f5B987015E20E2704FAED6",
+          "runtimeCodehash": "0x46a2b2caf90a23d6ff2134b98f28c16a4a07e643a2ebd6cf7f330db24bfdf06e"
         },
-        "urlBase": "web3://0x012d9f8301561D51fD513077A1B8b8ab7F62181E:31337/"
+        "urlBase": "web3://0x77118B9A38e43CDD59260514E73437AefBe494A7:31337/"
       },
       "directory": "0x77865D8B084589021D9695865475cBED4fc16c31",
       "facets": {
-        "ledgerReads": "0x76E3Fb2DF9cbce48C4819b2C51c17216668E9366",
-        "ledgerViews": "0x54d177c72277283a97f5c7A11ceD8b948B30D4cB"
+        "ledgerReads": "0xe289F49A25808e46c103d2D210f2f0D6FE4E232a",
+        "ledgerViews": "0xC70CC125b1BEb69ed0bC67dB35e764CD21dbEcF8"
       }
     },
     "statusVocabularyId": "0xd873af00e96f1b685c8cf256f1c6cdd79cc546a37704b0b913b514bfdb690f87",
@@ -2853,128 +2854,129 @@
   "gasModel": {
     "schema": "efs-gas-model/1",
     "path": "gas/model.json",
-    "sha256": "0x8c054dccd8b7995b359e286bb0ad5165eea22b47ef9cc3ac5fcbc4952bce08fa",
-    "note": "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running the other. gas(publication) = fixed + Σ actions; a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. Excludes the 21,000 intrinsic cost and calldata, which the caller adds from the encoded transaction. eth_estimateGas on the exact call stays the authority before sending.",
+    "sha256": "0x47b1de60602002ca20e7b47a92abd8742514d198133769769c6a0bec4c5572bd",
+    "note": "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running another. gas(publication) = fixed + Σ actions; a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. Excludes the 21,000 intrinsic cost and calldata, which the caller adds from the encoded transaction. eth_estimateGas on the exact call stays the authority before sending.",
     "schedules": {
       "prague": {
-        "status": "mainnet and Sepolia today (Fusaka); the cap counts all gas",
+        "status": "mainnet and Sepolia today (Fusaka); the cap counts all gas. Measured on the source compiled for Prague; the release bytes are the Shanghai build, whose rows are schedules.shanghai (gas/model.json method.releaseBytes)",
         "hardforks": [
           "prague",
           "osaka"
         ],
+        "txGasCap": 16777216,
         "constants": {
-          "fixed": 311804,
+          "fixed": 333691,
           "perWord": 22729,
           "perByte": 11.8,
           "publishNew": {
-            "files-bytes/1": 165125,
-            "files-span/1": 290603,
-            "files-content/1 carrier 0": 174068,
-            "files-content/1 carrier 2": 193675,
-            "files-external/1": 220958,
-            "files-directory/1": 165307,
-            "files-name/3": 152334,
-            "files-root/1 form 0": 148828,
-            "files-root/1 form 1": 174921,
-            "files-child/1 form 0": 228518,
-            "files-child/1 form 1": 254725,
-            "topic-word/1": 182096,
-            "topic/1": 211931,
-            "text/1": 182436
+            "files-bytes/1": 166799,
+            "files-span/1": 292265,
+            "files-content/1 carrier 0": 175742,
+            "files-content/1 carrier 2": 195349,
+            "files-external/1": 222644,
+            "files-directory/1": 166969,
+            "files-name/3": 153996,
+            "files-root/1 form 0": 150502,
+            "files-root/1 form 1": 176595,
+            "files-child/1 form 0": 230180,
+            "files-child/1 form 1": 256387,
+            "topic-word/1": 183758,
+            "topic/1": 213581,
+            "text/1": 184110
           },
-          "publishExisting": 176725,
-          "reuse": 180176,
-          "create": 98549,
-          "bindHeadFresh": 357612,
-          "bindHeadRebind": 205166,
-          "bindFolderFreshFile": 409812,
-          "bindFolderFreshDirectory": 409582,
-          "bindFolderRebind": 207283,
-          "unbindFolder": 160498,
-          "releaseFolder": 157369,
-          "restoreFolder": 211178,
-          "bindTagFresh": 415018,
-          "bindTagSecondAuthor": 313584,
-          "bindTagNumberChange": 154496,
-          "unbindTagLone": 355955,
-          "unbindTag": 156780,
-          "releaseTag": 155484,
-          "restoreTag": 187484,
-          "bindPropertyFresh": 329582,
-          "bindPropertyRebind": 196969,
-          "unbindProperty": 146651,
-          "releaseProperty": 145331,
-          "bindSameFreshWord": 358387,
-          "bindSameFreshPath": 358307,
-          "unbindSame": 146828,
-          "releaseSame": 145532,
-          "restoreSame": 175413,
-          "bindBroaderFresh": 358410,
-          "unbindBroader": 146851,
-          "releaseBroader": 145555,
-          "restoreBroader": 175400,
-          "withdraw": 152340,
-          "unbindTagNewPlace": 161198,
-          "releaseTagNewPlace": 159902,
-          "restoreTagNewPlace": 191878,
-          "bindTagNumberChangeNewPlace": 159260,
-          "unbindFolderNewPlace": 161119,
-          "releaseFolderNewPlace": 159823,
-          "restoreFolderNewPlace": 203430,
-          "bindFolderRebindNewPlace": 210095,
-          "unbindTagLongNewPlace": 201557,
-          "unbindTagLongSamePlace": 196708,
-          "releaseTagLongNewPlace": 200261,
-          "releaseTagLongSamePlace": 195412,
-          "restoreTagLongNewPlace": 249338,
-          "restoreTagLongSamePlace": 227390,
-          "unbindFolderLongNewPlace": 201478,
-          "unbindFolderLongSamePlace": 196629,
-          "releaseFolderLongNewPlace": 200182,
-          "releaseFolderLongSamePlace": 195333,
-          "restoreFolderLongNewPlace": 260878,
-          "restoreFolderLongSamePlace": 240942,
-          "unbindPropertyLongNewPlace": 182198,
-          "unbindPropertyLongSamePlace": 182138,
-          "releasePropertyLongNewPlace": 180902,
-          "releasePropertyLongSamePlace": 180842,
-          "unbindSameLongNewPlace": 182375,
-          "unbindSameLongSamePlace": 182339,
-          "releaseSameLongNewPlace": 181079,
-          "releaseSameLongSamePlace": 181043,
-          "restoreSameLongNewPlace": 224051,
-          "restoreSameLongSamePlace": 210887,
-          "unbindBroaderLongNewPlace": 182398,
-          "unbindBroaderLongSamePlace": 182362,
-          "releaseBroaderLongNewPlace": 181102,
-          "releaseBroaderLongSamePlace": 181066,
-          "restoreBroaderLongNewPlace": 224062,
-          "restoreBroaderLongSamePlace": 210910,
-          "bindTagAfterNo": 230646,
-          "bindFolderAfterNo": 245339,
-          "bindPropertyAfterNo": 210234,
-          "bindSameAfterNo": 212467,
-          "bindBroaderAfterNo": 212502,
-          "bindHeadAfterNo": 232696,
-          "bindTagAfterNoNewPlace": 228980,
-          "bindFolderAfterNoNewPlace": 237591,
-          "restoreProperty": 176061,
-          "unbindHead": 160906,
-          "releaseHead": 159610,
-          "restoreHead": 198552,
-          "restoreTagAtHistoryWord": 204584,
-          "bindTagAfterNoLongNewPlace": 286440,
-          "bindTagAfterNoLongSamePlace": 264492,
-          "bindFolderAfterNoLongNewPlace": 295027,
-          "bindFolderAfterNoLongSamePlace": 275103,
-          "bindPropertyAfterNoLongNewPlace": 269783,
-          "bindPropertyAfterNoLongSamePlace": 249834,
-          "bindSameAfterNoLongNewPlace": 269926,
-          "bindSameAfterNoLongSamePlace": 247977,
-          "bindBroaderAfterNoLongNewPlace": 269961,
-          "bindBroaderAfterNoLongSamePlace": 248048,
-          "restorePropertyLongNewPlace": 235622,
-          "restorePropertyLongSamePlace": 215661,
+          "publishExisting": 178399,
+          "reuse": 181850,
+          "create": 100211,
+          "bindHeadFresh": 359274,
+          "bindHeadRebind": 206828,
+          "bindFolderFreshFile": 411474,
+          "bindFolderFreshDirectory": 411244,
+          "bindFolderRebind": 208945,
+          "unbindFolder": 162160,
+          "releaseFolder": 159031,
+          "restoreFolder": 212840,
+          "bindTagFresh": 416656,
+          "bindTagSecondAuthor": 315234,
+          "bindTagNumberChange": 156146,
+          "unbindTagLone": 357617,
+          "unbindTag": 158442,
+          "releaseTag": 157146,
+          "restoreTag": 189134,
+          "bindPropertyFresh": 331244,
+          "bindPropertyRebind": 198631,
+          "unbindProperty": 148313,
+          "releaseProperty": 146993,
+          "bindSameFreshWord": 360049,
+          "bindSameFreshPath": 359969,
+          "unbindSame": 148490,
+          "releaseSame": 147194,
+          "restoreSame": 177063,
+          "bindBroaderFresh": 360072,
+          "unbindBroader": 148513,
+          "releaseBroader": 147217,
+          "restoreBroader": 177062,
+          "withdraw": 154002,
+          "unbindTagNewPlace": 162860,
+          "releaseTagNewPlace": 161564,
+          "restoreTagNewPlace": 193540,
+          "bindTagNumberChangeNewPlace": 160922,
+          "unbindFolderNewPlace": 162781,
+          "releaseFolderNewPlace": 161485,
+          "restoreFolderNewPlace": 205092,
+          "bindFolderRebindNewPlace": 211757,
+          "unbindTagLongNewPlace": 203219,
+          "unbindTagLongSamePlace": 198370,
+          "releaseTagLongNewPlace": 201923,
+          "releaseTagLongSamePlace": 197074,
+          "restoreTagLongNewPlace": 251000,
+          "restoreTagLongSamePlace": 229052,
+          "unbindFolderLongNewPlace": 203140,
+          "unbindFolderLongSamePlace": 198291,
+          "releaseFolderLongNewPlace": 201844,
+          "releaseFolderLongSamePlace": 196995,
+          "restoreFolderLongNewPlace": 262552,
+          "restoreFolderLongSamePlace": 242604,
+          "unbindPropertyLongNewPlace": 183860,
+          "unbindPropertyLongSamePlace": 183800,
+          "releasePropertyLongNewPlace": 182564,
+          "releasePropertyLongSamePlace": 182504,
+          "unbindSameLongNewPlace": 184037,
+          "unbindSameLongSamePlace": 184001,
+          "releaseSameLongNewPlace": 182741,
+          "releaseSameLongSamePlace": 182705,
+          "restoreSameLongNewPlace": 225713,
+          "restoreSameLongSamePlace": 212537,
+          "unbindBroaderLongNewPlace": 184060,
+          "unbindBroaderLongSamePlace": 184024,
+          "releaseBroaderLongNewPlace": 182764,
+          "releaseBroaderLongSamePlace": 182728,
+          "restoreBroaderLongNewPlace": 225724,
+          "restoreBroaderLongSamePlace": 212572,
+          "bindTagAfterNo": 232284,
+          "bindFolderAfterNo": 247001,
+          "bindPropertyAfterNo": 211896,
+          "bindSameAfterNo": 214129,
+          "bindBroaderAfterNo": 214164,
+          "bindHeadAfterNo": 234358,
+          "bindTagAfterNoNewPlace": 230642,
+          "bindFolderAfterNoNewPlace": 239253,
+          "restoreProperty": 177723,
+          "unbindHead": 162568,
+          "releaseHead": 161272,
+          "restoreHead": 200214,
+          "restoreTagAtHistoryWord": 206234,
+          "bindTagAfterNoLongNewPlace": 288102,
+          "bindTagAfterNoLongSamePlace": 266154,
+          "bindFolderAfterNoLongNewPlace": 296701,
+          "bindFolderAfterNoLongSamePlace": 276765,
+          "bindPropertyAfterNoLongNewPlace": 271445,
+          "bindPropertyAfterNoLongSamePlace": 251496,
+          "bindSameAfterNoLongNewPlace": 271576,
+          "bindSameAfterNoLongSamePlace": 249639,
+          "bindBroaderAfterNoLongNewPlace": 271623,
+          "bindBroaderAfterNoLongSamePlace": 249698,
+          "restorePropertyLongNewPlace": 237284,
+          "restorePropertyLongSamePlace": 217323,
           "historyWordOpen": 17100,
           "firstWriteSurcharge": 11786,
           "tagLevel": {
@@ -2985,8 +2987,8 @@
           }
         },
         "floor": {
-          "formula": "The kernel's quote (LedgerIngress._foldAndQuote, work-model formula 3, docs/WORK-MODEL-V3.md) over a publication of n actions: fresh10 = workModel.freshPerPublication + Σ over PUBLISH/REUSE (freshPerRef·types[T].refs, plus freshPerPublishFresh + freshPerDigestSpec·types[T].specs when the record is new, or freshPerPublishExisting when it exists: a repeat PUBLISH or any REUSE) + Σ over rows (fresh); rw10 = rwPerPublication + rwPerPublish per PUBLISH/REUSE + Σ over rows (rw); compute = computeBase + n·computePerAction + Σ over rows (compute). Each BIND/UNBIND/RELEASE adds one row by class: (freshPerBindFirst, rwPerBindFirst, computePerBindFirst) for a first statement (a BIND or UNBIND whose author's head at the position is UNSET), (freshPerRebind, rwPerRebind, computePerRebind) for a re-bind (a BIND on a BOUND head: a new target, or the same target with a new number), and (freshPerBindLater, rwPerBindLater, computePerBindLater) for every other later statement (a mask, a release, a restore; a RELEASE always); when its purpose word equals surchargePurpose (plain equality, as the kernel compares them; a statement's purpose is never zero, so a zero surchargePurpose surcharges nothing) the surcharge row of the same class is added too (surchargeFreshFirst, surchargeRwFirst, surchargeComputeFirst; surchargeFreshRebind, surchargeRwRebind, surchargeComputeRebind; surchargeFreshLater, surchargeRwLater, surchargeComputeLater). Every WITHDRAW after the first of a publication adds the later-statement row (without the surcharge). With no principal (indexFloor) every bind-kind action adds the largest of the three rows field by field, surcharge included. freshSlots = ceil(fresh10 / 10), rewrites = ceil(rw10 / 10). The kernel refuses a work model whose reply is not 32 words or whose formulaVersion is not 3 (E_WORK_MODEL). prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count). The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail. Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T. A planner uses the model's execution estimate for E (prague: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K. ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
-          "quantity": "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only)",
+          "formula": "The kernel's quote (LedgerIngress._foldAndQuote, work-model formula 3, docs/WORK-MODEL-V3.md) over a publication of n actions: fresh10 = workModel.freshPerPublication + Σ over PUBLISH/REUSE (freshPerRef·types[T].refs, plus freshPerPublishFresh + freshPerDigestSpec·types[T].specs when the record is new, or freshPerPublishExisting when it exists: a repeat PUBLISH or any REUSE) + Σ over rows (fresh); rw10 = rwPerPublication + rwPerPublish per PUBLISH/REUSE + Σ over rows (rw); compute = computeBase + n·computePerAction + Σ over rows (compute). Each BIND/UNBIND/RELEASE adds one row by class: (freshPerBindFirst, rwPerBindFirst, computePerBindFirst) for a first statement (a BIND or UNBIND whose author's head at the position is UNSET), (freshPerRebind, rwPerRebind, computePerRebind) for a re-bind (a BIND on a BOUND head: a new target, or the same target with a new number), and (freshPerBindLater, rwPerBindLater, computePerBindLater) for every other later statement (a mask, a release, a restore; a RELEASE always); when its purpose word equals surchargePurpose (plain equality, as the kernel compares them; a statement's purpose is never zero, so a zero surchargePurpose surcharges nothing) the surcharge row of the same class is added too (surchargeFreshFirst, surchargeRwFirst, surchargeComputeFirst; surchargeFreshRebind, surchargeRwRebind, surchargeComputeRebind; surchargeFreshLater, surchargeRwLater, surchargeComputeLater). Every WITHDRAW after the first of a publication adds the later-statement row (without the surcharge). With no principal (indexFloor) every bind-kind action adds the largest of the three rows field by field, surcharge included. freshSlots = ceil(fresh10 / 10), rewrites = ceil(rw10 / 10). The kernel refuses a work model whose reply is not 32 words or whose formulaVersion is not 3 (E_WORK_MODEL). prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count). The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail. Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T. A planner uses the model's execution estimate for E (prague and shanghai: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K. ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
+          "quantity": "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only; on shanghai and prague all gas is execution gas)",
           "workModel": {
             "formulaVersion": 3,
             "freshPerPublication": 30,
@@ -3086,118 +3088,118 @@
             }
           },
           "kernel": {
-            "fixed": 262384,
+            "fixed": 284271,
             "perWord": 22729,
             "perByte": 11.8,
             "publishNew": {
-              "files-bytes/1": 133382,
-              "files-span/1": 164174,
-              "files-content/1 carrier 0": 88763,
-              "files-content/1 carrier 2": 108370,
-              "files-external/1": 141118,
-              "files-directory/1": 133564,
-              "files-name/3": 154791,
-              "files-root/1 form 0": 117085,
-              "files-root/1 form 1": 143178,
-              "files-child/1 form 0": 127531,
-              "files-child/1 form 1": 153738,
-              "topic-word/1": 139749,
-              "topic/1": 151867,
-              "text/1": 140089
+              "files-bytes/1": 135056,
+              "files-span/1": 165836,
+              "files-content/1 carrier 0": 90425,
+              "files-content/1 carrier 2": 110032,
+              "files-external/1": 142792,
+              "files-directory/1": 135226,
+              "files-name/3": 156453,
+              "files-root/1 form 0": 118759,
+              "files-root/1 form 1": 144852,
+              "files-child/1 form 0": 129193,
+              "files-child/1 form 1": 155400,
+              "topic-word/1": 141411,
+              "topic/1": 153517,
+              "text/1": 141763
             },
-            "publishExisting": 95804,
-            "reuse": 99232,
-            "create": 89259,
-            "bindHeadFresh": 193556,
-            "bindHeadRebind": 92595,
-            "bindFolderFreshFile": 220227,
-            "bindFolderFreshDirectory": 218007,
-            "bindFolderRebind": 97119,
-            "unbindFolder": 62461,
-            "releaseFolder": 61142,
-            "restoreFolder": 96778,
-            "bindTagFresh": 220239,
-            "bindTagSecondAuthor": 155934,
-            "bindTagNumberChange": 94226,
-            "unbindTagLone": 166484,
-            "unbindTag": 62461,
-            "releaseTag": 61142,
-            "restoreTag": 93849,
-            "bindPropertyFresh": 216007,
-            "bindPropertyRebind": 92911,
-            "unbindProperty": 62485,
-            "releaseProperty": 61142,
-            "bindSameFreshWord": 218007,
-            "bindSameFreshPath": 217995,
-            "unbindSame": 62461,
-            "releaseSame": 61142,
-            "restoreSame": 91665,
-            "bindBroaderFresh": 218007,
-            "unbindBroader": 62461,
-            "releaseBroader": 61142,
-            "restoreBroader": 91629,
-            "withdraw": 82106,
-            "unbindTagNewPlace": 62449,
-            "releaseTagNewPlace": 61130,
-            "restoreTagNewPlace": 93813,
-            "bindTagNumberChangeNewPlace": 94190,
-            "unbindFolderNewPlace": 62461,
-            "releaseFolderNewPlace": 61142,
-            "restoreFolderNewPlace": 94766,
-            "bindFolderRebindNewPlace": 95131,
-            "unbindTagLongNewPlace": 62449,
-            "unbindTagLongSamePlace": 62449,
-            "releaseTagLongNewPlace": 61130,
-            "releaseTagLongSamePlace": 61130,
-            "restoreTagLongNewPlace": 93813,
-            "restoreTagLongSamePlace": 93813,
-            "unbindFolderLongNewPlace": 62461,
-            "unbindFolderLongSamePlace": 62461,
-            "releaseFolderLongNewPlace": 61142,
-            "releaseFolderLongSamePlace": 61142,
-            "restoreFolderLongNewPlace": 94754,
-            "restoreFolderLongSamePlace": 96766,
-            "unbindPropertyLongNewPlace": 62473,
-            "unbindPropertyLongSamePlace": 62461,
-            "releasePropertyLongNewPlace": 61154,
-            "releasePropertyLongSamePlace": 61142,
-            "unbindSameLongNewPlace": 62449,
-            "unbindSameLongSamePlace": 62461,
-            "releaseSameLongNewPlace": 61130,
-            "releaseSameLongSamePlace": 61142,
-            "restoreSameLongNewPlace": 87617,
-            "restoreSameLongSamePlace": 91629,
-            "unbindBroaderLongNewPlace": 62449,
-            "unbindBroaderLongSamePlace": 62461,
-            "releaseBroaderLongNewPlace": 61130,
-            "releaseBroaderLongSamePlace": 61142,
-            "restoreBroaderLongNewPlace": 87605,
-            "restoreBroaderLongSamePlace": 91629,
-            "bindTagAfterNo": 113890,
-            "bindFolderAfterNo": 113866,
-            "bindPropertyAfterNo": 109658,
-            "bindSameAfterNo": 111646,
-            "bindBroaderAfterNo": 111658,
-            "bindHeadAfterNo": 109336,
-            "bindTagAfterNoNewPlace": 113842,
-            "bindFolderAfterNoNewPlace": 111854,
-            "restoreProperty": 92558,
-            "unbindHead": 62133,
-            "releaseHead": 60814,
-            "restoreHead": 92218,
-            "restoreTagAtHistoryWord": 93849,
-            "bindTagAfterNoLongNewPlace": 113842,
-            "bindTagAfterNoLongSamePlace": 113842,
-            "bindFolderAfterNoLongNewPlace": 111830,
-            "bindFolderAfterNoLongSamePlace": 113854,
-            "bindPropertyAfterNoLongNewPlace": 111748,
-            "bindPropertyAfterNoLongSamePlace": 113748,
-            "bindSameAfterNoLongNewPlace": 111646,
-            "bindSameAfterNoLongSamePlace": 111646,
-            "bindBroaderAfterNoLongNewPlace": 111658,
-            "bindBroaderAfterNoLongSamePlace": 111694,
-            "restorePropertyLongNewPlace": 94660,
-            "restorePropertyLongSamePlace": 96648,
+            "publishExisting": 97478,
+            "reuse": 100906,
+            "create": 90921,
+            "bindHeadFresh": 195218,
+            "bindHeadRebind": 94257,
+            "bindFolderFreshFile": 221889,
+            "bindFolderFreshDirectory": 219669,
+            "bindFolderRebind": 98781,
+            "unbindFolder": 64123,
+            "releaseFolder": 62804,
+            "restoreFolder": 98440,
+            "bindTagFresh": 221877,
+            "bindTagSecondAuthor": 157584,
+            "bindTagNumberChange": 95876,
+            "unbindTagLone": 168146,
+            "unbindTag": 64123,
+            "releaseTag": 62804,
+            "restoreTag": 95499,
+            "bindPropertyFresh": 217669,
+            "bindPropertyRebind": 94573,
+            "unbindProperty": 64147,
+            "releaseProperty": 62804,
+            "bindSameFreshWord": 219669,
+            "bindSameFreshPath": 219657,
+            "unbindSame": 64123,
+            "releaseSame": 62804,
+            "restoreSame": 93315,
+            "bindBroaderFresh": 219669,
+            "unbindBroader": 64123,
+            "releaseBroader": 62804,
+            "restoreBroader": 93291,
+            "withdraw": 83768,
+            "unbindTagNewPlace": 64111,
+            "releaseTagNewPlace": 62792,
+            "restoreTagNewPlace": 95475,
+            "bindTagNumberChangeNewPlace": 95852,
+            "unbindFolderNewPlace": 64123,
+            "releaseFolderNewPlace": 62804,
+            "restoreFolderNewPlace": 96428,
+            "bindFolderRebindNewPlace": 96793,
+            "unbindTagLongNewPlace": 64111,
+            "unbindTagLongSamePlace": 64111,
+            "releaseTagLongNewPlace": 62792,
+            "releaseTagLongSamePlace": 62792,
+            "restoreTagLongNewPlace": 95475,
+            "restoreTagLongSamePlace": 95475,
+            "unbindFolderLongNewPlace": 64123,
+            "unbindFolderLongSamePlace": 64123,
+            "releaseFolderLongNewPlace": 62804,
+            "releaseFolderLongSamePlace": 62804,
+            "restoreFolderLongNewPlace": 96428,
+            "restoreFolderLongSamePlace": 98428,
+            "unbindPropertyLongNewPlace": 64135,
+            "unbindPropertyLongSamePlace": 64123,
+            "releasePropertyLongNewPlace": 62816,
+            "releasePropertyLongSamePlace": 62804,
+            "unbindSameLongNewPlace": 64111,
+            "unbindSameLongSamePlace": 64123,
+            "releaseSameLongNewPlace": 62792,
+            "releaseSameLongSamePlace": 62804,
+            "restoreSameLongNewPlace": 89279,
+            "restoreSameLongSamePlace": 93279,
+            "unbindBroaderLongNewPlace": 64111,
+            "unbindBroaderLongSamePlace": 64123,
+            "releaseBroaderLongNewPlace": 62792,
+            "releaseBroaderLongSamePlace": 62804,
+            "restoreBroaderLongNewPlace": 89267,
+            "restoreBroaderLongSamePlace": 93291,
+            "bindTagAfterNo": 115528,
+            "bindFolderAfterNo": 115528,
+            "bindPropertyAfterNo": 111320,
+            "bindSameAfterNo": 113308,
+            "bindBroaderAfterNo": 113320,
+            "bindHeadAfterNo": 110998,
+            "bindTagAfterNoNewPlace": 115504,
+            "bindFolderAfterNoNewPlace": 113516,
+            "restoreProperty": 94220,
+            "unbindHead": 63795,
+            "releaseHead": 62476,
+            "restoreHead": 93880,
+            "restoreTagAtHistoryWord": 95499,
+            "bindTagAfterNoLongNewPlace": 115504,
+            "bindTagAfterNoLongSamePlace": 115504,
+            "bindFolderAfterNoLongNewPlace": 113504,
+            "bindFolderAfterNoLongSamePlace": 115516,
+            "bindPropertyAfterNoLongNewPlace": 113410,
+            "bindPropertyAfterNoLongSamePlace": 115410,
+            "bindSameAfterNoLongNewPlace": 113296,
+            "bindSameAfterNoLongSamePlace": 113308,
+            "bindBroaderAfterNoLongNewPlace": 113320,
+            "bindBroaderAfterNoLongSamePlace": 113344,
+            "restorePropertyLongNewPlace": 96322,
+            "restorePropertyLongSamePlace": 98310,
             "historyWordOpen": 0,
             "firstWriteSurcharge": 17088,
             "tagLevel": {
@@ -3208,126 +3210,127 @@
             }
           }
         },
-        "maxAbsErrorPercent": 11.15
+        "maxAbsErrorPercent": 10.9
       },
       "amsterdam": {
         "status": "EIP-8037/8038 (Glamsterdam); the cap counts execution gas only, and the total must also fit the block",
         "hardforks": [
           "amsterdam"
         ],
+        "txGasCap": 16777216,
         "constants": {
-          "fixed": 895724,
+          "fixed": 907723,
           "perWord": 110649,
           "perByte": 11.8,
           "publishNew": {
-            "files-bytes/1": 517205,
-            "files-span/1": 994775,
-            "files-content/1 carrier 0": 438152,
-            "files-content/1 carrier 2": 545791,
-            "files-external/1": 682348,
-            "files-directory/1": 517387,
-            "files-name/3": 342808,
-            "files-root/1 form 0": 412900,
-            "files-root/1 form 1": 527025,
-            "files-child/1 form 0": 756650,
-            "files-child/1 form 1": 870829,
-            "topic-word/1": 548354,
-            "topic/1": 592465,
-            "text/1": 548706
+            "files-bytes/1": 518867,
+            "files-span/1": 996437,
+            "files-content/1 carrier 0": 439826,
+            "files-content/1 carrier 2": 547465,
+            "files-external/1": 684022,
+            "files-directory/1": 519049,
+            "files-name/3": 344470,
+            "files-root/1 form 0": 414562,
+            "files-root/1 form 1": 528687,
+            "files-child/1 form 0": 758312,
+            "files-child/1 form 1": 872491,
+            "topic-word/1": 550004,
+            "topic/1": 594127,
+            "text/1": 550356
           },
-          "publishExisting": 535871,
-          "reuse": 539322,
-          "create": 362509,
-          "bindHeadFresh": 1413594,
-          "bindHeadRebind": 593246,
-          "bindFolderFreshFile": 1634558,
-          "bindFolderFreshDirectory": 1634328,
-          "bindFolderRebind": 588151,
-          "unbindFolder": 365338,
-          "releaseFolder": 362209,
-          "restoreFolder": 518404,
-          "bindTagFresh": 1646940,
-          "bindTagSecondAuthor": 1119806,
-          "bindTagNumberChange": 432898,
-          "unbindTagLone": 1323941,
-          "unbindTag": 361620,
-          "releaseTag": 360324,
-          "restoreTag": 487520,
-          "bindPropertyFresh": 1304568,
-          "bindPropertyRebind": 585061,
-          "unbindProperty": 351467,
-          "releaseProperty": 350159,
-          "bindSameFreshWord": 1414269,
-          "bindSameFreshPath": 1414213,
-          "unbindSame": 351644,
-          "releaseSame": 350372,
-          "restoreSame": 475449,
-          "bindBroaderFresh": 1414316,
-          "unbindBroader": 351691,
-          "releaseBroader": 350395,
-          "restoreBroader": 475460,
-          "withdraw": 430700,
-          "unbindTagNewPlace": 373238,
-          "releaseTagNewPlace": 371942,
-          "restoreTagNewPlace": 499104,
-          "bindTagNumberChangeNewPlace": 444886,
-          "unbindFolderNewPlace": 373159,
-          "releaseFolderNewPlace": 371863,
-          "restoreFolderNewPlace": 517856,
-          "bindFolderRebindNewPlace": 598175,
-          "unbindTagLongNewPlace": 420785,
-          "unbindTagLongSamePlace": 408714,
-          "releaseTagLongNewPlace": 419489,
-          "releaseTagLongSamePlace": 407418,
-          "restoreTagLongNewPlace": 644606,
-          "restoreTagLongSamePlace": 534616,
-          "unbindFolderLongNewPlace": 420718,
-          "unbindFolderLongSamePlace": 408635,
-          "releaseFolderLongNewPlace": 419422,
-          "releaseFolderLongSamePlace": 407339,
-          "restoreFolderLongNewPlace": 663370,
-          "restoreFolderLongSamePlace": 555356,
-          "unbindPropertyLongNewPlace": 386992,
-          "unbindPropertyLongSamePlace": 386944,
-          "releasePropertyLongNewPlace": 385696,
-          "releasePropertyLongSamePlace": 385648,
-          "unbindSameLongNewPlace": 387193,
-          "unbindSameLongSamePlace": 387133,
-          "releaseSameLongNewPlace": 385897,
-          "releaseSameLongSamePlace": 385837,
-          "restoreSameLongNewPlace": 605009,
-          "restoreSameLongSamePlace": 510889,
-          "unbindBroaderLongNewPlace": 387204,
-          "unbindBroaderLongSamePlace": 387168,
-          "releaseBroaderLongNewPlace": 385908,
-          "releaseBroaderLongSamePlace": 385872,
-          "restoreBroaderLongNewPlace": 605020,
-          "restoreBroaderLongSamePlace": 510936,
-          "bindTagAfterNo": 699422,
-          "bindFolderAfterNo": 714139,
-          "bindPropertyAfterNo": 679046,
-          "bindSameAfterNo": 681279,
-          "bindBroaderAfterNo": 681278,
-          "bindHeadAfterNo": 708684,
-          "bindTagAfterNoNewPlace": 704980,
-          "bindFolderAfterNoNewPlace": 713591,
-          "restoreProperty": 483309,
-          "unbindHead": 372946,
-          "releaseHead": 371650,
-          "restoreHead": 513012,
-          "restoreTagAtHistoryWord": 585440,
-          "bindTagAfterNoLongNewPlace": 850426,
-          "bindTagAfterNoLongSamePlace": 740492,
-          "bindFolderAfterNoLongNewPlace": 859061,
-          "bindFolderAfterNoLongSamePlace": 751091,
-          "bindPropertyAfterNoLongNewPlace": 826569,
-          "bindPropertyAfterNoLongSamePlace": 718622,
-          "bindSameAfterNoLongNewPlace": 826700,
-          "bindSameAfterNoLongSamePlace": 716789,
-          "bindBroaderAfterNoLongNewPlace": 826747,
-          "bindBroaderAfterNoLongSamePlace": 716812,
-          "restorePropertyLongNewPlace": 630890,
-          "restorePropertyLongSamePlace": 522875,
+          "publishExisting": 537533,
+          "reuse": 540984,
+          "create": 364171,
+          "bindHeadFresh": 1415256,
+          "bindHeadRebind": 594908,
+          "bindFolderFreshFile": 1636220,
+          "bindFolderFreshDirectory": 1635978,
+          "bindFolderRebind": 589825,
+          "unbindFolder": 367000,
+          "releaseFolder": 363871,
+          "restoreFolder": 520066,
+          "bindTagFresh": 1648602,
+          "bindTagSecondAuthor": 1121480,
+          "bindTagNumberChange": 434572,
+          "unbindTagLone": 1325603,
+          "unbindTag": 363282,
+          "releaseTag": 361986,
+          "restoreTag": 489194,
+          "bindPropertyFresh": 1306230,
+          "bindPropertyRebind": 586723,
+          "unbindProperty": 353129,
+          "releaseProperty": 351821,
+          "bindSameFreshWord": 1415931,
+          "bindSameFreshPath": 1415887,
+          "unbindSame": 353306,
+          "releaseSame": 352034,
+          "restoreSame": 477087,
+          "bindBroaderFresh": 1415978,
+          "unbindBroader": 353353,
+          "releaseBroader": 352057,
+          "restoreBroader": 477122,
+          "withdraw": 432362,
+          "unbindTagNewPlace": 374900,
+          "releaseTagNewPlace": 373604,
+          "restoreTagNewPlace": 500766,
+          "bindTagNumberChangeNewPlace": 446548,
+          "unbindFolderNewPlace": 374821,
+          "releaseFolderNewPlace": 373525,
+          "restoreFolderNewPlace": 519518,
+          "bindFolderRebindNewPlace": 599837,
+          "unbindTagLongNewPlace": 422447,
+          "unbindTagLongSamePlace": 410376,
+          "releaseTagLongNewPlace": 421151,
+          "releaseTagLongSamePlace": 409080,
+          "restoreTagLongNewPlace": 646268,
+          "restoreTagLongSamePlace": 536278,
+          "unbindFolderLongNewPlace": 422380,
+          "unbindFolderLongSamePlace": 410297,
+          "releaseFolderLongNewPlace": 421084,
+          "releaseFolderLongSamePlace": 409001,
+          "restoreFolderLongNewPlace": 665032,
+          "restoreFolderLongSamePlace": 557030,
+          "unbindPropertyLongNewPlace": 388654,
+          "unbindPropertyLongSamePlace": 388606,
+          "releasePropertyLongNewPlace": 387358,
+          "releasePropertyLongSamePlace": 387310,
+          "unbindSameLongNewPlace": 388855,
+          "unbindSameLongSamePlace": 388795,
+          "releaseSameLongNewPlace": 387559,
+          "releaseSameLongSamePlace": 387499,
+          "restoreSameLongNewPlace": 606671,
+          "restoreSameLongSamePlace": 512551,
+          "unbindBroaderLongNewPlace": 388866,
+          "unbindBroaderLongSamePlace": 388830,
+          "releaseBroaderLongNewPlace": 387570,
+          "releaseBroaderLongSamePlace": 387534,
+          "restoreBroaderLongNewPlace": 606670,
+          "restoreBroaderLongSamePlace": 512598,
+          "bindTagAfterNo": 701084,
+          "bindFolderAfterNo": 715801,
+          "bindPropertyAfterNo": 680708,
+          "bindSameAfterNo": 682941,
+          "bindBroaderAfterNo": 682916,
+          "bindHeadAfterNo": 710346,
+          "bindTagAfterNoNewPlace": 706642,
+          "bindFolderAfterNoNewPlace": 715253,
+          "restoreProperty": 484971,
+          "unbindHead": 374608,
+          "releaseHead": 373312,
+          "restoreHead": 514674,
+          "restoreTagAtHistoryWord": 587114,
+          "bindTagAfterNoLongNewPlace": 852088,
+          "bindTagAfterNoLongSamePlace": 742154,
+          "bindFolderAfterNoLongNewPlace": 860723,
+          "bindFolderAfterNoLongSamePlace": 752765,
+          "bindPropertyAfterNoLongNewPlace": 828231,
+          "bindPropertyAfterNoLongSamePlace": 720296,
+          "bindSameAfterNoLongNewPlace": 828374,
+          "bindSameAfterNoLongSamePlace": 718439,
+          "bindBroaderAfterNoLongNewPlace": 828397,
+          "bindBroaderAfterNoLongSamePlace": 718474,
+          "restorePropertyLongNewPlace": 632552,
+          "restorePropertyLongSamePlace": 524549,
           "historyWordOpen": 97920,
           "firstWriteSurcharge": 85506,
           "tagLevel": {
@@ -3338,118 +3341,118 @@
           }
         },
         "executionGas": {
-          "fixed": 289897,
+          "fixed": 301896,
           "perWord": 12729,
           "perByte": 11.8,
           "publishNew": {
-            "files-bytes/1": 125525,
-            "files-span/1": 211415,
-            "files-content/1 carrier 0": 144392,
-            "files-content/1 carrier 2": 154111,
-            "files-external/1": 192748,
-            "files-directory/1": 125707,
-            "files-name/3": 146968,
-            "files-root/1 form 0": 119140,
-            "files-root/1 form 1": 135345,
-            "files-child/1 form 0": 169130,
-            "files-child/1 form 1": 185389,
-            "topic-word/1": 156674,
-            "topic/1": 200785,
-            "text/1": 157026
+            "files-bytes/1": 127187,
+            "files-span/1": 213077,
+            "files-content/1 carrier 0": 146066,
+            "files-content/1 carrier 2": 155785,
+            "files-external/1": 194422,
+            "files-directory/1": 127369,
+            "files-name/3": 148630,
+            "files-root/1 form 0": 120802,
+            "files-root/1 form 1": 137007,
+            "files-child/1 form 0": 170792,
+            "files-child/1 form 1": 187051,
+            "topic-word/1": 158324,
+            "topic/1": 202447,
+            "text/1": 158676
           },
-          "publishExisting": 144191,
-          "reuse": 147642,
-          "create": 68749,
-          "bindHeadFresh": 238554,
-          "bindHeadRebind": 201566,
-          "bindFolderFreshFile": 263678,
-          "bindFolderFreshDirectory": 263448,
-          "bindFolderRebind": 196471,
-          "unbindFolder": 169498,
-          "releaseFolder": 166369,
-          "restoreFolder": 224644,
-          "bindTagFresh": 276060,
-          "bindTagSecondAuthor": 238526,
-          "bindTagNumberChange": 139138,
-          "unbindTagLone": 246821,
-          "unbindTag": 165780,
-          "releaseTag": 164484,
-          "restoreTag": 193760,
-          "bindPropertyFresh": 227448,
-          "bindPropertyRebind": 193381,
-          "unbindProperty": 155627,
-          "releaseProperty": 154319,
-          "bindSameFreshWord": 239229,
-          "bindSameFreshPath": 239173,
-          "unbindSame": 155804,
-          "releaseSame": 154532,
-          "restoreSame": 181689,
-          "bindBroaderFresh": 239276,
-          "unbindBroader": 155851,
-          "releaseBroader": 154555,
-          "restoreBroader": 181700,
-          "withdraw": 136940,
-          "unbindTagNewPlace": 177398,
-          "releaseTagNewPlace": 176102,
-          "restoreTagNewPlace": 205344,
-          "bindTagNumberChangeNewPlace": 151126,
-          "unbindFolderNewPlace": 177319,
-          "releaseFolderNewPlace": 176023,
-          "restoreFolderNewPlace": 224096,
-          "bindFolderRebindNewPlace": 206495,
-          "unbindTagLongNewPlace": 224945,
-          "unbindTagLongSamePlace": 212874,
-          "releaseTagLongNewPlace": 223649,
-          "releaseTagLongSamePlace": 211578,
-          "restoreTagLongNewPlace": 252926,
-          "restoreTagLongSamePlace": 240856,
-          "unbindFolderLongNewPlace": 224878,
-          "unbindFolderLongSamePlace": 212795,
-          "releaseFolderLongNewPlace": 223582,
-          "releaseFolderLongSamePlace": 211499,
-          "restoreFolderLongNewPlace": 271690,
-          "restoreFolderLongSamePlace": 261596,
-          "unbindPropertyLongNewPlace": 191152,
-          "unbindPropertyLongSamePlace": 191104,
-          "releasePropertyLongNewPlace": 189856,
-          "releasePropertyLongSamePlace": 189808,
-          "unbindSameLongNewPlace": 191353,
-          "unbindSameLongSamePlace": 191293,
-          "releaseSameLongNewPlace": 190057,
-          "releaseSameLongSamePlace": 189997,
-          "restoreSameLongNewPlace": 213329,
-          "restoreSameLongSamePlace": 217129,
-          "unbindBroaderLongNewPlace": 191364,
-          "unbindBroaderLongSamePlace": 191328,
-          "releaseBroaderLongNewPlace": 190068,
-          "releaseBroaderLongSamePlace": 190032,
-          "restoreBroaderLongNewPlace": 213340,
-          "restoreBroaderLongSamePlace": 217176,
-          "bindTagAfterNo": 209822,
-          "bindFolderAfterNo": 224539,
-          "bindPropertyAfterNo": 189446,
-          "bindSameAfterNo": 191679,
-          "bindBroaderAfterNo": 191678,
-          "bindHeadAfterNo": 219084,
-          "bindTagAfterNoNewPlace": 215380,
-          "bindFolderAfterNoNewPlace": 223991,
-          "restoreProperty": 189549,
-          "unbindHead": 177106,
-          "releaseHead": 175810,
-          "restoreHead": 219252,
-          "restoreTagAtHistoryWord": 193760,
-          "bindTagAfterNoLongNewPlace": 262906,
-          "bindTagAfterNoLongSamePlace": 250892,
-          "bindFolderAfterNoLongNewPlace": 271541,
-          "bindFolderAfterNoLongSamePlace": 261491,
-          "bindPropertyAfterNoLongNewPlace": 239049,
-          "bindPropertyAfterNoLongSamePlace": 229022,
-          "bindSameAfterNoLongNewPlace": 239180,
-          "bindSameAfterNoLongSamePlace": 227189,
-          "bindBroaderAfterNoLongNewPlace": 239227,
-          "bindBroaderAfterNoLongSamePlace": 227212,
-          "restorePropertyLongNewPlace": 239210,
-          "restorePropertyLongSamePlace": 229115,
+          "publishExisting": 145853,
+          "reuse": 149304,
+          "create": 70411,
+          "bindHeadFresh": 240216,
+          "bindHeadRebind": 203228,
+          "bindFolderFreshFile": 265340,
+          "bindFolderFreshDirectory": 265098,
+          "bindFolderRebind": 198145,
+          "unbindFolder": 171160,
+          "releaseFolder": 168031,
+          "restoreFolder": 226306,
+          "bindTagFresh": 277722,
+          "bindTagSecondAuthor": 240200,
+          "bindTagNumberChange": 140812,
+          "unbindTagLone": 248483,
+          "unbindTag": 167442,
+          "releaseTag": 166146,
+          "restoreTag": 195434,
+          "bindPropertyFresh": 229110,
+          "bindPropertyRebind": 195043,
+          "unbindProperty": 157289,
+          "releaseProperty": 155981,
+          "bindSameFreshWord": 240891,
+          "bindSameFreshPath": 240847,
+          "unbindSame": 157466,
+          "releaseSame": 156194,
+          "restoreSame": 183327,
+          "bindBroaderFresh": 240938,
+          "unbindBroader": 157513,
+          "releaseBroader": 156217,
+          "restoreBroader": 183362,
+          "withdraw": 138602,
+          "unbindTagNewPlace": 179060,
+          "releaseTagNewPlace": 177764,
+          "restoreTagNewPlace": 207006,
+          "bindTagNumberChangeNewPlace": 152788,
+          "unbindFolderNewPlace": 178981,
+          "releaseFolderNewPlace": 177685,
+          "restoreFolderNewPlace": 225758,
+          "bindFolderRebindNewPlace": 208157,
+          "unbindTagLongNewPlace": 226607,
+          "unbindTagLongSamePlace": 214536,
+          "releaseTagLongNewPlace": 225311,
+          "releaseTagLongSamePlace": 213240,
+          "restoreTagLongNewPlace": 254588,
+          "restoreTagLongSamePlace": 242518,
+          "unbindFolderLongNewPlace": 226540,
+          "unbindFolderLongSamePlace": 214457,
+          "releaseFolderLongNewPlace": 225244,
+          "releaseFolderLongSamePlace": 213161,
+          "restoreFolderLongNewPlace": 273352,
+          "restoreFolderLongSamePlace": 263270,
+          "unbindPropertyLongNewPlace": 192814,
+          "unbindPropertyLongSamePlace": 192766,
+          "releasePropertyLongNewPlace": 191518,
+          "releasePropertyLongSamePlace": 191470,
+          "unbindSameLongNewPlace": 193015,
+          "unbindSameLongSamePlace": 192955,
+          "releaseSameLongNewPlace": 191719,
+          "releaseSameLongSamePlace": 191659,
+          "restoreSameLongNewPlace": 214991,
+          "restoreSameLongSamePlace": 218791,
+          "unbindBroaderLongNewPlace": 193026,
+          "unbindBroaderLongSamePlace": 192990,
+          "releaseBroaderLongNewPlace": 191730,
+          "releaseBroaderLongSamePlace": 191694,
+          "restoreBroaderLongNewPlace": 214990,
+          "restoreBroaderLongSamePlace": 218838,
+          "bindTagAfterNo": 211484,
+          "bindFolderAfterNo": 226201,
+          "bindPropertyAfterNo": 191108,
+          "bindSameAfterNo": 193341,
+          "bindBroaderAfterNo": 193316,
+          "bindHeadAfterNo": 220746,
+          "bindTagAfterNoNewPlace": 217042,
+          "bindFolderAfterNoNewPlace": 225653,
+          "restoreProperty": 191211,
+          "unbindHead": 178768,
+          "releaseHead": 177472,
+          "restoreHead": 220914,
+          "restoreTagAtHistoryWord": 195434,
+          "bindTagAfterNoLongNewPlace": 264568,
+          "bindTagAfterNoLongSamePlace": 252554,
+          "bindFolderAfterNoLongNewPlace": 273203,
+          "bindFolderAfterNoLongSamePlace": 263165,
+          "bindPropertyAfterNoLongNewPlace": 240711,
+          "bindPropertyAfterNoLongSamePlace": 230696,
+          "bindSameAfterNoLongNewPlace": 240854,
+          "bindSameAfterNoLongSamePlace": 228839,
+          "bindBroaderAfterNoLongNewPlace": 240877,
+          "bindBroaderAfterNoLongSamePlace": 228874,
+          "restorePropertyLongNewPlace": 240872,
+          "restorePropertyLongSamePlace": 230789,
           "historyWordOpen": 0,
           "firstWriteSurcharge": -12414,
           "tagLevel": {
@@ -3460,8 +3463,8 @@
           }
         },
         "floor": {
-          "formula": "The kernel's quote (LedgerIngress._foldAndQuote, work-model formula 3, docs/WORK-MODEL-V3.md) over a publication of n actions: fresh10 = workModel.freshPerPublication + Σ over PUBLISH/REUSE (freshPerRef·types[T].refs, plus freshPerPublishFresh + freshPerDigestSpec·types[T].specs when the record is new, or freshPerPublishExisting when it exists: a repeat PUBLISH or any REUSE) + Σ over rows (fresh); rw10 = rwPerPublication + rwPerPublish per PUBLISH/REUSE + Σ over rows (rw); compute = computeBase + n·computePerAction + Σ over rows (compute). Each BIND/UNBIND/RELEASE adds one row by class: (freshPerBindFirst, rwPerBindFirst, computePerBindFirst) for a first statement (a BIND or UNBIND whose author's head at the position is UNSET), (freshPerRebind, rwPerRebind, computePerRebind) for a re-bind (a BIND on a BOUND head: a new target, or the same target with a new number), and (freshPerBindLater, rwPerBindLater, computePerBindLater) for every other later statement (a mask, a release, a restore; a RELEASE always); when its purpose word equals surchargePurpose (plain equality, as the kernel compares them; a statement's purpose is never zero, so a zero surchargePurpose surcharges nothing) the surcharge row of the same class is added too (surchargeFreshFirst, surchargeRwFirst, surchargeComputeFirst; surchargeFreshRebind, surchargeRwRebind, surchargeComputeRebind; surchargeFreshLater, surchargeRwLater, surchargeComputeLater). Every WITHDRAW after the first of a publication adds the later-statement row (without the surcharge). With no principal (indexFloor) every bind-kind action adds the largest of the three rows field by field, surcharge included. freshSlots = ceil(fresh10 / 10), rewrites = ceil(rw10 / 10). The kernel refuses a work model whose reply is not 32 words or whose formulaVersion is not 3 (E_WORK_MODEL). prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count). The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail. Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T. A planner uses the model's execution estimate for E (prague: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K. ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
-          "quantity": "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only)",
+          "formula": "The kernel's quote (LedgerIngress._foldAndQuote, work-model formula 3, docs/WORK-MODEL-V3.md) over a publication of n actions: fresh10 = workModel.freshPerPublication + Σ over PUBLISH/REUSE (freshPerRef·types[T].refs, plus freshPerPublishFresh + freshPerDigestSpec·types[T].specs when the record is new, or freshPerPublishExisting when it exists: a repeat PUBLISH or any REUSE) + Σ over rows (fresh); rw10 = rwPerPublication + rwPerPublish per PUBLISH/REUSE + Σ over rows (rw); compute = computeBase + n·computePerAction + Σ over rows (compute). Each BIND/UNBIND/RELEASE adds one row by class: (freshPerBindFirst, rwPerBindFirst, computePerBindFirst) for a first statement (a BIND or UNBIND whose author's head at the position is UNSET), (freshPerRebind, rwPerRebind, computePerRebind) for a re-bind (a BIND on a BOUND head: a new target, or the same target with a new number), and (freshPerBindLater, rwPerBindLater, computePerBindLater) for every other later statement (a mask, a release, a restore; a RELEASE always); when its purpose word equals surchargePurpose (plain equality, as the kernel compares them; a statement's purpose is never zero, so a zero surchargePurpose surcharges nothing) the surcharge row of the same class is added too (surchargeFreshFirst, surchargeRwFirst, surchargeComputeFirst; surchargeFreshRebind, surchargeRwRebind, surchargeComputeRebind; surchargeFreshLater, surchargeRwLater, surchargeComputeLater). Every WITHDRAW after the first of a publication adds the later-statement row (without the surcharge). With no principal (indexFloor) every bind-kind action adds the largest of the three rows field by field, surcharge included. freshSlots = ceil(fresh10 / 10), rewrites = ceil(rw10 / 10). The kernel refuses a work model whose reply is not 32 words or whose formulaVersion is not 3 (E_WORK_MODEL). prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count). The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail. Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T. A planner uses the model's execution estimate for E (prague and shanghai: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K. ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
+          "quantity": "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only; on shanghai and prague all gas is execution gas)",
           "workModel": {
             "formulaVersion": 3,
             "freshPerPublication": 30,
@@ -3561,118 +3564,118 @@
             }
           },
           "kernel": {
-            "fixed": 214784,
+            "fixed": 226783,
             "perWord": 12729,
             "perByte": 11.8,
             "publishNew": {
-              "files-bytes/1": 93682,
-              "files-span/1": 124486,
-              "files-content/1 carrier 0": 78787,
-              "files-content/1 carrier 2": 88506,
-              "files-external/1": 101442,
-              "files-directory/1": 93864,
-              "files-name/3": 115091,
-              "files-root/1 form 0": 87297,
-              "files-root/1 form 1": 103502,
-              "files-child/1 form 0": 97743,
-              "files-child/1 form 1": 114002,
-              "topic-word/1": 100061,
-              "topic/1": 112155,
-              "text/1": 100413
+              "files-bytes/1": 95344,
+              "files-span/1": 126148,
+              "files-content/1 carrier 0": 80449,
+              "files-content/1 carrier 2": 90168,
+              "files-external/1": 103104,
+              "files-directory/1": 95526,
+              "files-name/3": 116753,
+              "files-root/1 form 0": 88959,
+              "files-root/1 form 1": 105164,
+              "files-child/1 form 0": 99405,
+              "files-child/1 form 1": 115664,
+              "topic-word/1": 101711,
+              "topic/1": 113817,
+              "text/1": 102063
             },
-            "publishExisting": 83104,
-            "reuse": 86532,
-            "create": 59459,
-            "bindHeadFresh": 123932,
-            "bindHeadRebind": 87095,
-            "bindFolderFreshFile": 140627,
-            "bindFolderFreshDirectory": 138407,
-            "bindFolderRebind": 91607,
-            "unbindFolder": 59661,
-            "releaseFolder": 58342,
-            "restoreFolder": 91278,
-            "bindTagFresh": 140615,
-            "bindTagSecondAuthor": 106210,
-            "bindTagNumberChange": 81502,
-            "unbindTagLone": 106684,
-            "unbindTag": 59661,
-            "releaseTag": 58342,
-            "restoreTag": 81125,
-            "bindPropertyFresh": 136407,
-            "bindPropertyRebind": 87423,
-            "unbindProperty": 59661,
-            "releaseProperty": 58330,
-            "bindSameFreshWord": 138383,
-            "bindSameFreshPath": 138395,
-            "unbindSame": 59637,
-            "releaseSame": 58342,
-            "restoreSame": 78941,
-            "bindBroaderFresh": 138407,
-            "unbindBroader": 59661,
-            "releaseBroader": 58342,
-            "restoreBroader": 78929,
-            "withdraw": 76606,
-            "unbindTagNewPlace": 59649,
-            "releaseTagNewPlace": 58330,
-            "restoreTagNewPlace": 81113,
-            "bindTagNumberChangeNewPlace": 81490,
-            "unbindFolderNewPlace": 59661,
-            "releaseFolderNewPlace": 58342,
-            "restoreFolderNewPlace": 89266,
-            "bindFolderRebindNewPlace": 89631,
-            "unbindTagLongNewPlace": 59637,
-            "unbindTagLongSamePlace": 59649,
-            "releaseTagLongNewPlace": 58318,
-            "releaseTagLongSamePlace": 58330,
-            "restoreTagLongNewPlace": 81101,
-            "restoreTagLongSamePlace": 81113,
-            "unbindFolderLongNewPlace": 59661,
-            "unbindFolderLongSamePlace": 59661,
-            "releaseFolderLongNewPlace": 58342,
-            "releaseFolderLongSamePlace": 58342,
-            "restoreFolderLongNewPlace": 89266,
-            "restoreFolderLongSamePlace": 91254,
-            "unbindPropertyLongNewPlace": 59661,
-            "unbindPropertyLongSamePlace": 59661,
-            "releasePropertyLongNewPlace": 58342,
-            "releasePropertyLongSamePlace": 58342,
-            "unbindSameLongNewPlace": 59661,
-            "unbindSameLongSamePlace": 59649,
-            "releaseSameLongNewPlace": 58342,
-            "releaseSameLongSamePlace": 58330,
-            "restoreSameLongNewPlace": 74929,
-            "restoreSameLongSamePlace": 78905,
-            "unbindBroaderLongNewPlace": 59649,
-            "unbindBroaderLongSamePlace": 59661,
-            "releaseBroaderLongNewPlace": 58330,
-            "releaseBroaderLongSamePlace": 58342,
-            "restoreBroaderLongNewPlace": 74917,
-            "restoreBroaderLongSamePlace": 78929,
-            "bindTagAfterNo": 91266,
-            "bindFolderAfterNo": 91266,
-            "bindPropertyAfterNo": 87070,
-            "bindSameAfterNo": 89058,
-            "bindBroaderAfterNo": 89034,
-            "bindHeadAfterNo": 86724,
-            "bindTagAfterNoNewPlace": 91242,
-            "bindFolderAfterNoNewPlace": 89254,
-            "restoreProperty": 87046,
-            "unbindHead": 59333,
-            "releaseHead": 58014,
-            "restoreHead": 86718,
-            "restoreTagAtHistoryWord": 81125,
-            "bindTagAfterNoLongNewPlace": 91242,
-            "bindTagAfterNoLongSamePlace": 91242,
-            "bindFolderAfterNoLongNewPlace": 89278,
-            "bindFolderAfterNoLongSamePlace": 91242,
-            "bindPropertyAfterNoLongNewPlace": 89148,
-            "bindPropertyAfterNoLongSamePlace": 91136,
-            "bindSameAfterNoLongNewPlace": 89034,
-            "bindSameAfterNoLongSamePlace": 89058,
-            "bindBroaderAfterNoLongNewPlace": 89058,
-            "bindBroaderAfterNoLongSamePlace": 89058,
-            "restorePropertyLongNewPlace": 89148,
-            "restorePropertyLongSamePlace": 91136,
+            "publishExisting": 84766,
+            "reuse": 88194,
+            "create": 61121,
+            "bindHeadFresh": 125594,
+            "bindHeadRebind": 88757,
+            "bindFolderFreshFile": 142289,
+            "bindFolderFreshDirectory": 140057,
+            "bindFolderRebind": 93281,
+            "unbindFolder": 61323,
+            "releaseFolder": 60004,
+            "restoreFolder": 92940,
+            "bindTagFresh": 142277,
+            "bindTagSecondAuthor": 107884,
+            "bindTagNumberChange": 83176,
+            "unbindTagLone": 108346,
+            "unbindTag": 61323,
+            "releaseTag": 60004,
+            "restoreTag": 82799,
+            "bindPropertyFresh": 138069,
+            "bindPropertyRebind": 89085,
+            "unbindProperty": 61323,
+            "releaseProperty": 59992,
+            "bindSameFreshWord": 140045,
+            "bindSameFreshPath": 140069,
+            "unbindSame": 61299,
+            "releaseSame": 60004,
+            "restoreSame": 80579,
+            "bindBroaderFresh": 140069,
+            "unbindBroader": 61323,
+            "releaseBroader": 60004,
+            "restoreBroader": 80591,
+            "withdraw": 78268,
+            "unbindTagNewPlace": 61311,
+            "releaseTagNewPlace": 59992,
+            "restoreTagNewPlace": 82775,
+            "bindTagNumberChangeNewPlace": 83152,
+            "unbindFolderNewPlace": 61323,
+            "releaseFolderNewPlace": 60004,
+            "restoreFolderNewPlace": 90928,
+            "bindFolderRebindNewPlace": 91293,
+            "unbindTagLongNewPlace": 61299,
+            "unbindTagLongSamePlace": 61311,
+            "releaseTagLongNewPlace": 59980,
+            "releaseTagLongSamePlace": 59992,
+            "restoreTagLongNewPlace": 82763,
+            "restoreTagLongSamePlace": 82775,
+            "unbindFolderLongNewPlace": 61323,
+            "unbindFolderLongSamePlace": 61323,
+            "releaseFolderLongNewPlace": 60004,
+            "releaseFolderLongSamePlace": 60004,
+            "restoreFolderLongNewPlace": 90928,
+            "restoreFolderLongSamePlace": 92928,
+            "unbindPropertyLongNewPlace": 61323,
+            "unbindPropertyLongSamePlace": 61323,
+            "releasePropertyLongNewPlace": 60004,
+            "releasePropertyLongSamePlace": 60004,
+            "unbindSameLongNewPlace": 61323,
+            "unbindSameLongSamePlace": 61311,
+            "releaseSameLongNewPlace": 60004,
+            "releaseSameLongSamePlace": 59992,
+            "restoreSameLongNewPlace": 76591,
+            "restoreSameLongSamePlace": 80567,
+            "unbindBroaderLongNewPlace": 61311,
+            "unbindBroaderLongSamePlace": 61323,
+            "releaseBroaderLongNewPlace": 59992,
+            "releaseBroaderLongSamePlace": 60004,
+            "restoreBroaderLongNewPlace": 76567,
+            "restoreBroaderLongSamePlace": 80591,
+            "bindTagAfterNo": 92928,
+            "bindFolderAfterNo": 92928,
+            "bindPropertyAfterNo": 88732,
+            "bindSameAfterNo": 90720,
+            "bindBroaderAfterNo": 90672,
+            "bindHeadAfterNo": 88386,
+            "bindTagAfterNoNewPlace": 92904,
+            "bindFolderAfterNoNewPlace": 90916,
+            "restoreProperty": 88708,
+            "unbindHead": 60995,
+            "releaseHead": 59676,
+            "restoreHead": 88380,
+            "restoreTagAtHistoryWord": 82799,
+            "bindTagAfterNoLongNewPlace": 92904,
+            "bindTagAfterNoLongSamePlace": 92904,
+            "bindFolderAfterNoLongNewPlace": 90940,
+            "bindFolderAfterNoLongSamePlace": 92916,
+            "bindPropertyAfterNoLongNewPlace": 90810,
+            "bindPropertyAfterNoLongSamePlace": 92810,
+            "bindSameAfterNoLongNewPlace": 90708,
+            "bindSameAfterNoLongSamePlace": 90708,
+            "bindBroaderAfterNoLongNewPlace": 90708,
+            "bindBroaderAfterNoLongSamePlace": 90720,
+            "restorePropertyLongNewPlace": 90810,
+            "restorePropertyLongSamePlace": 92810,
             "historyWordOpen": 0,
             "firstWriteSurcharge": -12,
             "tagLevel": {
@@ -3683,16 +3686,937 @@
             }
           }
         },
-        "maxAbsErrorPercent": 18.42,
-        "maxAbsExecutionErrorPercent": 13.89
+        "maxAbsErrorPercent": 18.35,
+        "maxAbsExecutionErrorPercent": 13.74
+      },
+      "shanghai": {
+        "status": "a chain that stops at Shanghai (Humanode is one): Berlin's storage prices, no state gas, no EIP-7825. The release bytes are compiled for it. The per-transaction cap is a parameter, the chain's own limit (planning.txGasCapBySchedule.shanghai)",
+        "hardforks": [
+          "shanghai"
+        ],
+        "txGasCap": null,
+        "freshSlotGas": 22100,
+        "rewriteColdSlotGas": 5000,
+        "constants": {
+          "fixed": 333844,
+          "perWord": 22791,
+          "perByte": 11.8,
+          "publishNew": {
+            "files-bytes/1": 171897,
+            "files-span/1": 297487,
+            "files-content/1 carrier 0": 180914,
+            "files-content/1 carrier 2": 200521,
+            "files-external/1": 227816,
+            "files-directory/1": 172079,
+            "files-name/3": 159106,
+            "files-root/1 form 0": 155612,
+            "files-root/1 form 1": 181705,
+            "files-child/1 form 0": 235352,
+            "files-child/1 form 1": 261559,
+            "topic-word/1": 188880,
+            "topic/1": 218839,
+            "text/1": 189220
+          },
+          "publishExisting": 183621,
+          "reuse": 187072,
+          "create": 105277,
+          "bindHeadFresh": 364340,
+          "bindHeadRebind": 211894,
+          "bindFolderFreshFile": 416528,
+          "bindFolderFreshDirectory": 416310,
+          "bindFolderRebind": 214011,
+          "unbindFolder": 167226,
+          "releaseFolder": 164097,
+          "restoreFolder": 217894,
+          "bindTagFresh": 421722,
+          "bindTagSecondAuthor": 320300,
+          "bindTagNumberChange": 161212,
+          "unbindTagLone": 362683,
+          "unbindTag": 163508,
+          "releaseTag": 162212,
+          "restoreTag": 194200,
+          "bindPropertyFresh": 336310,
+          "bindPropertyRebind": 203697,
+          "unbindProperty": 153379,
+          "releaseProperty": 152059,
+          "bindSameFreshWord": 365127,
+          "bindSameFreshPath": 365035,
+          "unbindSame": 153556,
+          "releaseSame": 152260,
+          "restoreSame": 182117,
+          "bindBroaderFresh": 365138,
+          "unbindBroader": 153579,
+          "releaseBroader": 152283,
+          "restoreBroader": 182128,
+          "withdraw": 159068,
+          "unbindTagNewPlace": 167926,
+          "releaseTagNewPlace": 166630,
+          "restoreTagNewPlace": 198606,
+          "bindTagNumberChangeNewPlace": 165988,
+          "unbindFolderNewPlace": 167847,
+          "releaseFolderNewPlace": 166551,
+          "restoreFolderNewPlace": 210146,
+          "bindFolderRebindNewPlace": 216811,
+          "unbindTagLongNewPlace": 208285,
+          "unbindTagLongSamePlace": 203436,
+          "releaseTagLongNewPlace": 206989,
+          "releaseTagLongSamePlace": 202140,
+          "restoreTagLongNewPlace": 256066,
+          "restoreTagLongSamePlace": 234118,
+          "unbindFolderLongNewPlace": 208206,
+          "unbindFolderLongSamePlace": 203357,
+          "releaseFolderLongNewPlace": 206910,
+          "releaseFolderLongSamePlace": 202061,
+          "restoreFolderLongNewPlace": 267618,
+          "restoreFolderLongSamePlace": 247670,
+          "unbindPropertyLongNewPlace": 188926,
+          "unbindPropertyLongSamePlace": 188866,
+          "releasePropertyLongNewPlace": 187630,
+          "releasePropertyLongSamePlace": 187570,
+          "unbindSameLongNewPlace": 189103,
+          "unbindSameLongSamePlace": 189067,
+          "releaseSameLongNewPlace": 187807,
+          "releaseSameLongSamePlace": 187771,
+          "restoreSameLongNewPlace": 230779,
+          "restoreSameLongSamePlace": 217615,
+          "unbindBroaderLongNewPlace": 189126,
+          "unbindBroaderLongSamePlace": 189090,
+          "releaseBroaderLongNewPlace": 187830,
+          "releaseBroaderLongSamePlace": 187794,
+          "restoreBroaderLongNewPlace": 230790,
+          "restoreBroaderLongSamePlace": 217638,
+          "bindTagAfterNo": 237350,
+          "bindFolderAfterNo": 252055,
+          "bindPropertyAfterNo": 216962,
+          "bindSameAfterNo": 219195,
+          "bindBroaderAfterNo": 219230,
+          "bindHeadAfterNo": 239424,
+          "bindTagAfterNoNewPlace": 235708,
+          "bindFolderAfterNoNewPlace": 244307,
+          "restoreProperty": 182789,
+          "unbindHead": 167634,
+          "releaseHead": 166338,
+          "restoreHead": 205280,
+          "restoreTagAtHistoryWord": 211300,
+          "bindTagAfterNoLongNewPlace": 293168,
+          "bindTagAfterNoLongSamePlace": 271220,
+          "bindFolderAfterNoLongNewPlace": 301767,
+          "bindFolderAfterNoLongSamePlace": 281831,
+          "bindPropertyAfterNoLongNewPlace": 276511,
+          "bindPropertyAfterNoLongSamePlace": 256562,
+          "bindSameAfterNoLongNewPlace": 276654,
+          "bindSameAfterNoLongSamePlace": 254705,
+          "bindBroaderAfterNoLongNewPlace": 276689,
+          "bindBroaderAfterNoLongSamePlace": 254752,
+          "restorePropertyLongNewPlace": 242350,
+          "restorePropertyLongSamePlace": 222389,
+          "historyWordOpen": 17100,
+          "firstWriteSurcharge": 11786,
+          "tagLevel": {
+            "mineNew": 34650,
+            "mineExisting": 22888,
+            "sharedNew": 27156,
+            "sharedExisting": 15377
+          }
+        },
+        "floor": {
+          "formula": "The kernel's quote (LedgerIngress._foldAndQuote, work-model formula 3, docs/WORK-MODEL-V3.md) over a publication of n actions: fresh10 = workModel.freshPerPublication + Σ over PUBLISH/REUSE (freshPerRef·types[T].refs, plus freshPerPublishFresh + freshPerDigestSpec·types[T].specs when the record is new, or freshPerPublishExisting when it exists: a repeat PUBLISH or any REUSE) + Σ over rows (fresh); rw10 = rwPerPublication + rwPerPublish per PUBLISH/REUSE + Σ over rows (rw); compute = computeBase + n·computePerAction + Σ over rows (compute). Each BIND/UNBIND/RELEASE adds one row by class: (freshPerBindFirst, rwPerBindFirst, computePerBindFirst) for a first statement (a BIND or UNBIND whose author's head at the position is UNSET), (freshPerRebind, rwPerRebind, computePerRebind) for a re-bind (a BIND on a BOUND head: a new target, or the same target with a new number), and (freshPerBindLater, rwPerBindLater, computePerBindLater) for every other later statement (a mask, a release, a restore; a RELEASE always); when its purpose word equals surchargePurpose (plain equality, as the kernel compares them; a statement's purpose is never zero, so a zero surchargePurpose surcharges nothing) the surcharge row of the same class is added too (surchargeFreshFirst, surchargeRwFirst, surchargeComputeFirst; surchargeFreshRebind, surchargeRwRebind, surchargeComputeRebind; surchargeFreshLater, surchargeRwLater, surchargeComputeLater). Every WITHDRAW after the first of a publication adds the later-statement row (without the surcharge). With no principal (indexFloor) every bind-kind action adds the largest of the three rows field by field, surcharge included. freshSlots = ceil(fresh10 / 10), rewrites = ceil(rw10 / 10). The kernel refuses a work model whose reply is not 32 words or whose formulaVersion is not 3 (E_WORK_MODEL). prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count). The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail. Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T. A planner uses the model's execution estimate for E (prague and shanghai: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K. ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
+          "quantity": "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only; on shanghai and prague all gas is execution gas)",
+          "workModel": {
+            "formulaVersion": 3,
+            "freshPerPublication": 30,
+            "rwPerPublication": 10,
+            "freshPerPublishFresh": 6,
+            "freshPerPublishExisting": 29,
+            "rwPerPublish": 46,
+            "freshPerRef": 30,
+            "freshPerDigestSpec": 10,
+            "computeBase": 54000,
+            "computePerAction": 8000,
+            "finalComputeBase": 20000,
+            "finalComputePerBind": 7400,
+            "finalComputePerPublish": 2800,
+            "freshPerBindFirst": 55,
+            "rwPerBindFirst": 20,
+            "computePerBindFirst": 44000,
+            "freshPerRebind": 20,
+            "rwPerRebind": 40,
+            "computePerRebind": 42000,
+            "freshPerBindLater": 30,
+            "rwPerBindLater": 50,
+            "computePerBindLater": 78000,
+            "surchargePurpose": "0x2aff50c30ebccff5d8992943840917312d756200f3a504ececd8a3265ed547ee",
+            "surchargeFreshFirst": 10,
+            "surchargeRwFirst": 10,
+            "surchargeComputeFirst": 4500,
+            "surchargeFreshRebind": 0,
+            "surchargeRwRebind": 0,
+            "surchargeComputeRebind": 0,
+            "surchargeFreshLater": 0,
+            "surchargeRwLater": 10,
+            "surchargeComputeLater": 10000
+          },
+          "limits": {
+            "floorFreshGas": 22100,
+            "floorRewriteGas": 5000,
+            "kernelTail": 20000
+          },
+          "callGasRetained": {
+            "numerator": 63,
+            "denominator": 64
+          },
+          "dispatchOverhead": 2000,
+          "types": {
+            "directory-alias/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "files-bytes/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "files-child/1": {
+              "refs": 1,
+              "specs": 0
+            },
+            "files-content/1": {
+              "refs": 1,
+              "specs": 1
+            },
+            "files-directory/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "files-external/1": {
+              "refs": 1,
+              "specs": 1
+            },
+            "files-name/3": {
+              "refs": 0,
+              "specs": 0
+            },
+            "files-root/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "files-span/1": {
+              "refs": 2,
+              "specs": 0
+            },
+            "realm-notice/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "text/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "topic-word/1": {
+              "refs": 0,
+              "specs": 0
+            },
+            "topic/1": {
+              "refs": 2,
+              "specs": 0
+            }
+          },
+          "kernel": {
+            "fixed": 284424,
+            "perWord": 22791,
+            "perByte": 11.8,
+            "publishNew": {
+              "files-bytes/1": 140154,
+              "files-span/1": 171058,
+              "files-content/1 carrier 0": 95597,
+              "files-content/1 carrier 2": 115204,
+              "files-external/1": 147964,
+              "files-directory/1": 140336,
+              "files-name/3": 161563,
+              "files-root/1 form 0": 123869,
+              "files-root/1 form 1": 149962,
+              "files-child/1 form 0": 134365,
+              "files-child/1 form 1": 160572,
+              "topic-word/1": 146533,
+              "topic/1": 158775,
+              "text/1": 146873
+            },
+            "publishExisting": 102700,
+            "reuse": 106128,
+            "create": 95987,
+            "bindHeadFresh": 200284,
+            "bindHeadRebind": 99323,
+            "bindFolderFreshFile": 226943,
+            "bindFolderFreshDirectory": 224735,
+            "bindFolderRebind": 103847,
+            "unbindFolder": 69189,
+            "releaseFolder": 67870,
+            "restoreFolder": 103494,
+            "bindTagFresh": 226943,
+            "bindTagSecondAuthor": 162650,
+            "bindTagNumberChange": 100942,
+            "unbindTagLone": 173212,
+            "unbindTag": 69189,
+            "releaseTag": 67870,
+            "restoreTag": 100565,
+            "bindPropertyFresh": 222735,
+            "bindPropertyRebind": 99639,
+            "unbindProperty": 69213,
+            "releaseProperty": 67870,
+            "bindSameFreshWord": 224747,
+            "bindSameFreshPath": 224723,
+            "unbindSame": 69189,
+            "releaseSame": 67870,
+            "restoreSame": 98369,
+            "bindBroaderFresh": 224735,
+            "unbindBroader": 69189,
+            "releaseBroader": 67870,
+            "restoreBroader": 98357,
+            "withdraw": 88834,
+            "unbindTagNewPlace": 69177,
+            "releaseTagNewPlace": 67858,
+            "restoreTagNewPlace": 100541,
+            "bindTagNumberChangeNewPlace": 100918,
+            "unbindFolderNewPlace": 69189,
+            "releaseFolderNewPlace": 67870,
+            "restoreFolderNewPlace": 101482,
+            "bindFolderRebindNewPlace": 101847,
+            "unbindTagLongNewPlace": 69177,
+            "unbindTagLongSamePlace": 69177,
+            "releaseTagLongNewPlace": 67858,
+            "releaseTagLongSamePlace": 67858,
+            "restoreTagLongNewPlace": 100541,
+            "restoreTagLongSamePlace": 100541,
+            "unbindFolderLongNewPlace": 69189,
+            "unbindFolderLongSamePlace": 69189,
+            "releaseFolderLongNewPlace": 67870,
+            "releaseFolderLongSamePlace": 67870,
+            "restoreFolderLongNewPlace": 101494,
+            "restoreFolderLongSamePlace": 103494,
+            "unbindPropertyLongNewPlace": 69201,
+            "unbindPropertyLongSamePlace": 69189,
+            "releasePropertyLongNewPlace": 67882,
+            "releasePropertyLongSamePlace": 67870,
+            "unbindSameLongNewPlace": 69177,
+            "unbindSameLongSamePlace": 69189,
+            "releaseSameLongNewPlace": 67858,
+            "releaseSameLongSamePlace": 67870,
+            "restoreSameLongNewPlace": 94345,
+            "restoreSameLongSamePlace": 98357,
+            "unbindBroaderLongNewPlace": 69177,
+            "unbindBroaderLongSamePlace": 69189,
+            "releaseBroaderLongNewPlace": 67858,
+            "releaseBroaderLongSamePlace": 67870,
+            "restoreBroaderLongNewPlace": 94333,
+            "restoreBroaderLongSamePlace": 98357,
+            "bindTagAfterNo": 120594,
+            "bindFolderAfterNo": 120582,
+            "bindPropertyAfterNo": 116386,
+            "bindSameAfterNo": 118374,
+            "bindBroaderAfterNo": 118386,
+            "bindHeadAfterNo": 116064,
+            "bindTagAfterNoNewPlace": 120570,
+            "bindFolderAfterNoNewPlace": 118570,
+            "restoreProperty": 99286,
+            "unbindHead": 68861,
+            "releaseHead": 67542,
+            "restoreHead": 98946,
+            "restoreTagAtHistoryWord": 100565,
+            "bindTagAfterNoLongNewPlace": 120570,
+            "bindTagAfterNoLongSamePlace": 120570,
+            "bindFolderAfterNoLongNewPlace": 118570,
+            "bindFolderAfterNoLongSamePlace": 120582,
+            "bindPropertyAfterNoLongNewPlace": 118476,
+            "bindPropertyAfterNoLongSamePlace": 120476,
+            "bindSameAfterNoLongNewPlace": 118374,
+            "bindSameAfterNoLongSamePlace": 118374,
+            "bindBroaderAfterNoLongNewPlace": 118386,
+            "bindBroaderAfterNoLongSamePlace": 118398,
+            "restorePropertyLongNewPlace": 101388,
+            "restorePropertyLongSamePlace": 103376,
+            "historyWordOpen": 0,
+            "firstWriteSurcharge": 17088,
+            "tagLevel": {
+              "mineNew": 0,
+              "mineExisting": 0,
+              "sharedNew": 0,
+              "sharedExisting": 0
+            }
+          }
+        },
+        "maxAbsErrorPercent": 10.64,
+        "plannedAtCaps": {
+          "16777216": {
+            "budget": 14260633,
+            "shapes": {
+              "loneNegatives": {
+                "k": 37,
+                "actions": 37,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth8New": {
+                "k": 18,
+                "actions": 18,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth64New": {
+                "k": 3,
+                "actions": 3,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth8Existing": {
+                "k": 22,
+                "actions": 22,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth64Existing": {
+                "k": 4,
+                "actions": 4,
+                "boundBy": "gas"
+              },
+              "secondAuthorDepth8": {
+                "k": 21,
+                "actions": 21,
+                "boundBy": "gas"
+              },
+              "tagMasks": {
+                "k": 53,
+                "actions": 53,
+                "boundBy": "gas"
+              },
+              "tagReleases": {
+                "k": 53,
+                "actions": 53,
+                "boundBy": "gas"
+              },
+              "tagRestores": {
+                "k": 47,
+                "actions": 47,
+                "boundBy": "gas"
+              },
+              "tagNumberChanges": {
+                "k": 60,
+                "actions": 60,
+                "boundBy": "gas"
+              },
+              "masksOfMasks": {
+                "k": 53,
+                "actions": 53,
+                "boundBy": "gas"
+              },
+              "folderRebinds": {
+                "k": 60,
+                "actions": 60,
+                "boundBy": "gas"
+              },
+              "repeatPublishes": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "nameRecords": {
+                "k": 59,
+                "actions": 59,
+                "boundBy": "gas"
+              },
+              "publishesAndTags": {
+                "k": 20,
+                "actions": 40,
+                "boundBy": "gas"
+              },
+              "registrationChunk": {
+                "k": 63,
+                "actions": 63,
+                "boundBy": "gas"
+              },
+              "tagYesesAfterLoneNoes": {
+                "k": 44,
+                "actions": 44,
+                "boundBy": "gas"
+              },
+              "createFilesAtRemovedNames": {
+                "k": 10,
+                "actions": 50,
+                "boundBy": "gas"
+              },
+              "createFilesAtRemovedNamesNoName": {
+                "k": 12,
+                "actions": 48,
+                "boundBy": "gas"
+              },
+              "movesIntoRemovedNames": {
+                "k": 18,
+                "actions": 54,
+                "boundBy": "gas"
+              },
+              "movesIntoRemovedNamesNoName": {
+                "k": 24,
+                "actions": 48,
+                "boundBy": "gas"
+              },
+              "movesToFresh": {
+                "k": 20,
+                "actions": 40,
+                "boundBy": "gas"
+              },
+              "movesToFreshGuarded": {
+                "k": 19,
+                "actions": 38,
+                "boundBy": "gas"
+              },
+              "folderMasks": {
+                "k": 53,
+                "actions": 53,
+                "boundBy": "gas"
+              },
+              "folderMasksGuarded": {
+                "k": 52,
+                "actions": 52,
+                "boundBy": "gas"
+              },
+              "folderRestores": {
+                "k": 46,
+                "actions": 46,
+                "boundBy": "gas"
+              },
+              "folderRestoresGuarded": {
+                "k": 46,
+                "actions": 46,
+                "boundBy": "gas"
+              },
+              "tagNumberChangesGuarded": {
+                "k": 59,
+                "actions": 59,
+                "boundBy": "gas"
+              },
+              "edits": {
+                "k": 24,
+                "actions": 48,
+                "boundBy": "gas"
+              },
+              "editsLensGuarded": {
+                "k": 4,
+                "actions": 8,
+                "boundBy": "maxReadCount"
+              },
+              "editsLensOneGuarded": {
+                "k": 1,
+                "actions": 2,
+                "boundBy": "fixedK"
+              },
+              "creates": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded1x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded2x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createFiles": {
+                "k": 9,
+                "actions": 45,
+                "boundBy": "gas"
+              }
+            }
+          },
+          "30000000": {
+            "budget": 25500000,
+            "shapes": {
+              "loneNegatives": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "firstTagsDepth8New": {
+                "k": 34,
+                "actions": 34,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth64New": {
+                "k": 7,
+                "actions": 7,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth8Existing": {
+                "k": 39,
+                "actions": 39,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth64Existing": {
+                "k": 8,
+                "actions": 8,
+                "boundBy": "gas"
+              },
+              "secondAuthorDepth8": {
+                "k": 39,
+                "actions": 39,
+                "boundBy": "gas"
+              },
+              "tagMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagReleases": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagRestores": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagNumberChanges": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "masksOfMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRebinds": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "repeatPublishes": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "nameRecords": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "publishesAndTags": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "registrationChunk": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagYesesAfterLoneNoes": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createFilesAtRemovedNames": {
+                "k": 12,
+                "actions": 60,
+                "boundBy": "maxActions"
+              },
+              "createFilesAtRemovedNamesNoName": {
+                "k": 16,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesIntoRemovedNames": {
+                "k": 21,
+                "actions": 63,
+                "boundBy": "maxActions"
+              },
+              "movesIntoRemovedNamesNoName": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesToFresh": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesToFreshGuarded": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderMasksGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRestores": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRestoresGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagNumberChangesGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "edits": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "editsLensGuarded": {
+                "k": 4,
+                "actions": 8,
+                "boundBy": "maxReadCount"
+              },
+              "editsLensOneGuarded": {
+                "k": 1,
+                "actions": 2,
+                "boundBy": "fixedK"
+              },
+              "creates": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded1x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded2x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createFiles": {
+                "k": 12,
+                "actions": 60,
+                "boundBy": "maxActions"
+              }
+            }
+          },
+          "60000000": {
+            "budget": 51000000,
+            "shapes": {
+              "loneNegatives": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "firstTagsDepth8New": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "firstTagsDepth64New": {
+                "k": 15,
+                "actions": 15,
+                "boundBy": "gas"
+              },
+              "firstTagsDepth8Existing": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "firstTagsDepth64Existing": {
+                "k": 16,
+                "actions": 16,
+                "boundBy": "gas"
+              },
+              "secondAuthorDepth8": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagReleases": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagRestores": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagNumberChanges": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "masksOfMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRebinds": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "repeatPublishes": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "nameRecords": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "publishesAndTags": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "registrationChunk": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagYesesAfterLoneNoes": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createFilesAtRemovedNames": {
+                "k": 12,
+                "actions": 60,
+                "boundBy": "maxActions"
+              },
+              "createFilesAtRemovedNamesNoName": {
+                "k": 16,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesIntoRemovedNames": {
+                "k": 21,
+                "actions": 63,
+                "boundBy": "maxActions"
+              },
+              "movesIntoRemovedNamesNoName": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesToFresh": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "movesToFreshGuarded": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderMasks": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderMasksGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRestores": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "folderRestoresGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "tagNumberChangesGuarded": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "edits": {
+                "k": 32,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "editsLensGuarded": {
+                "k": 4,
+                "actions": 8,
+                "boundBy": "maxReadCount"
+              },
+              "editsLensOneGuarded": {
+                "k": 1,
+                "actions": 2,
+                "boundBy": "fixedK"
+              },
+              "creates": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded1x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createsGuarded2x128": {
+                "k": 64,
+                "actions": 64,
+                "boundBy": "maxActions"
+              },
+              "createFiles": {
+                "k": 12,
+                "actions": 60,
+                "boundBy": "maxActions"
+              }
+            }
+          }
+        }
       }
     },
     "planning": {
-      "rule": "A publication is planned when it is inside limits (1 ≤ actions ≤ maxActions, bind-kind actions ≤ maxBindsPerPublication, PUBLISH body bytes ≤ maxBodyBytesPerPublication) and max(E, V) ≤ floor(txGasCap × (100 − headroomPercent) / 100), on the schedule of the chain: E the model's execution estimate (prague: constants; amsterdam: split.executionGas), V the floor's visible-gas requirement (profiles.<schedule>.floor.formula). A guarded publication is also inside the read-set limits (principals ≤ maxReadSetPrincipals, positions ≤ maxReadSetPositions, principals × positions ≤ maxReadCount) and its E and K carry profiles.<schedule>.guard once. A shape that does not fit is split into publications before it is signed, never shortened; eth_estimateGas on the exact call stays the authority before sending, and the gas limit comes from the estimate, never from V.",
+      "rule": "A publication is planned when it is inside limits (1 ≤ actions ≤ maxActions, bind-kind actions ≤ maxBindsPerPublication, PUBLISH body bytes ≤ maxBodyBytesPerPublication) and max(E, V) ≤ floor(txGasCap × (100 − headroomPercent) / 100), on the schedule of the chain: txGasCap the per-transaction gas limit of that schedule (txGasCapBySchedule: EIP-7825's on prague and amsterdam; on shanghai, which has no such rule, the chain's own per-transaction gas limit, a parameter the planner is given), E the model's execution estimate (prague and shanghai: constants; amsterdam: split.executionGas), V the floor's visible-gas requirement (profiles.<schedule>.floor.formula). A guarded publication is also inside the read-set limits (principals ≤ maxReadSetPrincipals, positions ≤ maxReadSetPositions, principals × positions ≤ maxReadCount) and its E and K carry profiles.<schedule>.guard once. A shape that does not fit is split into publications before it is signed, never shortened; eth_estimateGas on the exact call stays the authority before sending, and the gas limit comes from the estimate, never from V.",
       "txGasCap": 16777216,
-      "txGasCapRule": "EIP-7825 (on amsterdam, EIP-8037: the cap counts execution gas only)",
+      "txGasCapRule": "EIP-7825 (on amsterdam, EIP-8037: the cap counts execution gas only). This field is the cap of the schedules that have the rule; txGasCapBySchedule says it per schedule, and on shanghai the cap is a parameter",
+      "txGasCapBySchedule": {
+        "prague": {
+          "cap": 16777216,
+          "parameter": false,
+          "rule": "EIP-7825 (Osaka): a transaction whose gas limit exceeds the cap is invalid; the cap counts all gas"
+        },
+        "amsterdam": {
+          "cap": 16777216,
+          "parameter": false,
+          "rule": "EIP-7825, and EIP-8037: the cap counts execution gas only; state gas is drawn from the reservoir above it"
+        },
+        "shanghai": {
+          "cap": null,
+          "parameter": true,
+          "rule": "No EIP-7825 on this schedule. The cap is the chain's own per-transaction gas limit: what one transaction may use there, at most the block gas limit, and lower where the chain or its nodes say so. It is a parameter a planner must be given (a deployment document's chain.txGasCap, or a value read from the chain); this model has no default for it. The cap counts all gas.",
+          "plannedAt": [
+            16777216,
+            30000000,
+            60000000
+          ],
+          "plannedAtNote": "The caps this model gives planned batch sizes for (profiles.shanghai.plannedAtCaps; test/vectors/floor-plan.json caps.shanghai): 16,777,216 (the cap of the other schedules, and the one test/integration/FloorPlan.t.sol proves on shanghai), 30,000,000 (anvil's default block gas limit; the fixture's default on shanghai) and 60,000,000. They are examples, not limits of the model."
+        }
+      },
       "headroomPercent": 15,
-      "headroomCovers": "the model's own error over the validation composites (the 21,000 intrinsic cost and the calldata are inside E, K and V: the model's note; earlier releases listed them here) in both states (the author's lists new and existing). The cap condition is tested against the under-prediction of the gas the cap counts (headroom exists to stop a plan coming out too small; an over-prediction only costs batch size): on prague all gas, profiles.prague.maxUnderErrorPercent; on amsterdam execution gas only, profiles.amsterdam.maxUnderExecutionErrorPercent. The maximum-error fields keep their meaning (maxAbsErrorPercent, and on amsterdam maxAbsExecutionErrorPercent); profiles.amsterdam.maxAbsErrorPercent is the all-gas error (execution + state gas), which bounds the publication's total against the block, never the 2^24 cap. Each figure names its composite (maxAbsErrorComposite, maxUnderErrorComposite, maxAbsExecutionErrorComposite, maxUnderExecutionErrorComposite), each is taken over the composites whose state is not in maximaExcludeStates. The under-prediction fields and the over-prediction of the gas the cap counts (profiles.prague.maxOverErrorPercent, profiles.amsterdam.maxOverExecutionErrorPercent) are at most headroomPercent; profiles.amsterdam.maxOverErrorPercent (all gas) is stated with a per-composite bound (method.maxima)",
+      "headroomCovers": "the model's own error over the validation composites (the 21,000 intrinsic cost and the calldata are inside E, K and V: the model's note; earlier releases listed them here) in both states (the author's lists new and existing). The cap condition is tested against the under-prediction of the gas the cap counts (headroom exists to stop a plan coming out too small; an over-prediction only costs batch size): on prague and shanghai all gas, profiles.prague.maxUnderErrorPercent and profiles.shanghai.maxUnderErrorPercent; on amsterdam execution gas only, profiles.amsterdam.maxUnderExecutionErrorPercent. The maximum-error fields keep their meaning (maxAbsErrorPercent, and on amsterdam maxAbsExecutionErrorPercent); profiles.amsterdam.maxAbsErrorPercent is the all-gas error (execution + state gas), which bounds the publication's total against the block, never the 2^24 cap. Each figure names its composite (maxAbsErrorComposite, maxUnderErrorComposite, maxAbsExecutionErrorComposite, maxUnderExecutionErrorComposite), each is taken over the composites whose state is not in maximaExcludeStates. The under-prediction fields and the over-prediction of the gas the cap counts (profiles.prague.maxOverErrorPercent, profiles.shanghai.maxOverErrorPercent, profiles.amsterdam.maxOverExecutionErrorPercent) are at most headroomPercent; profiles.amsterdam.maxOverErrorPercent (all gas) is stated with a per-composite bound (method.maxima)",
       "limits": {
         "maxActions": 64,
         "maxBindsPerPublication": 64,
@@ -3734,13 +4658,23 @@
           },
           "maxRows": 150,
           "limitEntries": 245
+        },
+        "shanghai": {
+          "pageTimesLens": {
+            "mineExact": 768,
+            "mineBelow": 416,
+            "everyoneExact": 688,
+            "everyoneBelow": 408
+          },
+          "maxRows": 150,
+          "limitEntries": 245
         }
       }
     },
     "envelope": {
       "what": "how many of one shape fit one atomic publication: the smallest of the gas budget and the Realm limits maxActions and maxBodyBytesPerPublication. For user-facing messages; plan with the constants.",
       "txGasCap": 16777216,
-      "txGasCapRule": "EIP-7825",
+      "txGasCapRule": "EIP-7825 (prague, amsterdam); on shanghai the cap is the chain's own per-transaction gas limit, and `shanghai` below is keyed by it",
       "headroomPercent": 15,
       "budgetRule": "floor(txGasCap × (100 − headroomPercent) / 100) − fixed, on the gas the cap counts",
       "limits": {
@@ -3783,76 +4717,192 @@
         "editSmall": {
           "count": 23,
           "boundBy": "gas",
-          "gasEach": 595100,
-          "gasOfPublication": 13999099
+          "gasEach": 598424,
+          "gasOfPublication": 14097438
         },
         "edit1k": {
           "count": 11,
           "boundBy": "gas",
-          "gasEach": 1242415,
-          "gasOfPublication": 13978369
+          "gasEach": 1245739,
+          "gasOfPublication": 14036820
         },
         "createSmall": {
           "count": 10,
           "boundBy": "gas",
-          "gasEach": 1328315,
-          "gasOfPublication": 13594952
+          "gasEach": 1336637,
+          "gasOfPublication": 13700059
         },
         "create1k": {
           "count": 7,
           "boundBy": "gas",
-          "gasEach": 1975630,
-          "gasOfPublication": 14141214
+          "gasEach": 1983952,
+          "gasOfPublication": 14221355
         },
         "chunk": {
           "count": 2,
           "boundBy": "gas",
-          "gasEach": 6080415,
-          "gasOfPublication": 12472633
+          "gasEach": 6082089,
+          "gasOfPublication": 12497868
         },
         "spanNode": {
           "count": 38,
           "boundBy": "gas",
-          "gasEach": 359923,
-          "gasOfPublication": 13988870
+          "gasEach": 361585,
+          "gasOfPublication": 14073913
         }
       },
       "amsterdam": {
         "editSmall": {
-          "count": 30,
+          "count": 29,
           "boundBy": "gas",
-          "gasEach": 2126752,
-          "gasOfPublication": 64698278
+          "gasEach": 2130076,
+          "gasOfPublication": 62679921
         },
         "edit1k": {
           "count": 14,
           "boundBy": "maxBodyBytesPerPublication",
-          "gasEach": 5235827,
-          "gasOfPublication": 74197302
+          "gasEach": 5239151,
+          "gasOfPublication": 74255837
         },
         "createSmall": {
           "count": 12,
           "boundBy": "maxActions",
-          "gasEach": 4942989,
-          "gasOfPublication": 60211590
+          "gasEach": 4951299,
+          "gasOfPublication": 60323309
         },
         "create1k": {
           "count": 10,
           "boundBy": "gas",
-          "gasEach": 8052064,
-          "gasOfPublication": 81416364
+          "gasEach": 8060374,
+          "gasOfPublication": 81511463
         },
         "chunk": {
           "count": 2,
           "boundBy": "maxBodyBytesPerPublication",
-          "gasEach": 28940015,
-          "gasOfPublication": 58775753
+          "gasEach": 28941677,
+          "gasOfPublication": 58791076
         },
         "spanNode": {
           "count": 55,
           "boundBy": "gas",
-          "gasEach": 1327855,
-          "gasOfPublication": 73927738
+          "gasEach": 1329517,
+          "gasOfPublication": 74031147
+        }
+      },
+      "shanghai": {
+        "16777216": {
+          "editSmall": {
+            "count": 22,
+            "boundBy": "gas",
+            "gasEach": 609096,
+            "gasOfPublication": 13733952
+          },
+          "edit1k": {
+            "count": 11,
+            "boundBy": "gas",
+            "gasEach": 1258147,
+            "gasOfPublication": 14173461
+          },
+          "createSmall": {
+            "count": 10,
+            "boundBy": "gas",
+            "gasEach": 1362477,
+            "gasOfPublication": 13958612
+          },
+          "create1k": {
+            "count": 6,
+            "boundBy": "gas",
+            "gasEach": 2011528,
+            "gasOfPublication": 12403012
+          },
+          "chunk": {
+            "count": 2,
+            "boundBy": "gas",
+            "gasEach": 6103059,
+            "gasOfPublication": 12539961
+          },
+          "spanNode": {
+            "count": 37,
+            "boundBy": "gas",
+            "gasEach": 366993,
+            "gasOfPublication": 13912578
+          }
+        },
+        "30000000": {
+          "editSmall": {
+            "count": 32,
+            "boundBy": "maxActions",
+            "gasEach": 609096,
+            "gasOfPublication": 19824910
+          },
+          "edit1k": {
+            "count": 14,
+            "boundBy": "maxBodyBytesPerPublication",
+            "gasEach": 1258147,
+            "gasOfPublication": 17947902
+          },
+          "createSmall": {
+            "count": 12,
+            "boundBy": "maxActions",
+            "gasEach": 1362477,
+            "gasOfPublication": 16683566
+          },
+          "create1k": {
+            "count": 12,
+            "boundBy": "gas",
+            "gasEach": 2011528,
+            "gasOfPublication": 24472180
+          },
+          "chunk": {
+            "count": 2,
+            "boundBy": "maxBodyBytesPerPublication",
+            "gasEach": 6103059,
+            "gasOfPublication": 12539961
+          },
+          "spanNode": {
+            "count": 64,
+            "boundBy": "maxActions",
+            "gasEach": 366993,
+            "gasOfPublication": 23821383
+          }
+        },
+        "60000000": {
+          "editSmall": {
+            "count": 32,
+            "boundBy": "maxActions",
+            "gasEach": 609096,
+            "gasOfPublication": 19824910
+          },
+          "edit1k": {
+            "count": 14,
+            "boundBy": "maxBodyBytesPerPublication",
+            "gasEach": 1258147,
+            "gasOfPublication": 17947902
+          },
+          "createSmall": {
+            "count": 12,
+            "boundBy": "maxActions",
+            "gasEach": 1362477,
+            "gasOfPublication": 16683566
+          },
+          "create1k": {
+            "count": 12,
+            "boundBy": "maxActions",
+            "gasEach": 2011528,
+            "gasOfPublication": 24472180
+          },
+          "chunk": {
+            "count": 2,
+            "boundBy": "maxBodyBytesPerPublication",
+            "gasEach": 6103059,
+            "gasOfPublication": 12539961
+          },
+          "spanNode": {
+            "count": 64,
+            "boundBy": "maxActions",
+            "gasEach": 366993,
+            "gasOfPublication": 23821383
+          }
         }
       }
     }
@@ -3868,7 +4918,7 @@
       {
         "solc": "0.8.37+commit.f401782d",
         "viaIR": true,
-        "evm": "prague",
+        "evm": "shanghai",
         "profile": "default"
       }
     ],
@@ -3890,19 +4940,19 @@
     "units": "artifacts/"
   },
   "vectors": {
-    "vectors/layout.json": "0xfaf24b138bff4c623dafae929f45239458d909812d64ad0a436e5670bb9607e8",
+    "vectors/layout.json": "0xb1f6f58a2c55b36e58476fd5d02adcb5dff8cbc8eaca4424b051f42161e737a8",
     "test/vectors/ids.json": "0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1",
     "test/vectors/media.json": "0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206",
     "test/vectors/locators.json": "0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c",
     "test/vectors/numbers.json": "0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf",
     "test/vectors/topics.json": "0xbc9d4b6ba113385ed3c04d10400be860320a827869c211d91b3669b5e04a9692",
     "test/vectors/names.json": "0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70",
-    "test/vectors/floor-plan.json": "0x5d397bc30e5b51b063b94d9037756755d02ff585ce7069b0db8db58611471431"
+    "test/vectors/floor-plan.json": "0xe00e91614df6ac44673dc72e26aeb0f225bbb25c87342e9109570856ee76b921"
   },
   "dependencyRoot": null,
   "deployPlan": {
     "path": "deploy/plan.json",
-    "genesis": "0x1B23A4045B88604c813FB7a61Ea3763669987457",
+    "genesis": "0x700344C89C3878C159AA1877FeeD2C2323275DEB",
     "factory": "0x4e59b44847b379578588920cA78FbF26c0B4956C"
   }
 }
