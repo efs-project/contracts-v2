@@ -49,6 +49,8 @@ import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChai
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
+/** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout. */
+export const COMMITTED_ARTIFACTS = join(REPO_ROOT, "artifacts");
 /** The manifest's names in --out: verified, and before verify (or with --no-verify on loopback). */
 export const MANIFEST = "efs-deployment.json";
 export const EXPECTED = "expected.json";
@@ -194,6 +196,14 @@ function checkOptions(o) {
   if (!loopback && !o.dryRun && !o.live) {
     fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
+  // a network gets the committed artifacts/ set, each unit checked against release/release.json, so that the
+  // manifest's release digest is true of what was deployed; loopback keeps --artifacts, $EFS_ARTIFACTS_DIR or out/
+  let artifacts = o.artifacts;
+  if (!loopback) {
+    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? "artifacts";
+    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is made only from this checkout's committed artifacts/ directory, each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
+    artifacts = COMMITTED_ARTIFACTS;
+  }
   if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
   if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
   const int = (v, flag, { min = 0 } = {}) => {
@@ -230,7 +240,7 @@ function checkOptions(o) {
   }
   if (known && txGasCap === null) usage("BAD_OPTION", `${known.name}: --tx-gas-cap is required (at most ${n(known.txGasCeiling)}): the node does not refuse an over-size estimate, so the tool must hold the limit itself`);
   return {
-    ...o, chainId, loopback, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
+    ...o, artifacts, chainId, loopback, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
     owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
     fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource: given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : `the default for --fee-schedule ${feeSchedule}`,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
@@ -693,6 +703,9 @@ export async function deploy(options = {}) {
   const planOptions = key === null ? { key: null, owner, factory: factory.address, floorSchedule: like } : { key, factory: factory.address, floorSchedule: like };
   let plan;
   try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
+  if (!o.loopback && !(plan.local.artifacts.mode === "release" && plan.local.artifacts.checkedAgainstRelease && plan.local.artifacts.repoRoot === REPO_ROOT)) {
+    fail("ARTIFACTS", `${plan.local.artifacts.dir} was read as ${plan.local.artifacts.mode} artifacts${plan.local.artifacts.checkedAgainstRelease ? "" : " not checked against release/release.json"}; a deployment to a network needs this checkout's committed artifacts/, every unit checked against release/release.json. Nothing was sent.`);
+  }
   const planDoc = planDocument(plan);
   // the steps this run takes: all of them, less the sample files with --no-seed, up to --stop-after
   const stopAt = o.stopAfter === null ? plan.steps.length - 1 : plan.steps.findIndex((s) => s.id === o.stopAfter);
@@ -1283,7 +1296,9 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
                              state gas where the node has no debug_traceCall (default by schedule:
                              deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
-  --artifacts DIR            default $EFS_ARTIFACTS_DIR, else out/ of this checkout
+  --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else out/ of this checkout. Any other RPC: only the
+                             committed artifacts/ of this checkout (the default there), each unit checked against
+                             release/release.json; another directory is refused before anything is fetched
   --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing

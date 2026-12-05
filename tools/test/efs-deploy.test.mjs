@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, bump, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -793,4 +793,33 @@ test("--replace: a pending transaction is sent again at its nonce with a higher 
     await rpc("anvil_dropAllTransactions", []);
     await rpc("evm_setAutomine", [true]);
   }
+});
+
+test("a network gets the committed artifacts/ set, checked against release/release.json; any other directory is refused unfetched", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const real = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
+  const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {} };
+  const saved = process.env.EFS_ARTIFACTS_DIR;
+  try {
+    const e = await refused(deploy({ ...live, artifacts: "out" }), "BAD_OPTION");
+    assert.match(e.message, /--artifacts out is refused .*committed artifacts\/ directory/);
+    process.env.EFS_ARTIFACTS_DIR = "out";
+    assert.match((await refused(deploy(live), "BAD_OPTION")).message, /\$EFS_ARTIFACTS_DIR \(out\) is refused/);
+    assert.equal(fetched, 0);
+  } finally {
+    globalThis.fetch = real;
+    if (saved === undefined) delete process.env.EFS_ARTIFACTS_DIR; else process.env.EFS_ARTIFACTS_DIR = saved;
+  }
+  // by default it is the committed set, read in the release layout, each unit checked; the plan is the out/ build's
+  await chain({ arachnid: true });
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  try {
+    const r = await deploy({ ...live, chainId: CHAIN_ID, priorityFee: "1000000000" });
+    assert.deepEqual([r.artifacts, r.artifactsMode], [COMMITTED_ARTIFACTS, "release"]);
+    const local = await deploy({ rpc: url, chainId: CHAIN_ID, owner: live.owner, realmSalt: SALT, dryRun: true, env: {} });
+    assert.equal(r.planHash, local.planHash, "the committed set plans what out/ plans");
+  } finally { p.restore(); }
+  await untouched();
 });

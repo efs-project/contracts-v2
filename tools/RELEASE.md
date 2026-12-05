@@ -3122,6 +3122,12 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
   no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
   so the descriptor blobs (G11), the registrations (G21) and the plan hash it shows are not the deployment's.
+- **The artifacts.** On an RPC that is not loopback the plan is built only from this checkout's committed
+  `artifacts/` directory (the release layout), and every unit's creation and runtime code is checked against its
+  hashes in `release/release.json` as it is read, so the manifest's `releaseDigest` is true of what was deployed.
+  That is the default there; `--artifacts` naming any other directory, or `EFS_ARTIFACTS_DIR` pointing elsewhere,
+  is refused before anything is fetched. On loopback `--artifacts` keeps its default: `$EFS_ARTIFACTS_DIR`, else
+  `out/`. The committed set builds the same plan as `out/` (the same plan hash).
 - **The methods it sends** are a fixed list of reads plus `eth_sendRawTransaction`. No signing method and no node
   admin method (`anvil_*`, `evm_*`) is on it; a dry run and the verify pass drop `eth_sendRawTransaction` too. The
   reads include `debug_traceCall` and `debug_traceTransaction`, used only for state gas (below) and only where the
