@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, estimateCapOf, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -898,4 +898,71 @@ test("off loopback only Sepolia and Humanode Testnet 5, without the test switche
   assert.equal(none.status, 2);
   assert.match(none.stdout + none.stderr, /--rpc \(or the EFS_DEPLOY_RPC variable\) is required/);
   await untouched();
+});
+
+// A node that refuses to estimate above a cap (publicnode's Sepolia backends: 50,000,000, Geth's -32003 "gas required
+// exceeds"). The test switch makes the tool's own RPC layer answer so whenever the true estimate is above the cap. This
+// chain prices like Prague (anvil prices Amsterdam only on a fork), so the cap here is 3,000,000: G1's creation needs
+// more on Prague, and the amsterdam reference measured every step above it, as 50,000,000 is against Sepolia's steps.
+test("a node that caps eth_estimateGas: refused up front by default; with --size-from-reference a step is sized from the trusted reference; a revert is never sized around", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const CAP = 3_000_000;
+  assert.equal(estimateCapOf({ rpc: { code: -32003, message: "out of gas: gas required exceeds: 50000000" } }), 50_000_000);
+  assert.equal(estimateCapOf({ rpc: { code: -32000, message: "gas required exceeds 16777216" } }), 16_777_216);
+  assert.equal(estimateCapOf({ rpc: { code: 3, message: "execution reverted" } }), null);
+  assert.equal(estimateCapOf({ transport: true, message: "gas required exceeds: 1" }), null);
+  const repo = resolve(fileURLToPath(import.meta.url), "../../..");
+
+  // (i) no flag: the probe sees the cap, steps are above it: refused before the journal opens, nothing sent
+  await chain({ arachnid: true });
+  const out1 = join(tmp, "cap-default");
+  const e = await refused(deploy(options({ out: out1, feeSchedule: "amsterdam", testEstimateCap: CAP })), "ESTIMATE_CAP");
+  assert.deepEqual([e.details.cap, e.details.probe.tries, e.details.probe.failures], [CAP, 8, 8]);
+  assert.ok(e.details.steps.includes("G1") && e.details.steps.includes("G22.big.0"), e.message);
+  assert.match(e.message, /refuses to estimate above 3,000,000 gas .*Use an endpoint without the cap .*Or pass --size-from-reference/);
+  assert.ok(!existsSync(join(out1, "journal.json")));
+  await untouched();
+  const dry = await deploy(options({ dryRun: true, feeSchedule: "amsterdam", testEstimateCap: CAP }));
+  assert.deepEqual([dry.ok, dry.wouldStop.includes("ESTIMATE_CAP"), dry.estimateCapProbe.cap], [true, true, CAP]);
+
+  // (ii) the flag and a reference of another release (its split is not trusted): refused up front too
+  const committed = JSON.parse(readFileSync(join(repo, "deploy/gas-amsterdam.json"), "utf8"));
+  const other = join(tmp, "gas-amsterdam-cap-other.json");
+  writeFileSync(other, JSON.stringify({ ...committed, releaseDigest: `0x${"cd".repeat(32)}` }));
+  const u = await refused(deploy(options({ out: join(tmp, "cap-untrusted"), feeSchedule: "amsterdam", testEstimateCap: CAP, sizeFromReference: true, gasReference: other })), "ESTIMATE_CAP");
+  assert.match(u.message, /--size-from-reference needs a measured split in a reference of this release/);
+  await untouched();
+
+  // (iii) the flag and the committed reference: G1 is refused an estimate, sized from its measured split, sent
+  // without the node simulating it, and mined; the journal and the gas table say so
+  const out3 = join(tmp, "cap-sized");
+  const r = await deploy(options({ out: out3, feeSchedule: "amsterdam", testEstimateCap: CAP, sizeFromReference: true, stopAfter: "G2" }));
+  assert.deepEqual([r.ok, r.partial, r.estimateCapProbe.cap], [true, true, CAP]);
+  const [g1] = JSON.parse(readFileSync(join(out3, "journal.json"), "utf8")).steps.G1.transactions;
+  assert.deepEqual([g1.gasEstimate, g1.unsimulated, g1.estimateCap, g1.status], [null, true, CAP, "success"]);
+  assert.match(g1.gasLimitRule, /^the node refused to estimate above its cap of 3000000 \(4 tries\); the limit is from the measured reference \(deploy\/gas-amsterdam.json: \d+ gas\)/);
+  const row = JSON.parse(readFileSync(join(out3, "gas-table.json"), "utf8")).steps.find((x) => x.id === "G1");
+  assert.equal(row.unsimulated, true);
+  assert.match(row.note, /sized from the reference/);
+
+  // (iv) a revert is not a cap: ESTIMATE as before, with the flag, and nothing is sized from the reference
+  await chain({ arachnid: true });
+  const p = proxyFetch("https://unused.example.org", { answers: { eth_estimateGas: { error: { code: 3, message: "execution reverted: E_TEST", data: "0x" } } } });
+  try {
+    const x = await refused(deploy(options({ out: join(tmp, "cap-revert"), feeSchedule: "amsterdam", sizeFromReference: true })), "ESTIMATE");
+    assert.equal(x.details.step, "G1");
+    assert.match(x.message, /E_TEST/);
+  } finally { p.restore(); }
+  await untouched();
+
+  // (v) mid-run, no flag (no probe ran: prague has no reservoir, as a probe passed by luck): four tries, then
+  // ESTIMATE_CAP for that step, unsent; resumed against another URL of the same chain without the cap, it goes on
+  const out5 = join(tmp, "cap-midrun");
+  const m = await refused(deploy(options({ out: out5, testEstimateCap: CAP, stopAfter: "G2" })), "ESTIMATE_CAP");
+  assert.deepEqual([m.details.step, m.details.attempts], ["G1", 4]);
+  assert.match(m.message, /--resume against an endpoint of chain 3133710 without the cap \(the journal does not pin the RPC URL/);
+  await untouched();
+  const elsewhere = url.replace("127.0.0.1", "localhost");
+  const resumed = await deploy({ ...options({ out: out5, stopAfter: "G2", resume: true }), rpc: elsewhere });
+  assert.deepEqual([resumed.ok, resumed.sent, await nonce()], [true, 2, 2]);
 });

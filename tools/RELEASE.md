@@ -3102,8 +3102,8 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
      [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
      [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.25] [--fee-multiplier 2] [--priority-fee WEI]
      [--fixed-base-fee [WEI]] [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
-     [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
-     [--i-understand-this-is-a-live-network]
+     [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--size-from-reference]
+     [--accept-weak-estimate] [--dry-run] [--no-verify] [--json] [--i-understand-this-is-a-live-network]
 ```
 
 - **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
@@ -3118,7 +3118,9 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   URL that is not loopback is ever written down (log, journal, manifest, `verify.json`). The tool removes
   `EFS_DEPLOY_KEY` and `EFS_DEPLOY_RPC` from its environment once read, and no child process it starts (`git`,
   `ps`) gets either.
-- **Test switches.** `EFS_DEPLOY_TEST_KILL` and `EFS_DEPLOY_TEST_NO_DEBUG` exist for the tests and work only on a
+- **Test switches.** `EFS_DEPLOY_TEST_KILL`, `EFS_DEPLOY_TEST_NO_DEBUG` and `EFS_DEPLOY_TEST_ESTIMATE_CAP=N` (the
+  tool's own RPC layer answers `eth_estimateGas` with Geth's cap error whenever the true estimate is above N, and the
+  cap probe runs on loopback) exist for the tests and work only on a
   loopback RPC; set with any other RPC, the run is refused before anything is fetched.
 - **The key** comes from `--key-file` or from `EFS_DEPLOY_KEY`, never from the command line, and is in no log,
   journal or manifest. Keep it in `~/.config/efs/deploy.key`, mode 600 (`mkdir -p ~/.config/efs`, write the 64 hex
@@ -3197,6 +3199,31 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   held for a rehearsal that needs a fork of Sepolia (about 16 minutes, a Sepolia RPC to read from). The warning
   means the next Sepolia deployment needs the amsterdam rehearsal run again on that release first. A creation row
   whose code differs is skipped by the tool (its static bound is used instead).
+- **A node that caps `eth_estimateGas`.** Some public endpoints refuse to estimate a transaction above a cap: on
+  2026-12-05 most of publicnode's Sepolia backends (Geth 1.17.9) answered any estimate above 50,000,000 with
+  `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}` and no revert data, and a few did so
+  above 16,777,216; Alchemy and Tenderly's public gateway had no cap. G22.big.0 needs about 59.3M, so on such an
+  endpoint a run would stop at about step 70 after roughly 600M gas was paid. So, on an RPC that is not loopback and
+  a reservoir schedule, before the journal opens the tool asks `eth_estimateGas` 8 times for a creation that writes
+  enough fresh slots (`tools/state-gas-probe.mjs` `probeCode`) to need about as much gas as the largest step left,
+  sending nothing, and records the tries, the refusals and the smallest cap seen (`estimateCapProbe`). If any try is
+  refused with a cap and a step left needs more than it, the run stops with `ESTIMATE_CAP`, naming the cap and the
+  steps (a dry run reports it). Use an endpoint without the cap. A probe that fails any other way says it could not
+  probe and the run goes on. A step whose estimate is refused with the cap later in a run (a load-balanced endpoint
+  can pass the probe by luck) is asked three more times, then stops unsent with `ESTIMATE_CAP`: run again with
+  `--resume` against another endpoint of the same chain (the journal records the chain, salt, owner, factory, fee
+  schedule and plan, not the RPC URL). Any other estimate error is `ESTIMATE`, as before: a revert is never sized
+  around.
+- **`--size-from-reference`** (off by default) accepts such a node: the up-front check then requires every step above
+  the cap to have a measured split in a reference of this release, else `ESTIMATE_CAP`; and a step the node still
+  refuses to estimate after the four tries gets its limit from the reference's measured total (and its state and
+  execution split), with `gasEstimate: null`, `unsimulated: true` and a `gasLimitRule` that says so in the journal, a
+  log line, and a note in the gas table. What it gives up: such a step is sent without this node having simulated
+  it, so a revert would be paid for. The plan is deterministic and was rehearsed on a fork, and the proof step still
+  stops the run early, but an endpoint without the cap is the better choice for a live run. Geth also refuses a
+  transaction whose gas limit × fee is above `--rpc.txfeecap` (1 ETH by default): the largest limit, 76.5M gas, is
+  refused there above about 13 gwei `maxFeePerGas` (the tool reports `REFUSED`); at a 1 gwei tip that is no issue,
+  and the endpoints without the estimate cap had neither cap.
 - **The proof step.** The first transaction whose limit is above 2^24 is a hard checkpoint: the log names it, the
   journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run
   stops with `PROOF_STEP` and sends nothing more. A journal that already holds a mined one has had its proof.
@@ -3267,7 +3294,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
-`GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:

@@ -27,6 +27,8 @@
 //                                               loopback when blocks carry a base fee
 //        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
 //        [--accept-weak-estimate]               off loopback a weak estimate is refused without it
+//        [--size-from-reference]                a step the node refuses to estimate (its cap) is sized from the
+//                                               trusted reference, unsimulated; without it ESTIMATE_CAP
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
 //                                               deploy/gas-amsterdam.json, else gas/report.json)
 //        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
@@ -51,6 +53,7 @@ import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
 import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
+import { probeCode } from "./state-gas-probe.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
 /** The networks this preview build may deploy to (an RPC that is not loopback). Loopback takes any chain id. */
@@ -227,7 +230,7 @@ function checkOptions(o) {
   // this preview build goes to two networks only; anything else, Ethereum mainnet first of all, is refused before
   // anything is fetched (eth_chainId must then answer the same id)
   if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). Nothing was fetched or sent.`);
-  if (!loopback && (o.testKill || o.testNoDebug)) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG are switches for the tests, on a loopback RPC only; ${shownRpc(o.rpc)} is not one. Unset them. Nothing was fetched or sent.`);
+  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a loopback RPC only; ${shownRpc(o.rpc)} is not one. Unset them. Nothing was fetched or sent.`);
   const given = (v) => v !== undefined && v !== null;
   if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
   if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
@@ -260,6 +263,7 @@ function checkOptions(o) {
     receiptTimeoutMs: 1000 * (o.receiptTimeout === undefined ? DEFAULTS.receiptTimeout : num(o.receiptTimeout, "--receipt-timeout", { min: 1 })),
     pollMs: o.pollMs === undefined ? (loopback ? 50 : DEFAULTS.pollMs) : int(o.pollMs, "--poll-ms", { min: 10 }),
     out: o.out ? resolve(o.out) : null,
+    testEstimateCap: given(o.testEstimateCap) ? int(o.testEstimateCap, "EFS_DEPLOY_TEST_ESTIMATE_CAP", { min: 21000 }) : null,
   };
 }
 
@@ -483,6 +487,42 @@ export function keyReferenceToRelease(reference, releaseDigest) {
  *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
 export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
 
+/** The cap a node put on eth_estimateGas, from its refusal: Geth answers a call that needs more than its cap with
+ *  `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}` (some versions -32000), and no revert
+ *  data. Null for any other error: a revert is never taken for a cap. */
+export function estimateCapOf(e) {
+  if (!e || e.transport) return null;
+  const m = /gas required exceeds:? (\d+)/.exec(e.rpc?.message ?? e.message ?? "");
+  const code = e.rpc?.code;
+  if (!m || (code !== undefined && code !== -32003 && code !== -32000)) return null;
+  return Number(m[1]);
+}
+
+/** A creation's gas on Sepolia under Glamsterdam, measured on 2026-12-05: about 210,697 + 110,925 × N for N fresh
+ *  slots (tools/state-gas-probe.mjs probeCode as initcode). */
+export const PROBE_BASE_GAS = 210_697;
+export const PROBE_SLOT_GAS = 110_925;
+/** Before the journal is opened, nothing sent: does the node refuse to estimate a transaction as large as the
+ *  largest step left? `eth_estimateGas` of a CREATE (from the owner, no fee fields) whose initcode writes enough
+ *  fresh slots to need about `target` gas, `tries` times: a load-balanced endpoint answers from several backends,
+ *  and they differ. Returns the tries, how many answered with a cap, the smallest cap seen, and any other errors
+ *  (then the probe could not tell, and does not stop the run). */
+export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
+  const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
+  const call = { from: owner, data: probeCode(slots) };
+  const out = { target, slots, tries, failures: 0, cap: null, estimates: [], otherErrors: [] };
+  for (let i = 0; i < tries; i++) {
+    try { out.estimates.push(Number(BigInt(await rpc.call("eth_estimateGas", [call, "latest"])))); } catch (e) {
+      if (e.transport) throw e;
+      const cap = estimateCapOf(e);
+      if (cap === null) out.otherErrors.push((e.rpc?.message ?? e.message).slice(0, 200));
+      else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); }
+    }
+  }
+  out.couldNotProbe = out.otherErrors.length > 0 && out.failures === 0 && out.estimates.length === 0;
+  return out;
+}
+
 /** On a reservoir schedule, before the journal is opened and before anything is sent: does the node simulate a
  *  call's state diff (debug_traceCall with prestateTracer in diff mode)? If not, a call's state gas can come only
  *  from a measured split in a reference of the same schedule (a creation still has its static bound: its account
@@ -698,6 +738,20 @@ export async function deploy(options = {}) {
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
   const rpcOptions = { allow: new Set(allowed), timeoutMs: o.loopback ? 60_000 : 30_000 };
   const { rpc, pub } = clients(o.rpc, o.chainId, { ...rpcOptions, key, pollingInterval: o.pollMs });
+  // testEstimateCap (loopback only): the node answers eth_estimateGas as a capped public node does, with Geth's
+  // error, whenever the true estimate is above the cap
+  if (o.testEstimateCap !== null) {
+    const real = rpc.call;
+    rpc.call = async (method, params) => {
+      const r = await real(method, params);
+      if (method === "eth_estimateGas" && BigInt(r) > BigInt(o.testEstimateCap)) {
+        const e = new Error(`eth_estimateGas: out of gas: gas required exceeds: ${o.testEstimateCap}`);
+        e.rpc = { code: -32003, message: `out of gas: gas required exceeds: ${o.testEstimateCap}` };
+        throw e;
+      }
+      return r;
+    };
+  }
   const started = Date.now();
 
   // 1. the chain is the one named
@@ -790,6 +844,32 @@ export async function deploy(options = {}) {
       summary.wouldStop.push("STATE_GAS_UNKNOWN");
     }
   }
+  // a node that refuses to estimate above a cap (publicnode's Sepolia backends: 50,000,000) would stop the run at the
+  // first step above it, after the steps before were paid for: probed before the journal opens
+  const refSameSchedule = !!reference && (reference.schedule === o.feeSchedule || reference.schedule === like);
+  if (reservoir && (!o.loopback || o.testEstimateCap !== null)) {
+    const remaining = estimate.rows.filter((r) => r.basis !== "done");
+    const target = remaining.reduce((x, r) => Math.max(x, r.gas), 0);
+    const probe = await estimateCapProbe({ rpc, owner, target });
+    summary.estimateCapProbe = probe;
+    if (probe.couldNotProbe) log(`efs-deploy: could not probe the node's eth_estimateGas cap (${probe.otherErrors[0]}); going on`);
+    else if (probe.cap === null) log(`efs-deploy: eth_estimateGas cap probe: ${probe.tries} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered; no cap seen`);
+    else {
+      const over = remaining.filter((r) => r.gas > probe.cap);
+      const unsized = o.sizeFromReference ? over.filter((r) => !(refSameSchedule && reference.split.has(r.id))) : over;
+      const seen = `${probe.failures} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered "gas required exceeds: ${probe.cap}"`;
+      if (over.length && unsized.length) {
+        const message = o.sizeFromReference
+          ? `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and --size-from-reference needs a measured split in a reference of this release for every step above it; ${unsized.length} have none: ${unsized.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or --gas-reference with the gas-table.json of a rehearsal of this release.`
+          : `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and ${over.length} step(s) of this run need more: ${over.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Each would be stopped at its turn, after the steps before it were paid for, so the run does not start. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia). Or pass --size-from-reference: each such step is then sent with its gas limit taken from the measured reference of this release, without this node simulating it, so a revert would be paid for.`;
+        if (!o.dryRun) fail("ESTIMATE_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { cap: probe.cap, probe, steps: (o.sizeFromReference ? unsized : over).map((r) => r.id) });
+        log(`efs-deploy: WOULD STOP: ${message}`);
+        summary.wouldStop.push("ESTIMATE_CAP");
+      } else {
+        log(`efs-deploy: WARNING: the node refuses to estimate above ${n(probe.cap)} gas (${seen}).${over.length ? ` --size-from-reference, ${over.map((r) => r.id).join(", ")}: each is sized from the measured reference if the node refuses to estimate it, and is then sent without this node simulating it.` : " No step of this run is above it."}`);
+      }
+    }
+  }
   const overCap = planCapCheck({ steps: runSteps, done, reference, reservoir, cap: o.txGasCap, blockGasLimit, feeSchedule: o.feeSchedule, like });
   summary.overCap = overCap;
   if (overCap.length) {
@@ -874,15 +954,36 @@ export async function deploy(options = {}) {
       }
       const call = { from: account.address, to, data };
       let estimated;
+      let unsimulated = null;
       // at "latest", named: a node may estimate at "pending" by default (anvil does), where a transaction of this
-      // step still in the pool (one --replace is replacing) would already have run
-      try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); } catch (e) {
+      // step still in the pool (one --replace is replacing) would already have run. A refusal to estimate above the
+      // node's cap is asked again three times (a load-balanced endpoint may answer from another backend); then, with
+      // --size-from-reference, the step is sized from the trusted reference's measurement, else it stops unsent.
+      for (let attempt = 1; ; attempt++) {
+      try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); break; } catch (e) {
         if (e.transport) throw e;
+        const cap = estimateCapOf(e);
+        if (cap !== null && attempt < 4) { await sleep(o.loopback ? 50 : 2000); continue; }
+        if (cap !== null) {
+          const m = refSameSchedule ? reference.split.get(step.id) : undefined;
+          if (o.sizeFromReference && m) {
+            estimated = BigInt(m.total);
+            unsimulated = { cap, attempts: attempt, reference: reference.path.split("/").slice(-2).join("/") };
+            log(`efs-deploy: ${step.id} (${entry.what}): the node refused ${attempt} times to estimate above its cap of ${n(cap)} gas; --size-from-reference: its limit is from the measured ${n(m.total)} gas in ${unsimulated.reference}, and it is sent without this node simulating it`);
+            break;
+          }
+          entry.state = "failed";
+          entry.failure = { at: "eth_estimateGas", error: e.rpc?.message ?? e.message, estimateCap: cap, attempts: attempt };
+          journal.save();
+          if (!o.sizeFromReference) fail("ESTIMATE_CAP", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries: ${e.rpc?.message ?? e.message}). Run again with --resume against an endpoint of chain ${o.chainId} without the cap (the journal does not pin the RPC URL; on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or with --resume --size-from-reference to size such steps from the measured reference of this release without this node simulating them.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+          fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries), and this step has no measured split in a reference of this release to size it from. Run again with --resume against an endpoint without the cap.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+        }
         const why = await diagnose(rpc, call);
         entry.state = "failed";
         entry.failure = { at: "eth_estimateGas", error: e.rpc?.message ?? e.message, ...why };
         journal.save();
         fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node cannot estimate it: ${e.rpc?.message ?? e.message}. The same call: ${why.call}.${Array.isArray(why.haltedAt) && why.haltedAt.length ? ` The trace stops on ${why.haltedAt.map((h) => `${h.op} (depth ${h.depth}, pc ${h.pc})`).join(", ")}.` : ""}`, EXIT.FAILURE, { step: step.id, ...entry.failure });
+      }
       }
       // on a reservoir schedule: the step's state gas, from a simulation where the node serves one, else from the
       // reference's measurement of the same step, else the plan's lower bound; the measurement also floors execution
@@ -917,7 +1018,7 @@ export async function deploy(options = {}) {
       const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
       const hash = keccak256(raw);
       // on record before it leaves: a run that dies after this line still knows the hash
-      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: estimated.toString(), gasLimitRule: limit.rule, ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
+      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: unsimulated ? null : estimated.toString(), gasLimitRule: unsimulated ? `the node refused to estimate above its cap of ${unsimulated.cap} (${unsimulated.attempts} tries); the limit is from the measured reference (${unsimulated.reference}: ${estimated} gas), not simulated by this node: ${limit.rule}` : limit.rule, ...(unsimulated ? { unsimulated: true, estimateCap: unsimulated.cap } : {}), ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
       entry.transactions.push(tx);
       entry.state = "pending";
       delete entry.failure;
@@ -1260,19 +1361,19 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
     if (sg !== null) stateGas += sg;
     for (const t of txs) {
       if (!largest || t.gasUsed > largest.gasUsed) largest = { id: step.id, what: entry.what, gasUsed: t.gasUsed, gasLimit: Number(t.gasLimit), hash: t.hash };
-      if (BigInt(t.gasLimit) > BigInt(EIP7825_CAP)) aboveCap.push({ id: step.id, what: entry.what, gasLimit: Number(t.gasLimit), gasEstimate: Number(t.gasEstimate), gasUsed: t.gasUsed, stateGas: t.stateGas ?? null, executionGas: t.executionGas ?? null });
+      if (BigInt(t.gasLimit) > BigInt(EIP7825_CAP)) aboveCap.push({ id: step.id, what: entry.what, gasLimit: Number(t.gasLimit), gasEstimate: t.gasEstimate === null ? null : Number(t.gasEstimate), gasUsed: t.gasUsed, stateGas: t.stateGas ?? null, executionGas: t.executionGas ?? null });
       if (t.executionOverCap) executionOverCap.push({ id: step.id, executionGas: t.executionGas, hash: t.hash });
     }
     steps.push({
       id: step.id, what: step.label ?? step.contract, kind: step.kind, contract: step.contract, ...(step.kind === "CREATE2" ? { runtimeBytes: step.runtimeBytes } : {}),
-      state: entry?.state ?? "not reached", transactions: txs.length,
+      state: entry?.state ?? "not reached", transactions: txs.length, ...(txs.some((t) => t.unsimulated) ? { unsimulated: true } : {}),
       ...(split ? { stateDiff: ["freshSlots", "accounts", "codeBytes"].reduce((m, k) => ({ ...m, [k]: txs.reduce((x, t) => x + (t.stateDiff?.[k] ?? 0), 0) }), {}) } : {}),
       gasUsed: txs.length ? gasUsed : null,
       stateGas: sg, executionGas: sg === null ? null : gasUsed - sg,
       ...(sg === null && txs.some((t) => t.plannedStateGas !== undefined) ? { planned: { stateGas: txs.reduce((x, t) => x + (t.plannedStateGas ?? 0), 0), executionGas: txs.reduce((x, t) => x + Number(t.plannedExecutionGas ?? 0), 0), basis: txs[0].plannedStateBasis } } : {}),
       gasLimit: txs.length ? txs.reduce((x, t) => Math.max(x, Number(t.gasLimit)), 0) : null,
       costAtFeeWei: txs.length ? (BigInt(gasUsed) * feePerGas).toString() : null, paidWei: txs.length ? paid.toString() : null,
-      note: entry?.state === "done" && !txs.length ? `not sent: ${entry.recognised ?? "already on the chain"}` : entry?.state === "failed" ? `failed${entry.failure ? ` at ${entry.failure.at}` : ""}` : txs.some((t) => t.status === "reverted") ? "includes a reverted transaction" : undefined,
+      note: txs.some((t) => t.unsimulated) ? "sized from the reference: the node refused to estimate it (its cap), so it was sent without the node simulating it" : entry?.state === "done" && !txs.length ? `not sent: ${entry.recognised ?? "already on the chain"}` : entry?.state === "failed" ? `failed${entry.failure ? ` at ${entry.failure.at}` : ""}` : txs.some((t) => t.status === "reverted") ? "includes a reverted transaction" : undefined,
     });
   }
   const totalGas = steps.reduce((x, s) => x + (s.gasUsed ?? 0), 0);
@@ -1325,7 +1426,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
 const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
-const FLAGS = ["resume", "replace", "accept-weak-estimate", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
+const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
@@ -1360,6 +1461,10 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
                              total cost can move by a large factor at any runtime upgrade.
   --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
+  --size-from-reference      on a node that refuses to estimate above a cap (publicnode's Sepolia: 50,000,000): send a
+                             step it will not estimate with its limit from the measured reference of this release,
+                             without the node simulating it (a revert would be paid for). Off by default: without it
+                             such a run is refused before anything is sent (ESTIMATE_CAP)
   --accept-weak-estimate     off loopback, a weak estimate (steps counted at their lower bound, a reference of
                              another schedule or release) is refused unless this is given
   --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
@@ -1416,8 +1521,8 @@ async function main() {
     const result = await deploy({
       env, rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
-      verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", log,
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,
     });
     if (json) print(result);
     process.exitCode = EXIT.OK;
