@@ -538,6 +538,20 @@ export function estimateCapOf(e) {
 /** "its cap of 50,000,000 gas", or the words for a cap the node did not state. */
 const capWords = (cap) => (cap ? `its cap of ${n(cap)} gas` : "a cap it did not state");
 
+/** A node's rate limit: an answer about the caller, not about the call. -32005 ("rate limit exceeded": Tenderly's
+ *  gateway, Infura), 429 (Alchemy puts the HTTP status in the error code), or the words. Never taken for a cap. */
+export const isThrottled = (e) => !!e && !e.transport && (e.rpc?.code === -32005 || e.rpc?.code === 429 || /rate.?limit|too many requests|exceeded its (compute units|capacity)|throttl/i.test(e.rpc?.message ?? e.message ?? ""));
+/** One probe request, asked again after a growing pause while the node answers with its rate limit, at most
+ *  `retries` more times; then the rate-limit error is thrown. */
+async function unthrottled(ask, { pauseMs, retries = 4 }) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await ask(); } catch (e) {
+      if (!isThrottled(e) || attempt >= retries) throw e;
+      await sleep(pauseMs * (attempt + 1));
+    }
+  }
+}
+
 /** A creation's gas on Sepolia under Glamsterdam, measured on 2026-12-05: about 210,697 + 110,925 × N for N fresh
  *  slots (tools/state-gas-probe.mjs probeCode as initcode). */
 export const PROBE_BASE_GAS = 210_697;
@@ -547,16 +561,19 @@ export const PROBE_SLOT_GAS = 110_925;
  *  fresh slots to need about `target` gas, `tries` times: a load-balanced endpoint answers from several backends,
  *  and they differ. Returns the tries, how many answered with a cap, the smallest cap seen (CAP_UNSTATED when a
  *  refusal named none), the first refusal's words, and any other errors: an error the probe cannot classify stops
- *  a run on a network before it starts, and is only reported on a rehearsal. */
-export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
+ *  a run on a network before it starts, and is only reported on a rehearsal. The tries are `pauseMs` / 6 apart, and
+ *  a try the node rate-limits is asked again after a pause (`unthrottled`): a throttle is not a cap; one that
+ *  outlasts the retries is reported among the other errors, as "rate limited". */
+export async function estimateCapProbe({ rpc, owner, target, tries = 8, pauseMs = 1500 }) {
   const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
   const call = { from: owner, data: probeCode(slots) };
   const out = { target, slots, tries, failures: 0, cap: null, capMessage: null, estimates: [], otherErrors: [] };
   for (let i = 0; i < tries; i++) {
-    try { out.estimates.push(Number(BigInt(await rpc.call("eth_estimateGas", [call, "latest"])))); } catch (e) {
+    if (i) await sleep(pauseMs / 6);
+    try { out.estimates.push(Number(BigInt(await unthrottled(() => rpc.call("eth_estimateGas", [call, "latest"]), { pauseMs })))); } catch (e) {
       if (e.transport) throw e;
       const cap = estimateCapOf(e);
-      if (cap === null) out.otherErrors.push((e.rpc?.message ?? e.message).slice(0, 200));
+      if (cap === null) out.otherErrors.push(`${isThrottled(e) ? "rate limited, five times in a row: " : ""}${e.rpc?.message ?? e.message}`.slice(0, 200));
       else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); out.capMessage ??= (e.rpc?.message ?? e.message).slice(0, 200); }
     }
   }
@@ -568,16 +585,19 @@ export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
  *  largest seed publication left? Each publication is simulated with eth_call before it is sent (the fixture's
  *  `publication`: its number comes from the simulation), and a node's RPC gas cap bounds eth_call as it bounds
  *  eth_estimateGas, sometimes lower (on 2026-12-05 some of publicnode's Sepolia backends capped eth_call at 2^24 of
- *  whole gas). The same probe creation as `estimateCapProbe`, `tries` times. Any failure is a cap: this creation
- *  cannot revert. Returns the tries, the failures, the smallest cap a refusal stated (null when none did) and the
- *  first error's words. */
-export async function callCapProbe({ rpc, owner, target, tries = 8 }) {
+ *  whole gas). The same probe creation as `estimateCapProbe`, `tries` times, paced and retried the same way. Any
+ *  failure but a rate limit is a cap: this creation cannot revert. Returns the tries, the failures, the smallest
+ *  cap a refusal stated (null when none did), the first error's words, and `unanswered`: the tries the node
+ *  rate-limited five times in a row (neither an answer nor a cap). */
+export async function callCapProbe({ rpc, owner, target, tries = 8, pauseMs = 1500 }) {
   const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
   const call = { from: owner, data: probeCode(slots) };
-  const out = { target, slots, tries, failures: 0, cap: null, error: null };
+  const out = { target, slots, tries, failures: 0, cap: null, error: null, unanswered: 0, unansweredError: null };
   for (let i = 0; i < tries; i++) {
-    try { await rpc.call("eth_call", [call, "latest"]); } catch (e) {
+    if (i) await sleep(pauseMs / 6);
+    try { await unthrottled(() => rpc.call("eth_call", [call, "latest"]), { pauseMs }); } catch (e) {
       if (e.transport) throw e;
+      if (isThrottled(e)) { out.unanswered++; out.unansweredError ??= (e.rpc?.message ?? e.message).slice(0, 200); continue; }
       out.failures++;
       out.error ??= (e.rpc?.message ?? e.message).slice(0, 200);
       const cap = estimateCapOf(e);
@@ -932,7 +952,7 @@ export async function deploy(options = {}) {
   if (reservoir && (!o.rehearsal || o.testEstimateCap !== null)) {
     const remaining = estimate.rows.filter((r) => r.basis !== "done");
     const target = remaining.reduce((x, r) => Math.max(x, r.gas), 0);
-    const probe = await estimateCapProbe({ rpc, owner, target });
+    const probe = await estimateCapProbe({ rpc, owner, target, pauseMs: o.rehearsal ? 6 : 1500 });
     summary.estimateCapProbe = probe;
     if (probe.otherErrors.length && !o.rehearsal) {
       // on a network an estimate failure this tool cannot classify may be a cap in words it does not know: the run
@@ -970,7 +990,14 @@ export async function deploy(options = {}) {
     if (target > 0) {
       const probe = await callCapProbe({ rpc, owner, target });
       summary.callCapProbe = probe;
-      if (probe.failures === 0) log(`efs-deploy: eth_call probe: ${probe.tries} of ${probe.tries} simulations of a creation of about ${n(target)} gas answered; the seed publications can be simulated`);
+      if (probe.failures === 0 && probe.unanswered) {
+        // rate-limited five times in a row on one request: the probe could not tell, and this endpoint could not
+        // carry the run either
+        const message = `the node at ${summary.rpc} rate-limited ${probe.unanswered} of ${probe.tries} eth_call probes five times in a row each (${JSON.stringify(probe.unansweredError)}), so the tool cannot tell whether it would simulate the seed publications, and an endpoint that throttles this hard would stall the run. The run does not start. Use an endpoint with more room (your own key at a provider, not a shared public gateway).`;
+        if (!o.dryRun) fail("ESTIMATE_PROBE", `${message} Nothing was sent.`, EXIT.FAILURE, { probe });
+        log(`efs-deploy: WOULD STOP: ${message}`);
+        summary.wouldStop.push("ESTIMATE_PROBE");
+      } else if (probe.failures === 0) log(`efs-deploy: eth_call probe: ${probe.tries} of ${probe.tries} simulations of a creation of about ${n(target)} gas answered; the seed publications can be simulated`);
       else {
         const stated = probe.cap ? publications.filter((r) => r.gas > probe.cap) : [];
         const stopped = stated.length ? stated : publications.filter((r) => r.gas === target);

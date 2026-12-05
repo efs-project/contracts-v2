@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, estimateCapOf, findFactory, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -971,6 +971,32 @@ test("--replace edges: a transaction already in a block with its receipt lagging
     await rpc("anvil_dropAllTransactions", []);
     await rpc("evm_setAutomine", [true]);
   }
+});
+
+test("a rate limit is not a cap: the probes ask a throttled try again, and never count one as a refusal", async () => {
+  const throttle = (message, code) => Object.assign(new Error(message), { rpc: { code, message } });
+  assert.ok(isThrottled(throttle("rate limit exceeded", -32005)) && isThrottled(throttle("Your app has exceeded its compute units per second capacity", 429)) && isThrottled(throttle("Too Many Requests", -32000)));
+  assert.ok(!isThrottled(throttle("out of gas: gas required exceeds: 50000000", -32003)) && !isThrottled(throttle("execution reverted", 3)) && !isThrottled(Object.assign(new Error("rate limit"), { transport: true })));
+  assert.equal(estimateCapOf(throttle("rate limit exceeded", -32005)), null);
+  // every third request is throttled: each try is answered on its second asking, and nothing is counted against the node
+  const flaky = () => { let k = 0; return { calls: () => k, call: async (method) => { if (++k % 3 === 0) throw throttle("rate limit exceeded", -32005); return method === "eth_estimateGas" ? "0x3938700" : "0x"; } }; };
+  let rpc = flaky();
+  const est = await estimateCapProbe({ rpc, owner: OWNER, target: 59_000_000, pauseMs: 1 });
+  assert.deepEqual([est.estimates.length, est.failures, est.cap, est.otherErrors.length, est.couldNotProbe], [8, 0, null, 0, false]);
+  assert.ok(rpc.calls() > 8, "the throttled tries were asked again");
+  rpc = flaky();
+  assert.deepEqual(await callCapProbe({ rpc, owner: OWNER, target: 59_000_000, pauseMs: 1 }).then((x) => [x.failures, x.unanswered, x.cap]), [0, 0, null]);
+  // a node that only ever throttles: no cap is claimed; the estimate probe cannot classify it, the eth_call probe is unanswered
+  const wall = { call: async () => { throw throttle("rate limit exceeded", -32005); } };
+  const e2 = await estimateCapProbe({ rpc: wall, owner: OWNER, target: 59_000_000, tries: 2, pauseMs: 1 });
+  assert.deepEqual([e2.failures, e2.cap, e2.otherErrors], [0, null, ["rate limited, five times in a row: rate limit exceeded", "rate limited, five times in a row: rate limit exceeded"]]);
+  const c2 = await callCapProbe({ rpc: wall, owner: OWNER, target: 59_000_000, tries: 2, pauseMs: 1 });
+  assert.deepEqual([c2.failures, c2.unanswered, c2.unansweredError, c2.cap], [0, 2, "rate limit exceeded", null]);
+  // a real cap among throttles is still a cap
+  let n = 0;
+  const mixed = { call: async () => { if (++n % 2) throw throttle("rate limit exceeded", -32005); throw throttle("out of gas: gas required exceeds: 16777216", -32003); } };
+  const c3 = await callCapProbe({ rpc: mixed, owner: OWNER, target: 59_000_000, tries: 3, pauseMs: 1 });
+  assert.deepEqual([c3.failures, c3.unanswered, c3.cap], [3, 0, 16_777_216]);
 });
 
 test("on a network the cap probes stop a run: an estimate error they cannot classify, a cap with no figure, a node that will not simulate (eth_call) a seed publication", { timeout: 120_000 }, async (t) => {

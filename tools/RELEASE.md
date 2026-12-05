@@ -3239,6 +3239,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   tool sends `eth_call` 8 times for the same probe creation, sized to the largest seed publication left
   (`callCapProbe`). Any failure is a cap (that creation cannot revert) and the run stops with `CALL_CAP`, naming
   the publications that would be stopped (a dry run reports it). Use an endpoint without the cap, or `--no-seed`.
+- **A rate limit is not a cap.** Both probes space their 8 tries a quarter of a second apart, and a try the node
+  answers with its rate limit (code -32005 or 429, or the words "rate limit", "too many requests") is asked again
+  after a growing pause, up to four more times (on 2026-12-05 Tenderly's public gateway answered one quick burst
+  with `-32005 rate limit exceeded`). A try that is still rate-limited then is never counted as a cap: the estimate
+  probe reports it as an error it cannot classify, and the `eth_call` probe as unanswered; either stops the run with
+  `ESTIMATE_PROBE` before the journal opens, because an endpoint that throttles one request for 15 seconds cannot
+  carry 79 transactions.
 - **`--size-from-reference`** (off by default) accepts such a node: the up-front check then requires every step above
   the cap to have a measured split in a reference of this release, else `ESTIMATE_CAP`; and a step the node still
   refuses to estimate after the four tries gets its limit from the reference's measured total (and its state and
