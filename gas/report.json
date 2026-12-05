@@ -1,18 +1,19 @@
 {
   "schema": "efs-gas-report/1",
   "measurement": {
-    "commit": "42fb59ca2145b46d8eeafd213793578a5095a675",
+    "commit": "f68177272382975e0603cddc464f9f1ac129fa57",
     "dirtyFiles": 0,
-    "date": "2026-12-01T22:31:43.120Z",
+    "date": "2026-12-05T10:48:37.180Z",
     "foundry": "forge Version: 1.8.3"
   },
   "method": {
     "suite": "test/integration/FilesRecipes.t.sol",
-    "prague": "FOUNDRY_PROFILE=default (evm prague, the release bytes)",
+    "prague": "FOUNDRY_EVM_VERSION=prague FOUNDRY_OUT=out/prague FOUNDRY_CACHE_PATH=cache/prague (the same source compiled for Prague and run under Prague's rules; never release bytes: the release is the Shanghai build, and on a Prague chain those bytes cost what the shanghai rows say)",
     "amsterdam": "FOUNDRY_PROFILE=amsterdam FOUNDRY_OUT=out/amsterdam FOUNDRY_CACHE_PATH=cache/amsterdam (solc experimental amsterdam target; never release bytes)",
+    "shanghai": "FOUNDRY_PROFILE=default (evm shanghai, the release bytes)",
     "gas": "gasleft() delta around ILedger.execute inside the test (excludes the 21,000 intrinsic and calldata cost)",
     "frameGas": "vm.lastFrameGas().gasTotalUsed of the execute call frame",
-    "frameStateGas": "vm.lastFrameGas().gasStateUsed (EIP-8037 state gas; absent when 0, i.e. always under prague)"
+    "frameStateGas": "vm.lastFrameGas().gasStateUsed (EIP-8037 state gas; absent when 0, i.e. always under prague and shanghai)"
   },
   "rows": [
     {
@@ -24,13 +25,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       },
       "designEstimate": null
     },
@@ -43,13 +48,17 @@
       },
       "conditions": "files-directory/1, 64-byte body (two words, as the design row's 41 B / 2 words); the author has published before",
       "prague": {
-        "gas": 569991,
-        "frameGas": 566238
+        "gas": 593553,
+        "frameGas": 589799
       },
       "amsterdam": {
-        "gas": 1850438,
-        "frameGas": 475804,
+        "gas": 1864112,
+        "frameGas": 489477,
         "frameStateGas": 1370880
+      },
+      "shanghai": {
+        "gas": 599096,
+        "frameGas": 595174
       },
       "designEstimate": {
         "prague": "≈ 0.50M",
@@ -65,13 +74,17 @@
       },
       "conditions": "first placement in the root folder (a fresh scope, not steady)",
       "prague": {
-        "gas": 1318912,
-        "frameGas": 1314044
+        "gas": 1345809,
+        "frameGas": 1340941
       },
       "amsterdam": {
-        "gas": 4792824,
-        "frameGas": 969076,
+        "gas": 4809821,
+        "frameGas": 986073,
         "frameStateGas": 3818880
+      },
+      "shanghai": {
+        "gas": 1361728,
+        "frameGas": 1356542
       },
       "designEstimate": {
         "prague": "≈ 1.2M",
@@ -87,13 +100,17 @@
       },
       "conditions": "first placement in a fresh folder; 18-byte inline document",
       "prague": {
-        "gas": 1707515,
-        "frameGas": 1701506
+        "gas": 1737736,
+        "frameGas": 1731727
       },
       "amsterdam": {
-        "gas": 6156646,
-        "frameGas": 1254638,
+        "gas": 6176968,
+        "frameGas": 1274959,
         "frameStateGas": 4896000
+      },
+      "shanghai": {
+        "gas": 1763999,
+        "frameGas": 1757522
       },
       "designEstimate": {
         "prague": "≈ 1.5M",
@@ -109,13 +126,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 861961,
-        "frameGas": 857618
+        "gas": 887197,
+        "frameGas": 882853
       },
       "amsterdam": {
-        "gas": 2773301,
-        "frameGas": 712638,
+        "gas": 2788625,
+        "frameGas": 727961,
         "frameStateGas": 2056320
+      },
+      "shanghai": {
+        "gas": 898148,
+        "frameGas": 893468
       },
       "designEstimate": {
         "prague": "≈ 0.76M",
@@ -131,13 +152,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 1117029,
-        "frameGas": 1112141
+        "gas": 1143926,
+        "frameGas": 1139038
       },
       "amsterdam": {
-        "gas": 3606736,
-        "frameGas": 958007,
+        "gas": 3623721,
+        "frameGas": 974992,
         "frameStateGas": 2643840
+      },
+      "shanghai": {
+        "gas": 1159553,
+        "frameGas": 1154471
       },
       "designEstimate": {
         "prague": "≈ 1.0M",
@@ -153,13 +178,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 448161,
-        "frameGas": 444398
+        "gas": 471734,
+        "frameGas": 467971
       },
       "amsterdam": {
-        "gas": 1208121,
-        "frameGas": 420998,
+        "gas": 1221794,
+        "frameGas": 434671,
         "frameStateGas": 783360
+      },
+      "shanghai": {
+        "gas": 476961,
+        "frameGas": 473154
       },
       "designEstimate": {
         "prague": "≈ 0.38M",
@@ -175,13 +204,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 482817,
-        "frameGas": 479051
+        "gas": 506379,
+        "frameGas": 502612
       },
       "amsterdam": {
-        "gas": 1257278,
-        "frameGas": 470151,
+        "gas": 1270951,
+        "frameGas": 483824,
         "frameStateGas": 783360
+      },
+      "shanghai": {
+        "gas": 511630,
+        "frameGas": 507819
       },
       "designEstimate": {
         "prague": "≈ 0.40M",
@@ -197,13 +230,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 397263,
-        "frameGas": 393523
+        "gas": 420836,
+        "frameGas": 417096
       },
       "amsterdam": {
-        "gas": 1062103,
-        "frameGas": 372923,
+        "gas": 1075776,
+        "frameGas": 386596,
         "frameStateGas": 685440
+      },
+      "shanghai": {
+        "gas": 426063,
+        "frameGas": 422279
       },
       "designEstimate": {
         "prague": "≈ 0.38M",
@@ -219,13 +256,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 432363,
-        "frameGas": 428595
+        "gas": 455938,
+        "frameGas": 452168
       },
       "amsterdam": {
-        "gas": 1111605,
-        "frameGas": 422395,
+        "gas": 1125279,
+        "frameGas": 436068,
         "frameStateGas": 685440
+      },
+      "shanghai": {
+        "gas": 461165,
+        "frameGas": 457351
       },
       "designEstimate": {
         "prague": "≈ 0.38M",
@@ -241,13 +282,17 @@
       },
       "conditions": "same target, not a different old target",
       "prague": {
-        "gas": 497724,
-        "frameGas": 493981
+        "gas": 521297,
+        "frameGas": 517554
       },
       "amsterdam": {
-        "gas": 1352893,
-        "frameGas": 467869,
+        "gas": 1366577,
+        "frameGas": 481554,
         "frameStateGas": 881280
+      },
+      "shanghai": {
+        "gas": 526536,
+        "frameGas": 522749
       },
       "designEstimate": {
         "prague": "≈ 0.41M",
@@ -263,13 +308,17 @@
       },
       "conditions": "as the suite runs it",
       "prague": {
-        "gas": 440805,
-        "frameGas": 437067
+        "gas": 464378,
+        "frameGas": 460640
       },
       "amsterdam": {
-        "gas": 1281052,
-        "frameGas": 396033,
+        "gas": 1294725,
+        "frameGas": 409706,
         "frameStateGas": 881280
+      },
+      "shanghai": {
+        "gas": 469605,
+        "frameGas": 465823
       },
       "designEstimate": {
         "prague": "≈ 0.40M",
@@ -285,13 +334,17 @@
         "label": "recipe bind before its parent and name publish"
       },
       "prague": {
-        "gas": 1416193,
-        "frameGas": 1410766
+        "gas": 1444752,
+        "frameGas": 1439325
       },
       "amsterdam": {
-        "gas": 5154065,
-        "frameGas": 1035998,
+        "gas": 5172724,
+        "frameGas": 1054657,
         "frameStateGas": 4112640
+      },
+      "shanghai": {
+        "gas": 1465781,
+        "frameGas": 1459992
       }
     },
     {
@@ -301,13 +354,17 @@
         "label": "recipe place under a withdrawn directory"
       },
       "prague": {
-        "gas": 994792,
-        "frameGas": 990484
+        "gas": 1020028,
+        "frameGas": 1015719
       },
       "amsterdam": {
-        "gas": 3441086,
-        "frameGas": 792938,
+        "gas": 3456433,
+        "frameGas": 808285,
         "frameStateGas": 2643840
+      },
+      "shanghai": {
+        "gas": 1030533,
+        "frameGas": 1026074
       }
     },
     {
@@ -317,13 +374,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -333,13 +394,17 @@
         "label": "recipe create + root (no binds)"
       },
       "prague": {
-        "gas": 679943,
-        "frameGas": 675633
+        "gas": 705178,
+        "frameGas": 700868
       },
       "amsterdam": {
-        "gas": 2290769,
-        "frameGas": 523899,
+        "gas": 2306104,
+        "frameGas": 539234,
         "frameStateGas": 1762560
+      },
+      "shanghai": {
+        "gas": 715943,
+        "frameGas": 711359
       }
     },
     {
@@ -349,13 +414,17 @@
         "label": "recipe publish alias"
       },
       "prague": {
-        "gas": 563111,
-        "frameGas": 559359
+        "gas": 586672,
+        "frameGas": 582920
       },
       "amsterdam": {
-        "gas": 1829357,
-        "frameGas": 454725,
+        "gas": 1843030,
+        "frameGas": 468398,
         "frameStateGas": 1370880
+      },
+      "shanghai": {
+        "gas": 592215,
+        "frameGas": 588295
       }
     },
     {
@@ -365,13 +434,17 @@
         "label": "recipe publish grandchild"
       },
       "prague": {
-        "gas": 654340,
-        "frameGas": 650627
+        "gas": 677901,
+        "frameGas": 674188
       },
       "amsterdam": {
-        "gas": 2191434,
-        "frameGas": 523081,
+        "gas": 2205107,
+        "frameGas": 536754,
         "frameStateGas": 1664640
+      },
+      "shanghai": {
+        "gas": 683754,
+        "frameGas": 679749
       }
     },
     {
@@ -381,13 +454,17 @@
         "label": "recipe publish large child"
       },
       "prague": {
-        "gas": 1314534,
-        "frameGas": 1308284
+        "gas": 1338110,
+        "frameGas": 1331845
       },
       "amsterdam": {
-        "gas": 2643386,
-        "frameGas": 1168326,
+        "gas": 2657074,
+        "frameGas": 1181999,
         "frameStateGas": 1468800
+      },
+      "shanghai": {
+        "gas": 1375211,
+        "frameGas": 1353030
       }
     },
     {
@@ -397,13 +474,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -413,13 +494,17 @@
         "label": "recipe create + FOLDER bind before its name"
       },
       "prague": {
-        "gas": 1144645,
-        "frameGas": 1139777
+        "gas": 1171554,
+        "frameGas": 1166686
       },
       "amsterdam": {
-        "gas": 4163969,
-        "frameGas": 829821,
+        "gas": 4180966,
+        "frameGas": 846818,
         "frameStateGas": 3329280
+      },
+      "shanghai": {
+        "gas": 1187181,
+        "frameGas": 1182119
       }
     },
     {
@@ -429,13 +514,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -445,13 +534,17 @@
         "label": "recipe create + place"
       },
       "prague": {
-        "gas": 1143206,
-        "frameGas": 1138351
+        "gas": 1170103,
+        "frameGas": 1165248
       },
       "amsterdam": {
-        "gas": 4162518,
-        "frameGas": 828383,
+        "gas": 4179503,
+        "frameGas": 845368,
         "frameStateGas": 3329280
+      },
+      "shanghai": {
+        "gas": 1185730,
+        "frameGas": 1180681
       }
     },
     {
@@ -461,13 +554,17 @@
         "label": "recipe hide"
       },
       "prague": {
-        "gas": 447263,
-        "frameGas": 443525
+        "gas": 470837,
+        "frameGas": 467098
       },
       "amsterdam": {
-        "gas": 1207223,
-        "frameGas": 420125,
+        "gas": 1220897,
+        "frameGas": 433798,
         "frameStateGas": 783360
+      },
+      "shanghai": {
+        "gas": 476064,
+        "frameGas": 472281
       }
     },
     {
@@ -477,13 +574,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -493,13 +594,17 @@
         "label": "recipe create + name + place"
       },
       "prague": {
-        "gas": 1142490,
-        "frameGas": 1137635
+        "gas": 1169387,
+        "frameGas": 1164532
       },
       "amsterdam": {
-        "gas": 4161802,
-        "frameGas": 827667,
+        "gas": 4178799,
+        "frameGas": 844664,
         "frameStateGas": 3329280
+      },
+      "shanghai": {
+        "gas": 1185014,
+        "frameGas": 1179965
       }
     },
     {
@@ -509,13 +614,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -525,13 +634,17 @@
         "label": "recipe realm-notice/1 frozen"
       },
       "prague": {
-        "gas": 607969,
-        "frameGas": 604210
+        "gas": 631542,
+        "frameGas": 627783
       },
       "amsterdam": {
-        "gas": 2042755,
-        "frameGas": 472276,
+        "gas": 2056428,
+        "frameGas": 485949,
         "frameStateGas": 1566720
+      },
+      "shanghai": {
+        "gas": 637321,
+        "frameGas": 633270
       }
     },
     {
@@ -541,13 +654,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -557,13 +674,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -573,13 +694,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -589,13 +714,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -605,13 +734,17 @@
         "label": "recipe a folder at two names with a file inside"
       },
       "prague": {
-        "gas": 2665540,
-        "frameGas": 2657856
+        "gas": 2700735,
+        "frameGas": 2693051
       },
       "amsterdam": {
-        "gas": 9922910,
-        "frameGas": 1885786,
+        "gas": 9948205,
+        "frameGas": 1911081,
         "frameStateGas": 8029440
+      },
+      "shanghai": {
+        "gas": 2742552,
+        "frameGas": 2734206
       }
     },
     {
@@ -621,13 +754,17 @@
         "label": "recipe release one placement of a non-empty folder"
       },
       "prague": {
-        "gas": 449991,
-        "frameGas": 446290
+        "gas": 473564,
+        "frameGas": 469863
       },
       "amsterdam": {
-        "gas": 1209951,
-        "frameGas": 422890,
+        "gas": 1223624,
+        "frameGas": 436563,
         "frameStateGas": 783360
+      },
+      "shanghai": {
+        "gas": 478791,
+        "frameGas": 475046
       }
     },
     {
@@ -637,13 +774,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -653,13 +794,17 @@
         "label": "recipe create file without placement"
       },
       "prague": {
-        "gas": 1108116,
-        "frameGas": 1103248
+        "gas": 1135013,
+        "frameGas": 1130145
       },
       "amsterdam": {
-        "gas": 4039308,
-        "frameGas": 803080,
+        "gas": 4056305,
+        "frameGas": 820077,
         "frameStateGas": 3231360
+      },
+      "shanghai": {
+        "gas": 1150888,
+        "frameGas": 1145702
       }
     },
     {
@@ -669,13 +814,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     },
     {
@@ -685,13 +834,17 @@
         "label": "recipe root seed (PUBLISH directory)"
       },
       "prague": {
-        "gas": 665467,
-        "frameGas": 661760
+        "gas": 689028,
+        "frameGas": 685321
       },
       "amsterdam": {
-        "gas": 2430933,
-        "frameGas": 468826,
+        "gas": 2444606,
+        "frameGas": 482499,
         "frameStateGas": 1958400
+      },
+      "shanghai": {
+        "gas": 694571,
+        "frameGas": 690696
       }
     }
   ],
@@ -700,11 +853,12 @@
       "row": "Read: FilesPageReader.listDirectory, the seeded folder docs/ (one page, limit 32, one principal, unbound basis)",
       "source": {
         "fixture": "the fixture instance's journal (fixture.json) reads",
-        "to": "0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf",
+        "to": "0xF72EE3855824294fec10085537A4b16a68A9fA02",
         "function": "listDirectory"
       },
+      "schedule": "prague",
       "prague": {
-        "estimateGas": 704258,
+        "estimateGas": 708323,
         "calldataBytes": 548,
         "returndataBytes": 2240,
         "rpcCalls": 1
@@ -715,11 +869,12 @@
       "row": "Read: LedgerReads.record of the seeded file's files-root/1 record",
       "source": {
         "fixture": "the fixture instance's journal (fixture.json) reads",
-        "to": "0x76E3Fb2DF9cbce48C4819b2C51c17216668E9366",
+        "to": "0xe289F49A25808e46c103d2D210f2f0D6FE4E232a",
         "function": "record"
       },
+      "schedule": "prague",
       "prague": {
-        "estimateGas": 91620,
+        "estimateGas": 94159,
         "calldataBytes": 68,
         "returndataBytes": 576,
         "rpcCalls": 1
@@ -732,55 +887,56 @@
         "suite": "test/readers/LargeDirectory.t.sol",
         "test": "test_large_directory_cold_at_a_30M_call()"
       },
-      "prague": {
+      "schedule": "shanghai",
+      "shanghai": {
         "calls": 6,
         "rows": 1000,
-        "maxGasPerPage": 29900162,
-        "totalGas": 160534213,
-        "maxReturndataBytesPerPage": 72800,
+        "maxGasPerPage": 29842959,
+        "totalGas": 161088238,
+        "maxReturndataBytesPerPage": 72416,
         "totalReturndataBytes": 389664,
         "pages": [
           {
             "page": 1,
             "rows": 186,
             "scanStatus": 3,
-            "gas": 29218638,
+            "gas": 29323500,
             "returndataBytes": 72416
           },
           {
             "page": 2,
             "rows": 185,
             "scanStatus": 3,
-            "gas": 29359362,
+            "gas": 29464235,
             "returndataBytes": 72032
           },
           {
             "page": 3,
             "rows": 184,
             "scanStatus": 3,
-            "gas": 29486782,
+            "gas": 29591108,
             "returndataBytes": 71648
           },
           {
             "page": 4,
-            "rows": 184,
+            "rows": 183,
             "scanStatus": 3,
-            "gas": 29777850,
-            "returndataBytes": 71648
+            "gas": 29716312,
+            "returndataBytes": 71264
           },
           {
             "page": 5,
-            "rows": 187,
+            "rows": 186,
             "scanStatus": 3,
-            "gas": 29900162,
-            "returndataBytes": 72800
+            "gas": 29842959,
+            "returndataBytes": 72416
           },
           {
             "page": 6,
-            "rows": 74,
+            "rows": 76,
             "scanStatus": 1,
-            "gas": 12791419,
-            "returndataBytes": 29120
+            "gas": 13150124,
+            "returndataBytes": 29888
           }
         ]
       }
@@ -791,11 +947,12 @@
         "suite": "test/readers/LargeDirectory.t.sol",
         "test": "test_large_directory_in_pages_of_100_rows()"
       },
-      "prague": {
+      "schedule": "shanghai",
+      "shanghai": {
         "calls": 11,
         "rows": 1000,
-        "maxGasPerPage": 15574632,
-        "totalGas": 154970066,
+        "maxGasPerPage": 15640326,
+        "totalGas": 155629355,
         "maxReturndataBytesPerPage": 39392,
         "totalReturndataBytes": 394624,
         "pages": [
@@ -803,77 +960,77 @@
             "page": 1,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15141193,
+            "gas": 15206329,
             "returndataBytes": 39392
           },
           {
             "page": 2,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15188684,
+            "gas": 15254379,
             "returndataBytes": 39392
           },
           {
             "page": 3,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15246904,
+            "gas": 15312598,
             "returndataBytes": 39392
           },
           {
             "page": 4,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15282169,
+            "gas": 15347864,
             "returndataBytes": 39392
           },
           {
             "page": 5,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15340413,
+            "gas": 15406107,
             "returndataBytes": 39392
           },
           {
             "page": 6,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15375910,
+            "gas": 15441605,
             "returndataBytes": 39392
           },
           {
             "page": 7,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15422780,
+            "gas": 15488475,
             "returndataBytes": 39392
           },
           {
             "page": 8,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15481006,
+            "gas": 15546700,
             "returndataBytes": 39392
           },
           {
             "page": 9,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15516521,
+            "gas": 15582216,
             "returndataBytes": 39392
           },
           {
             "page": 10,
             "rows": 100,
             "scanStatus": 2,
-            "gas": 15574632,
+            "gas": 15640326,
             "returndataBytes": 39392
           },
           {
             "page": 11,
             "rows": 0,
             "scanStatus": 1,
-            "gas": 1399854,
+            "gas": 1402756,
             "returndataBytes": 704
           }
         ]
@@ -885,55 +1042,56 @@
         "suite": "test/readers/LargeDirectory.t.sol",
         "test": "test_large_directory_warm_at_a_30M_call()"
       },
-      "prague": {
+      "schedule": "shanghai",
+      "shanghai": {
         "calls": 6,
         "rows": 1000,
-        "maxGasPerPage": 29894375,
-        "totalGas": 160500467,
-        "maxReturndataBytesPerPage": 72800,
+        "maxGasPerPage": 29850611,
+        "totalGas": 161126842,
+        "maxReturndataBytesPerPage": 72416,
         "totalReturndataBytes": 389664,
         "pages": [
           {
             "page": 1,
             "rows": 186,
             "scanStatus": 3,
-            "gas": 29212859,
+            "gas": 29331152,
             "returndataBytes": 72416
           },
           {
             "page": 2,
             "rows": 185,
             "scanStatus": 3,
-            "gas": 29353591,
+            "gas": 29471824,
             "returndataBytes": 72032
           },
           {
             "page": 3,
             "rows": 184,
             "scanStatus": 3,
-            "gas": 29481019,
+            "gas": 29598634,
             "returndataBytes": 71648
           },
           {
             "page": 4,
-            "rows": 184,
+            "rows": 183,
             "scanStatus": 3,
-            "gas": 29772087,
-            "returndataBytes": 71648
+            "gas": 29723775,
+            "returndataBytes": 71264
           },
           {
             "page": 5,
-            "rows": 187,
+            "rows": 186,
             "scanStatus": 3,
-            "gas": 29894375,
-            "returndataBytes": 72800
+            "gas": 29850611,
+            "returndataBytes": 72416
           },
           {
             "page": 6,
-            "rows": 74,
+            "rows": 76,
             "scanStatus": 1,
-            "gas": 12786536,
-            "returndataBytes": 29120
+            "gas": 13150846,
+            "returndataBytes": 29888
           }
         ]
       }
@@ -944,41 +1102,42 @@
         "suite": "test/readers/LargeDirectory.t.sol",
         "test": "test_large_directory_warm_at_a_50M_call()"
       },
-      "prague": {
+      "schedule": "shanghai",
+      "shanghai": {
         "calls": 4,
         "rows": 1000,
-        "maxGasPerPage": 50825944,
-        "totalGas": 165431831,
-        "maxReturndataBytesPerPage": 118880,
+        "maxGasPerPage": 50843447,
+        "totalGas": 166027050,
+        "maxReturndataBytesPerPage": 118496,
         "totalReturndataBytes": 387680,
         "pages": [
           {
             "page": 1,
             "rows": 304,
             "scanStatus": 3,
-            "gas": 49929720,
+            "gas": 50120890,
             "returndataBytes": 117728
           },
           {
             "page": 2,
-            "rows": 306,
+            "rows": 305,
             "scanStatus": 3,
-            "gas": 50467782,
-            "returndataBytes": 118496
+            "gas": 50482691,
+            "returndataBytes": 118112
           },
           {
             "page": 3,
-            "rows": 307,
+            "rows": 306,
             "scanStatus": 3,
-            "gas": 50825944,
-            "returndataBytes": 118880
+            "gas": 50843447,
+            "returndataBytes": 118496
           },
           {
             "page": 4,
-            "rows": 83,
+            "rows": 85,
             "scanStatus": 1,
-            "gas": 14208385,
-            "returndataBytes": 32576
+            "gas": 14580022,
+            "returndataBytes": 33344
           }
         ]
       }
@@ -986,13 +1145,14 @@
   ],
   "fixtureReceipts": {
     "hardfork": "osaka",
+    "feeSchedule": "prague",
     "chainId": 31337,
-    "startedAt": "2026-12-01T22:31:31.218Z",
-    "instance": "gasrep",
+    "startedAt": "2026-12-05T10:48:20.542Z",
+    "instance": "sample",
     "rows": [
       {
         "row": "Genesis code deposit (every CREATE2 of G1–G19 + RealmGenesis.run)",
-        "gasUsed": 46490876,
+        "gasUsed": 46640114,
         "transactions": 30
       },
       {
@@ -1002,12 +1162,12 @@
       },
       {
         "row": "Readers and views (R0 KeysView, R1 LensReader, R2 FilesPageReader, R3–R4 ReaderDirectory.list, R5a EfsWeb3Content, R5 EfsWeb3Gateway, R6 TopicMineReader, R7 TopicEveryoneReader, R8 TopicLookupReader, R9–R11 ReaderDirectory.list)",
-        "gasUsed": 24276869,
+        "gasUsed": 24396272,
         "transactions": 13
       },
       {
         "row": "Activation (genesis, G20)",
-        "gasUsed": 4429265,
+        "gasUsed": 4438335,
         "design": {
           "prague": "≈ 1.1–1.9M",
           "amsterdam": "≈ 3.5–4.3M"
@@ -1015,7 +1175,7 @@
       },
       {
         "row": "Activation (the guard capability b0, same code, G20b)",
-        "gasUsed": 675747
+        "gasUsed": 677771
       },
       {
         "row": "Described registration, NATIVE (G21.0)",
@@ -1123,31 +1283,31 @@
       },
       {
         "row": "Seed seed root (PUBLISH files-directory/1)",
-        "gasUsed": 661070
+        "gasUsed": 670106
       },
       {
         "row": "Seed seed folder docs/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
-        "gasUsed": 1313320
+        "gasUsed": 1335906
       },
       {
         "row": "Seed seed file docs/readme.txt (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "gasUsed": 1700917
+        "gasUsed": 1737033
       },
       {
         "row": "Seed seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
-        "gasUsed": 12561899
+        "gasUsed": 12609327
       },
       {
         "row": "Seed seed docs/big.bin publication 2/2 (9 actions, 4351 body bytes)",
-        "gasUsed": 5839762
+        "gasUsed": 5911534
       },
       {
         "row": "Seed seed docs/remote.txt (PUBLISH sentinel bytes, PUBLISH files-external/1, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "gasUsed": 2396645
+        "gasUsed": 2447073
       },
       {
         "row": "Seed seed docs/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "gasUsed": 2175184
+        "gasUsed": 2218766
       }
     ],
     "journal": [
@@ -1156,7 +1316,7 @@
         "label": "fund the factory deployer",
         "txHash": "0x1830051f0c7350759cca1c95276d6919fcc6144ea70a45d1e72eea3dc7784c26",
         "blockNumber": 1,
-        "blockHash": "0x0c2d4c8681e214c12a2b8137762c4ccb271a5ba3180e951bc4ab0f1486b9518b",
+        "blockHash": "0x59fe432cfa5552dd61a0b615bd16b7485604b5569cbf0faf9fd2813c45aaaf20",
         "gasUsed": 21000
       },
       {
@@ -1164,646 +1324,646 @@
         "label": "factory presigned tx",
         "txHash": "0xeddf9e61fb9d8f5111840daef55e5fde0041f5702856532cdbb5a02998033d26",
         "blockNumber": 2,
-        "blockHash": "0x0723e374c61074b2f2d0108696a46a03d615771c7d5db1134874b031c107ea2b",
+        "blockHash": "0x6f4a39bdc2054b033c5bceed0aab76c0d2f69a207cc3678348d5b1c38c1683a1",
         "gasUsed": 68137
       },
       {
         "id": "G1",
         "label": "LedgerIngress",
-        "txHash": "0xefbb81bb7d0e4ff4fee384f8345834cca7b6be922cf88d0160e4d61c4aef1d3b",
+        "txHash": "0xe391b96ce677c3134a43f0ea09f7b7abe3f885d45f8736c20e0f02888796c84d",
         "blockNumber": 3,
-        "blockHash": "0xa963fe037d02ce8f4c28ac9df6d213b966f8ee3e52047f5ef69e86fbeda86baf",
-        "gasUsed": 4176330
+        "blockHash": "0xa4a3ade858f409104b7bd8696c8e7937bda1baf05ecf3afb0ea978d39b3e1cf8",
+        "gasUsed": 4183075
       },
       {
         "id": "G2",
         "label": "LedgerApply",
-        "txHash": "0x51697709565758fa3d40a51d8082fea5cc4bb6b274cd6cfd6a1202b816ce008a",
+        "txHash": "0x59e307af8a0eaa6526d031641d914233fdd10a1fd07f2f463676a1c8bbbd898c",
         "blockNumber": 4,
-        "blockHash": "0xaef380d20f0d82b001d3100f7e82bd10ea1bf1023ba127994cc2f7dcd1fce46d",
+        "blockHash": "0xf1f45e9fa89325fc673f573bdad72d92b821fc8d4e222920d26ccc0c31fb7edb",
         "gasUsed": 1267045
       },
       {
         "id": "G2c",
         "label": "LedgerControl",
-        "txHash": "0x473bb2f7610aa751f07267647e6a2a2a1c74f56c05b98dd709454e902bc13036",
+        "txHash": "0xcee0a3c3efa4644349d570431cbae806a33c3c1c55b10161213cc498049a2683",
         "blockNumber": 5,
-        "blockHash": "0x456664e46e9b4ec4bd12912fa488065b60d009db282769f0459e63cda98f95a2",
-        "gasUsed": 4036275
+        "blockHash": "0x06ee90a8dcb3147b817f222fc07bf2d7ab6b7f91a5ddf591475cc6c04977e15e",
+        "gasUsed": 4041456
       },
       {
         "id": "G3",
         "label": "LedgerReads",
-        "txHash": "0xba6515f22a000225ce58aa0a212d096940c4d58e2df2ee7a07ec66dea239c437",
+        "txHash": "0xa9399105539cbf1fe9f0ab0c55825081f324cb59bc846fd27cf5119603a48241",
         "blockNumber": 6,
-        "blockHash": "0x9507321f5d036e57380779c00bc8d0164fdea5bdf82430b2a33c4a2d40215aa2",
-        "gasUsed": 3148205
+        "blockHash": "0xe7ab9543bd9e8f281e494cc61c85a4cc675cc53236dfdf2c1f9e2fd5d6cd45a4",
+        "gasUsed": 3213000
       },
       {
         "id": "G4",
         "label": "LedgerViews",
-        "txHash": "0x45fc1d30ef3cfc8f97009b2bcdf0e444206ff91bd4b8c764c15088991de151a5",
+        "txHash": "0x9eeef2a4b046f95bc0b43bf2168dd2a01ab01c32f1133b0475a5ed5e68761ef5",
         "blockNumber": 7,
-        "blockHash": "0x6b3013a925f2dfa38760b039c635182e67a69af69416ae7cc7b115908463c89d",
-        "gasUsed": 4141335
+        "blockHash": "0xb2a9c4a7b520d0ae448db462797daefa9198fe52ff26deb89b2de32eaade7b4c",
+        "gasUsed": 4141299
       },
       {
         "id": "G5",
         "label": "DescriptorStore",
-        "txHash": "0xe356f1c084e91b4b458cc293a2c57753fb9dbc6f80e1c9fca0fb5cf3db5239a0",
+        "txHash": "0x43cfb17b172323b167ccf7cd8048ad6b3396503402f40e781bbb3821323f546c",
         "blockNumber": 8,
-        "blockHash": "0xedb22b70d9370ceb485742492527c6ca8eaac2458b2da45c5a270d27dd75c369",
+        "blockHash": "0x566e5ac3c9daad911eecf182ca683ffd3b03e7b3cedd9f8fe6bddeeaa76f92fa",
         "gasUsed": 217390
       },
       {
         "id": "G7",
         "label": "IndexReplayDecoder",
-        "txHash": "0xbfc39a2a1ae5ee4cf32e88463d2f814afdb0b6177c48ffc83216532d2415c874",
+        "txHash": "0x1e7219f64574c53829a51a79af3c0c54fdcb28c36777177629917c8d1a4f5e0d",
         "blockNumber": 9,
-        "blockHash": "0x20ae1b2c0a09d2921e486b35797d6744f2d5f4593e0f1f05f411f813c7bd60c5",
-        "gasUsed": 1261687
+        "blockHash": "0x3ad81fbd02941db40ced8341de74cabde77f760605a28882c6f08ef33be4fc4f",
+        "gasUsed": 1268823
       },
       {
         "id": "G8",
         "label": "ReaderDirectory",
-        "txHash": "0xb63ec1d7334ffab8725906b1c445b9782c284b7fbf748461b33b7f7d0d51c702",
+        "txHash": "0x9853a30dd444c26b2d0dc951f26ef6ed8721c67130381299183328d055b02649",
         "blockNumber": 10,
-        "blockHash": "0xa5916a83edad6451de1ed1a759fcf9a68967f8b2d685034bbb249d304d268843",
+        "blockHash": "0x9b5b25c498fbd70ec76136bc9ea77a2f375f3b268c1d78925a918f0140ec2b47",
         "gasUsed": 377313
       },
       {
         "id": "G10.4",
         "label": "FilesBytesRule",
-        "txHash": "0x4fbc22f1116764534a5f180d0fa62099545a9e0f49cf8b6410c7bd322e5f64a2",
+        "txHash": "0x1e7fcdf094eb270bc9e171240facacf7247342ffcabc3bd6ed02642d720cd57a",
         "blockNumber": 11,
-        "blockHash": "0xa22f51971ba8d391ececb1d70030dfadf75164834a166a5e678a93e1aa9bfe53",
+        "blockHash": "0x367dccb61c26c73dc08abdfcaf12291dcbb08113c21d6b4fde38a5485ce1277b",
         "gasUsed": 173432
       },
       {
         "id": "G10.9",
         "label": "FilesSpanRule",
-        "txHash": "0xd56374843d19b4978e5e3b678aa010f37dd93de04fb5d7f99f0ba83f1d8b7cb6",
+        "txHash": "0x0b1337140319b6bddaa102d0968756558e589e06233f82ca30f4835db3851eb1",
         "blockNumber": 12,
-        "blockHash": "0x98369a2a9a34b9c3b26897cb7e5f99b3b7086dde9dc0649f0132f6166ca13b97",
+        "blockHash": "0x25ba360beecaf10504354e51497847cd739f85d4818cc97a46f57f5eacd412ea",
         "gasUsed": 283232
       },
       {
         "id": "G10.5",
         "label": "FilesContentRule",
-        "txHash": "0x30b3105cc5e46ad66e977fcadf9d3781278b3335d5206269c63b86eab5978cc4",
+        "txHash": "0x98e60ff702963d27dc007d9c8405f5fb9a1101c57df0cab45b7bedc118fa57d0",
         "blockNumber": 13,
-        "blockHash": "0x5a345ca3ca2ca40abbd08353cc1c1397efc4e83391f7b3bed86f069f9bfa159e",
+        "blockHash": "0x4a355c8c7067367a55babfd98d04a892cdb68c6ff6591db1602061d476b3f0fb",
         "gasUsed": 506435
       },
       {
         "id": "G10.6",
         "label": "FilesExternalContentRule",
-        "txHash": "0x4cf487d1aaf0766ddd00b00926e246953faa8d98e0a4118e5eebf7dbf67947e2",
+        "txHash": "0x358ba6c79a0da0fcbb4efda39c41f574ca782eff90919fca3c55dc46a325fbcb",
         "blockNumber": 14,
-        "blockHash": "0xce1ab05eb88802fab5f2b6397a46be0e0748a17293b4957c346a967ac18a2b39",
+        "blockHash": "0x47b0aeb77378d20df903d18b3125d579db8f47f4f51702329ad061745cdbf468",
         "gasUsed": 567823
       },
       {
         "id": "G10.0",
         "label": "FilesRootRule",
-        "txHash": "0x3376229e91c6dd740f6a9f4d6cfe70399c8351763eeba45635fc37bfe573949e",
+        "txHash": "0x476bc0f6551da73662b02a5787c4b31c848a2d5c32154bd6c7e036bb033489f9",
         "blockNumber": 15,
-        "blockHash": "0xa5006375f13a3a81ff0ab0c3a0ee179f933f5ef36f99780d2736a350b737d61b",
+        "blockHash": "0x539aceba994bbb7c14faad3e51562f5aee2904f72bd90a11180a95a1a5a5d3b1",
         "gasUsed": 350103
       },
       {
         "id": "G10.1",
         "label": "FilesChildRule",
-        "txHash": "0x4026b7acf9c809575e30194f72932c4bc4129508d388f050a39bcf2adad5f514",
+        "txHash": "0xae5801879748e0f4518efcfc2db3e88432fb5180890588a4a20ab4d51b8111cf",
         "blockNumber": 16,
-        "blockHash": "0x9e6a5b4270bd2965d93d630f131ae7c2da1ba25c6fec587d20d728e53c78c273",
+        "blockHash": "0x2710c56895d106c285ba3981a13b7ab6a60643a9ab21a10138c4708e50cf5761",
         "gasUsed": 407755
       },
       {
         "id": "G10.2",
         "label": "FilesDirectoryRule",
-        "txHash": "0xe79d7203cf10be01070597f7bc5384b5765640bf7051be28543ed6bb5fa1dd60",
+        "txHash": "0xe5e6da271a079af46c4d7cbce27d824c934cd996ef6d58266feb03890b8ff465",
         "blockNumber": 17,
-        "blockHash": "0xafda0aad28f8c898d4b5cbf53028a808e16d7f23c7008a9457970d6addc6bca6",
+        "blockHash": "0x6dde2d1f1317ba1e5a83ec1825a822812a5b7afb6ba03b420b5a1a9aaa8a8ebc",
         "gasUsed": 169092
       },
       {
         "id": "G10.3",
         "label": "FilesNameRule",
-        "txHash": "0x916c88b9f8f7fb3e9b2b0d8ff070686cfd4754cdd6c07618a0998ba1300182ad",
+        "txHash": "0xd36315e588bc8e9d873623453388a119fce20662f2a5c3972d8ad2a95364b798",
         "blockNumber": 18,
-        "blockHash": "0x3c8f527e0d4d8466329c63d0477a959ab3cdc3f4919cc07b4c0664dff79d703d",
+        "blockHash": "0xa916ce8916f5d4b6a065c546134802246f7e87a042895a95bea1913062aa7314",
         "gasUsed": 405870
       },
       {
         "id": "G10.8",
         "label": "RealmNoticeRule",
-        "txHash": "0x8a2b805d227d918daf2b4dc79afbb5908393842d2490336931c4abbc02ec4530",
+        "txHash": "0x55645e76c74399533d9a322e2486bf6ef41235edc1e6dd0309100fecb8acacf5",
         "blockNumber": 19,
-        "blockHash": "0xacc88f2346e9c600d390727c9f506f38c1b5e94aa0d8c723d264f05794d9ef9c",
+        "blockHash": "0xf2d9153e6b0c1877840cc83396cfaf544a4fcb7676380ab9dadbf75857801b61",
         "gasUsed": 354535
       },
       {
         "id": "G10.7",
         "label": "DirectoryAliasRule",
-        "txHash": "0x0aa7ba32acbc31fcb02c3d4a60271f7bbeabe2e6bf3eeaa9b2f373ab050123d6",
+        "txHash": "0x640902b45e5eec02278b10b9f03db37a874535466247d62a5f5cc356a33bbbe4",
         "blockNumber": 20,
-        "blockHash": "0x4c7f6c476fbfc8da763d922a77b821762cf8510ce353388557ce29e16ff03d12",
+        "blockHash": "0xae17d8803eddffaf2e474eaa5c4605663cf50c8e8235b1fec0490a24a9fc46ed",
         "gasUsed": 308584
       },
       {
         "id": "G10.10",
         "label": "TopicWordRule",
-        "txHash": "0x471724f2c9feeea754ff3ce2d4a48d2826b7512affdebeed98bfcfb225148871",
+        "txHash": "0xea8184f4e3138354e9e2a24a54ebaf3c1386db7abba8dfa0b300adda89e78a60",
         "blockNumber": 21,
-        "blockHash": "0x1b51d7c7878f95767d2f9cd38e55fbf0b960698b2e13c938b852c5d8bebcac1b",
+        "blockHash": "0x28a2b3f537b79464a8c0896a8b4e2058e3174ac4d99b08ac872de23d98feade9",
         "gasUsed": 471259
       },
       {
         "id": "G10.11",
         "label": "TopicRule",
-        "txHash": "0x686486d64967c16a7aac24cc4e89281436bde44fc2186bd92c8e46c7af3863be",
+        "txHash": "0xa3793ef591fec4dead76903f2a0f5af5035741fd447de25d33af1f2ce6ce91e7",
         "blockNumber": 22,
-        "blockHash": "0x5b3704bf32543dea6582160b836dac17774f87d0369c08659e7b1146339733ad",
+        "blockHash": "0x5bb21abdfd9fb44d4172f8b93df7f5f82a3afcaa54539b10d29704a0c34bd2cd",
         "gasUsed": 211954
       },
       {
         "id": "G10.12",
         "label": "TextRule",
-        "txHash": "0xf3e6f70ca87fea57639447af12f3d2b1cd41a65e49f637fe5095965a5d6572f8",
+        "txHash": "0x7dc4f146aa5242b9cba3b055e748f387e7d09e13bdd94bd142d7ac52a2f36de9",
         "blockNumber": 23,
-        "blockHash": "0x6465d34e672c7877accc680af201102eb3d20bacd2a7436e444775610ecd613c",
+        "blockHash": "0x7f5cd0eac203e4f70a11ea464417bcc7a5b8321497109b0e7380f21b503d5f4d",
         "gasUsed": 436393
       },
       {
         "id": "G10.policy",
         "label": "RefuseAllPolicy",
-        "txHash": "0x40e42a0f8c19cff775cd5f9733f95106c03bd0b28f51c451189273413fb48301",
+        "txHash": "0x307f7ee8aabf2fee933cbbe202ed6417f9022409637537da312eb5bba73ef9b1",
         "blockNumber": 24,
-        "blockHash": "0xdb2e8736829fbd0d788b44a464a0cac40e7aa05096f14d244f111e59c3d09598",
+        "blockHash": "0xa03782dfc9d1b2629a0a1e7083ba0c0f9573ec127535794b82bbb52ef60b3064",
         "gasUsed": 111284
       },
       {
         "id": "G11.0",
         "label": "DescriptorStore",
-        "txHash": "0xfde153d1aca345d2aa0d58c8c18b0e820cb144245e122c7040205d44307386f6",
+        "txHash": "0x1a9eaa269bebe2d18db12d1d9fada9c72e965503e445f6dbdfbaabe1771003d4",
         "blockNumber": 25,
-        "blockHash": "0x00f441427e8d7b4830f3738451671c3b2fbcbf3c71975207b3edf2bda7096420",
+        "blockHash": "0xd1d8664ea643b129c7c2f0f07b0bf243573849d892820737abbca6ad7ae5b8a4",
         "gasUsed": 145555
       },
       {
         "id": "G11.1",
         "label": "DescriptorStore",
-        "txHash": "0x8a8f4118f2b5bd34628728cba772b577e6281b58cb16ae70d79a498f6c4ae7d0",
+        "txHash": "0xada4a31ee9922f3f308c7ad1129341660e296771fd476eaae0dc7eb2e854d0f2",
         "blockNumber": 26,
-        "blockHash": "0x8b843927587e8a410047a27c041e4b146a83b1c7ddd3d672519d51aa94e6916a",
+        "blockHash": "0x6ed2270c53232f081ce6343bf3056de00d2ed484cfbe9a338939086596149bb3",
         "gasUsed": 185821
       },
       {
         "id": "G11.2",
         "label": "DescriptorStore",
-        "txHash": "0x63d9ad80345ec9909e82cfd11c3d91756b6335ec836246acc8c859fcd72c64f7",
+        "txHash": "0xb3d92fdffcbb3e6202db6e2bea103736308f924b4314654a9d360490267fc73b",
         "blockNumber": 27,
-        "blockHash": "0x7ce60b663152f8d31e3ab2b2a9e314896ee02cd8757ffd70721c3f0558dbb597",
+        "blockHash": "0xf7193a7fdd5d8c7fd6db5a0b0df221a2a413f82e96f0c82a91a3ffce38d6fc99",
         "gasUsed": 140739
       },
       {
         "id": "G11.3",
         "label": "DescriptorStore",
-        "txHash": "0x1d8d0b764536d8bd143a9d811e6f499010ec1c3256484e92147b0b285e3190ef",
+        "txHash": "0xa9312e1f4f172f3b7b17664b6449dfdd6c540eef259442d84bc1a34c50f4ea79",
         "blockNumber": 28,
-        "blockHash": "0x2b2469e86645e98be7ab364c07aa1400bd5c21b21e469bf1141beddd824cf875",
+        "blockHash": "0x1ef7ea59a33dc65604bb9bde135564254683eca04afa8e9625adfe0edfa9e319",
         "gasUsed": 132091
       },
       {
         "id": "G11.4",
         "label": "DescriptorStore",
-        "txHash": "0x4ca925017cf7bfb0b7f681228757211e02a870c11b4e502ad9334fad42afbee3",
+        "txHash": "0x41881bee1388bbae88fdefd47a16974d7376f6cda82529b90d38f77291aacb5e",
         "blockNumber": 29,
-        "blockHash": "0xcc7d8e0ff2bdf53b92c9d644e85cb810c19481ba30b24a8908918ce9f4e8c784",
+        "blockHash": "0x42b6f104b877794016f564a6082b08ee2b0ae38cf1906b570e2c4d35e5fe0cd2",
         "gasUsed": 129123
       },
       {
         "id": "G11.5",
         "label": "DescriptorStore",
-        "txHash": "0x42f7b87843f13b93e509a4de8983b7bd5c30ec04130ef72eb47a32aa089560d5",
+        "txHash": "0xbe5a6c6fa63f698f39bb89bb944679675513e782ccdbf93a9d233df451960715",
         "blockNumber": 30,
-        "blockHash": "0x51e47e558d4056ff7b5fc181038b82b1dfddc978f67ced5515413a90e59e41e6",
+        "blockHash": "0x5f53c13787be6928b1c027435a8bf05aa993afc87d139d94942a16f919495996",
         "gasUsed": 222721
       },
       {
         "id": "G11.6",
         "label": "DescriptorStore",
-        "txHash": "0x207f4327ec9d83ac2d500e5016ee412efc7237684ec5e22c87c2a0c3602f500c",
+        "txHash": "0xbfb4365d9b1ac261b71ddd721769d4d612811a0665cf50c3e571547a48ba0653",
         "blockNumber": 31,
-        "blockHash": "0x6c2ff278077d869e6c41c63db5da5ada67027c467a4b7e751bf73d92873f6179",
+        "blockHash": "0x2e028b463d3aaffaf0f508c85183223621fdc0f7d8dacf37c9f892818a27b73e",
         "gasUsed": 193374
       },
       {
         "id": "G11.7",
         "label": "DescriptorStore",
-        "txHash": "0x9dd70d5a5ddcb47f5746513e0db8df5bf1431d247999e7daa656b671187b6315",
+        "txHash": "0xa58a2336a191754da814865118d62048910e1753cc6defe698d51e07d10a398c",
         "blockNumber": 32,
-        "blockHash": "0xb628ad1fbdab0bf2dfccd910e2c01fdcf7da335b9cbd9d85d670a730d64c9ac8",
+        "blockHash": "0x8dea0c7cd02ad3fea8619ddacffa7105a18cd1276968a30b9857bfffb3f54fc7",
         "gasUsed": 125367
       },
       {
         "id": "G11.8",
         "label": "DescriptorStore",
-        "txHash": "0x726b00484e86ebf3ca1468507b091d9226229c06ef9a11d1ed7f7ec36423c4c0",
+        "txHash": "0xab8dee07b3540309a4535e30a1224fed32b0d03700f317d85a11f7b944c9bd03",
         "blockNumber": 33,
-        "blockHash": "0xb8775f73bafd87b55eced9430e33cb5e929c1341fe82739ecf823d8fdef46930",
+        "blockHash": "0x8b83d224aa4d84678d7d99d002f125736ba96bcd1ab08800ad48fba7bb918778",
         "gasUsed": 124286
       },
       {
         "id": "G11.9",
         "label": "DescriptorStore",
-        "txHash": "0x508c7e602f18366874e033ee474b15379da1c39458b35619e3731392de5467cf",
+        "txHash": "0x74511fb6ae558814d47e39ecb9517e59cb515c3b0c8b1ac7f844f76b32c47ca8",
         "blockNumber": 34,
-        "blockHash": "0xd9143b6d4405df241270d02592df050ab4752a618d7a403c5c9171bc348e2567",
+        "blockHash": "0xad3a0bd5a64431f236cb6db0b035279e20538444ee8a8c9ff154ffdc81300012",
         "gasUsed": 211576
       },
       {
         "id": "G11.10",
         "label": "DescriptorStore",
-        "txHash": "0x3097a10f976b4241fca567a6f272294def713e7d9f3cf4d58adc230d98d66e59",
+        "txHash": "0x423eb10bbc18838c53f6030b0af24c0f7ad04605a31562ba59cdfcc761458149",
         "blockNumber": 35,
-        "blockHash": "0x8051f1950b52d6b4a293611005b518308ba9dde742089feb1a8d32d9f9025e77",
+        "blockHash": "0xe4d1201b392643259f24e16c43b230b56daf059226aa0a9422f288f64f607452",
         "gasUsed": 151863
       },
       {
         "id": "G11.11",
         "label": "DescriptorStore",
-        "txHash": "0xd3cd2781db1b100e0f0bc782730f55615e9aa343aa048d117284e47bfb082147",
+        "txHash": "0x5e8a31db0cb93c9362d8b94b80645f4c2d93695dc6a7b1d3d31cd27cc489b1b8",
         "blockNumber": 36,
-        "blockHash": "0xc19f6650e2689cfb1da5f8eac650b19b7af69dcf64f3842b810109da4aafd384",
+        "blockHash": "0x6ca8798cfe609fcd3b4db62d2a64053896f9b9252db0ccc4c7cd252793ed2fef",
         "gasUsed": 201058
       },
       {
         "id": "G11.12",
         "label": "DescriptorStore",
-        "txHash": "0xac7ed4e65435a4d1b1faff3679bb0c0d06a2ccc164f20e400db40745c638c603",
+        "txHash": "0x5e35c3ad027c692edd303cfb541ac968a25dd837b48e81575918a1ddd6f72ee1",
         "blockNumber": 37,
-        "blockHash": "0x5b48e95274d804c15ff6d2c9b23c92e182e0b809e0b3c8d022362a0cdec0fce4",
+        "blockHash": "0x47fbe48c4e87b8a6dfdbaf699c8749aeedfb1a3f8ebf61c9aab69e9a516c4cdd",
         "gasUsed": 138823
       },
       {
         "id": "G12",
         "label": "FilesFinalValidator",
-        "txHash": "0xf830fd7a2017a463be1120b2483cc288aa81546cb96bcea7bccc8877b2a253a7",
+        "txHash": "0xf50dc11789d2dadbefdc92f88595c5151fc00e17ff17459997e03d2fbe9cb979",
         "blockNumber": 38,
-        "blockHash": "0x11df1c9d6d3216ecfbaad7255616add553aa1c90cbf644b6805dede8cf50a60d",
+        "blockHash": "0xa5493a6e71b8b3a143fa65b86d42308a5a4741a108dd0b5bc253d6b6b02a3d92",
         "gasUsed": 1171761
       },
       {
         "id": "G13",
         "label": "LedgerCore",
-        "txHash": "0x2fa055a3b74e2c6c33611e9c2f93df95f9703d69faa12eb3f6fc34a6a34fc089",
+        "txHash": "0x0d9dd2213b8285d301f6dcc6d72a002491166b733a82eadec6a7843c4903bd5d",
         "blockNumber": 39,
-        "blockHash": "0x12113ad0a874342b138a71cfd65da8bf8c5101609471a0a7a7cdfc6eea18ae76",
-        "gasUsed": 3350115
+        "blockHash": "0x240c1fa128651cdfaff6836faba0f0b5cdce95e2dd579e0cfb92edc068923e03",
+        "gasUsed": 3361823
       },
       {
         "id": "G14",
         "label": "TypeRegistry",
-        "txHash": "0x534dae3f2d8ae9ad00aaaa6d3e8717c63ec7caf20af906a3d5015de32b14a8b4",
+        "txHash": "0xf76e308a199097899848c640d99e1dda6ab1e4a3c327958f8ab8a118fc50c179",
         "blockNumber": 40,
-        "blockHash": "0x2645ed8078feefef435a797fc9935972b267d2ac49685092aa7368e7c3ac86a7",
-        "gasUsed": 3442120
+        "blockHash": "0x7a9c701ca95bd3558e17aa89d52550f5b75f416cb4d9e675493dd7e7f33b0f26",
+        "gasUsed": 3449092
       },
       {
         "id": "G15",
         "label": "RealmGenesis",
-        "txHash": "0x7c7f22ee071838e82630d7f4b15156fe15111345eced58111f5a0f18ec5456f2",
+        "txHash": "0xa07cbf14ff311091b233deb0ec313e3ee90d679ac647777b6fc8334f79720dd4",
         "blockNumber": 41,
-        "blockHash": "0x549988dbf796df6470334f7256ee26ae8b5c208d14fddc21cce1599f77a38b18",
-        "gasUsed": 1171366
+        "blockHash": "0xad7411e92776e7a0faff671c68d3137e986bf64f8b672d19e33ac5fb4e2713eb",
+        "gasUsed": 1179188
       },
       {
         "id": "G16",
         "label": "PostingStore",
-        "txHash": "0x4a73dd60bda356ac48f426a13bbcd132f0d631a82a0bde54da5c8a9816bc717e",
+        "txHash": "0xaf6726d270da7a9c7e1caac2799d2f9e5aa5ffa70bae8c911a703461e7a692f2",
         "blockNumber": 42,
-        "blockHash": "0x1030455283b4b2cd8802e9aa099b47f1e7ae6d0db9de7ec706481b21503d7bdc",
+        "blockHash": "0x37fdb1caad0a6fd77c1aa06ca53742409e07445cd63c7d7be6c3f381d0b6ab87",
         "gasUsed": 1917724
       },
       {
         "id": "G17",
         "label": "BitmapStore",
-        "txHash": "0x472807985b197f4c94af93b6679bf6f73aa4133c850841b654026198b70f76d1",
+        "txHash": "0x94b1bdd2566985d164ea828918c9ed8bc1e20c7e2a2d68a7bc36ca66dc037e4a",
         "blockNumber": 43,
-        "blockHash": "0xb628164c2ea08ae038567d5b788a5da1c65641abad6b1790d006c3fe7bc3d793",
-        "gasUsed": 1869339
+        "blockHash": "0xdf99616fc6dbe61349d89351a361d42525f3adf2296a198ad1e0ec304a1b62af",
+        "gasUsed": 1869949
       },
       {
         "id": "G18",
         "label": "RealmGenesis",
-        "txHash": "0x6a0198466e87e82a724afda8408b42e1972bfb06ff00e95aa8306f6c3cdb88ba",
+        "txHash": "0x9c60ee3a69c09ba80928c15dc1527f32de1cbc2c0de4caa2b4d644f0ebf554c5",
         "blockNumber": 44,
-        "blockHash": "0x10fa4ee41ff6d986f21f34b45f3ef8dc74c93ca0a9964119ca1907783d7f7d47",
-        "gasUsed": 5141103
+        "blockHash": "0xc8bb5a974fc13584d6ff3f758762e395001b9f52ff8138f8165309c9e4c2c8df",
+        "gasUsed": 5164779
       },
       {
         "id": "G19a",
         "label": "IndexReads",
-        "txHash": "0xb851286f82b63d9a835504d4ca493f38cb764ea153939f5f93052466afa001cf",
+        "txHash": "0x57357a6d6f1fef7e240ddb4ecc9142287b276619a01780bee342499cb9828025",
         "blockNumber": 45,
-        "blockHash": "0xfda98f8d1d09cb3716c5e45737e69f6dfe1f0f8dfb89ab26793f03f927448f5d",
-        "gasUsed": 6011589
+        "blockHash": "0x93d59bc226cc055ec9ba3057fd0c4cfd8c64dd24dd887aab4d1084b1218b64d5",
+        "gasUsed": 6076717
       },
       {
         "id": "G19",
         "label": "RealmIndex",
-        "txHash": "0x2c7ea25ecc4250d10a74582f03410e3d7ad1723ebe9bb85844d5ad8c31ad24e4",
+        "txHash": "0xafed1baf387b24da2a7bfb86a301399f204398c90d62c3815c8e1befa64cd5a0",
         "blockNumber": 46,
-        "blockHash": "0xdfe4f09e0d7309757eb5f231a393558a9ab6b03f80b8115b9387f1a4562495d4",
-        "gasUsed": 5044017
+        "blockHash": "0x2c4ffe8911ddb0d0210b8c07f894463607585a7e1bafa9c35cbc819a5b732d41",
+        "gasUsed": 5058646
       },
       {
         "id": "G20",
         "label": "RealmController",
-        "txHash": "0xf4b4cdbe268f72edc255aa5029d44e097bbd8e688b3f86f17ddceb0f980c304c",
+        "txHash": "0xd41e17cf1dee7cd2be7eedd83ed7e46270a4dd27783e6f7b4b624be69dce949b",
         "blockNumber": 47,
-        "blockHash": "0x06a44657174a541455d6eb1a37413757a173f1c1f6c9b589329437d9afc8039f",
-        "gasUsed": 4429265
+        "blockHash": "0x212dc27ea3c3f8e154142ca6fba45124ade4027c12e367b9b651fcf7eb9c65bc",
+        "gasUsed": 4438335
       },
       {
         "id": "G20b",
         "label": "RealmController",
-        "txHash": "0x8caa2501360042376251c44d275767104ed8a085d81816bf309e023550732b03",
+        "txHash": "0xdab98d5e77417fca098c633a3f5a0592bae8328a0a9d62f642869791b34e7bfe",
         "blockNumber": 48,
-        "blockHash": "0xd50154e62fc92df49c180a935fb693a9c978aa7a85c6bb79f2b94f62b34ed772",
-        "gasUsed": 675747
+        "blockHash": "0x558c04fd5e898a1c0a1fcd9f6b8c93b268bebd54efe56e3e82e6bb758a70c958",
+        "gasUsed": 677771
       },
       {
         "id": "R0",
         "label": "KeysView",
-        "txHash": "0xf1237e1360395cca6a08ab977d3d26ea9393e5feb96d6e85b653db601576a547",
+        "txHash": "0xda918ed0887bbc0176bf4e193918a5b651bd58416061c25b6b843cba8cc04d7e",
         "blockNumber": 49,
-        "blockHash": "0x356041111b305229954c0f2cf47af8a93bbe8ca51628a93f8dfbed68869fa2a6",
+        "blockHash": "0x6b99e309e2bdbc0b0e5fae2a7f9080d5ae2a65347878c893c45c9c10ac91ecd3",
         "gasUsed": 381713
       },
       {
         "id": "R1",
         "label": "LensReader",
-        "txHash": "0xf785acc0a3f9a9fb95d38f814bde6324e096de0fa3f09630417b9ca501768f39",
+        "txHash": "0x889a8d9fa787a0fc3294e0a499079a8ed1773bae0ed2f990a51258105390fbb9",
         "blockNumber": 50,
-        "blockHash": "0x8c0aa8d352d7fb34be084db61f3df46849d000ee8b886ce90f72806a751463ce",
-        "gasUsed": 3837730
+        "blockHash": "0xda26ec279c64e5715fa2438bd55a5b82aa41fbd2d0828dda6563055ddd5a67e9",
+        "gasUsed": 3861751
       },
       {
         "id": "R2",
         "label": "FilesPageReader",
-        "txHash": "0x34f5d84a0c86d290a57b4688da0fa2bb8a0e40ec293b1f768f246a726312fbc6",
+        "txHash": "0xfb456e87be4571c4d24d9a8b60d36a3cb50712d683697fa0e1198f952fea3fbf",
         "blockNumber": 51,
-        "blockHash": "0xe4dc4a97b7366045a87edba911ae57402cefcfb1bc7dbd369beb20a942a7a0d7",
-        "gasUsed": 2814840
+        "blockHash": "0x731122f1891efa22ee04d7986e05c57bf2db517457f1320d5ee2e0c0564aaa2a",
+        "gasUsed": 2838914
       },
       {
         "id": "R3",
         "label": "list LensReader under efs/reader/lens/1",
-        "txHash": "0x291bf5a88dd32f5e7b179726a2ee99257bf9765c83106d8d049895abaa89e8aa",
+        "txHash": "0x2d7876229e28d0a34c868686a3266dc2867566063a29315e2f72b0c350b19a64",
         "blockNumber": 52,
-        "blockHash": "0x590042b62699f936d7bc3d206cd48aa5559132ed09cc20b52a9d91c0ce5a3563",
+        "blockHash": "0xbdfff6eb7d58b00ae02ac0b622f664e6cdcd78fb12d8bf0a80688717081f80df",
         "gasUsed": 164671
       },
       {
         "id": "R4",
         "label": "list FilesPageReader under efs/reader/files-page/1",
-        "txHash": "0x85731925ab3df09e2ac260e31b57a491ecc37ce03f20e0270746fb4b92545733",
+        "txHash": "0xf0acc7edd9ec3e5f6fbc4dacca5c9d65b68ec2469fd03d2d13a09b5f28b2e38e",
         "blockNumber": 53,
-        "blockHash": "0xd2eaa13822a6329e77b9607ba2c0fc7d0f85af80fa61f92d114f1c99a82d1a32",
+        "blockHash": "0xa0881c820ae478336a30b901d55f7fb0aabff00bc0e2a364da4d6e1ac02338b4",
         "gasUsed": 164429
       },
       {
         "id": "G21.0",
         "label": "TypeRegistry",
-        "txHash": "0x65cb7d7c5d808e428881d03b482ac38d8eded96b051438642b0b2ab12cc89165",
+        "txHash": "0x7823a340135a5b37ae386df8d8caf0ff7d7ccebf9f3a98e3d67057924e32e69f",
         "blockNumber": 54,
-        "blockHash": "0xc467c3ba0f68624c13777a456cbf21786f66b02ee2a5af450873e75e7246a9db",
+        "blockHash": "0xfd3eedaa675efceb9b844086e38a08615f58011353b7d067450ea368d9b8c34a",
         "gasUsed": 260616
       },
       {
         "id": "G21.1",
         "label": "TypeRegistry",
-        "txHash": "0xa115e33406be281cff3debb40e24526e8780dab11fa89b04134dd86e83b79df6",
+        "txHash": "0xe9ed9bbd55d49ef6b758f2524a4787d2de6453e62de261f8a89ca3418b3e3e73",
         "blockNumber": 55,
-        "blockHash": "0x33eeeef06577bcc16c2644110dc920cd3b7f45f2ed2c430b6eb084cea5d4560e",
+        "blockHash": "0x7805a3bab2b308292df8be172d9121a5fbbc1fed00a7a3ee470df4ece05d7b06",
         "gasUsed": 250626
       },
       {
         "id": "G21.2",
         "label": "TypeRegistry",
-        "txHash": "0xf0651d1978d7a5d37ca9c3be99a75bddf8f01e58b5de40820f6c04526b56dbe5",
+        "txHash": "0x9a4a31b943d564640ffc561348cb4f928d2df42bb8614a62d4959509f8a93f2e",
         "blockNumber": 56,
-        "blockHash": "0x6fc6b149e20d984119c932b57aaf6ad15997f0be196cf5b137328074f08db525",
+        "blockHash": "0x14d674f942b74316f997d575b1108406a963a18e0be5786b49b829d7a64614c8",
         "gasUsed": 243100
       },
       {
         "id": "G21.3",
         "label": "TypeRegistry",
-        "txHash": "0xdc5423d9cccad3b87e88cc61a2e596e353ff5f9a6d80e52ebdbd2a20b5595c8e",
+        "txHash": "0x14cf0f0f6c786ab544ffde56d731dda122b79c0f078b74c2a664ac2804e53c85",
         "blockNumber": 57,
-        "blockHash": "0x3bd833a856f627ac5d1588270d5ede163629e1ef2852bcddfa3b193672667926",
+        "blockHash": "0xd839f153c170eb7b5f93858cdf3b4d5ace78eacb745d9b9c3a7b2f75a0a89a4d",
         "gasUsed": 242435
       },
       {
         "id": "G21.4",
         "label": "TypeRegistry",
-        "txHash": "0x5634c6e01fb90bf0378494227c3c8d9a22383d8f7e2dcc18a4fb335a41f3cecf",
+        "txHash": "0x5cd76dd538b7462bd299ce428e856e567e3a8ae30b374619b3c6550f533aae2a",
         "blockNumber": 58,
-        "blockHash": "0x376c9b06bd6d069a3bcd0e4748ddcca2c91209d62169f9ec64946c3cdb1a8f85",
+        "blockHash": "0x36a244ec0ce34ff7b67189970e5f983541bc2b12fe1529a248197093da26bab5",
         "gasUsed": 242267
       },
       {
         "id": "G21.5",
         "label": "TypeRegistry",
-        "txHash": "0x26c3d383f4f5c7ab8a0c5bc2e9b0f509f9eb3f8f54cee1e8850d7c70da6c0035",
+        "txHash": "0x8b758c1e53622b6af670b3e0facb2270ee3d4ce0a13bcc3626cdcfb2200c51c0",
         "blockNumber": 59,
-        "blockHash": "0x5388c5bae2f624880edc848dd94b8c360100209503d393e6088e5dea9b17a2fc",
+        "blockHash": "0xf1d654b0977069e83880584ec95fa03f54272082ad01bb2e1296bac086642564",
         "gasUsed": 253671
       },
       {
         "id": "G21.6",
         "label": "TypeRegistry",
-        "txHash": "0x7a362b423e8275aac278c7c22ac68c1d6f525523846ade7982621b9b1ebd5982",
+        "txHash": "0x6dcc9bfdf8e4cb3f4e68e4bd70f4e71f0fed29843a15bd25ad4f40430984aaab",
         "blockNumber": 60,
-        "blockHash": "0x30ab18e096195a42a90544f0032f4207cab39f4c2d2935d2aa8e95b496e9df7f",
+        "blockHash": "0x10e4ba76593e2f714c91deacaa17e564ccee0fe70c0f7e338c3cd28ac2c19ef8",
         "gasUsed": 271578
       },
       {
         "id": "G21.7",
         "label": "TypeRegistry",
-        "txHash": "0x9c7d3c5ac173596f9b662e6e025f0cb5d2660cf5a88775c5199c707df6128936",
+        "txHash": "0x483bd040660405e7097372e5d8e3ae68e828124be9347de8e27e798e6e2e7d65",
         "blockNumber": 61,
-        "blockHash": "0x005e183bf1ffc9251fa133679aff2be1a7ad70a3a1ca3bfd4b933a80c4deecaa",
+        "blockHash": "0x7d5c108b959340847013eecbf9fb288773ee970fa0c49c09c632df51c934409a",
         "gasUsed": 241849
       },
       {
         "id": "G21.8",
         "label": "TypeRegistry",
-        "txHash": "0x2f627b7694ab0b50ac600cfa6164742e7065989af56f9fe346a9ab80f6843b39",
+        "txHash": "0x475db7c8f2467b3f40673babdc0dee90b49e8cb5f3e628c27e8af2ed5f3f5e28",
         "blockNumber": 62,
-        "blockHash": "0xd88391c85555d54b73247faa42165c5ba542cbad9975e071a32e7ce6034b43a6",
+        "blockHash": "0x4a3d5302bc85d2bed589a91f201c1736b8f78bad23b15573a11664257b493448",
         "gasUsed": 241805
       },
       {
         "id": "G21.9",
         "label": "TypeRegistry",
-        "txHash": "0xc41ce4a3d52d493275a87b6cd6e69b9b768cb83bb439d4f2ed6a9fa8fa9e7bf6",
+        "txHash": "0x13dceb76a7b0bcd67d8af32f8002b885d578f03abe2ce8939c8e53388c90cce9",
         "blockNumber": 63,
-        "blockHash": "0x359fee846ec2e63c753dc166b326a38a8eeda4d5cbccae643b2738f1c870c598",
+        "blockHash": "0x8f0e370480443d864db8ad295ab8e254554d60c59cd227051b26d43115771c27",
         "gasUsed": 257011
       },
       {
         "id": "G21.10",
         "label": "TypeRegistry",
-        "txHash": "0xb055c32815c30981f6e3c664db44578c5b7203fa2816ce87fdbd700936d764d2",
+        "txHash": "0x148a20d1fbec8a7c4f99d9904fb9b52953fd9a862bc0da6b801bf3ffb99a4974",
         "blockNumber": 64,
-        "blockHash": "0x2d7ef5b8a0f7d786ee587b1c5413f597c8993f1eca6bc5654ce8c0e0467a84ca",
+        "blockHash": "0xec3046e4551e3fe48787a359546c8f7a8980b592a947284b44250aba610fde16",
         "gasUsed": 244089
       },
       {
         "id": "G21.11",
         "label": "TypeRegistry",
-        "txHash": "0x03001a77c342a65c5f3197d46329d3ff442f53316d0bcfe90289348dd0f18d2b",
+        "txHash": "0x3554e70b89931bed56b8e18e560ddf9147e31970093e9cb42c934418ecd4ce85",
         "blockNumber": 65,
-        "blockHash": "0x2d2a397a11eb0b57d626515eed5fe999e10a393510d4e9d1387a84851e7703a7",
+        "blockHash": "0x6fb545951435f7e1025360ce83948d5e6f62bf34832b9167fd0cc72e0a7e3364",
         "gasUsed": 276380
       },
       {
         "id": "G21.12",
         "label": "TypeRegistry",
-        "txHash": "0x563321965fc0d47f3f552539389fcc50516359af014e5458ae3269fb98f30f9c",
+        "txHash": "0x99385dd591bb6b24562e43a2bb8f24f1174eaaec8bfb52236cca82464b3f3322",
         "blockNumber": 66,
-        "blockHash": "0x467bd0caa06ae388790a2da626611f5d5e51c3e9d63e571431518c8267e385af",
+        "blockHash": "0xad1da239b37487fd8e58837e9314f0e5b502f7315664881a4bbd6b3169b3d6d3",
         "gasUsed": 242982
       },
       {
         "id": "R5a",
         "label": "EfsWeb3Content",
-        "txHash": "0xabfdda4cadc900373ca4ead6773a8e266810895d1ddbb911e7020a4bcddf9a94",
+        "txHash": "0xb94cc0316ae3e6d6f942147832ecffcd2a547aade09b8646d9dfadbefae9e12d",
         "blockNumber": 67,
-        "blockHash": "0x36970b4354054d855895ef5365a5b334cf4f4a44b12874e8d3dabedb0788029b",
-        "gasUsed": 2098604
+        "blockHash": "0x79200c1641c5ff41d6d3bbd4daa7df664d924f63fbe7dd4e4d87df801862561f",
+        "gasUsed": 2140606
       },
       {
         "id": "R5",
         "label": "EfsWeb3Gateway",
-        "txHash": "0xd0e5735d859d0920f438457ab601cae31ea1445c5d75bab413c7fc8ba9508e6b",
+        "txHash": "0x2e11a45a522f94265ec98ec478352ad44fa8912f11d243e7584b8b317d43a85f",
         "blockNumber": 68,
-        "blockHash": "0xb8f1611f2188bbdf761646d0c46ce19002ee218dc4e003ef2926cddb4324ef18",
-        "gasUsed": 3453884
+        "blockHash": "0x7dfdfb6ced7d9f87b73ac960f3294326b28acc2d908e3d4b51e6e17cf3cb7bcc",
+        "gasUsed": 3465440
       },
       {
         "id": "R6",
         "label": "TopicMineReader",
-        "txHash": "0x9fb68ac69571620a9f8de63d12d15a7cb900d1673923c8b75da8a8ab68e32cfa",
+        "txHash": "0x81381255b25c1f21a9672522ea5652e63381da69c3d236159672bc77af326bc3",
         "blockNumber": 69,
-        "blockHash": "0x2b755e3bc494c3a7255879bb2fa668c3b8dfadffe87a5db1b6eb540cfc6cc0e5",
-        "gasUsed": 3417300
+        "blockHash": "0x67d24f506d333af29cc5cbcf5e3cd671150690deee58358e70bf7fe540d7925b",
+        "gasUsed": 3422908
       },
       {
         "id": "R7",
         "label": "TopicEveryoneReader",
-        "txHash": "0x2cf3e3a74f99144600c61e22c024ddf27c78d1cd0a977709b76ed51e0c84db0f",
+        "txHash": "0x837e579c94620752f48969876cd721ac832816fe449cc8b9e89162f9bccfa051",
         "blockNumber": 70,
-        "blockHash": "0x7fada79be62b575d46573f812e1bbf67c71cd9556138d0c528a356cc0f1c2877",
-        "gasUsed": 3683285
+        "blockHash": "0xa3e6202066f51b552d23e6e8c36a48a8cec9cf67faa377466851a5ae44e91900",
+        "gasUsed": 3688910
       },
       {
         "id": "R8",
         "label": "TopicLookupReader",
-        "txHash": "0x0c4c43f3c0eec0f6c07e039487aae149157a6d6178ed982f41ff2e82820f3219",
+        "txHash": "0x757755b8f16c21eb556e3776efa9d1d906b26a1a28158f1d4cc1754be88f5cfb",
         "blockNumber": 71,
-        "blockHash": "0x811fd37b1d6f35b7a9dafcbcff0206916d5bec943270d3f4f1fa089501721184",
-        "gasUsed": 3767845
+        "blockHash": "0x54fefef55028000e85ba6f79a0e93ccdc11f2b82bcd3ce6515bd83270258e3bf",
+        "gasUsed": 3774362
       },
       {
         "id": "R9",
         "label": "list TopicMineReader under efs/reader/topic-mine/1",
-        "txHash": "0x8001cac191be65d2e23d979ab9b5b2195fddfdc83cf9c74139bd4ffafc9ec882",
+        "txHash": "0x0a4c366daca67d52836bf29704b71aa78eb78c709778e3e9702b8a6caed1392e",
         "blockNumber": 72,
-        "blockHash": "0x474690ad0733a2258e384badc0539d19c39c1efe44eed4963626a08ab15d7431",
+        "blockHash": "0x337a06eef5ea73cf5772e6ecd76c1322bc1bd5328228539785effbd3c0d98b9b",
         "gasUsed": 164154
       },
       {
         "id": "R10",
         "label": "list TopicEveryoneReader under efs/reader/topic-everyone/1",
-        "txHash": "0x1609c4955316bec3bfc9f4651ec19bd08c2d055fe73b40eb53287bc55cc1f963",
+        "txHash": "0x7ff7df6ef50831d9bf2a8b5857247ec8135a90cb7b61dc2c6ff572639e5a68e3",
         "blockNumber": 73,
-        "blockHash": "0x7f9d32ca193d58455c1073d7fe6df37572ed9d5a1042149d5acecb728a7154c7",
+        "blockHash": "0x47537aea84e1eb3db161f406f02351824213afc13857d84876f45b5126f36de0",
         "gasUsed": 164077
       },
       {
         "id": "R11",
         "label": "list TopicLookupReader under efs/reader/topic-lookup/1",
-        "txHash": "0xb6799dc66c2ee7e8605d579e47284a9407dc5bf713c3622d80c369fd6b7fde80",
+        "txHash": "0x52f1501486fb26bd52f608d303eed8e31b1136bc1be9b7c472625f11b2fb6dce",
         "blockNumber": 74,
-        "blockHash": "0x8b8e91452670259ee733f2584e804f15509934f645370527b2134e3ba759fb10",
+        "blockHash": "0xc0b372fcc10c03bab16a1b64f3a448000c3ed2528957115b196740d04b852581",
         "gasUsed": 164337
       },
       {
         "id": "G22.root",
         "label": "seed root (PUBLISH files-directory/1)",
-        "txHash": "0x9e19a71d8799da741284de7f349477fe0fa807ad9693f62eb6dbd429d8eebe9b",
+        "txHash": "0xf38965f99e77ff565f8168b967d0e9c3005343a9f7a196a374bc635b97466527",
         "blockNumber": 75,
-        "blockHash": "0xb1f9f56e4bb4227a1740585fd2421327223449a69b480d37bbafa6b523c4df18",
-        "gasUsed": 661070,
+        "blockHash": "0xa718c7e39d382a885de4b9d6911870438937faa8f1094df4fa3a3d37bf863544",
+        "gasUsed": 670106,
         "publication": 1
       },
       {
         "id": "G22.folder",
         "label": "seed folder docs/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
-        "txHash": "0xfac01df4ffe1da16bbcb45f26a76d45bc3c37af5b2fa6d4b0817539bb65aaa71",
+        "txHash": "0x67d8f655c3592e0a190f9e8343bb4df04aba25b0a57cc5ad516bb15884763189",
         "blockNumber": 76,
-        "blockHash": "0x40f0d3c6191fd019ddb5f4bdf331fc427f5395d0c156107960d26c39047b0670",
-        "gasUsed": 1313320,
+        "blockHash": "0xb281417112aa370aa1e338aa8673159d9e58fabd39521c5ca5740469edb85791",
+        "gasUsed": 1335906,
         "publication": 2
       },
       {
         "id": "G22.file",
         "label": "seed file docs/readme.txt (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0x700db967994621b1a3957397444233ffe1de33de07f64e01944d125025581600",
+        "txHash": "0x435b9cdfc66a541957f6f397d901a47e03d04b6b208f3c71327bb68b5fc98c2f",
         "blockNumber": 77,
-        "blockHash": "0x4c1833f3f7122415fbe75a5f7cfaa50bacff060336406e5fe6263fdd7cb697b1",
-        "gasUsed": 1700917,
+        "blockHash": "0x517750bc0c13ee109d74491e838f3633791d33f8252d1f1d31029176c9dbd7ec",
+        "gasUsed": 1737033,
         "publication": 3
       },
       {
         "id": "G22.big.0",
         "label": "seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
-        "txHash": "0x8fdfef681f852526b1a8c35f23b50c9f245a1d7290928b5ca689bacece40cd78",
+        "txHash": "0x2c67ed0bef3e71d1f35a71a0b5018ed65f03efd0d870e78e161dac5d66540823",
         "blockNumber": 78,
-        "blockHash": "0xbd2ab0a360d1ab144ad920c69b85047f66fbb092f725b1ef5d6ca343e0b55bca",
-        "gasUsed": 12561899,
+        "blockHash": "0xf58a225fdf9331547bd3753ea80bf11ca0b69b9becee832003c3920d8edff8ad",
+        "gasUsed": 12609327,
         "publication": 4
       },
       {
         "id": "G22.big.1",
         "label": "seed docs/big.bin publication 2/2 (9 actions, 4351 body bytes)",
-        "txHash": "0x8b7f6ce60230f6ad939e990b9fd136d7c9df92419b2693be7bd8011f53e76707",
+        "txHash": "0x2b6161bd899121093b9f811c984e86fff187341153465d90831fb355cfd2f216",
         "blockNumber": 79,
-        "blockHash": "0x8c7ec8bb6ecdc29b7c5d78373c96e7579dcd943af6220c66be577d44361cb0de",
-        "gasUsed": 5839762,
+        "blockHash": "0xe4a06c2eda6cc23dd225ebf7306300b833ca49f2b7f98ca77bf5092f7fc8e5e3",
+        "gasUsed": 5911534,
         "publication": 5
       },
       {
         "id": "G22.remote",
         "label": "seed docs/remote.txt (PUBLISH sentinel bytes, PUBLISH files-external/1, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0x643f78ac761ddc07b1d7ffef526fcc9d2f2bb3a805e4be3bffdf81e0ca26edce",
+        "txHash": "0x705bd5efa123a7398a68af2cd0768961b531e62fb10213838fb8e0e160c2bf32",
         "blockNumber": 80,
-        "blockHash": "0xe01a4979f0baf8db34491c5442b62c047c845a77ba09d89db1f2d9a684756f51",
-        "gasUsed": 2396645,
+        "blockHash": "0x769206b12f9083eee284bb72faca5ea544a583d2a3b902656495ff6ac7535959",
+        "gasUsed": 2447073,
         "publication": 6
       },
       {
         "id": "G22.swarm",
         "label": "seed docs/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0xbf661dc6a37765a0305b093fb7fa7ff432f195bc22e79c0c68e06839e3168a48",
+        "txHash": "0xf26c39034d8a33771ffc6e0f947cbb4bf47c7c4949d158e63872a8403f42b5a7",
         "blockNumber": 81,
-        "blockHash": "0x03275866dddb1f42090d54e4b1a7587dcc506d8e5e708acf72d0512051ad05d5",
-        "gasUsed": 2175184,
+        "blockHash": "0x486d57afaf230e7af62033ab8854d1bf38b5b642904097cc47e5b54ffe29f4f5",
+        "gasUsed": 2218766,
         "publication": 7
       }
     ]
@@ -1811,7 +1971,7 @@
   "notCovered": [
     "fresh / rewritten / cleared slot counts, code bytes and accounts per row (needs a state-diff pass; §14 columns)",
     "tx.gas below and above 2^24 on amsterdam (the suite does not vary tx.gas)",
-    "read rows on amsterdam (reads are unrepriced; prague only), confirm and recovery reads, LensReader.headsAt at 64 principals; the cold pin's call count is printed by `efs-fixture.mjs verify`",
+    "read rows on prague and amsterdam (reads are unrepriced; measured once, on the release bytes), confirm and recovery reads, LensReader.headsAt at 64 principals; the cold pin's call count is printed by `efs-fixture.mjs verify`",
     "20-edit staged save, signed lane, guards, CUSTOM registration, policy activation, freeze, kernel upgrade"
   ]
 }
