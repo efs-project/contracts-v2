@@ -563,10 +563,15 @@ export function buildPlan(opts = {}) {
 /** `factory`: the CREATE2 factory every address follows from (a key of FACTORIES or an address; default Arachnid's).
  *  `floorSchedule`: the key of GAS_SCHEDULES whose floor prices the Realm activates with (default "prague", which is
  *  LIMITS; "amsterdam" for a Glamsterdam chain, GLAMSTERDAM_FLOOR). `key` signs the declarations and its address is
- *  the owner, the declaration key and the seed principal. The defaults give the committed deploy/plan.json. */
-async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.realmSalt, key = FIXTURE_KEY, factory = FACTORY.address, floorSchedule = "prague" } = {}) {
-  const fixture = privateKeyToAccount(key);
-  const owner = fixture.address;
+ *  the owner, the declaration key and the seed principal. The defaults give the committed deploy/plan.json.
+ *  `key: null` with `owner` (an address) is a plan nobody can send, for a dry run without the key: every address
+ *  that follows from the owner is right, but the thirteen declaration signatures are placeholders (65 zero bytes), so
+ *  the descriptor blobs' addresses (G11) and the registrations that name them (G21) are not the real ones
+ *  (`local.unsigned` is true). */
+async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.realmSalt, key = FIXTURE_KEY, owner: ownerOnly = null, factory = FACTORY.address, floorSchedule = "prague" } = {}) {
+  assert.ok(key !== null || /^0x[0-9a-fA-F]{40}$/.test(ownerOnly ?? ""), "a plan without a key needs `owner`");
+  const owner = key === null ? getAddress(ownerOnly) : privateKeyToAccount(key).address;
+  assert.ok(key === null || ownerOnly === null || getAddress(ownerOnly) === owner, "`owner` must be the key's address");
   const FAC = factoryOf(factory);
   const create2 = create2From(FAC.address);
   assert.ok(GAS_SCHEDULES[floorSchedule], `floorSchedule ${JSON.stringify(floorSchedule)}: one of ${Object.keys(GAS_SCHEDULES).join(", ")}`);
@@ -618,7 +623,7 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
 
   // G11: the thirteen descriptor blobs (CREATE2 by the DescriptorStore at salt 0; runtime 0x00 ‖ descriptor ‖ sig)
   for (let t = 0; t < TYPE_NAMES.length; t++) {
-    const sig = await declare(ids[t], key);
+    const sig = key === null ? `0x${"00".repeat(65)}` : await declare(ids[t], key);
     const blobRuntime = concat(["0x00", descriptors[t], sig]);
     const blobInit = concat(["0x600B5981380380925939F3", blobRuntime]);
     const blob = getContractAddress({ opcode: "CREATE2", from: store.address, salt: SALT0, bytecode: blobInit });
@@ -782,6 +787,8 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
       proxyAdminImmutableOffsets: Object.values(artifact("TransparentUpgradeableProxy").refs).flat().map((r) => r.start).sort((x, y) => x - y),
       harnessFactoryRuntime: harnessFactoryRuntime(),
       repoRoot: REPO_ROOT,
+      // true for a plan made without the key (a dry run): the declaration signatures are placeholders
+      unsigned: key === null,
       // whether the registry of this build will register rule instances created through the plan's factory
       registryFactory: (() => {
         const admitted = registryFactories([...new Set([FAC.address, ...Object.values(FACTORIES).map((f) => f.address)])]);

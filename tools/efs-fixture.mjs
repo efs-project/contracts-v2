@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { concat as concatHex, createPublicClient, createWalletClient, custom, decodeAbiParameters, decodeFunctionResult, defineChain, encodeErrorResult, encodeFunctionData, getAddress, hexToString, keccak256, pad, sha256, size, toHex, zeroAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  ADMIN_SLOT, DEFAULTS, FACTORY, FACTORY_RUNTIME, FIXTURE_KEY, IMPLEMENTATION_SLOT,
+  ACTION, ADMIN_SLOT, DEFAULTS, FACTORY, FACTORY_RUNTIME, FIXTURE_KEY, IMPLEMENTATION_SLOT,
   FLOOR_LIMIT_FIELDS, buildPlan, domainSeparator, executionSet, factoryOf, jsonable, keys, limitsProfileId, planDocument, priceMismatches, root, toJSON, validate,
 } from "./deploy-plan.mjs";
 import {
@@ -112,14 +112,15 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** `opts.key`: the local signing key (default the fixture key); the other options are rpcClient's. */
+/** `opts.key`: the local signing key (default the fixture key; null for no signer); the other options are rpcClient's. */
 function clients(url, chainId, { key = FIXTURE_KEY, pollingInterval = 50, ...opts } = {}) {
   const rpc = rpcClient(url, opts);
   const chain = defineChain({ id: chainId, name: `efs-fixture-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [url] } } });
   const transport = custom({ request: ({ method, params }) => rpc.call(method, params) });
-  const account = privateKeyToAccount(key);
+  // `key: null`: a reader only (a dry run without the key)
+  const account = key === null ? null : privateKeyToAccount(key);
   const pub = createPublicClient({ chain, transport, pollingInterval });
-  const wallet = createWalletClient({ chain, transport, account });
+  const wallet = account ? createWalletClient({ chain, transport, account }) : null;
   return { rpc, pub, wallet, account, chain };
 }
 
@@ -787,11 +788,14 @@ export async function verify(o = {}) {
  * accounts. `probeTxGasCap` sends one signed transaction above the cap, which must be refused: a local chain only,
  * never a network (the network deployer passes false). `strictBlockGasLimit: false` leaves the block gas limit out
  * of the comparison (it moves on a live chain). `gasModelSchedule` names the release's gas-model schedule whose floor
- * prices the Realm must have (default `rules.feeSchedule`). Sends nothing else; every other check is a read.
+ * prices the Realm must have (default `rules.feeSchedule`). `seed: false` is a deployment of the root folder without
+ * the sample files (tools/efs-deploy.mjs --no-seed): the checks that read the sample files back are left out, and
+ * the files are checked to be absent. Sends nothing else; every other check is a read.
  */
 export async function verifyChain({
   name, url, chainId, realmSalt, artifacts, planOptions = {}, docDir, missingHint = "", signerCapable, rules, probeTxGasCap = false, strictBlockGasLimit = true,
   gasModelSchedule = rules.feeSchedule, planFile: planFileOption = null, extraDocuments = [], rpcOptions = { forbid: UNSIGNED }, label = "efs-fixture verify", log = quiet,
+  seed = true,
 }) {
   const depPath = join(docDir, "efs-deployment.json");
   const expPath = join(docDir, "expected.json");
@@ -911,6 +915,13 @@ export async function verifyChain({
   const d = await read(pub, a.ledgerReads, "LedgerReads", "describe", [a.ledgerProxy]);
   const set = plan.activation;
   // registryMutations: one registry mutation per activation (G20, G20b); a described registration is not one
+  // the ledger's counters: the whole seed's, or with --no-seed the root folder's one publication (its actions are
+  // admissions, its PUBLISHes records, its BINDs bindings)
+  const rootStep = plan.steps.find((x) => x.id === "G22.root");
+  const counts = seed ? exp.counts : {
+    admissions: rootStep.actions.length, records: rootStep.actions.filter((x) => x.kind === ACTION.PUBLISH).length,
+    bindings: rootStep.actions.filter((x) => x.kind === ACTION.BIND).length, publications: 1,
+  };
   const want = {
     realmId: plan.realm.realmId, realmOrigin: plan.realm.realmOrigin, realmSalt: plan.realmSalt, genesisChainId: BigInt(plan.chainId), acceptedChainId: BigInt(plan.chainId),
     chainNamespace: toHex("eip155", { size: 8 }), chainReference: pad(toHex(plan.chainId), { size: 32 }), executionSet: set.expectedExecutionSet, revision: set.revision, layoutId: plan.layoutId,
@@ -919,7 +930,7 @@ export async function verifyChain({
     registryImpl: a.registryImpl, registryImplCodehash: set.components.registryImplCodehash, catalogCount: BigInt(plan.profile.length), index: a.index, indexCodehash: set.components.indexCodehash,
     indexGeneration: 1, indexManifestHash: plan.index.manifestHash, indexObligations: plan.realm.indexObligations, controller: a.controller, controllerCodehash: set.components.controllerCodehash,
     controllerOwner: plan.owner, steward: zeroAddress, frozen: false, phase: 0, readerDirectory: a.readerDirectory, thisFacet: a.ledgerReads, thisFacetCodehash: plan.units.LedgerReads.runtimeCodehash,
-    facetVersion: 1, admissions: BigInt(exp.counts.admissions), records: BigInt(exp.counts.records), bindings: BigInt(exp.counts.bindings), publications: BigInt(exp.counts.publications),
+    facetVersion: 1, admissions: BigInt(counts.admissions), records: BigInt(counts.records), bindings: BigInt(counts.bindings), publications: BigInt(counts.publications),
     domainSeparator: plan.realm.domainSeparator, limitsProfileId: plan.realm.limitsProfileId, statusVocabularyId: keccak256(toHex("efs/status-vocabulary/1")),
     revisionBlock: BigInt(dep.activation.blockNumber), revisionAdmissionHigh: 0n, registryMutations: BigInt(set.revision),
     verifierProfilesRoot: pad("0x", { size: 32 }), dependencyRoot: pad("0x", { size: 32 }), noticePrincipal: pad("0x", { size: 32 }),
@@ -946,7 +957,7 @@ export async function verifyChain({
   eq("index ready", rd.ready, true);
   eq("index families", rd.families, plan.index.families);
   eq("index units", rd.units, plan.index.units);
-  eq("index progress", (await read(pub, a.index, "RealmIndex", "progress"))[0], BigInt(exp.counts.admissions));
+  eq("index progress", (await read(pub, a.index, "RealmIndex", "progress"))[0], BigInt(counts.admissions));
 
   // 8. Types: ids, catalog, rows, descriptor bytes, declarations
   const catalog = [];
@@ -966,29 +977,36 @@ export async function verifyChain({
   }
 
   // 9. the seed: expected.json against the hot getters
-  for (const r of exp.records) eq(`seed record ${r.id.slice(0, 10)}`, (await read(pub, a.ledgerProxy, "LedgerCore", "recordHeader", [r.id]))[0], r.typeId);
-  for (const hd of exp.heads) {
-    const got = await read(pub, a.ledgerProxy, "LedgerCore", "head", [hd.key]);
-    eq(`seed head ${hd.what}`, [got[0], got[1], got[6]], [hd.state, BigInt(hd.revision), hd.target]);
+  if (!seed) {
+    // the root folder alone (--no-seed): one publication by the owner; no sample file exists
+    eq("seed root record", (await read(pub, a.ledgerProxy, "LedgerCore", "recordHeader", [exp.root.directoryRecordId]))[0], dep.typeIds["files-directory/1"]);
+    eq("seed nonce", (await read(pub, a.ledgerProxy, "LedgerCore", "nonceOf", [exp.root.principalId]))[0], 1n);
+    for (const f of exp.files) eq(`seed sample ${f.name} absent`, await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [f.subjectId]), 0n);
+  } else {
+    for (const r of exp.records) eq(`seed record ${r.id.slice(0, 10)}`, (await read(pub, a.ledgerProxy, "LedgerCore", "recordHeader", [r.id]))[0], r.typeId);
+    for (const hd of exp.heads) {
+      const got = await read(pub, a.ledgerProxy, "LedgerCore", "head", [hd.key]);
+      eq(`seed head ${hd.what}`, [got[0], got[1], got[6]], [hd.state, BigInt(hd.revision), hd.target]);
+    }
+    for (const s of exp.files.map((f) => f.subjectId)) {
+      const createdAt = await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [s]);
+      eq(`seed subject ${s.slice(0, 10)} created`, createdAt !== 0n, true);
+    }
+    // a folder is a files-directory/1 record abi.encode(creator, salt) published by its creator, never a subject
+    for (const [what, id] of [["root", exp.root.directoryRecordId], ["docs", exp.folder.directoryRecordId]]) {
+      eq(`seed folder ${what} is not a subject`, await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [id]), 0n);
+      const [st, hd, body] = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, id]);
+      eq(`seed folder ${what} creator`, [st, hd.typeId, size(body), hd.word0], [2, dep.typeIds["files-directory/1"], 64, exp.root.principalId]);
+    }
+    eq("seed nonce", (await read(pub, a.ledgerProxy, "LedgerCore", "nonceOf", [exp.root.principalId]))[0], BigInt(exp.counts.publications));
+    const scope = await read(pub, a.bitmapStore, "BitmapStore", "scopeHead", [exp.folder.scopeKey]);
+    eq("seed scope root", [scope[0], scope[1]], [1n, 1n]);
+    const scope2 = await read(pub, a.bitmapStore, "BitmapStore", "scopeHead", [exp.file.scopeKey]);
+    eq("seed scope docs", [scope2[0], scope2[1]], [BigInt(exp.files.length), BigInt(exp.files.length)]);
   }
-  for (const s of exp.files.map((f) => f.subjectId)) {
-    const createdAt = await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [s]);
-    eq(`seed subject ${s.slice(0, 10)} created`, createdAt !== 0n, true);
-  }
-  // a folder is a files-directory/1 record abi.encode(creator, salt) published by its creator, never a subject
-  for (const [what, id] of [["root", exp.root.directoryRecordId], ["docs", exp.folder.directoryRecordId]]) {
-    eq(`seed folder ${what} is not a subject`, await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [id]), 0n);
-    const [st, hd, body] = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, id]);
-    eq(`seed folder ${what} creator`, [st, hd.typeId, size(body), hd.word0], [2, dep.typeIds["files-directory/1"], 64, exp.root.principalId]);
-  }
-  eq("seed nonce", (await read(pub, a.ledgerProxy, "LedgerCore", "nonceOf", [exp.root.principalId]))[0], BigInt(exp.counts.publications));
-  const scope = await read(pub, a.bitmapStore, "BitmapStore", "scopeHead", [exp.folder.scopeKey]);
-  eq("seed scope root", [scope[0], scope[1]], [1n, 1n]);
-  const scope2 = await read(pub, a.bitmapStore, "BitmapStore", "scopeHead", [exp.file.scopeKey]);
-  eq("seed scope docs", [scope2[0], scope2[1]], [BigInt(exp.files.length), BigInt(exp.files.length)]);
 
   // 9a. each file's bytes from its HEAD revision: inline; the span tree re-assembled; the external locator
-  for (const f of exp.files) {
+  if (seed) for (const f of exp.files) {
     const [st, hh, body] = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, f.headRecordId]);
     eq(`files ${f.name}.head`, [st, hh.typeId], [2, dep.typeIds["files-root/1"]]);
     const [subject, form] = decodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], body);
@@ -1024,12 +1042,14 @@ export async function verifyChain({
 
   // 9c. KeysView reproduces the seed's ids; the index declares the two Files digest specs
   const kv = a.keysView;
-  const readme = exp.files[0];
-  eq("keysView subjectId", await read(pub, kv, "KeysView", "subjectId", [exp.root.principalId, keccak256(toHex("readme"))]), readme.subjectId);
-  eq("keysView recordId", await read(pub, kv, "KeysView", "recordId", [dep.typeIds["files-root/1"], keccak256(exp.file.body)]), readme.headRecordId);
-  const headPos = await read(pub, kv, "KeysView", "positionKey", [keccak256(toHex("efs/purpose/head/1")), readme.subjectId, pad("0x", { size: 32 })]);
-  eq("keysView bindingKey", await read(pub, kv, "KeysView", "bindingKey", [exp.root.principalId, headPos]), readme.headKey);
-  eq("keysView scopeKey", await read(pub, kv, "KeysView", "scopeKey", [exp.root.principalId, keccak256(toHex("efs/purpose/folder/1")), exp.folder.directoryRecordId]), exp.file.scopeKey);
+  if (seed) {
+    const readme = exp.files[0];
+    eq("keysView subjectId", await read(pub, kv, "KeysView", "subjectId", [exp.root.principalId, keccak256(toHex("readme"))]), readme.subjectId);
+    eq("keysView recordId", await read(pub, kv, "KeysView", "recordId", [dep.typeIds["files-root/1"], keccak256(exp.file.body)]), readme.headRecordId);
+    const headPos = await read(pub, kv, "KeysView", "positionKey", [keccak256(toHex("efs/purpose/head/1")), readme.subjectId, pad("0x", { size: 32 })]);
+    eq("keysView bindingKey", await read(pub, kv, "KeysView", "bindingKey", [exp.root.principalId, headPos]), readme.headKey);
+    eq("keysView scopeKey", await read(pub, kv, "KeysView", "scopeKey", [exp.root.principalId, keccak256(toHex("efs/purpose/folder/1")), exp.folder.directoryRecordId]), exp.file.scopeKey);
+  }
   for (const spec of plan.index.specs) eq(`index digestSpecCount ${spec.typeId.slice(0, 10)}`, await read(pub, a.index, "RealmIndex", "digestSpecCount", [spec.typeId]), 1n);
 
   // 9d. the index prices like the release: the work model the deployed index answers (workModel(), every field of the
@@ -1080,13 +1100,15 @@ export async function verifyChain({
     eq(`readers directory ${r.kindLabel}`, [readers, codehashes, layoutIds, profiles], [[r.address], [r.runtimeCodehash], [plan.layoutId], [physical]]);
     eq(`readers deployment ${r.kindLabel}`, dep.readers.listed.find((x) => x.kind === r.kind)?.reader, r.address);
   }
-  const [pageCall] = readCalls(plan);
-  const pg = await read(pub, pageR, "FilesPageReader", "listDirectory", pageCall.args);
-  eq("readers page.status", pg.q.status, 2); // PRESENT
-  eq("readers page.rows", pg.rows.map((r) => [r.name, r.target, r.headRecord, r.rowKind]), exp.files.map((f) => [toHex(f.name), f.subjectId, f.headRecordId, 1]));
-  eq("readers page.listingCoverage", pg.listingCoverage, 3); // COMPLETE
-  const rec = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, exp.file.rootRecordId]);
-  eq("readers record", [rec[0], rec[1].typeId, rec[1].word0, rec[2]], [2, dep.typeIds["files-root/1"], exp.file.subjectId, exp.file.body]);
+  if (seed) {
+    const [pageCall] = readCalls(plan);
+    const pg = await read(pub, pageR, "FilesPageReader", "listDirectory", pageCall.args);
+    eq("readers page.status", pg.q.status, 2); // PRESENT
+    eq("readers page.rows", pg.rows.map((r) => [r.name, r.target, r.headRecord, r.rowKind]), exp.files.map((f) => [toHex(f.name), f.subjectId, f.headRecordId, 1]));
+    eq("readers page.listingCoverage", pg.listingCoverage, 3); // COMPLETE
+    const rec = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, exp.file.rootRecordId]);
+    eq("readers record", [rec[0], rec[1].typeId, rec[1].word0, rec[2]], [2, dep.typeIds["files-root/1"], exp.file.subjectId, exp.file.body]);
+  }
 
   // 9d. the web3:// gateway (ERC-5219 + ERC-7617): its immutables, then the seed read back through `request`
   const gw = a.web3Gateway;
@@ -1113,61 +1135,64 @@ export async function verifyChain({
     const [status, body, headers] = decodeAbiParameters([{ type: "uint16" }, { type: "bytes" }, { type: "tuple[]", components: [{ name: "key", type: "string" }, { name: "value", type: "string" }] }], data);
     return { status, body, keys: headers.map((h) => h.key), headers: Object.fromEntries(headers.map((h) => [h.key.toLowerCase(), h.value])) };
   };
-  const [gwReadme, gwBig, gwRemote, gwKite] = exp.files;
-  // the seed's root by its folder id; its default lens is its creator, the fixture principal
-  const base = `/~efs/o/${exp.root.directoryRecordId}/docs`;
-  const one = await web3Get(`${base}/${gwReadme.name}`);
-  // readme.txt is inline (no descriptor, no media type): Content-Type from the extension, no nosniff
-  eq("gateway readme", [one.status, sha256(one.body), size(one.body), one.headers["content-type"], one.headers["x-efs-record"], one.headers["x-content-type-options"] ?? null], [200, gwReadme.sha256, gwReadme.length, "text/plain; charset=utf-8", gwReadme.headRecordId, null]);
-  eq("gateway readme by lens", (await web3Get(`${base}/${gwReadme.name}?lens=${dep.actors.fixturePrincipal}`)).body, one.body);
-  const parts = [];
-  for (let url = `${base}/${gwBig.name}`; url; ) {
-    const r = await web3Get(url);
-    // big.bin declares its media type: served as Content-Type with nosniff on every chunk
-    eq(`gateway big chunk ${parts.length}`, [r.status, r.headers["content-length"], r.headers["x-efs-sha256"], r.headers["content-type"], r.headers["x-content-type-options"] ?? null, r.headers["x-efs-descriptor"]], [200, String(gwBig.length), gwBig.sha256, gwBig.media, "nosniff", gwBig.contentRecordId]);
-    parts.push(r.body);
-    url = r.status === 200 && parts.length <= gwBig.chunkCount ? r.headers["web3-next-chunk"] : undefined;
-  }
-  const whole = concatHex(parts);
-  eq("gateway big", [parts.length, size(whole), sha256(whole)], [gwBig.chunkCount, gwBig.length, gwBig.sha256]);
-  // an external location is a 307 with exactly these headers, in this order, and no Content-Type (a redirect has no
-  // body): the revision, the location record, the digest, the length, the locator byte for byte, the declared media
-  // type. Neither seed location is withdrawn. The Swarm file's is checked the same way as the web3:// one's.
-  for (const [label, f] of [["remote", gwRemote], ["swarm", gwKite]]) {
-    const moved = await web3Get(`${base}/${f.name}`);
-    eq(`gateway ${label}`, [moved.status, size(moved.body), moved.keys.join(", ")], [307, 0, "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"]);
-    eq(`gateway ${label} headers`, [moved.headers["x-efs-record"], moved.headers["x-efs-descriptor"], moved.headers["x-efs-sha256"], moved.headers["x-efs-length"], moved.headers.location, moved.headers["x-efs-media-type"] ?? null, moved.headers["content-type"] ?? null, moved.headers["x-efs-withdrawn"] ?? null],
-      [f.headRecordId, f.externalRecordId, f.sha256, String(f.length), f.locator, f.media, null, null]);
-  }
-  // the Swarm file is the 73 bytes its record claims (the fixture never fetches the locator)
-  eq("gateway swarm file", [gwKite.locator.startsWith("bzz://"), gwKite.length, size(toHex(gwKite.text)), sha256(toHex(gwKite.text))], [true, 73, 73, gwKite.sha256]);
-  const listed = await web3Get(base);
-  eq("gateway listing", [listed.status, listed.headers["x-efs-listing"], JSON.parse(hexToString(listed.body))], [200, "complete", { entries: exp.files.map((f) => ({ name: f.name, kind: "file" })), complete: true }]);
-  eq("gateway statuses", [(await web3Get(`${base}/missing.txt`)).status, (await web3Get(`${base}/${gwReadme.name}?offset=${gwReadme.length}`)).status], [404, 416]);
-  // the first segment decides the kind: a plain word is a topic (not served, so `docs` is never a folder there),
-  // `~` the system, `0x<40 hex>` a home (the fixture account's own, which holds nothing), any other `0x` segment a word
-  // (the root principal id, 64 hex digits, is a topic path, as on the chain's rule 6); the id of an existing
-  // object that is neither a folder nor a file (the sample file's revision record) is 501, never 404, and so is a
-  // revision link to a record that is not a revision (the root folder); only an id that names nothing is 404
-  const nothing = keccak256(toHex("efs/fixture/no such object"));
-  eq("gateway forms", [(await web3Get(`/docs/${gwReadme.name}`)).status, (await web3Get(`/~home/${dep.actors.fixturePrincipal}/docs`)).status, (await web3Get(`/${exp.root.principalId}/docs`)).status, (await web3Get(`/~efs/o/${exp.file.rootRecordId}/`)).status, (await web3Get(`/~efs/v/${exp.root.directoryRecordId}`)).status, (await web3Get(`/~efs/o/${nothing}/`)).status, (await web3Get(`/~efs/v/${nothing}`)).status, (await web3Get("/~efs/v")).status],
-    [501, 400, 501, 501, 501, 404, 404, 400]);
-  // the sample file by its object link (its creator's HEAD) and by its revision link serve the sample bytes
-  const byId = await web3Get(`/~efs/o/${exp.file.subjectId}`);
-  eq("gateway file by id", [byId.status, sha256(byId.body), byId.headers["x-efs-record"], byId.headers["content-type"]], [200, gwReadme.sha256, exp.file.rootRecordId, "application/octet-stream"]);
-  const byRevision = await web3Get(`/~efs/v/${exp.file.rootRecordId}`);
-  eq("gateway revision link", [byRevision.status, sha256(byRevision.body), byRevision.headers["x-efs-record"]], [200, gwReadme.sha256, exp.file.rootRecordId]);
-  // big.bin through both forms, chunk by chunk
-  for (const [label, first] of [["by id", `/~efs/o/${gwBig.subjectId}`], ["by revision", `/~efs/v/${gwBig.headRecordId}`]]) {
-    const got = [];
-    for (let url = first; url; ) {
+  // --no-seed (tools/efs-deploy.mjs): the root folder is published and the sample files are not; nothing to read back
+  if (seed) {
+    const [gwReadme, gwBig, gwRemote, gwKite] = exp.files;
+    // the seed's root by its folder id; its default lens is its creator, the fixture principal
+    const base = `/~efs/o/${exp.root.directoryRecordId}/docs`;
+    const one = await web3Get(`${base}/${gwReadme.name}`);
+    // readme.txt is inline (no descriptor, no media type): Content-Type from the extension, no nosniff
+    eq("gateway readme", [one.status, sha256(one.body), size(one.body), one.headers["content-type"], one.headers["x-efs-record"], one.headers["x-content-type-options"] ?? null], [200, gwReadme.sha256, gwReadme.length, "text/plain; charset=utf-8", gwReadme.headRecordId, null]);
+    eq("gateway readme by lens", (await web3Get(`${base}/${gwReadme.name}?lens=${dep.actors.fixturePrincipal}`)).body, one.body);
+    const parts = [];
+    for (let url = `${base}/${gwBig.name}`; url; ) {
       const r = await web3Get(url);
-      eq(`gateway big ${label} chunk ${got.length}`, [r.status, r.headers["x-efs-record"], r.headers["content-type"]], [200, gwBig.headRecordId, gwBig.media]);
-      got.push(r.body);
-      url = r.status === 200 && got.length <= gwBig.chunkCount ? r.headers["web3-next-chunk"] : undefined;
+      // big.bin declares its media type: served as Content-Type with nosniff on every chunk
+      eq(`gateway big chunk ${parts.length}`, [r.status, r.headers["content-length"], r.headers["x-efs-sha256"], r.headers["content-type"], r.headers["x-content-type-options"] ?? null, r.headers["x-efs-descriptor"]], [200, String(gwBig.length), gwBig.sha256, gwBig.media, "nosniff", gwBig.contentRecordId]);
+      parts.push(r.body);
+      url = r.status === 200 && parts.length <= gwBig.chunkCount ? r.headers["web3-next-chunk"] : undefined;
     }
-    const all = concatHex(got);
-    eq(`gateway big ${label}`, [got.length, size(all), sha256(all)], [gwBig.chunkCount, gwBig.length, gwBig.sha256]);
+    const whole = concatHex(parts);
+    eq("gateway big", [parts.length, size(whole), sha256(whole)], [gwBig.chunkCount, gwBig.length, gwBig.sha256]);
+    // an external location is a 307 with exactly these headers, in this order, and no Content-Type (a redirect has no
+    // body): the revision, the location record, the digest, the length, the locator byte for byte, the declared media
+    // type. Neither seed location is withdrawn. The Swarm file's is checked the same way as the web3:// one's.
+    for (const [label, f] of [["remote", gwRemote], ["swarm", gwKite]]) {
+      const moved = await web3Get(`${base}/${f.name}`);
+      eq(`gateway ${label}`, [moved.status, size(moved.body), moved.keys.join(", ")], [307, 0, "x-efs-record, x-efs-descriptor, x-efs-sha256, x-efs-length, Location, x-efs-media-type"]);
+      eq(`gateway ${label} headers`, [moved.headers["x-efs-record"], moved.headers["x-efs-descriptor"], moved.headers["x-efs-sha256"], moved.headers["x-efs-length"], moved.headers.location, moved.headers["x-efs-media-type"] ?? null, moved.headers["content-type"] ?? null, moved.headers["x-efs-withdrawn"] ?? null],
+        [f.headRecordId, f.externalRecordId, f.sha256, String(f.length), f.locator, f.media, null, null]);
+    }
+    // the Swarm file is the 73 bytes its record claims (the fixture never fetches the locator)
+    eq("gateway swarm file", [gwKite.locator.startsWith("bzz://"), gwKite.length, size(toHex(gwKite.text)), sha256(toHex(gwKite.text))], [true, 73, 73, gwKite.sha256]);
+    const listed = await web3Get(base);
+    eq("gateway listing", [listed.status, listed.headers["x-efs-listing"], JSON.parse(hexToString(listed.body))], [200, "complete", { entries: exp.files.map((f) => ({ name: f.name, kind: "file" })), complete: true }]);
+    eq("gateway statuses", [(await web3Get(`${base}/missing.txt`)).status, (await web3Get(`${base}/${gwReadme.name}?offset=${gwReadme.length}`)).status], [404, 416]);
+    // the first segment decides the kind: a plain word is a topic (not served, so `docs` is never a folder there),
+    // `~` the system, `0x<40 hex>` a home (the fixture account's own, which holds nothing), any other `0x` segment a word
+    // (the root principal id, 64 hex digits, is a topic path, as on the chain's rule 6); the id of an existing
+    // object that is neither a folder nor a file (the sample file's revision record) is 501, never 404, and so is a
+    // revision link to a record that is not a revision (the root folder); only an id that names nothing is 404
+    const nothing = keccak256(toHex("efs/fixture/no such object"));
+    eq("gateway forms", [(await web3Get(`/docs/${gwReadme.name}`)).status, (await web3Get(`/~home/${dep.actors.fixturePrincipal}/docs`)).status, (await web3Get(`/${exp.root.principalId}/docs`)).status, (await web3Get(`/~efs/o/${exp.file.rootRecordId}/`)).status, (await web3Get(`/~efs/v/${exp.root.directoryRecordId}`)).status, (await web3Get(`/~efs/o/${nothing}/`)).status, (await web3Get(`/~efs/v/${nothing}`)).status, (await web3Get("/~efs/v")).status],
+      [501, 400, 501, 501, 501, 404, 404, 400]);
+    // the sample file by its object link (its creator's HEAD) and by its revision link serve the sample bytes
+    const byId = await web3Get(`/~efs/o/${exp.file.subjectId}`);
+    eq("gateway file by id", [byId.status, sha256(byId.body), byId.headers["x-efs-record"], byId.headers["content-type"]], [200, gwReadme.sha256, exp.file.rootRecordId, "application/octet-stream"]);
+    const byRevision = await web3Get(`/~efs/v/${exp.file.rootRecordId}`);
+    eq("gateway revision link", [byRevision.status, sha256(byRevision.body), byRevision.headers["x-efs-record"]], [200, gwReadme.sha256, exp.file.rootRecordId]);
+    // big.bin through both forms, chunk by chunk
+    for (const [label, first] of [["by id", `/~efs/o/${gwBig.subjectId}`], ["by revision", `/~efs/v/${gwBig.headRecordId}`]]) {
+      const got = [];
+      for (let url = first; url; ) {
+        const r = await web3Get(url);
+        eq(`gateway big ${label} chunk ${got.length}`, [r.status, r.headers["x-efs-record"], r.headers["content-type"]], [200, gwBig.headRecordId, gwBig.media]);
+        got.push(r.body);
+        url = r.status === 200 && got.length <= gwBig.chunkCount ? r.headers["web3-next-chunk"] : undefined;
+      }
+      const all = concatHex(got);
+      eq(`gateway big ${label}`, [got.length, size(all), sha256(all)], [gwBig.chunkCount, gwBig.length, gwBig.sha256]);
+    }
   }
   const homeDir = await web3Get(`/${dep.actors.fixturePrincipal}/`);
   eq("gateway home", [homeDir.status, homeDir.headers["x-efs-home"], homeDir.headers["x-efs-listing"]], [200, dep.actors.fixturePrincipal.toLowerCase(), "complete"]);

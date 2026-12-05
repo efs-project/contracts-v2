@@ -6,7 +6,12 @@
 //   - the refusals that send nothing: an RPC that is not loopback, a key on the command line, a wrong chain id, an
 //     owner that is not the signer, no factory, a factory with other code, the Safe factory alone (this build's
 //     TypeRegistry registers rule instances only from Arachnid's address), an unfunded signer, a gas cap too small;
-//   - a dry run; a whole deployment, verified, with its manifest valid against the schema; running it again;
+//   - a dry run, with the key and without it; a whole deployment, verified, with its manifest valid against the schema;
+//     running it again; the same without the sample files (--no-seed);
+//   - the Safe factory alone, Arachnid's proxy absent: every creation through it, up to the step before the first
+//     registration (--stop-after R4), at the addresses the Safe plan predicts and under the 2^24 cap; the registrations
+//     themselves are refused before anything is sent (TypeRegistry.FACTORY is Arachnid's address, a constant);
+//   - the gas limit rule: capped (prague, shanghai) and the EIP-8037 reservoir (amsterdam), as arithmetic;
 //   - the same deployment killed (SIGKILL) at seven points and resumed each time, ending in the same verified state;
 //   - the receipt wait: an unreachable node and an unmined transaction are two different failures;
 //   - what the tool knows about Humanode: the Safe factory by default, the gas ceiling, the fixed base fee.
@@ -16,14 +21,14 @@
 //   node --test tools/test/efs-deploy.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, LIVE_FLAG, deploy, findFactory, isLoopback, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, deploy, findFactory, gasLimitFor, isLoopback, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -123,13 +128,20 @@ test("the key comes from the environment or a file only its owner can read, neve
   const onArgv = cli(["--key", FIXTURE_KEY]);
   assert.equal(onArgv.status, 2);
   assert.match(onArgv.stderr, /never given on the command line/);
-  const none = cli([]);
+  const joined = cli([`--private-key=${FIXTURE_KEY}`]);
+  assert.equal(joined.status, 2);
+  assert.ok(!(joined.stdout + joined.stderr).includes(FIXTURE_KEY.slice(2)), "a key joined to its flag is not echoed");
+  const bare = cli([FIXTURE_KEY]);
+  assert.equal(bare.status, 2);
+  assert.ok(!(bare.stdout + bare.stderr).includes(FIXTURE_KEY.slice(2)), "a bare key is not echoed");
+  // a dry run with --owner needs no key; without --owner it does (the owner is the signer)
+  const none = spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--realm-salt", SALT, "--dry-run"], { encoding: "utf8", env: { PATH: process.env.PATH } });
   assert.equal(none.status, 2);
   assert.match(none.stderr, /BAD_KEY: no signing key/);
   const bad = cli([], { EFS_DEPLOY_KEY: "0x1234" });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /not 64 hex digits/);
-  for (const r of [onArgv, none, bad]) assert.ok(!(r.stdout + r.stderr).includes(FIXTURE_KEY.slice(2)), "the key is never printed");
+  for (const r of [onArgv, joined, bare, none, bad]) assert.ok(!(r.stdout + r.stderr).includes(FIXTURE_KEY.slice(2)), "the key is never printed");
   // a key file: refused while other users can read it, read once only its owner can; both ways at once is refused
   await chain({ arachnid: true });
   const file = join(tmp, "key");
@@ -363,8 +375,8 @@ test("Humanode: the Safe factory by default, a 48M ceiling on the cap, 30M by de
     assert.match((await refused(deploy({ ...dead, chainId, txGasCap: 52_000_001, txGasCeiling: 52_000_000 }), "BAD_OPTION")).message, /above the ceiling 52,000,000 \(--tx-gas-ceiling\)/);
     // at or under the ceiling the options pass, and the run goes on to the node, which is not there
     for (const more of [{ txGasCap: 48_000_000 }, { txGasCap: 52_000_000, txGasCeiling: 52_000_000 }, {}]) await refused(deploy({ ...dead, chainId, ...more }), "NODE_UNREACHABLE");
-    // without the shanghai default there is no cap, and Humanode needs one
-    await refused(deploy({ ...dead, chainId, feeSchedule: "prague" }), "BAD_OPTION");
+    // prague brings EIP-7825's 2^24 as its default cap
+    await refused(deploy({ ...dead, chainId, feeSchedule: "prague" }), "NODE_UNREACHABLE");
   }
   // elsewhere a ceiling is only what --tx-gas-ceiling says
   await refused(deploy({ ...dead, chainId: 1, txGasCap: 60_000_000 }), "NODE_UNREACHABLE");
@@ -408,4 +420,75 @@ test("the factory is a parameter of the plan; the default is the committed plan"
   const amsterdam = await buildPlan({ floorSchedule: "amsterdam" });
   assert.deepEqual([amsterdam.limits.floorFreshGas, amsterdam.limits.floorRewriteGas, amsterdam.limits.kernelTail], [12100, 12100, byDefault.limits.kernelTail]);
   assert.deepEqual(Object.keys(amsterdam.limits), Object.keys(byDefault.limits));
+});
+
+test("the gas limit: capped on prague and shanghai, never clamped at 2^24 under EIP-8037's reservoir", () => {
+  const block = 200_000_000n;
+  // capped: the estimate × margin, or the cap when only the bare estimate fits; above the cap, refused
+  assert.deepEqual([gasLimitFor({ reservoir: false, cap: EIP7825_CAP, blockGasLimit: block, estimate: 1_000_000, margin: 1.25 }).gas], [1_250_000n]);
+  const tight = gasLimitFor({ reservoir: false, cap: EIP7825_CAP, blockGasLimit: block, estimate: 15_000_000, margin: 1.25 });
+  assert.deepEqual([tight.ok, tight.gas], [true, BigInt(EIP7825_CAP)]);
+  const over = gasLimitFor({ reservoir: false, cap: EIP7825_CAP, blockGasLimit: block, estimate: EIP7825_CAP + 1, margin: 1.25 });
+  assert.deepEqual([over.ok, over.bound], [false, BigInt(EIP7825_CAP)]);
+  // a cap above the block gas limit is the block gas limit
+  assert.equal(gasLimitFor({ reservoir: false, cap: 30_000_000, blockGasLimit: 20_000_000n, estimate: 19_000_000, margin: 1.25 }).gas, 20_000_000n);
+  // the reservoir: a 59M publication (a 16 KiB body on Glamsterdam) gets the estimate × margin, far above 2^24
+  const big = gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: block, estimate: 59_276_591, margin: 1.25 });
+  assert.deepEqual([big.ok, big.gas], [true, 74_095_739n]);
+  // at most the block gas limit; an estimate above it is refused
+  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 59_000_000, margin: 1.25 }).gas, 60_000_000n);
+  assert.equal(gasLimitFor({ reservoir: true, cap: EIP7825_CAP, blockGasLimit: 60_000_000n, estimate: 60_000_001, margin: 1.25 }).ok, false);
+});
+
+test("a dry run without the key: every address that follows from the owner, nothing sent", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const r = await deploy({ rpc: url, chainId: CHAIN_ID, realmSalt: SALT, owner: OWNER, dryRun: true, env: {} });
+  assert.deepEqual([r.ok, r.sent, r.owner, r.unsignedPlan], [true, 0, OWNER, true]);
+  const keyed = await buildPlan({ chainId: CHAIN_ID, realmSalt: SALT, key: FIXTURE_KEY });
+  const keyless = await buildPlan({ chainId: CHAIN_ID, realmSalt: SALT, key: null, owner: OWNER });
+  // the declaration signatures are the only thing the key adds: the blobs (G11) and the registrations that name them
+  for (const s of keyed.steps) {
+    const k = keyless.steps.find((x) => x.id === s.id);
+    if (/^G1[1]\.|^G21\./.test(s.id)) continue;
+    assert.deepEqual([k.address ?? null, k.to ?? null], [s.address ?? null, s.to ?? null], s.id);
+  }
+  assert.deepEqual(keyless.addresses, keyed.addresses);
+  assert.equal(keyless.local.unsigned, true);
+  await untouched();
+});
+
+test("the Safe factory alone: every creation before the first registration, under the cap; the registrations are refused", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ safe: true });
+  assert.equal(await rpc("eth_getCode", [FACTORIES.arachnid.address, "latest"]), "0x", "Arachnid's proxy is absent");
+  const out = join(tmp, "safe-partial");
+  const r = await deploy(options({ out, stopAfter: "R4" }));
+  assert.deepEqual([r.ok, r.partial, r.stoppedAfter, r.factoryKind, r.txGasCap], [true, true, "R4", "safe", EIP7825_CAP]);
+  const safePlan = await buildPlan({ chainId: CHAIN_ID, realmSalt: SALT, factory: "safe" });
+  const upTo = safePlan.steps.slice(1, safePlan.steps.findIndex((s) => s.id === "R4") + 1);
+  assert.equal(r.sent, upTo.length);
+  for (const s of upTo.filter((x) => x.kind === "CREATE2")) assert.notEqual(await rpc("eth_getCode", [s.address, "latest"]), "0x", `${s.id} at the Safe plan's address`);
+  const journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  const txs = Object.values(journal.steps).flatMap((s) => s.transactions);
+  assert.ok(txs.every((x) => x.status === "success" && BigInt(x.gasLimit) <= BigInt(EIP7825_CAP)), "nothing signed above 2^24 on prague");
+  assert.ok(!existsSync(join(out, "efs-deployment.json")), "a partial run writes no manifest");
+  // going on to the registrations is refused before anything is sent
+  const before = await nonce();
+  const e = await refused(deploy(options({ out, resume: true })), "FACTORY_REGISTRY");
+  assert.match(e.message, /--stop-after R4/);
+  assert.equal(await nonce(), before);
+});
+
+test("--no-seed: the root folder without the sample files, verified", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const r = await deploy(options({ out: join(tmp, "no-seed"), seed: false }));
+  assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
+  assert.equal(r.sent, 79 - 6);
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.equal(dep.seed.sampleFiles, false);
+  assert.ok(dep.seed.transactions.find((x) => x.id === "G22.root").txHash);
+  assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
 });
