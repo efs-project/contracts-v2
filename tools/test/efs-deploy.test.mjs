@@ -246,9 +246,18 @@ test("before anything is sent: chain id, owner, factory, funds and the gas cap",
   assert.match(poor.message, /Short by/);
   await untouched();
 
-  // a step that cannot fit one transaction stops the run before it is sent, with the numbers
+  // steps the reference shows cannot fit one transaction stop the run before the journal opens, all of them named
   await chain({ arachnid: true });
-  const capped = await refused(deploy(options({ out: out("cap"), txGasCap: 1_000_000 })), "GAS_CAP");
+  const planned = await refused(deploy(options({ out: out("cap-plan"), txGasCap: 1_000_000 })), "GAS_CAP");
+  assert.equal(planned.details.step, "G1");
+  assert.ok(planned.details.steps.length > 1 && planned.details.steps.every((x) => x.gas > 1_000_000), JSON.stringify(planned.details.steps));
+  assert.match(planned.message, /G1 \([^)]*\): measured [\d,]+ gas, and one transaction may carry 1,000,000 \(the cap\)/);
+  assert.ok(!existsSync(join(out("cap-plan"), "journal.json")), "refused before the journal opens");
+  await untouched();
+  // a step no reference measures is still stopped at its turn, before it is sent, with the numbers
+  const bare = join(tmp, "reference-empty.json");
+  writeFileSync(bare, JSON.stringify({ fixtureReceipts: { journal: [] } }));
+  const capped = await refused(deploy(options({ out: out("cap"), txGasCap: 1_000_000, gasReference: bare })), "GAS_CAP");
   assert.equal(capped.details.step, "G1");
   assert.equal(capped.details.cap, "1000000");
   assert.ok(BigInt(capped.details.estimated) > 1_000_000n);
@@ -573,16 +582,31 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
 test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   // the execution check, with a cap of 100,000. The default amsterdam reference (deploy/gas-amsterdam.json) measured
-  // G1's execution part at 348,500 gas, a floor on its execution here: the very first step is refused before it is
-  // broadcast, and nothing is sent.
+  // G1's execution part at 348,500 gas: the whole plan is checked before the journal opens, and nothing is sent.
   await chain({ arachnid: true });
   const out1 = join(tmp, "exec-cap");
   const e = await refused(deploy(options({ out: out1, feeSchedule: "amsterdam", txGasCap: 100_000 })), "GAS_CAP");
   assert.equal(e.details.step, "G1");
-  assert.match(e.message, /execution part is about [\d,]+ gas .* above the 100,000 cap/);
-  const sentBefore = Object.values(JSON.parse(readFileSync(join(out1, "journal.json"), "utf8")).steps).flatMap((x) => x.transactions);
-  assert.equal(sentBefore.length, 0);
+  assert.match(e.message, /G1 \([^)]*\): measured execution 348,500 gas, above the 100,000 cap on execution gas/);
+  assert.ok(!existsSync(join(out1, "journal.json")));
   await untouched();
+  // a LATER step over the cap (G18's measured execution raised above 2^24 in a copy of the reference, the same
+  // release): refused before the journal opens, G18 named, nothing sent, so G1 to G17 are not paid for first
+  const ref = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/gas-amsterdam.json"), "utf8"));
+  const g18 = ref.steps.find((x) => x.id === "G18");
+  g18.executionGas = EIP7825_CAP + 1;
+  g18.gasUsed = g18.stateGas + g18.executionGas;
+  const late = join(tmp, "gas-amsterdam-g18-over.json");
+  writeFileSync(late, JSON.stringify(ref));
+  const out2 = join(tmp, "exec-cap-late");
+  const l = await refused(deploy(options({ out: out2, feeSchedule: "amsterdam", gasReference: late })), "GAS_CAP");
+  assert.deepEqual(l.details.steps.map((x) => x.id), ["G18"]);
+  assert.match(l.message, /G18 \([^)]*\): measured execution 16,777,217 gas, above the 16,777,216 cap/);
+  assert.ok(!existsSync(join(out2, "journal.json")));
+  await untouched();
+  // a dry run reports it and does not fail
+  const dry = await deploy(options({ dryRun: true, feeSchedule: "amsterdam", gasReference: late }));
+  assert.deepEqual([dry.ok, dry.overCap.map((x) => x.id)], [true, ["G18"]]);
   // the proof step: the first transaction above 2^24 (G1: the reference's measured total, and a margin of 5); the node
   // stops mining, so it is never mined: the run stops at it with PROOF_STEP and sends nothing more
   await chain({ arachnid: true });

@@ -3149,6 +3149,12 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   if execution is above the cap or total is above min(2^32 − 1, the block gas limit). The limit is
   max(estimate × 1.25, total × 1.15) and, when that is above 2^24, at least 2^24 + 1.15 × state. Rewrites of
   existing slots count as execution. Exactly 2^24 of execution is sent; one more is refused.
+- **The whole plan is checked first.** Before the journal is opened, every remaining step that the reference
+  measured is checked against the cap: on amsterdam, a step whose measured split (a reference of this release and
+  schedule) has execution above the cap, or a total above the block gas limit; on prague and shanghai, a step whose
+  measured total is above the cap or the block gas limit. Any such step stops the run with `GAS_CAP` before anything
+  is sent, one message listing every one of them, so the steps before it are never paid for. A dry run reports the
+  same (`overCap`) without failing. A step the reference does not measure is still checked at its turn, unsent.
 - **No `debug_traceCall`.** Most public endpoints do not serve it. Then a call's state gas can only come from a
   reference of the same schedule, so before the journal is opened the tool checks every call step of the run: one
   with no measured split that may be above the cap (not in the reference, a reference of another schedule, or a

@@ -475,6 +475,35 @@ export async function stateGasPreflight({ rpc, owner, steps, done, reference, ca
   return { traceCall, reference: sameSchedule && !reference.splitRefused ? reference.path.split("/").slice(-2).join("/") : null, splitRefused: reference?.splitRefused ?? null, missing };
 }
 
+/** Before the journal is opened: the remaining steps that a reference already shows cannot fit one transaction, so
+ *  that a run never pays for the steps before one that will be refused at its turn. On a reservoir schedule a step
+ *  is listed when its measured split (a trusted reference of this schedule) has execution above the cap, or a total
+ *  above the block gas limit; otherwise when its measured total is above the cap or the block gas limit. Steps the
+ *  reference does not measure are left to the check at their turn. */
+export function planCapCheck({ steps, done, reference, reservoir, cap, blockGasLimit, feeSchedule, like }) {
+  const over = [];
+  if (!reference || !(reference.schedule === feeSchedule || reference.schedule === like)) return over;
+  const block = BigInt(blockGasLimit);
+  for (const step of steps) {
+    if (step.kind === "FACTORY" || done.has(step.id)) continue;
+    const what = step.label ?? step.contract;
+    if (reservoir) {
+      const m = reference.split.get(step.id);
+      if (!m) continue;
+      const c = BigInt(cap ?? EIP7825_CAP);
+      const ceiling = block < TX_GAS_HARD_MAX ? block : TX_GAS_HARD_MAX;
+      if (BigInt(m.execution) > c) over.push({ id: step.id, what, gas: m.execution, bound: Number(c), detail: `measured execution ${n(m.execution)} gas, above the ${n(c)} cap on execution gas` });
+      else if (BigInt(m.total) > ceiling) over.push({ id: step.id, what, gas: m.total, bound: Number(ceiling), detail: `measured ${n(m.total)} gas in all, above the block gas limit ${n(ceiling)}` });
+    } else {
+      const total = reference.steps.get(step.id);
+      if (total === undefined) continue;
+      const c = cap !== null && cap !== undefined && BigInt(cap) < block ? BigInt(cap) : block;
+      if (BigInt(total) > c) over.push({ id: step.id, what, gas: total, bound: Number(c), detail: `measured ${n(total)} gas, and one transaction may carry ${n(c)} (${c === block ? "the block gas limit" : "the cap"})` });
+    }
+  }
+  return over;
+}
+
 function estimatePlan({ steps, reference, like, feeSchedule, done }) {
   const rows = [];
   // a reference measured on another schedule is still a floor; a creation's lower bound on this schedule (its code
@@ -719,6 +748,13 @@ export async function deploy(options = {}) {
       if (!o.dryRun) fail("STATE_GAS_UNKNOWN", `${message} Nothing was sent.`, EXIT.FAILURE, { missing: preflight.missing });
       log(`efs-deploy: WOULD STOP: ${message}`);
     }
+  }
+  const overCap = planCapCheck({ steps: runSteps, done, reference, reservoir, cap: o.txGasCap, blockGasLimit, feeSchedule: o.feeSchedule, like });
+  summary.overCap = overCap;
+  if (overCap.length) {
+    const message = `${overCap.length} step(s) of this run cannot fit one transaction, by ${reference.path.split("/").slice(-2).join("/")}: ${overCap.map((x) => `${x.id} (${x.what}): ${x.detail}`).join("; ")}. Each would be refused at its turn, after the steps before it were paid for, so the run does not start.${o.txGasCap !== null ? ` (--tx-gas-cap ${n(o.txGasCap)}: ${o.txGasCapSource}.)` : ""} Raise the cap only where the chain allows it, or deploy a build whose steps fit.`;
+    if (!o.dryRun) fail("GAS_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { step: overCap[0].id, steps: overCap, cap: o.txGasCap, blockGasLimit: blockGasLimit.toString() });
+    log(`efs-deploy: WOULD STOP: ${message}`);
   }
   if (balance < need) {
     const shortfall = need - balance;
