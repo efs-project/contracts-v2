@@ -3153,9 +3153,16 @@ EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-sa
   `deploy/gas-amsterdam.json` is measured, not generated: the gas table of a run on a fork of Sepolia under
   `--hardfork amsterdam`, with each step's state and execution split; its `origin` says where it came from. It must
   be measured again after any change to a contract's code, the seed or the plan's steps: rerun that rehearsal and
-  copy its `gas-table.json`. `pnpm release:check` fails when a creation it measured has another contract or code
-  size than the plan, or a step is not in the plan; a changed call is not detected. A creation row whose code
-  differs is skipped by the tool (its static bound is used instead).
+  copy its `gas-table.json`. The table names the release it was measured on (`releaseDigest`,
+  sha256 of `release/release.json`, which every gas table the tool writes carries). The tool uses a reference's state
+  and execution split only when that digest is its own checkout's: a split measured on other code could be too
+  generous with state gas and hide execution gas from the cap check. A reference of another release, or one that
+  names none, keeps its per-step totals for the estimate and loses its split, so on a node without
+  `debug_traceCall` the run stops with `STATE_GAS_UNKNOWN` before anything is sent. `pnpm release:check` fails when
+  the committed reference's digest is not this release's, when a creation it measured has another contract or code
+  size than the plan, or when one of its steps is not in the plan. So every release that is stamped again needs the
+  amsterdam rehearsal run again (a fork of Sepolia, about 16 minutes, a Sepolia RPC to read from). A creation row
+  whose code differs is skipped by the tool (its static bound is used instead).
 - **The proof step.** The first transaction whose limit is above 2^24 is a hard checkpoint: the log names it, the
   journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run
   stops with `PROOF_STEP` and sends nothing more. A journal that already holds a mined one has had its proof.

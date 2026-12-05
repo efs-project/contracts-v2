@@ -548,6 +548,20 @@ test("amsterdam on a node without debug_traceCall: refused before the first send
   const dry = await deploy(options({ dryRun: true, feeSchedule: "amsterdam", testNoDebug: true, gasReference: prague }));
   assert.equal(dry.stateGasSource.traceCall, false);
   assert.ok(dry.stateGasSource.missing.length > 0);
+  // a reference measured on another release, or one that names none: its split is not trusted, so the same refusal,
+  // with the reason; its totals still make the estimate
+  const committed = JSON.parse(readFileSync(join(repo, "deploy/gas-amsterdam.json"), "utf8"));
+  for (const [name, digest, reason] of [["other", `0x${"ab".repeat(32)}`, /measured on release 0x(ab){32}/], ["none", undefined, /does not name the release/]]) {
+    const path = join(tmp, `gas-amsterdam-${name}-release.json`);
+    writeFileSync(path, JSON.stringify({ ...committed, releaseDigest: digest }));
+    const x = await refused(deploy(options({ out: join(tmp, `no-debug-${name}-release`), feeSchedule: "amsterdam", testNoDebug: true, gasReference: path })), "STATE_GAS_UNKNOWN");
+    assert.match(x.message, reason);
+    assert.ok(x.details.missing.some((m) => m.id === "G18"), x.message);
+    await untouched();
+  }
+  const dryOther = await deploy(options({ dryRun: true, feeSchedule: "amsterdam", testNoDebug: true, gasReference: join(tmp, "gas-amsterdam-other-release.json") }));
+  assert.ok(dryOther.estimate.weak.some((w) => /split is not used/.test(w)), JSON.stringify(dryOther.estimate.weak));
+  assert.equal(dryOther.estimate.gas, (await deploy(options({ dryRun: true, feeSchedule: "amsterdam", testNoDebug: true }))).estimate.gas, "the totals still make the estimate");
   // (ii) the committed reference, with (iii) one creation's row made stale: the run proceeds; the big call G18 takes
   // its state and execution from the measured split, the stale creation G1 its static bound (account + code deposit)
   const ref = JSON.parse(readFileSync(join(repo, "deploy/gas-amsterdam.json"), "utf8"));
@@ -571,6 +585,7 @@ test("amsterdam on a node without debug_traceCall: refused before the first send
   // no state diff was served after mining: no measured split, and the table says so rather than printing zeros
   assert.equal(t18.stateGas ?? null, null);
   const table = JSON.parse(readFileSync(join(out, "gas-table.json"), "utf8"));
+  assert.equal(table.releaseDigest, committed.releaseDigest, "a gas table names the release it was measured on");
   assert.equal(table.totals.stateGas, null);
   assert.match(table.totals.stateGasBasis, /^no measured split for this run/);
   assert.equal(table.steps.find((s) => s.id === "G18").planned.executionGas, g18.executionGas);

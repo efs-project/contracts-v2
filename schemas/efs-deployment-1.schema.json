@@ -344,7 +344,13 @@
       "required": [
         "version",
         "transactions"
-      ]
+      ],
+      "properties": {
+        "sampleFiles": {
+          "type": "boolean",
+          "description": "tools/efs-deploy.mjs only: false when the deployment ran with --no-seed (the root folder was published; the sample files under docs/ were not), true otherwise. Absent in a fixture's document, which always has the sample files"
+        }
+      }
     },
     "root": {
       "type": "object",

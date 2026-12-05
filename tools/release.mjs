@@ -379,10 +379,13 @@ if (CHECK) {
   const committed = new Set(readdirSync(join(root, "artifacts")).filter((f) => f.endsWith(".json")).map((f) => `artifacts/${f}`));
   for (const f of committed) if (!generated.has(f)) drift.push(`${f}: committed but no longer generated`);
   // deploy/gas-amsterdam.json is measured, not generated (a rehearsal's gas table); this checks only that each
-  // creation it measured is the same code, by contract and runtime size. A changed call is not detected.
+  // creation it measured is the same code, by contract and runtime size, and that it names this release.
   const gasRefPath = join(root, "deploy/gas-amsterdam.json");
   if (existsSync(gasRefPath)) {
     const ref = JSON.parse(readFileSync(gasRefPath, "utf8"));
+    // its state and execution split is trusted by efs-deploy only for the release it was measured on
+    const relDigest = sha256(readFileSync(join(root, "release/release.json")));
+    if (ref.releaseDigest !== relDigest) drift.push(`deploy/gas-amsterdam.json: releaseDigest ${ref.releaseDigest ?? "(none)"} is not sha256(release/release.json) ${relDigest}: rerun the amsterdam rehearsal on this release and copy its gas-table.json there (efs-deploy refuses its split until then)`);
     for (const r of ref.steps ?? []) {
       const step = plan.steps.find((x) => x.id === r.id);
       if (!step) drift.push(`deploy/gas-amsterdam.json: step ${r.id} is not in the plan: rerun the amsterdam rehearsal and copy its gas-table.json there`);

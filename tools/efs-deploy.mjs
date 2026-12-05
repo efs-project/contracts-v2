@@ -33,6 +33,7 @@
 // Files in --out: journal.json, plan.json, efs-deployment.json, expected.json, gas-table.json, gas-table.md,
 // verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -393,7 +394,24 @@ function readReference(path, plan) {
     out.set(r.id, (out.get(r.id) ?? 0) + Number(r.gasUsed));
     if (r.stateGas !== null && r.stateGas !== undefined) split.set(r.id, { total: Number(r.gasUsed), execution: Number(r.executionGas), state: Number(r.stateGas) });
   }
-  return { path, schedule: j.schema === GAS_TABLE_SCHEMA ? j.chain?.feeSchedule ?? null : "prague", steps: out, split, stale, measuredAt: j.measuredAt ?? null };
+  return { path, schedule: j.schema === GAS_TABLE_SCHEMA ? j.chain?.feeSchedule ?? null : "prague", steps: out, split, stale, measuredAt: j.measuredAt ?? null, releaseDigest: j.releaseDigest ?? null, splitRefused: null };
+}
+/** sha256(release/release.json) of this checkout, the same value the deployment manifest carries; null without one. */
+export const releaseDigestOf = (repoRoot) => {
+  const path = join(repoRoot, "release/release.json");
+  return existsSync(path) ? `0x${createHash("sha256").update(readFileSync(path)).digest("hex")}` : null;
+};
+/** A reference's state and execution split is used only when the reference was measured on this release: the table
+ *  names the release it ran (`releaseDigest`), and it must be this checkout's. A split measured on other code can be
+ *  too generous with state gas, which hides execution gas from the cap check, so it is dropped (the per-step totals
+ *  stay, for the estimate only) and the reason is kept for the messages. */
+export function keyReferenceToRelease(reference, releaseDigest) {
+  if (!reference || !reference.split.size) return reference;
+  const why = reference.releaseDigest === null ? "it does not name the release it was measured on"
+    : releaseDigest === null ? "this checkout has no release/release.json to compare it with"
+    : reference.releaseDigest !== releaseDigest ? `it was measured on release ${reference.releaseDigest}, and this checkout is release ${releaseDigest}` : null;
+  if (why === null) return reference;
+  return { ...reference, split: new Map(), splitRefused: why };
 }
 /** The per-step reference a schedule is estimated from when --gas-reference is not given: prague and shanghai the
  *  fixture's receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run
@@ -416,11 +434,11 @@ export async function stateGasPreflight({ rpc, owner, steps, done, reference, ca
       if (step.kind === "FACTORY" || step.kind === "CREATE2" || done.has(step.id)) continue;
       if (sameSchedule && reference.split.has(step.id)) continue;
       const measured = reference?.steps.get(step.id);
-      const why = !reference ? "no reference" : !sameSchedule ? `the reference is ${reference.schedule ?? "of an unknown"} schedule` : measured === undefined ? "not in the reference" : measured > cap ? `measured ${n(measured)} gas, no split` : null;
+      const why = !reference ? "no reference" : reference.splitRefused ? `the reference's split is not used: ${reference.splitRefused}` : !sameSchedule ? `the reference is ${reference.schedule ?? "of an unknown"} schedule` : measured === undefined ? "not in the reference" : measured > cap ? `measured ${n(measured)} gas, no split` : null;
       if (why) missing.push({ id: step.id, what: step.label ?? step.contract, why });
     }
   }
-  return { traceCall, reference: sameSchedule ? reference.path.split("/").slice(-2).join("/") : null, missing };
+  return { traceCall, reference: sameSchedule && !reference.splitRefused ? reference.path.split("/").slice(-2).join("/") : null, splitRefused: reference?.splitRefused ?? null, missing };
 }
 
 function estimatePlan({ steps, reference, like, feeSchedule, done }) {
@@ -440,6 +458,7 @@ function estimatePlan({ steps, reference, like, feeSchedule, done }) {
   else if (!sameSchedule) weak.push(`the reference was measured on the ${reference.schedule ?? "unknown"} schedule, this chain is ${feeSchedule}: the estimate is far too low for storage-heavy steps (on amsterdam a fresh slot costs about five times as much). Pass --gas-reference with the gas-table.json of a rehearsal on a fork of this chain`);
   const bounds = rows.filter((r) => r.basis === "lower-bound").length;
   if (reference && bounds) weak.push(`${bounds} step(s) are not in the reference and count as lower bounds`);
+  if (reference?.splitRefused) weak.push(`the reference's state and execution split is not used (${reference.splitRefused}); its totals are still the estimate`);
   if (reference?.stale.length) weak.push(`the reference measured other code for ${reference.stale.join(", ")}: lower bounds there`);
   return { rows, total: rows.reduce((x, r) => x + r.gas, 0), reference: reference?.path ?? null, weak };
 }
@@ -616,12 +635,13 @@ export async function deploy(options = {}) {
   const fees = await feeReader(rpc, o);
   const blockGasLimit = fees.first.gasLimit;
   const reservoir = GAS_SCHEDULES[like].freshSlot.stateGas > 0;
+  const releaseDigest = releaseDigestOf(plan.local.repoRoot);
   const balance = BigInt(await rpc.call("eth_getBalance", [owner, "latest"]));
   const nonceLatest = Number(await rpc.call("eth_getTransactionCount", [owner, "latest"]));
   const reference = (() => {
     const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, REFERENCE_BY_SCHEDULE[like] ?? REFERENCE_BY_SCHEDULE.prague);
     if (!existsSync(path)) { if (o.gasReference) usage("BAD_OPTION", `--gas-reference ${path} does not exist`); return null; }
-    try { return readReference(path, plan); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
+    try { return keyReferenceToRelease(readReference(path, plan), releaseDigest); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
   })();
   // steps whose contract is already there cost nothing (a resumed run, or shared units someone deployed before)
   const creations = plan.steps.filter((s) => s.kind === "CREATE2" || s.id.startsWith("G11."));
@@ -639,7 +659,7 @@ export async function deploy(options = {}) {
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
     hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
-    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, ...(preflight ? { stateGasSource: preflight } : {}),
+    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
     estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), reference: estimate.reference, weak: estimate.weak },
   };
   log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
@@ -654,7 +674,7 @@ export async function deploy(options = {}) {
   const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
   if (feeNote) log(`efs-deploy: ${feeNote}`);
   if (preflight) {
-    log(`efs-deploy: state gas before each send: ${preflight.traceCall ? "the node simulates each call (debug_traceCall prestateTracer)" : `the node does not serve debug_traceCall: ${preflight.reference ? `the measured split in ${preflight.reference}` : "no reference with a measured split"}`}`);
+    log(`efs-deploy: state gas before each send: ${preflight.traceCall ? "the node simulates each call (debug_traceCall prestateTracer)" : `the node does not serve debug_traceCall: ${preflight.reference ? `the measured split in ${preflight.reference}` : `no reference with a measured split${preflight.splitRefused ? ` (the reference's split is not used: ${preflight.splitRefused})` : ""}`}`}`);
     if (preflight.missing.length) {
       const message = `the node at ${summary.rpc} does not serve debug_traceCall, and ${preflight.missing.length} call step(s) of this run may draw more than the ${n(o.txGasCap ?? EIP7825_CAP)} cap in all but have no measured state and execution split in a ${o.feeSchedule} reference: ${preflight.missing.map((m) => `${m.id} (${m.why})`).join(", ")}. Without the split all of a call's gas counts as execution, so each of them would be refused at its turn, after the steps before it were paid for. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain under the same schedule, or use a node that serves debug_traceCall.`;
       if (!o.dryRun) fail("STATE_GAS_UNKNOWN", `${message} Nothing was sent.`, EXIT.FAILURE, { missing: preflight.missing });
@@ -1005,7 +1025,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
   };
   const wallMs = j.runs.reduce((x, r) => x + (r.wallMs ?? 0), 0);
   const doc = {
-    schema: GAS_TABLE_SCHEMA, chainId: j.chainId, planHash: j.planHash, factory: j.factory, owner: j.owner,
+    schema: GAS_TABLE_SCHEMA, releaseDigest: summary.releaseDigest ?? null, chainId: j.chainId, planHash: j.planHash, factory: j.factory, owner: j.owner,
     measuredAt: { client: summary.client ?? null, firstBlock: summary.atBlock, chainId: j.chainId, hardfork: o.hardfork },
     chain: { feeSchedule: o.feeSchedule, hardfork: o.hardfork, txGasCap: o.txGasCap, blockGasLimit: summary.blockGasLimit, gasLimitRule: summary.gasLimitRule },
     fee: { ...j.fee, note: "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice" },
