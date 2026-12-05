@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, bump, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -682,4 +682,115 @@ test("amsterdam on a node without debug_traceCall: refused before the first send
   assert.match(table.totals.stateGasBasis, /^no measured split for this run/);
   assert.equal(table.steps.find((s) => s.id === "G18").planned.executionGas, g18.executionGas);
   assert.match(readFileSync(join(out, "gas-table.md"), "utf8"), /No measured split for this run/);
+});
+
+/** A fetch that answers for `host` (a name that is not loopback) by forwarding to the local anvil, never sends a
+ *  transaction, and can answer some methods itself; every other request goes on as before. */
+function proxyFetch(host, { answers = {} } = {}) {
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (to, init) => {
+    const body = JSON.parse(init.body);
+    const calls = Array.isArray(body) ? body : [body];
+    const local = String(to) === url;
+    if (!String(to).startsWith(host) && !(local && calls.some((c) => answers[c.method]))) return real(to, init);
+    for (const c of calls) seen.push(c.method);
+    assert.ok(!calls.some((c) => c.method === "eth_sendRawTransaction"), "the proxy never forwards a transaction");
+    const replies = await Promise.all(calls.map(async (c) => (c.method in answers ? { jsonrpc: "2.0", id: c.id, ...answers[c.method] } : (await real(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(c) })).json())));
+    return new Response(JSON.stringify(Array.isArray(body) ? replies : replies[0]), { headers: { "content-type": "application/json" } });
+  };
+  return { seen, restore: () => { globalThis.fetch = real; } };
+}
+
+test("fees: --priority-fee is required on a network with a base fee; on loopback a node without eth_maxPriorityFeePerGas tips 0 and says so", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const someone = "0x000000000000000000000000000000000000dEaD";
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  try {
+    const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: someone, realmSalt: SALT, dryRun: true, env: {} }), "BAD_OPTION");
+    assert.match(e.message, /--priority-fee WEI is required .*--priority-fee 1000000000/);
+    assert.ok(!p.seen.includes("eth_sendRawTransaction"));
+  } finally { p.restore(); }
+  // given, it is the tip
+  const p2 = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  try {
+    const r = await deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: someone, realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" });
+    assert.equal(r.fee.maxPriorityFeePerGas, "1000000000");
+  } finally { p2.restore(); }
+  // loopback, a node without the method: a tip of 0, and the log says why
+  const p3 = proxyFetch("https://unused.example.org", { answers: { eth_maxPriorityFeePerGas: { error: { code: -32601, message: "the method eth_maxPriorityFeePerGas does not exist" } } } });
+  try {
+    const lines = [];
+    const r = await deploy(options({ dryRun: true, log: (l) => lines.push(l) }));
+    assert.equal(r.fee.maxPriorityFeePerGas, "0");
+    assert.ok(lines.some((l) => /tip 0 wei .*the node has no eth_maxPriorityFeePerGas, so the tip is 0/.test(l)), lines.join("\n"));
+  } finally { p3.restore(); }
+  await untouched();
+});
+
+test("--replace: a pending transaction is sent again at its nonce with a higher fee; or the old one is mined and nothing is re-sent", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await refused(deploy(options({ out: join(tmp, "replace-no-resume"), replace: true })), "BAD_OPTION");
+  // (i) G1 goes out on a chain that stopped mining: NOT_MINED. Resumed with --replace, it is sent again at the same
+  // nonce with a higher fee; mining resumes once the replacement is in the pool, and the run completes
+  await chain({ arachnid: true });
+  await rpc("evm_setAutomine", [false]);
+  try {
+    const out = join(tmp, "replace");
+    const stuck = await refused(deploy(options({ out, stopAfter: "G2", receiptTimeout: 1 })), "NOT_MINED");
+    assert.match(stuck.message, /--resume --replace/);
+    const [old] = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1.transactions;
+    assert.equal(old.state, "pending");
+    let watching = true;
+    const watcher = (async () => {
+      while (watching) {
+        await sleep(100);
+        let j;
+        try { j = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")); } catch { continue; }
+        const fresh = j.steps.G1.transactions.find((x) => x.replaces === old.hash);
+        if (fresh && (await rpc("eth_getTransactionByHash", [fresh.hash]))) {
+          await rpc("evm_setAutomine", [true]);
+          await rpc("evm_mine", []);
+          return;
+        }
+      }
+    })();
+    let r;
+    try { r = await deploy(options({ out, stopAfter: "G2", resume: true, replace: true })); } finally { watching = false; await watcher; }
+    assert.deepEqual([r.ok, r.partial, await nonce()], [true, true, 2]);
+    const txs = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1.transactions;
+    assert.equal(txs.length, 2);
+    const [a, b] = txs;
+    assert.deepEqual([a.hash, a.state, b.state, b.status, b.replaces, b.nonce], [old.hash, "replaced", "mined", "success", old.hash, old.nonce]);
+    assert.ok(BigInt(b.maxFeePerGas) >= bump(old.maxFeePerGas) && BigInt(b.maxPriorityFeePerGas) >= bump(old.maxPriorityFeePerGas), JSON.stringify([old, b]));
+    assert.ok(BigInt(b.maxFeePerGas) >= BigInt(old.maxFeePerGas) * 1125n / 1000n + 1n);
+  } finally {
+    await rpc("anvil_dropAllTransactions", []);
+    await rpc("evm_setAutomine", [true]);
+  }
+
+  // (ii) the old one is mined instead: a --replace run is killed at the step's turn, before its replacement is sent;
+  // the old transaction is then mined, and the next resume finds the step done and sends nothing for it
+  await chain({ arachnid: true });
+  await rpc("evm_setAutomine", [false]);
+  try {
+    const out = join(tmp, "replace-old-mined");
+    await refused(deploy(options({ out, stopAfter: "G2", receiptTimeout: 1 })), "NOT_MINED");
+    const killed = spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--out", out, "--stop-after", "G2", "--resume", "--replace", "--json"],
+      { encoding: "utf8", env: { ...process.env, ...env, EFS_DEPLOY_TEST_KILL: "G1:before-send" } });
+    assert.equal(killed.signal, "SIGKILL", killed.stderr.slice(-2000));
+    const j = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+    assert.deepEqual([j.steps.G1.transactions.length, j.steps.G1.transactions[0].state, j.steps.G1.replace.nonce], [1, "replacing", 0]);
+    await rpc("evm_mine", []);
+    await rpc("evm_setAutomine", [true]);
+    assert.equal(await nonce(), 1, "the old G1 is mined");
+    const r = await deploy(options({ out, stopAfter: "G2", resume: true, replace: true }));
+    assert.deepEqual([r.ok, r.sent, await nonce()], [true, 1, 2]);
+    const g1 = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1;
+    assert.deepEqual([g1.transactions.length, g1.transactions[0].state, g1.transactions[0].status, g1.replace], [1, "mined", "success", undefined]);
+  } finally {
+    await rpc("anvil_dropAllTransactions", []);
+    await rpc("evm_setAutomine", [true]);
+  }
 });

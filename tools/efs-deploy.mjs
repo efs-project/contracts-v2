@@ -20,11 +20,12 @@
 //                                               amsterdam it bounds execution gas only (gasLimitFor below)
 //        [--tx-gas-ceiling N]                   a sanity check only: the cap may not be above it (Humanode: 48,000,000
 //                                               unless given; the chain itself refuses above 52,000,000)
-//        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]
+//        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]   --priority-fee is required off
+//                                               loopback when blocks carry a base fee
 //        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
 //                                               deploy/gas-amsterdam.json, else gas/report.json)
-//        [--seed | --no-seed] [--stop-after STEP] [--resume] [--dry-run] [--no-verify] [--json]
+//        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
 //        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
 //
 // What it does, in order: checks the options; checks `eth_chainId`; finds the factory and compares its runtime code
@@ -193,6 +194,7 @@ function checkOptions(o) {
   if (!loopback && !o.dryRun && !o.live) {
     fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
+  if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
   if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
   const int = (v, flag, { min = 0 } = {}) => {
     const x = Number(v);
@@ -288,8 +290,16 @@ async function feeReader(rpc, o) {
   };
   const first = await baseOf();
   let tip = 0n;
+  let tipNote = null;
   if (first.baseFee !== null && !o.fixedBaseFee) {
-    tip = o.priorityFee ?? (await rpc.call("eth_maxPriorityFeePerGas").then(BigInt, (e) => { if (e.transport) throw e; return 0n; }));
+    // on a network the tip is the operator's choice: a public node may answer a few wei, and a tip of 0 may never be
+    // included; a usage error, before anything is sent
+    if (!o.loopback && o.priorityFee === null) usage("BAD_OPTION", `${shownRpc(o.rpc)} is not a loopback address and its blocks carry a base fee: --priority-fee WEI is required (the tip every transaction offers, in wei; 1 gwei, --priority-fee 1000000000, is a sensible value for Sepolia). Nothing was sent.`);
+    if (o.priorityFee !== null) tip = o.priorityFee;
+    else {
+      tip = await rpc.call("eth_maxPriorityFeePerGas").then(BigInt, (e) => { if (e.transport) throw e; return null; });
+      if (tip === null) { tip = 0n; tipNote = "none: the node has no eth_maxPriorityFeePerGas, so the tip is 0 (--priority-fee WEI sets it)"; }
+    }
   }
   if (first.baseFee === null && o.fixedBaseFee) usage("BAD_OPTION", "--fixed-base-fee: this chain's blocks carry no base fee");
   // a fixed base fee is still read from the chain (it changes by runtime upgrade): the offer is the larger of what
@@ -308,7 +318,7 @@ async function feeReader(rpc, o) {
     const max = scale(block.baseFee) + tip;
     return { mode: "eip1559", baseFee: block.baseFee, tip, multiplier: o.feeMultiplier, expected: block.baseFee + tip, ceiling: max, tx: { type: "eip1559", maxFeePerGas: max, maxPriorityFeePerGas: tip } };
   };
-  const tipSource = first.baseFee === null ? "legacy gasPrice" : o.fixedBaseFee ? "0 (--fixed-base-fee)" : o.priorityFee !== null ? "--priority-fee" : "the node's eth_maxPriorityFeePerGas (--priority-fee WEI sets it)";
+  const tipSource = first.baseFee === null ? "legacy gasPrice" : o.fixedBaseFee ? "0 (--fixed-base-fee)" : o.priorityFee !== null ? "--priority-fee" : tipNote ?? "the node's eth_maxPriorityFeePerGas (--priority-fee WEI sets it)";
   return { first, tipSource, start: await of(first), now: async () => { const b = await baseOf(); return { block: b, fee: await of(b) }; } };
 }
 
@@ -584,15 +594,18 @@ function openJournal({ out, resume, facts, fee, log }) {
  * with no receipt until `timeoutMs` is NOT_MINED, with what the node knows about the transaction, the head and the
  * sender's nonces. viem's own wait hides the first kind inside the second.
  */
-export async function waitReceipt({ rpc, pub, hash, step, sender, timeoutMs, pollMs, unreachableMs = Math.min(30_000, timeoutMs), pool = false }) {
+export async function waitReceipt({ rpc, pub, hash, others = [], step, sender, timeoutMs, pollMs, unreachableMs = Math.min(30_000, timeoutMs), pool = false }) {
   const t0 = Date.now();
   let downSince = null;
   let lastError = null;
   for (;;) {
     try {
-      const r = await rpc.call("eth_getTransactionReceipt", [hash]);
-      downSince = null;
-      if (r && r.blockNumber) return r;
+      // `others`: transactions at the same nonce (a replaced one); the first of them with a receipt ends the wait
+      for (const h of [hash, ...others]) {
+        const r = await rpc.call("eth_getTransactionReceipt", [h]);
+        downSince = null;
+        if (r && r.blockNumber) return { ...r, transactionHash: r.transactionHash ?? h };
+      }
     } catch (e) {
       if (!e.transport) lastError = e.message;
       else {
@@ -605,7 +618,7 @@ export async function waitReceipt({ rpc, pub, hash, step, sender, timeoutMs, pol
     }
     if (Date.now() - t0 >= timeoutMs) {
       const found = await whatTheChainKnew(pub, hash, { step, sender, error: lastError, pool });
-      fail("NOT_MINED", `step ${step}: the node answers, but ${hash} has no receipt after ${Math.round(timeoutMs / 1000)} s. It is in the journal as pending; run again with --resume (a longer --receipt-timeout waits longer). What the chain knew:\n${JSON.stringify(found, null, 2)}`, EXIT.FAILURE, { step, hash, found });
+      fail("NOT_MINED", `step ${step}: the node answers, but ${hash} has no receipt after ${Math.round(timeoutMs / 1000)} s. It is in the journal as pending. Run again with --resume to wait for it (a longer --receipt-timeout waits longer), or with --resume --replace to send the same step again at the same nonce with a higher fee (when its fee is too low to be mined). What the chain knew:\n${JSON.stringify(found, null, 2)}`, EXIT.FAILURE, { step, hash, found });
     }
     await sleep(pollMs);
   }
@@ -789,16 +802,44 @@ export async function deploy(options = {}) {
     await settle({ journal, rpc, pub, o, account, log });
     // the journal's own pending transactions are settled; anything still pending from this signer is someone else's
     const [nonceMined, noncePending] = (await rpc.batch([["eth_getTransactionCount", [account.address, "latest"]], ["eth_getTransactionCount", [account.address, "pending"]]])).map(Number);
-    if (noncePending > nonceMined) fail("PENDING", `the signer has ${noncePending - nonceMined} transaction(s) pending on this node that this journal did not send (nonce ${nonceMined} mined, ${noncePending} pending). Wait for them, then run again with --resume.`, EXIT.CONFLICT);
+    // with --replace, the journal's own pending transactions stay in the pool until their replacements are sent
+    const replacing = new Set(Object.values(journal.j.steps).flatMap((e) => e.transactions.filter((t) => t.state === "replacing").map((t) => t.nonce)));
+    if (noncePending - nonceMined > replacing.size) fail("PENDING", `the signer has ${noncePending - nonceMined} transaction(s) pending on this node that this journal did not send (nonce ${nonceMined} mined, ${noncePending} pending). Wait for them, then run again with --resume.`, EXIT.CONFLICT);
     let nextNonce = nonceMined;
 
     const send = async (step, { to, data, publication }) => {
       const entry = journal.stepOf(step);
       kill(step, "before-send");
-      const { block, fee } = await fees.now();
+      const { block, fee: feeNow } = await fees.now();
+      // --replace: this step's transaction from an earlier run is still pending; this one goes out at its nonce, with a
+      // fee of at least the old one × 1.125 + 1 wei, and whichever of them is mined first is the step's
+      const replacement = entry.replace ?? null;
+      const fee = replacement ? replacementFee(feeNow, replacement.floor) : feeNow;
+      const pendingOld = entry.transactions.filter((t) => t.state === "replacing");
+      if (replacement) {
+        const latest = Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"]));
+        if (latest > replacement.nonce) {
+          // the old one was mined meanwhile (or the nonce went to something else): never sent again
+          for (const t of pendingOld) {
+            const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+            if (r && r.blockNumber) {
+              mined(t, r);
+              delete entry.replace;
+              for (const u of pendingOld) if (u !== t) u.state = "replaced";
+              journal.save();
+              log(`efs-deploy: ${step.id}: ${t.hash} from the earlier run was mined (block ${t.blockNumber}) before its replacement was sent; nothing was sent`);
+              if (t.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${t.hash}, block ${t.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: t.hash });
+              return { ...r, transactionHash: t.hash };
+            }
+          }
+          fail("NONCE_USED", `step ${step.id}: nonce ${replacement.nonce} of ${account.address} was used by a transaction this journal did not send, and ${pendingOld.map((t) => t.hash).join(", ")} has no receipt. Nothing was sent. Find out what used it, then run again with --resume.`, EXIT.CONFLICT, { step: step.id, nonce: replacement.nonce });
+        }
+      }
       const call = { from: account.address, to, data };
       let estimated;
-      try { estimated = BigInt(await rpc.call("eth_estimateGas", [call])); } catch (e) {
+      // at "latest", named: a node may estimate at "pending" by default (anvil does), where a transaction of this
+      // step still in the pool (one --replace is replacing) would already have run
+      try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); } catch (e) {
         if (e.transport) throw e;
         const why = await diagnose(rpc, call);
         entry.state = "failed";
@@ -835,11 +876,11 @@ export async function deploy(options = {}) {
         journal.j.proofStep = { id: step.id, gasLimit: gas.toString(), state: "sending" };
         log(`efs-deploy: PROOF STEP ${step.id} (${entry.what}): the first transaction with a gas limit above ${n(EIP7825_CAP)} (${n(gas)}${split ? `; about ${n(split.state)} state gas, ${n(limit.execution)} execution` : ""}). The run waits for it and stops if it is not mined or reverts; nothing else is sent until it is in a block.`);
       }
-      const nonce = Math.max(nextNonce, Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"])));
+      const nonce = replacement ? replacement.nonce : Math.max(nextNonce, Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"])));
       const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
       const hash = keccak256(raw);
       // on record before it leaves: a run that dies after this line still knows the hash
-      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: estimated.toString(), gasLimitRule: limit.rule, ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending" };
+      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: estimated.toString(), gasLimitRule: limit.rule, ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
       entry.transactions.push(tx);
       entry.state = "pending";
       delete entry.failure;
@@ -859,7 +900,21 @@ export async function deploy(options = {}) {
         sent++;
         nextNonce = nonce + 1;
         kill(step, "after-send");
-        r = await waitReceipt({ rpc, pub, hash, step: step.id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false });
+        r = await waitReceipt({ rpc, pub, hash, others: pendingOld.map((t) => t.hash), step: step.id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false });
+        if (replacement) {
+          // whichever was mined is the step's; the others can no longer be (one nonce)
+          const winner = [tx, ...pendingOld].find((t) => t.hash === r.transactionHash) ?? tx;
+          for (const t of [tx, ...pendingOld]) if (t !== winner) t.state = "replaced";
+          delete entry.replace;
+          if (winner !== tx) {
+            mined(winner, r);
+            journal.save();
+            log(`efs-deploy: ${step.id}: the earlier ${winner.hash} was mined (block ${winner.blockNumber}), not its replacement ${hash}`);
+            if (winner.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${winner.hash}, block ${winner.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: winner.hash });
+            return { ...r, transactionHash: winner.hash };
+          }
+          log(`efs-deploy: ${step.id}: replacement ${hash} (nonce ${nonce}, ${floorLine(feeFacts(fee))}) was mined; ${replacement.of.join(", ")} replaced`);
+        }
         mined(tx, r);
         if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, step.id);
         journal.save();
@@ -882,9 +937,15 @@ export async function deploy(options = {}) {
 
     await runPlanSteps({
       plan: { ...plan, steps: runSteps }, pub, sender: account.address, send,
-      onStep: (step, { sent: didSend, why }) => {
+      onStep: async (step, { sent: didSend, why }) => {
         const entry = journal.stepOf(step);
         entry.state = "done";
+        // found done on the chain while a --replace was due: the earlier transaction was mined after all, or not
+        for (const t of entry.transactions.filter((x) => x.state === "replacing")) {
+          const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+          if (r && r.blockNumber) mined(t, r); else t.state = "replaced";
+        }
+        delete entry.replace;
         if (!didSend) {
           entry.recognised = why;
           if (!entry.transactions.some((t) => t.status === "success")) log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} not sent: ${why}`);
@@ -1023,20 +1084,29 @@ function mined(tx, r) {
   tx.blockHash = r.blockHash;
 }
 
-/** A resumed run starts by asking the chain about every transaction the journal still calls pending. A receipt
- *  completes it. A transaction the node still holds is waited for. One the node does not know is marked dropped when
- *  its nonce is still free (the step is then sent again, with that same nonce, so at most one of the two can ever be
- *  mined) and replaced when the nonce was used by something else. What the step needs is decided afterwards by the
- *  chain's state, not by this bookkeeping. */
+/** A resumed run starts by asking the chain about every transaction the journal still calls pending (or, from an
+ *  earlier --replace, replacing). A receipt completes it. A transaction the node still holds is waited for; with
+ *  --replace it is not: it is marked `replacing` and its step records the nonce to reuse and the fee floor
+ *  (`entry.replace`), so that at the step's turn the same step is sent again at that nonce with a higher fee
+ *  (`send`). One the node does not know is marked dropped when its nonce is still free (the step is then sent again,
+ *  with that same nonce, so at most one of the two can ever be mined) and replaced when the nonce was used by
+ *  something else. What the step needs is decided afterwards by the chain's state, not by this bookkeeping. */
 async function settle({ journal, rpc, pub, o, account, log }) {
   for (const [id, entry] of Object.entries(journal.j.steps)) {
+    delete entry.replace;
     for (const tx of entry.transactions) {
-      if (tx.state !== "pending") continue;
+      if (tx.state !== "pending" && tx.state !== "replacing") continue;
       let r = await rpc.call("eth_getTransactionReceipt", [tx.hash]);
       if (!r) {
         const known = await rpc.call("eth_getTransactionByHash", [tx.hash]);
-        if (known) {
-          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is still pending on the node; waiting for it`);
+        if (known && o.replace) {
+          tx.state = "replacing";
+          const floor = replaceFloor(tx);
+          const prev = entry.replace;
+          entry.replace = { nonce: tx.nonce, of: [...(prev?.of ?? []), tx.hash], floor: prev ? maxFloor(prev.floor, floor) : floor };
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is still pending on the node; --replace: the step will be sent again at nonce ${tx.nonce} with a fee of at least ${floorLine(entry.replace.floor)}`);
+        } else if (known) {
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is still pending on the node; waiting for it (run again with --resume --replace to send it again at the same nonce with a higher fee)`);
           r = await waitReceipt({ rpc, pub, hash: tx.hash, step: id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs });
         } else {
           const latest = Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"]));
@@ -1050,7 +1120,33 @@ async function settle({ journal, rpc, pub, o, account, log }) {
       }
       journal.save();
     }
+    // a replacement is due only while one of the step's transactions is still pending
+    if (entry.replace && !entry.transactions.some((t) => t.state === "replacing")) delete entry.replace;
   }
+}
+
+/** The least fee a replacement of `tx` may offer: each of its fee fields × 1.125 + 1 wei (nodes ask for a 10% bump;
+ *  12.5% clears every common rule). */
+export const bump = (x) => (BigInt(x) * 1125n + 999n) / 1000n + 1n;
+function replaceFloor(tx) {
+  return tx.gasPrice !== undefined ? { gasPrice: bump(tx.gasPrice).toString() } : { maxFeePerGas: bump(tx.maxFeePerGas).toString(), maxPriorityFeePerGas: bump(tx.maxPriorityFeePerGas).toString() };
+}
+function maxFloor(a, b) {
+  const out = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) out[k] = (BigInt(a[k] ?? 0) > BigInt(b[k] ?? 0) ? a[k] : b[k]);
+  return out;
+}
+const floorLine = (f) => (f.gasPrice !== undefined ? `gasPrice ${f.gasPrice} wei` : `maxFeePerGas ${f.maxFeePerGas} wei, tip ${f.maxPriorityFeePerGas} wei`);
+/** The fee of a replacement: what the fee reader gives now, raised field by field to the floor. */
+export function replacementFee(fee, floor) {
+  const up = (x, f) => (f !== undefined && BigInt(f) > x ? BigInt(f) : x);
+  if (fee.tx.type === "legacy") {
+    const gasPrice = up(fee.tx.gasPrice, floor.gasPrice);
+    return { ...fee, ceiling: gasPrice, tx: { type: "legacy", gasPrice }, gasPrice };
+  }
+  const maxFeePerGas = up(fee.tx.maxFeePerGas, floor.maxFeePerGas);
+  const maxPriorityFeePerGas = up(fee.tx.maxPriorityFeePerGas, floor.maxPriorityFeePerGas);
+  return { ...fee, ceiling: maxFeePerGas, tx: { type: "eip1559", maxFeePerGas, maxPriorityFeePerGas } };
 }
 
 /** The journal as the fixture's flat list (one row per step: its successful transaction), for deploymentDocument. */
@@ -1152,7 +1248,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
 const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
-const FLAGS = ["resume", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
+const FLAGS = ["resume", "replace", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
@@ -1176,7 +1272,9 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              52,000,000 gas; on its two chains the ceiling is 48,000,000 unless this raises it
   --gas-margin 1.25          gas limit = eth_estimateGas × margin, or the cap when that is lower and the bare estimate
                              fits; a step whose estimate is above the cap or the block gas limit is not sent
-  --fee-multiplier 2         maxFeePerGas = base fee × multiplier + tip      --priority-fee WEI
+  --fee-multiplier 2         maxFeePerGas = base fee × multiplier + tip
+  --priority-fee WEI         the tip. Required on an RPC that is not loopback when blocks carry a base fee (1 gwei,
+                             1000000000, suits Sepolia); on loopback the node's eth_maxPriorityFeePerGas, else 0
   --fixed-base-fee [WEI]     the base fee is a constant of the chain, changed only by an upgrade: the chain's current
                              base fee is read and offered with no tip (the larger of it and WEI, when WEI is given).
                              Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
@@ -1189,6 +1287,9 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
+  --replace                  with --resume: a transaction left pending (NOT_MINED) is not waited for; its step is
+                             sent again at the same nonce with each fee at least the old × 1.125 + 1 wei, and
+                             whichever of the two is mined is the step's
   --no-verify                skip the verify checks: loopback only; the manifest stays efs-deployment.unverified.json
                              until a --resume without it verifies it       --json      one JSON object on stdout
   --${LIVE_FLAG}   required to send to an RPC that is not loopback
@@ -1226,7 +1327,7 @@ async function main() {
     const result = await deploy({
       rpc: o.rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", log,
     });
     if (json) print(result);

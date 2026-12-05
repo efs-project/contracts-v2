@@ -3102,7 +3102,7 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
      [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
      [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.25] [--fee-multiplier 2] [--priority-fee WEI]
      [--fixed-base-fee [WEI]] [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
-     [--seed | --no-seed] [--stop-after STEP] [--resume] [--dry-run] [--no-verify] [--json]
+     [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
      [--i-understand-this-is-a-live-network]
 ```
 
@@ -3131,9 +3131,12 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   tool never creates a factory. See "The registry names one factory" above: with this build only Arachnid's works,
   and a plan through any other factory is refused with `FACTORY_REGISTRY` before anything is sent (`--stop-after`
   a step before G21 runs the creations alone, for a rehearsal).
-- **Fees.** With a base fee in the latest block: `maxFeePerGas = base fee × --fee-multiplier + tip`, the tip from
-  `--priority-fee` or `eth_maxPriorityFeePerGas`, read again for every transaction. The log states the tip and where
-  it came from; a public node may answer a tip of a few wei. `--fixed-base-fee [WEI]` is for a chain whose base fee
+- **Fees.** With a base fee in the latest block: `maxFeePerGas = base fee × --fee-multiplier + tip`, read again for
+  every transaction. On an RPC that is not loopback the tip must be given with `--priority-fee WEI` (1 gwei,
+  `--priority-fee 1000000000`, is a sensible value for Sepolia): without it the run stops before anything is sent,
+  because a public node may answer a tip of a few wei and a transaction may then never be included. On loopback the
+  tip is `--priority-fee` or the node's `eth_maxPriorityFeePerGas`; a node without that method gets a tip of 0, and
+  the log says so. The log always states the tip and where it came from. `--fixed-base-fee [WEI]` is for a chain whose base fee
   is a constant changed only by an upgrade: the chain's current base fee is read and offered with no tip, or WEI when
   that is larger; never WEI alone. Without a base fee: legacy `gasPrice` from `eth_gasPrice`.
 - **Gas on prague and shanghai.** Each limit is `eth_estimateGas × --gas-margin` (1.25), or the cap when that is
@@ -3197,6 +3200,23 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
 - **Receipts** are waited for with a bounded poll. The node not answering for 30 seconds is `NODE_UNREACHABLE`
   (nothing is known; resume later). The node answering with no receipt until `--receipt-timeout` is `NOT_MINED`,
   with what the node knows about the transaction, the head and the signer's nonces.
+- **A stuck transaction.** A run that stops with `NOT_MINED` (`step G…: the node answers, but 0x… has no receipt
+  after 180 s`) left a transaction that the node holds but no block takes, usually because its fee is now below what
+  blocks are paying. Look the hash up on a block explorer. If it is pending there too, run the same command again
+  with `--resume --replace`:
+
+  ```sh
+  node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+    --fee-schedule amsterdam --priority-fee 1000000000 --out deploy-out/sepolia --i-understand-this-is-a-live-network \
+    --resume --replace
+  ```
+
+  `--replace` (only with `--resume`) does not wait for a transaction the journal calls pending: the same step is
+  sent again at the same nonce, offering at least the old `maxFeePerGas` and `maxPriorityFeePerGas` (or `gasPrice`)
+  × 1.125 + 1 wei each, and at least what the chain asks now. The new transaction is in the journal before it is
+  sent, with `replaces: <old hash>`. Then the run waits for either: whichever is mined is the step's, the other is
+  marked `replaced`. Only one can be mined (one nonce), and a step already done on the chain is never sent again.
+  A larger `--priority-fee` raises the new offer further. `--resume` without `--replace` waits for the old one.
 - **Afterwards** it writes the manifest (the `efs-deployment/1` shape the SDK reads, valid against the schema) and
   `expected.json` under temporary names, `efs-deployment.unverified.json` and `expected.unverified.json`, runs every
   `verify` check against them with reads only, and renames them to `efs-deployment.json` and `expected.json` only
@@ -3222,7 +3242,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `FUNDS`, `STATE_GAS_UNKNOWN`,
-`GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
@@ -3259,7 +3279,7 @@ the same `--fork-url`, `--fork-block-number <the dump's block>`, `--hardfork ams
 ```sh
 # a dry run with no key: reads the chain, prints the plan and its cost, sends nothing
 node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --owner 0x… --realm-salt 0x… \
-  --fee-schedule amsterdam --dry-run
+  --fee-schedule amsterdam --priority-fee 1000000000 --dry-run
 # Sepolia (amsterdam): a live network, so the long flag; the key from a file
 node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
   --fee-schedule amsterdam --priority-fee 1000000000 --out deploy-out/sepolia --i-understand-this-is-a-live-network
