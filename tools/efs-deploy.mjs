@@ -6,6 +6,9 @@
 // gas limits under a cap, a balance check, a journal, resuming, and a gas table.
 //
 //   node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR
+//        --rpc URL may instead be the EFS_DEPLOY_RPC variable. An RPC that is not loopback is accepted only for
+//        --chain-id 11155111 (Sepolia) and 14853 (Humanode Testnet 5), before anything is fetched.
+//        EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG (the tests' switches) work on loopback only.
 //        [--owner 0x…]                          the controller owner and declaration key: the signer (the default)
 //        [--key-file PATH]                      the signing key: a file only its owner can read (mode 600), outside
 //                                               this repository unless git ignores it; or the EFS_DEPLOY_KEY variable,
@@ -50,6 +53,8 @@ import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChai
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
+/** The networks this preview build may deploy to (an RPC that is not loopback). Loopback takes any chain id. */
+export const NETWORK_CHAINS = { 11155111: "Sepolia", 14853: "Humanode Testnet 5" };
 /** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout. */
 export const COMMITTED_ARTIFACTS = join(REPO_ROOT, "artifacts");
 /** The manifest's names in --out: verified, and before verify (or with --no-verify on loopback). */
@@ -168,8 +173,9 @@ export const publicDevAddresses = () => (publicDev ??= new Set(Array.from({ leng
 /** True when `address` is one of the public anvil/hardhat accounts. */
 export const isPublicDevAccount = (address) => !!address && publicDevAddresses().has(getAddress(address));
 
-/** The environment for a child process: this one's, without the signing key. */
-export const childEnv = (env = process.env) => { const { EFS_DEPLOY_KEY: _, ...rest } = env; return rest; };
+/** The environment for a child process: this one's, without the signing key and the RPC URL (it may carry an API
+ *  key). */
+export const childEnv = (env = process.env) => { const { EFS_DEPLOY_KEY: _k, EFS_DEPLOY_RPC: _r, ...rest } = env; return rest; };
 
 /** True when `path` is inside this repository's worktree and git does not ignore it (`git check-ignore`): a key there
  *  could be committed. A path outside the worktree, or no git to ask, is allowed. */
@@ -185,7 +191,7 @@ export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
 /** Options checked before anything touches the network. */
 function checkOptions(o) {
   const need = (k, flag) => { if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`); };
-  need("rpc", "--rpc");
+  need("rpc", "--rpc (or the EFS_DEPLOY_RPC variable)");
   need("chainId", "--chain-id");
   need("realmSalt", "--realm-salt");
   if (!o.dryRun) need("out", "--out");
@@ -218,6 +224,10 @@ function checkOptions(o) {
     return x;
   };
   const chainId = int(o.chainId, "--chain-id", { min: 1 });
+  // this preview build goes to two networks only; anything else, Ethereum mainnet first of all, is refused before
+  // anything is fetched (eth_chainId must then answer the same id)
+  if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). Nothing was fetched or sent.`);
+  if (!loopback && (o.testKill || o.testNoDebug)) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG are switches for the tests, on a loopback RPC only; ${shownRpc(o.rpc)} is not one. Unset them. Nothing was fetched or sent.`);
   const given = (v) => v !== undefined && v !== null;
   if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
   if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
@@ -1007,6 +1017,16 @@ export async function deploy(options = {}) {
   let verified = { skipped: true };
   let outcome = "FAILURE";
   try {
+    // a lagging node may have answered "unknown" for a transaction that was mined (it was then marked dropped or
+    // replaced, and the step found done on the chain): ask once more for the receipt of every such transaction
+    for (const entry of Object.values(journal.j.steps)) {
+      if (entry.state !== "done" || entry.transactions.some((t) => t.status === "success")) continue;
+      for (const t of entry.transactions.filter((x) => x.state !== "mined")) {
+        const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+        if (r && r.blockNumber) { const was = t.state; mined(t, r); log(`efs-deploy: ${t.hash} (${entry.what}), marked ${was} earlier, has a receipt now: block ${t.blockNumber}`); }
+      }
+    }
+    journal.save();
     const flat = journalRows(journal.j, plan);
     const accounts = await rpc.call("eth_accounts").catch((e) => { if (e.transport) throw e; return []; });
     const signer = { signerCapable: accounts.length > 0, accounts: accounts.length, signing: "local (eth_sendRawTransaction)", unsignedSend: "not probed" };
@@ -1031,6 +1051,15 @@ export async function deploy(options = {}) {
       // the activation was on the chain before this journal began: the ledger itself says when
       const d = await pub.readContract({ address: plan.addresses.ledgerReads, abi: plan.local.abis.LedgerReads, functionName: "describe", args: [plan.addresses.ledgerProxy] });
       deployment.activation.blockNumber = Number(d.revisionBlock);
+    }
+    if (deployment.genesis.blockNumber === null) {
+      // the genesis call (G18) is not in this journal: the first block in which the ledger proxy it creates holds code
+      const found = await creationBlock(rpc, plan.addresses.ledgerProxy, Number(head.number));
+      if (found) Object.assign(deployment.genesis, { blockNumber: found.number, blockHash: found.hash });
+      log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}` : "its block could not be read from the chain"}`);
+    }
+    if (deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
+      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not say (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`);
     }
     const expected = expectedDocument(plan, deployment);
     const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-1.schema.json");
@@ -1176,6 +1205,27 @@ export function replacementFee(fee, floor) {
   return { ...fee, ceiling: maxFeePerGas, tx: { type: "eip1559", maxFeePerGas, maxPriorityFeePerGas } };
 }
 
+/** The first block in which `address` holds code, or null when the node cannot say: searched back from `head` in
+ *  doubling steps, then halved. A node that keeps no state for an older block answers an error there; then null. */
+export async function creationBlock(rpc, address, head) {
+  const has = async (b) => (await rpc.call("eth_getCode", [address, hex(b)])) !== "0x";
+  try {
+    if (!(await has(head))) return null;
+    let hi = head;
+    let lo = null;
+    for (let step = 1; lo === null; step *= 2) {
+      const b = Math.max(0, hi - step);
+      if (!(await has(b))) lo = b; else if (b === 0) return { number: 0, hash: (await rpc.call("eth_getBlockByNumber", ["0x0", false])).hash }; else hi = b;
+    }
+    // code at hi, none at lo
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (await has(mid)) hi = mid; else lo = mid; }
+    return { number: hi, hash: (await rpc.call("eth_getBlockByNumber", [hex(hi), false])).hash };
+  } catch (e) {
+    if (e.transport) throw e;
+    return null;
+  }
+}
+
 /** The journal as the fixture's flat list (one row per step: its successful transaction), for deploymentDocument. */
 function journalRows(j, plan) {
   const rows = [];
@@ -1279,6 +1329,9 @@ const FLAGS = ["resume", "replace", "accept-weak-estimate", "dry-run", "no-verif
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
+  --rpc URL                  the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable (a provider URL carries an API
+                             key: keep it out of shell history). Not loopback: only --chain-id 11155111 (Sepolia) or
+                             14853 (Humanode Testnet 5), checked before anything is fetched
   --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
                              with --owner and no key computes every address that follows from that owner. Off
                              loopback, one of the 20 public anvil/hardhat accounts is refused as owner or signer
@@ -1355,8 +1408,13 @@ async function main() {
     // the tests' hooks: EFS_DEPLOY_TEST_KILL=<step id>:<before-send|after-send|after-step> ends this process with SIGKILL
     // there; EFS_DEPLOY_TEST_NO_DEBUG=1 never sends debug_traceCall or debug_traceTransaction, like a public endpoint
     const [killStep, killAt] = (process.env.EFS_DEPLOY_TEST_KILL ?? "").split(":");
+    // the key and the RPC URL leave this process's environment once read: no child process (git, ps) gets them
+    const env = { EFS_DEPLOY_KEY: process.env.EFS_DEPLOY_KEY };
+    const rpc = o.rpc ?? process.env.EFS_DEPLOY_RPC;
+    delete process.env.EFS_DEPLOY_KEY;
+    delete process.env.EFS_DEPLOY_RPC;
     const result = await deploy({
-      rpc: o.rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
+      env, rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
       receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", log,

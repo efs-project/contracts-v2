@@ -21,14 +21,14 @@
 //   node --test tools/test/efs-deploy.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -346,6 +346,24 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   // a new directory on the same chain: the journal is empty, the chain is not; still nothing is sent
   const elsewhere = await deploy(options({ out: join(tmp, "whole-2"), txGasCap: 16_777_216, fixedBaseFee: true }));
   assert.deepEqual([elsewhere.ok, elsewhere.sent, elsewhere.verified.ok, elsewhere.totals.transactions, await nonce()], [true, 0, true, 0, 79]);
+  // its journal has no genesis call: the manifest dates it from the chain (the first block the ledger proxy has code)
+  const fromChain = JSON.parse(readFileSync(elsewhere.manifest, "utf8"));
+  assert.deepEqual([fromChain.genesis.blockNumber, fromChain.genesis.blockHash, fromChain.genesis.txHash], [dep.genesis.blockNumber, dep.genesis.blockHash, null]);
+  assert.equal(fromChain.activation.blockNumber, dep.activation.blockNumber);
+  // a lagging node called G18's transaction unknown (marked dropped) and the step was then found done: the receipt is
+  // asked for again, and the manifest has the transaction
+  const lag = join(tmp, "whole-lag");
+  cpSync(out, lag, { recursive: true });
+  const lj = JSON.parse(readFileSync(join(lag, "journal.json"), "utf8"));
+  const [g18] = lj.steps.G18.transactions;
+  for (const k of ["status", "gasUsed", "effectiveGasPrice", "blockNumber", "blockHash"]) delete g18[k];
+  g18.state = "dropped";
+  writeFileSync(join(lag, "journal.json"), JSON.stringify(lj));
+  const lagged = await deploy(options({ out: lag, txGasCap: 16_777_216, fixedBaseFee: true, resume: true }));
+  assert.deepEqual([lagged.sent, lagged.verified.ok], [0, true]);
+  const lm = JSON.parse(readFileSync(lagged.manifest, "utf8"));
+  assert.deepEqual([lm.genesis.txHash, lm.genesis.blockNumber], [dep.genesis.txHash, dep.genesis.blockNumber]);
+  assert.equal(JSON.parse(readFileSync(join(lag, "journal.json"), "utf8")).steps.G18.transactions[0].state, "mined");
 
   // --no-verify (loopback only): the manifest keeps its temporary name; a resume without it verifies and renames
   const unchecked = join(tmp, "whole-unverified");
@@ -708,16 +726,16 @@ test("fees: --priority-fee is required on a network with a base fee; on loopback
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   await chain({ arachnid: true });
   const someone = "0x000000000000000000000000000000000000dEaD";
-  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
   try {
-    const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: someone, realmSalt: SALT, dryRun: true, env: {} }), "BAD_OPTION");
+    const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: someone, realmSalt: SALT, dryRun: true, env: {} }), "BAD_OPTION");
     assert.match(e.message, /--priority-fee WEI is required .*--priority-fee 1000000000/);
     assert.ok(!p.seen.includes("eth_sendRawTransaction"));
   } finally { p.restore(); }
   // given, it is the tip
-  const p2 = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  const p2 = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
   try {
-    const r = await deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: someone, realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" });
+    const r = await deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: someone, realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" });
     assert.equal(r.fee.maxPriorityFeePerGas, "1000000000");
   } finally { p2.restore(); }
   // loopback, a node without the method: a tip of 0, and the log says why
@@ -816,12 +834,13 @@ test("a network gets the committed artifacts/ set, checked against release/relea
   }
   // by default it is the committed set, read in the release layout, each unit checked; the plan is the out/ build's
   await chain({ arachnid: true });
-  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
   try {
-    const r = await deploy({ ...live, chainId: CHAIN_ID, priorityFee: "1000000000" });
+    const r = await deploy({ ...live, priorityFee: "1000000000" });
     assert.deepEqual([r.artifacts, r.artifactsMode], [COMMITTED_ARTIFACTS, "release"]);
-    const local = await deploy({ rpc: url, chainId: CHAIN_ID, owner: live.owner, realmSalt: SALT, dryRun: true, env: {} });
-    assert.equal(r.planHash, local.planHash, "the committed set plans what out/ plans");
+    const fromOut = await buildPlan({ chainId: 11155111, realmSalt: SALT, key: null, owner: live.owner });
+    assert.equal(fromOut.local.artifacts.mode, "forge");
+    assert.equal(r.planHash, planDocument(fromOut).planHash, "the committed set plans what out/ plans");
   } finally { p.restore(); }
   await untouched();
 });
@@ -831,9 +850,9 @@ test("off loopback a weak estimate stops the run unless --accept-weak-estimate; 
   await chain({ arachnid: true });
   const bare = join(tmp, "reference-empty-weak.json");
   writeFileSync(bare, JSON.stringify({ fixtureReceipts: { journal: [] } }));
-  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: `0x${CHAIN_ID.toString(16)}` } } });
+  const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
   try {
-    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: CHAIN_ID, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" };
+    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000" };
     const weak = await deploy({ ...live, gasReference: bare });
     assert.ok(weak.estimate.weak.length > 0);
     assert.ok(weak.wouldStop.includes("WEAK_ESTIMATE"), JSON.stringify(weak.wouldStop));
@@ -845,5 +864,38 @@ test("off loopback a weak estimate stops the run unless --accept-weak-estimate; 
   } finally { p.restore(); }
   // on loopback a weak estimate is only reported
   assert.ok(!(await deploy(options({ dryRun: true, gasReference: bare }))).wouldStop.includes("WEAK_ESTIMATE"));
+  await untouched();
+});
+
+test("off loopback only Sepolia and Humanode Testnet 5, without the test switches; the RPC URL may come from EFS_DEPLOY_RPC; no child gets the key", { timeout: 60_000 }, async (t) => {
+  const real = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
+  try {
+    const live = { rpc: "https://rpc.example.org/v2/SECRET", owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, env: {}, live: true, priorityFee: "1000000000", out: join(tmp, "live-chains") };
+    for (const chainId of [1, 5234, 10, 31337]) {
+      for (const more of [{}, { dryRun: true }]) {
+        const e = await refused(deploy({ ...live, chainId, ...more }), "BAD_OPTION");
+        assert.match(e.message, new RegExp(`--chain-id ${chainId} is refused .*Sepolia \\(11155111\\) and Humanode Testnet 5 \\(14853\\)`));
+      }
+    }
+    for (const more of [{ testNoDebug: true }, { testKill: { step: "G1", at: "before-send" } }]) {
+      assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, ...more }), "BAD_OPTION")).message, /switches for the tests, on a loopback RPC only/);
+    }
+    assert.equal(fetched, 0);
+  } finally { globalThis.fetch = real; }
+  assert.deepEqual(childEnv({ PATH: "/bin", EFS_DEPLOY_KEY: "x", EFS_DEPLOY_RPC: "y" }), { PATH: "/bin" });
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  // the URL from the variable; --rpc wins over it
+  await chain({ arachnid: true });
+  const cli = (args, e) => spawnSync(process.execPath, [TOOL, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--dry-run", "--json", ...args], { encoding: "utf8", env: { PATH: process.env.PATH, ...e } });
+  const byVar = cli([], { EFS_DEPLOY_RPC: url });
+  assert.equal(byVar.status, 0, byVar.stderr.slice(-1000));
+  assert.equal(JSON.parse(byVar.stdout).rpc, url);
+  const both = cli(["--rpc", url], { EFS_DEPLOY_RPC: "http://127.0.0.1:1" });
+  assert.equal(both.status, 0, both.stderr.slice(-1000));
+  const none = cli([], {});
+  assert.equal(none.status, 2);
+  assert.match(none.stdout + none.stderr, /--rpc \(or the EFS_DEPLOY_RPC variable\) is required/);
   await untouched();
 });

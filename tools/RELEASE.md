@@ -3109,6 +3109,17 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
 - **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
   only with `--i-understand-this-is-a-live-network`. Without it the tool stops before any request. `--dry-run`
   reads the chain and sends nothing, on any RPC. A loopback port that tunnels to a network cannot be told apart.
+- **Two networks only.** This preview build accepts an RPC that is not loopback only for chain 11155111 (Sepolia)
+  and 14853 (Humanode Testnet 5). `--chain-id` is checked first, with no request; any other id (Ethereum mainnet,
+  1, among them) is refused before anything is fetched, and the node's `eth_chainId` must then answer the id given.
+  Loopback takes any chain id.
+- **The RPC URL** is `--rpc`, or the `EFS_DEPLOY_RPC` variable when `--rpc` is not given (`--rpc` wins when both
+  are): a provider's URL carries an API key, and a variable keeps it out of the shell history. Only the origin of a
+  URL that is not loopback is ever written down (log, journal, manifest, `verify.json`). The tool removes
+  `EFS_DEPLOY_KEY` and `EFS_DEPLOY_RPC` from its environment once read, and no child process it starts (`git`,
+  `ps`) gets either.
+- **Test switches.** `EFS_DEPLOY_TEST_KILL` and `EFS_DEPLOY_TEST_NO_DEBUG` exist for the tests and work only on a
+  loopback RPC; set with any other RPC, the run is refused before anything is fetched.
 - **The key** comes from `--key-file` or from `EFS_DEPLOY_KEY`, never from the command line, and is in no log,
   journal or manifest. Keep it in `~/.config/efs/deploy.key`, mode 600 (`mkdir -p ~/.config/efs`, write the 64 hex
   digits into the file, `chmod 600 ~/.config/efs/deploy.key`). A key file that other users can read is refused, and
@@ -3237,7 +3248,11 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   transaction, is the fixture's alone. `chain` records `hardfork`, `feeSchedule`, `gasModelSchedule`, `txGasCap`,
   `blockGasLimit` and, with `--fixed-base-fee`, `baseFee: { "fixed": "<wei>" }` as the chain reported it; `factory`
   records `address`, `runtimeCodehash`, `method` (`preexisting`), `kind` and `selection`; `evidenceGrade` is
-  `local-rehearsal` on loopback and `network-deployment` otherwise.
+  `local-rehearsal` on loopback and `network-deployment` otherwise. `genesis.blockNumber` and
+  `activation.blockNumber` are never null: a step this journal did not send is dated from the chain (the activation
+  by the ledger's own record; the genesis call by the first block in which the ledger proxy holds code), a
+  transaction a lagging node had called unknown is asked for its receipt again, and if a block still cannot be
+  told the manifest is not written (`MANIFEST`; run again with `--resume` once the node has caught up).
 - **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
   used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
   say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
@@ -3268,7 +3283,8 @@ refuses any limit above 2^24, which Sepolia does not; do not pass it. So a fork 
 the state diffs, and the tool's own refusal is what holds the execution cap. Check `anvil_nodeInfo().hardFork` is
 `Amsterdam`. A fork's state saved with `anvil_dumpState` is gzipped hex: gunzip it before saving. Restart it with
 the same `--fork-url`, `--fork-block-number <the dump's block>`, `--hardfork amsterdam` (it must be passed again) and
-`--load-state state.json`.
+`--load-state state.json`. A fork at an older block needs an archive endpoint as `--fork-url`; a non-archive public
+endpoint serves only recent blocks (publicnode stopped serving a block within about two hours).
 
 **Humanode** (chains 14853, Testnet 5, and 5234, mainnet; facts read on 2026-12-04 and kept in `CHAIN_RULES`):
 

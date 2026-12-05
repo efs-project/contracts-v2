@@ -193,13 +193,17 @@ network deployer". `pnpm deploy:network -- --key-file ~/.config/efs/deploy.key -
 0x… --out deploy-out/<chain>`. It refuses to send to an RPC that is not loopback without
 `--i-understand-this-is-a-live-network`, takes its key only from `--key-file` (a file of mode 600, refused inside
 this repository unless git ignores it) or the `EFS_DEPLOY_KEY` variable (for CI or a secrets manager, not for typing:
-it would land in the shell history), never from the command line (the owner is the signer), uses a CREATE2 factory that is already on the chain
+it would land in the shell history), never from the command line (the owner is the signer); the RPC URL from `--rpc` or `EFS_DEPLOY_RPC`; off loopback
+it accepts only Sepolia (11155111) and Humanode Testnet 5 (14853) and the committed `artifacts/`; uses a CREATE2 factory that is already on the chain
 after checking its runtime code hash, sizes each gas limit for the fee schedule (under the cap on prague and
 shanghai; on amsterdam the cap bounds execution gas only, and state gas comes from `debug_traceCall` or the measured
 split in `deploy/gas-amsterdam.json`), sends the first transaction above 2^24 as a proof step, checks the signer's
 balance first, journals every transaction before sending it, resumes with `--resume`, verifies with the fixture's
-checks and writes the `efs-deployment.json` manifest and a per-step gas table. `--dry-run` reads the chain and sends
-nothing, and needs no key when `--owner` is given; `--no-seed` leaves out the sample files; `--stop-after STEP` stops
+checks and writes the `efs-deployment.json` manifest and a per-step gas table. Off loopback it also refuses, before anything is sent, a public anvil/hardhat account as signer or owner,
+a missing `--priority-fee`, `--no-verify`, a weak estimate (unless `--accept-weak-estimate`), and any step the
+reference shows over the cap; the manifest is renamed to `efs-deployment.json` only once verify passes, and
+`--resume --replace` sends a stuck transaction again at its nonce with a higher fee. `--dry-run` reads the chain and
+sends nothing, and needs no key when `--owner` is given; `--no-seed` leaves out the sample files; `--stop-after STEP` stops
 early. With this build, Humanode Testnet 5 needs `--factory arachnid`; `auto` (Safe) is refused before anything is
 sent until the registry takes its factory as a constructor value, and Humanode mainnet cannot be deployed at all. It
 reuses the fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a
