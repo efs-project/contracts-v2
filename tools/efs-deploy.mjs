@@ -564,6 +564,29 @@ export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
   return out;
 }
 
+/** Before the journal is opened, nothing sent: does the node simulate (`eth_call`) a transaction as large as the
+ *  largest seed publication left? Each publication is simulated with eth_call before it is sent (the fixture's
+ *  `publication`: its number comes from the simulation), and a node's RPC gas cap bounds eth_call as it bounds
+ *  eth_estimateGas, sometimes lower (on 2026-12-05 some of publicnode's Sepolia backends capped eth_call at 2^24 of
+ *  whole gas). The same probe creation as `estimateCapProbe`, `tries` times. Any failure is a cap: this creation
+ *  cannot revert. Returns the tries, the failures, the smallest cap a refusal stated (null when none did) and the
+ *  first error's words. */
+export async function callCapProbe({ rpc, owner, target, tries = 8 }) {
+  const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
+  const call = { from: owner, data: probeCode(slots) };
+  const out = { target, slots, tries, failures: 0, cap: null, error: null };
+  for (let i = 0; i < tries; i++) {
+    try { await rpc.call("eth_call", [call, "latest"]); } catch (e) {
+      if (e.transport) throw e;
+      out.failures++;
+      out.error ??= (e.rpc?.message ?? e.message).slice(0, 200);
+      const cap = estimateCapOf(e);
+      if (cap) out.cap = out.cap === null ? cap : Math.min(out.cap, cap);
+    }
+  }
+  return out;
+}
+
 /** On a reservoir schedule, before the journal is opened and before anything is sent: does the node simulate a
  *  call's state diff (debug_traceCall with prestateTracer in diff mode)? If not, a call's state gas can come only
  *  from a measured split in a reference of the same schedule (a creation still has its static bound: its account
@@ -856,7 +879,17 @@ export async function deploy(options = {}) {
   const codes = await rpc.batch(creations.map((s) => ["eth_getCode", [s.address, "latest"]]));
   const done = new Set(creations.filter((_, i) => codes[i] !== "0x").map((s) => s.id));
   const journalOnDisk = o.out && existsSync(join(o.out, "journal.json")) ? JSON.parse(readFileSync(join(o.out, "journal.json"), "utf8")) : null;
-  for (const [id, s] of Object.entries(journalOnDisk?.steps ?? {})) if (s.state === "done") done.add(id);
+  // so do steps the journal has not marked done but whose transaction is mined and succeeded: a run that stopped
+  // between the receipt and the mark, or before it read the receipt. They are paid for; settle completes them later.
+  const unsettled = [];
+  for (const [id, s] of Object.entries(journalOnDisk?.steps ?? {})) {
+    if (s.state === "done" || (s.transactions ?? []).some((t) => t.state === "mined" && t.status === "success")) done.add(id);
+    else for (const t of s.transactions ?? []) if (t.state === "pending" || t.state === "replacing") unsettled.push([id, t.hash]);
+  }
+  if (unsettled.length) {
+    const receipts = await rpc.batch(unsettled.map(([, h]) => ["eth_getTransactionReceipt", [h]]));
+    unsettled.forEach(([id], i) => { if (receipts[i] && receipts[i].blockNumber && Number(receipts[i].status) === 1) done.add(id); });
+  }
   const estimate = estimatePlan({ steps: runSteps, reference, like, feeSchedule: o.feeSchedule, done });
   const need = BigInt(estimate.total) * fees.start.expected;
   const preflight = reservoir ? await stateGasPreflight({ rpc, owner, steps: runSteps, done, reference, cap: o.txGasCap ?? EIP7825_CAP, feeSchedule: o.feeSchedule, like }) : null;
@@ -927,6 +960,27 @@ export async function deploy(options = {}) {
       }
     }
   }
+  // each seed publication is simulated with eth_call before it is sent; a node that will not simulate one that
+  // large would stop the run at that step, after everything before it was paid for, whatever --size-from-reference
+  // says: probed before the journal opens
+  if (reservoir && !o.rehearsal) {
+    const kinds = new Map(runSteps.map((s) => [s.id, s.kind]));
+    const publications = estimate.rows.filter((r) => r.basis !== "done" && kinds.get(r.id) === "EXECUTE");
+    const target = publications.reduce((x, r) => Math.max(x, r.gas), 0);
+    if (target > 0) {
+      const probe = await callCapProbe({ rpc, owner, target });
+      summary.callCapProbe = probe;
+      if (probe.failures === 0) log(`efs-deploy: eth_call probe: ${probe.tries} of ${probe.tries} simulations of a creation of about ${n(target)} gas answered; the seed publications can be simulated`);
+      else {
+        const stated = probe.cap ? publications.filter((r) => r.gas > probe.cap) : [];
+        const stopped = stated.length ? stated : publications.filter((r) => r.gas === target);
+        const message = `the node at ${summary.rpc} refuses to simulate (eth_call) a transaction of about ${n(target)} gas: ${probe.failures} of ${probe.tries} tries failed with ${JSON.stringify(probe.error)}${probe.cap ? ` (its cap: ${n(probe.cap)} gas)` : ""}. Each seed publication is simulated with eth_call before it is sent, so ${stopped.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}${stated.length ? "" : ", and any smaller publication above the node's cap,"} would be stopped at its turn, after the steps before it were paid for; --size-from-reference does not change that. The run does not start. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or --no-seed to leave the sample files out.`;
+        if (!o.dryRun) fail("CALL_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { probe, steps: stopped.map((r) => r.id) });
+        log(`efs-deploy: WOULD STOP: ${message}`);
+        summary.wouldStop.push("CALL_CAP");
+      }
+    }
+  }
   const overCap = planCapCheck({ steps: runSteps, done, reference, reservoir, cap: o.txGasCap, blockGasLimit, feeSchedule: o.feeSchedule, like });
   summary.overCap = overCap;
   if (overCap.length) {
@@ -973,7 +1027,7 @@ export async function deploy(options = {}) {
   let sent = 0;
   try {
     writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
-    await settle({ journal, rpc, pub, o, account, log });
+    await settle({ journal, rpc, pub, o, account, log, reservoir });
     // the journal's own pending transactions are settled; anything still pending from this signer is someone else's
     const [nonceMined, noncePending] = (await rpc.batch([["eth_getTransactionCount", [account.address, "latest"]], ["eth_getTransactionCount", [account.address, "pending"]]])).map(Number);
     // with --replace, the journal's own pending transactions stay in the pool until their replacements are sent
@@ -1308,7 +1362,7 @@ function mined(tx, r) {
  *  (`send`). One the node does not know is marked dropped when its nonce is still free (the step is then sent again,
  *  with that same nonce, so at most one of the two can ever be mined) and replaced when the nonce was used by
  *  something else. What the step needs is decided afterwards by the chain's state, not by this bookkeeping. */
-async function settle({ journal, rpc, pub, o, account, log }) {
+async function settle({ journal, rpc, pub, o, account, log, reservoir = false }) {
   for (const [id, entry] of Object.entries(journal.j.steps)) {
     delete entry.replace;
     for (const tx of entry.transactions) {
@@ -1338,6 +1392,8 @@ async function settle({ journal, rpc, pub, o, account, log }) {
       }
       if (r) {
         mined(tx, r);
+        // the same split the send path records, so a resumed run's gas table is as whole as an uninterrupted one's
+        if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, id);
         log(`efs-deploy: ${id}: ${tx.hash} from the earlier run was mined in block ${tx.blockNumber} (${tx.status}, ${n(tx.gasUsed)} gas)`);
       }
       journal.save();
