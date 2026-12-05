@@ -8,3 +8,5 @@ release/.anvil.log
 release/.fixture.json
 /out-fixture-*/
 /.claude/
+*.key
+/deploy-out/

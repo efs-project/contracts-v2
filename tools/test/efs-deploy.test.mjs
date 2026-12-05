@@ -27,7 +27,7 @@ import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
-import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, validate } from "../deploy-plan.mjs";
+import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
 import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, deploy, findFactory, gasLimitFor, isLoopback, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
@@ -150,6 +150,21 @@ test("the key comes from the environment or a file only its owner can read, neve
   chmodSync(file, 0o600);
   assert.equal((await deploy(options({ dryRun: true, keyFile: file, env: {} }))).owner, OWNER);
   await refused(deploy(options({ dryRun: true, keyFile: file })), "BAD_KEY");
+  // a key file inside this repository is refused unless git ignores it (*.key is ignored): it could be committed
+  const inRepo = join(REPO, `efs-deploy-test-${process.pid}.txt`);
+  const ignored = join(REPO, `efs-deploy-test-${process.pid}.key`);
+  try {
+    writeFileSync(inRepo, `${FIXTURE_KEY}\n`, { mode: 0o600 });
+    const e = await refused(deploy(options({ dryRun: true, keyFile: inRepo, env: {} })), "BAD_KEY");
+    assert.match(e.message, /inside this repository and git does not ignore it/);
+    assert.ok(e.message.includes(inRepo), "the message names the path");
+    assert.ok(!e.message.includes(FIXTURE_KEY.slice(2)), "and never the contents");
+    writeFileSync(ignored, `${FIXTURE_KEY}\n`, { mode: 0o600 });
+    assert.equal((await deploy(options({ dryRun: true, keyFile: ignored, env: {} }))).owner, OWNER);
+  } finally {
+    rmSync(inRepo, { force: true });
+    rmSync(ignored, { force: true });
+  }
 });
 
 test("before anything is sent: chain id, owner, factory, funds and the gas cap", { timeout: 120_000 }, async (t) => {

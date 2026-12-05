@@ -3097,8 +3097,8 @@ The same plan, run against a JSON-RPC endpoint instead of the fixture's own anvi
 checks (`verifyChain`) from the fixture tools; what it adds is what a real chain needs.
 
 ```text
-EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-salt 0x… --out DIR
-     [--owner 0x…] [--key-file PATH] [--factory auto|arachnid|safe|0x…]
+node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x…
+     --out deploy-out/<chain> [--owner 0x…] [--factory auto|arachnid|safe|0x…]
      [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
      [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.25] [--fee-multiplier 2] [--priority-fee WEI]
      [--fixed-base-fee [WEI]] [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
@@ -3109,8 +3109,12 @@ EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-sa
 - **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
   only with `--i-understand-this-is-a-live-network`. Without it the tool stops before any request. `--dry-run`
   reads the chain and sends nothing, on any RPC. A loopback port that tunnels to a network cannot be told apart.
-- **The key** comes from `EFS_DEPLOY_KEY` or from `--key-file` (a file no other user can read), never from the
-  command line, and is in no log, journal or manifest. An argument that looks like a key is not echoed in an error.
+- **The key** comes from `--key-file` or from `EFS_DEPLOY_KEY`, never from the command line, and is in no log,
+  journal or manifest. Keep it in `~/.config/efs/deploy.key`, mode 600 (`mkdir -p ~/.config/efs`, write the 64 hex
+  digits into the file, `chmod 600 ~/.config/efs/deploy.key`). A key file that other users can read is refused, and
+  so is one inside this repository that git does not ignore (it could be committed); `.gitignore` ignores `*.key`
+  and `/deploy-out/`. `EFS_DEPLOY_KEY` is for CI or a secrets manager that sets the variable; typed on a command line
+  it lands in the shell history. An argument that looks like a key is not echoed in an error.
   `--owner` defaults to the key's address and, when given, must be it: the owner holds the controller, signs the
   thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
   no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
@@ -3242,11 +3246,11 @@ the same `--fork-url`, `--fork-block-number <the dump's block>`, `--hardfork ams
 node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --owner 0x… --realm-salt 0x… \
   --fee-schedule amsterdam --dry-run
 # Sepolia (amsterdam): a live network, so the long flag; the key from a file
-node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ./deploy.key \
-  --fee-schedule amsterdam --priority-fee 1000000000 --out ./sepolia --i-understand-this-is-a-live-network
+node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+  --fee-schedule amsterdam --priority-fee 1000000000 --out deploy-out/sepolia --i-understand-this-is-a-live-network
 # Humanode Testnet 5 (a build for Shanghai; Arachnid's proxy, with this build's registry)
-node tools/efs-deploy.mjs --rpc https://… --chain-id 14853 --realm-salt 0x… --key-file ./deploy.key \
-  --factory arachnid --fee-schedule shanghai --fixed-base-fee --out ./testnet5 --i-understand-this-is-a-live-network
+node tools/efs-deploy.mjs --rpc https://… --chain-id 14853 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+  --factory arachnid --fee-schedule shanghai --fixed-base-fee --out deploy-out/testnet5 --i-understand-this-is-a-live-network
 # continue a run that stopped: the same command with --resume
 ```
 

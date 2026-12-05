@@ -189,9 +189,11 @@ conflict, 4 not found or dead, 5 other failure. `pnpm test:tools` runs the regis
 ## efs-deploy.mjs
 
 The network deployer: the same plan run against a JSON-RPC endpoint, documented in [RELEASE.md](RELEASE.md) "The
-network deployer". `EFS_DEPLOY_KEY=… pnpm deploy:network -- --rpc URL --chain-id N --realm-salt 0x… --out DIR`. It
-refuses to send to an RPC that is not loopback without `--i-understand-this-is-a-live-network`, takes its key only
-from the environment or `--key-file` (the owner is the signer), uses a CREATE2 factory that is already on the chain
+network deployer". `pnpm deploy:network -- --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt
+0x… --out deploy-out/<chain>`. It refuses to send to an RPC that is not loopback without
+`--i-understand-this-is-a-live-network`, takes its key only from `--key-file` (a file of mode 600, refused inside
+this repository unless git ignores it) or the `EFS_DEPLOY_KEY` variable (for CI or a secrets manager, not for typing:
+it would land in the shell history), never from the command line (the owner is the signer), uses a CREATE2 factory that is already on the chain
 after checking its runtime code hash, sizes each gas limit for the fee schedule (under the cap on prague and
 shanghai; on amsterdam the cap bounds execution gas only, and state gas comes from `debug_traceCall` or the measured
 split in `deploy/gas-amsterdam.json`), sends the first transaction above 2^24 as a proof step, checks the signer's

@@ -5,9 +5,12 @@
 // deploymentDocument, verifyChain); this file adds what a real chain needs: a factory that is already there, fees,
 // gas limits under a cap, a balance check, a journal, resuming, and a gas table.
 //
-//   EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-salt 0x… --out DIR
+//   node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR
 //        [--owner 0x…]                          the controller owner and declaration key: the signer (the default)
-//        [--key-file PATH]                      the signing key: this file, or the EFS_DEPLOY_KEY variable; never argv
+//        [--key-file PATH]                      the signing key: a file only its owner can read (mode 600), outside
+//                                               this repository unless git ignores it; or the EFS_DEPLOY_KEY variable,
+//                                               for CI or a secrets manager (typed, it lands in shell history); never
+//                                               argv
 //        [--factory auto|arachnid|safe|0x…]     default auto: Arachnid's proxy when it is there, else Safe's. With
 //                                               this build Humanode Testnet 5 needs --factory arachnid; auto (Safe)
 //                                               is refused there before anything is sent (CHAIN_RULES below)
@@ -33,13 +36,14 @@
 // Files in --out: journal.json, plan.json, efs-deployment.json, expected.json, gas-table.json, gas-table.md,
 // verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, keccak256, size } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, toJSON, validate } from "./deploy-plan.mjs";
+import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
 import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 
@@ -138,11 +142,26 @@ function readKey({ keyFile, env = process.env, optional = false }) {
     let st;
     try { st = statSync(path); } catch (e) { usage("BAD_KEY", `--key-file ${path}: ${e.code ?? "unreadable"}`); }
     if (st.mode & 0o077) usage("BAD_KEY", `--key-file ${path} is readable by other users (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`);
+    if (keyFileCommittable(path)) usage("BAD_KEY", `--key-file ${path} is inside this repository and git does not ignore it, so it could be committed. Move it out of the repository (the documented place is ~/.config/efs/deploy.key, mode 600); a file named *.key is ignored by .gitignore. Nothing was read from it and nothing was sent.`);
     text = readFileSync(path, "utf8");
   }
   const key = text.trim().replace(/^0x/i, "");
   if (!/^[0-9a-fA-F]{64}$/.test(key)) usage("BAD_KEY", `the signing key (${keyFile ? "--key-file" : "EFS_DEPLOY_KEY"}) is not 64 hex digits`);
   return `0x${key.toLowerCase()}`;
+}
+
+/** The environment for a child process: this one's, without the signing key. */
+export const childEnv = (env = process.env) => { const { EFS_DEPLOY_KEY: _, ...rest } = env; return rest; };
+
+/** True when `path` is inside this repository's worktree and git does not ignore it (`git check-ignore`): a key there
+ *  could be committed. A path outside the worktree, or no git to ask, is allowed. */
+export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
+  let real, top;
+  try { real = realpathSync(path); top = realpathSync(repoRoot); } catch { return false; }
+  if (!real.startsWith(top + sep)) return false;
+  const r = spawnSync("git", ["-C", top, "check-ignore", "-q", "--", real], { stdio: "ignore", env: childEnv() });
+  // 0: ignored; 1: not ignored; anything else (128: not a repository) or no git at all: allowed
+  return r.error === undefined && r.status === 1;
 }
 
 /** Options checked before anything touches the network. */
@@ -1063,10 +1082,12 @@ const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory",
 const FLAGS = ["resume", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
-const USAGE = `usage: EFS_DEPLOY_KEY=0x… node tools/efs-deploy.mjs --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
+const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
   --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
                              with --owner and no key computes every address that follows from that owner
-  --key-file PATH            the signing key, in a file only its owner can read (else the EFS_DEPLOY_KEY variable)
+  --key-file PATH            the signing key, in a file only its owner can read (mode 600), kept outside this
+                             repository (refused inside it unless git ignores it). Else the EFS_DEPLOY_KEY variable,
+                             for CI or a secrets manager; do not type it (it lands in shell history)
   --factory auto|arachnid|safe|0x…     default auto: Arachnid's proxy when it is on the chain, else Safe's.
                              With this build, Humanode Testnet 5 (14853) needs --factory arachnid. There auto names
                              the Safe factory, which is refused before anything is sent until the registry takes its
