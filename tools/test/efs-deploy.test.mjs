@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, estimateCapOf, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, estimateCapOf, findFactory, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -105,9 +105,20 @@ after(async () => {
 
 test("a loopback RPC is 127.0.0.0/8, ::1 or localhost; anything else is a network", () => {
   for (const u of ["http://127.0.0.1:8545", "http://localhost:8545", "http://[::1]:8545", "https://127.9.9.9"]) assert.equal(isLoopback(u), true, u);
-  for (const u of ["https://rpc.example.org", "http://127.0.0.1.example.org:8545", "http://10.0.0.5:8545", "http://0.0.0.0:8545", "ws://127.0.0.1:8545", "not a url"]) assert.equal(isLoopback(u), false, u);
+  for (const u of ["https://rpc.example.org", "http://127.0.0.1.example.org:8545", "http://10.0.0.5:8545", "http://0.0.0.0:8545", "http://0.0.0.0:8811", "http://[::]:8545", "http://[::ffff:127.0.0.1]", "http://[::ffff:127.0.0.1]:8545", "http://192.168.1.20:8545", "http://my-mac.local:8545", "ws://127.0.0.1:8545", "not a url"]) assert.equal(isLoopback(u), false, u);
   assert.equal(shownRpc("http://127.0.0.1:8545/x"), "http://127.0.0.1:8545/x");
   assert.ok(!shownRpc("https://rpc.example.org/v2/SECRET?key=SECRET").includes("SECRET"), "a provider key in the path or query is never written down");
+  // a loopback URL too: never credentials, a query, or a path that looks like a key
+  assert.equal(shownRpc("http://user:SECRET@127.0.0.1:8545/x"), "http://127.0.0.1:8545/x (credentials withheld)");
+  assert.equal(shownRpc("http://localhost:8545/v2/SECRETsecretSECRET01?apikey=SECRET"), "http://localhost:8545 (path, query withheld)");
+  assert.deepEqual(safeRpc("http://user:SECRET@127.0.0.1:8545/"), { url: "http://127.0.0.1:8545", withheld: ["credentials"] });
+  assert.deepEqual(safeRpc("https://user:SECRET@rpc.example.org/v2/SECRET"), { url: "https://rpc.example.org", withheld: ["path and query"] });
+  for (const u of ["http://user:SECRET@127.0.0.1:8545/x", "http://localhost:8545/v2/SECRETsecretSECRET01?apikey=SECRET", "https://user:SECRET@rpc.example.org/v2/SECRET?k=SECRET"]) {
+    assert.ok(!/secret/i.test(shownRpc(u)) && !/secret/i.test(safeRpc(u).url), u);
+  }
+  // a development node says so itself
+  for (const v of ["anvil/v1.8.3", "anvil/v0.2.0", "HardhatNetwork/2.22.6/@nomicfoundation/edr/0.4.1", "hardhatnetwork/3.0.0"]) assert.equal(isDevNode(v), true, v);
+  for (const v of ["Geth/v1.17.9-stable/linux-amd64/go1.24.0", "reth/v2.10.0", "erigon/3.0.0", "Nethermind/v1.30.0", "not-anvil/v1", "Geth/anvil/v1", "", null, undefined, 7, {}]) assert.equal(isDevNode(v), false, String(v));
 });
 
 test("an RPC that is not loopback is refused without the long flag, and nothing is fetched", async () => {
@@ -118,6 +129,13 @@ test("an RPC that is not loopback is refused without the long flag, and nothing 
     const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 14853, owner: OWNER, realmSalt: SALT, out: join(tmp, "live"), env }), "LIVE_NETWORK");
     assert.match(e.message, new RegExp(LIVE_FLAG));
     assert.ok(!e.message.includes("SECRET"));
+    assert.equal(fetched, 0);
+    // credentials in the URL: refused on any host, and never repeated (Node's fetch would refuse it with the URL in its error)
+    for (const rpcUrl of ["http://user:SECRET@127.0.0.1:8545", "https://SECRET@rpc.example.org/v2/x"]) {
+      const c = await refused(deploy({ rpc: rpcUrl, chainId: 11155111, owner: OWNER, realmSalt: SALT, out: join(tmp, "creds"), env, dryRun: true }), "BAD_OPTION");
+      assert.match(c.message, /--rpc carries credentials .*not supported/);
+      assert.ok(!c.message.includes("SECRET"));
+    }
     assert.equal(fetched, 0);
   } finally { globalThis.fetch = real; }
 });
@@ -716,7 +734,12 @@ function proxyFetch(host, { answers = {} } = {}) {
     if (!String(to).startsWith(host) && !(local && calls.some((c) => answers[c.method]))) return real(to, init);
     for (const c of calls) seen.push(c.method);
     assert.ok(!calls.some((c) => c.method === "eth_sendRawTransaction"), "the proxy never forwards a transaction");
-    const replies = await Promise.all(calls.map(async (c) => (c.method in answers ? { jsonrpc: "2.0", id: c.id, ...answers[c.method] } : (await real(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(c) })).json())));
+    const replies = [];
+    for (const c of calls) {
+      // an answer may be a function of the call (sync or async); when it gives nothing the call goes to the anvil
+      const a = typeof answers[c.method] === "function" ? await answers[c.method](c) : answers[c.method];
+      replies.push(a ? { jsonrpc: "2.0", id: c.id, ...a } : await (await real(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(c) })).json());
+    }
     return new Response(JSON.stringify(Array.isArray(body) ? replies : replies[0]), { headers: { "content-type": "application/json" } });
   };
   return { seen, restore: () => { globalThis.fetch = real; } };
@@ -815,6 +838,167 @@ test("--replace: a pending transaction is sent again at its nonce with a higher 
   }
 });
 
+test("a loopback host is a rehearsal only when its node says it is anvil or Hardhat; any other node there gets the rules for a network", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const someone = "0x000000000000000000000000000000000000dEaD";
+  const GETH = "Geth/v1.17.9-stable-abcdef12/linux-amd64/go1.24.0";
+  const why = /is a loopback address, but its node answers web3_clientVersion with "Geth\/v1\.17\.9-stable-abcdef12\/linux-amd64\/go1\.24\.0", not as anvil or Hardhat, so it is treated as a network/;
+  // the anvil itself: a rehearsal, as every other test here relies on
+  const plain = await deploy(options({ dryRun: true }));
+  assert.deepEqual([plain.loopback, plain.rehearsal, /^anvil\//.test(plain.client)], [true, true, true], plain.client);
+  // (i) the same loopback port, a node that calls itself Geth (a local node of a real network, a tunnel): this chain id
+  let p = proxyFetch("https://unused.example.org", { answers: { web3_clientVersion: { result: GETH } } });
+  try {
+    // no long flag: nothing is sent, whatever the host
+    const out = join(tmp, "loopback-geth");
+    const a = await refused(deploy(options({ out })), "LIVE_NETWORK");
+    assert.match(a.message, why);
+    assert.match(a.message, new RegExp(LIVE_FLAG));
+    assert.equal(a.exitCode, 2);
+    assert.ok(!existsSync(join(out, "journal.json")));
+    // with the flag: only the two networks, and the message no longer says "nothing was fetched"
+    for (const more of [{ live: true }, { dryRun: true }]) {
+      const b = await refused(deploy(options({ out, ...more })), "BAD_OPTION");
+      assert.match(b.message, new RegExp(`--chain-id ${CHAIN_ID} is refused on http://127\\.0\\.0\\.1:\\d+, which is a loopback address, but its node answers web3_clientVersion with "Geth/.*Sepolia \\(11155111\\) and Humanode Testnet 5 \\(14853\\)\\. Nothing was sent\\.$`));
+      assert.ok(!/fetched or sent/.test(b.message));
+    }
+    assert.deepEqual(p.seen.filter((m) => m !== "web3_clientVersion"), []);
+  } finally { p.restore(); }
+  // (ii) the same, answering as Sepolia: every other rule for a network
+  p = proxyFetch("https://unused.example.org", { answers: { web3_clientVersion: { result: GETH }, eth_chainId: { result: "0xaa36a7" } } });
+  try {
+    const net = { rpc: url, chainId: 11155111, realmSalt: SALT, artifacts: "artifacts" };
+    // the fixture key is a public one: refused as signer, and as the owner of a dry run
+    const k = await refused(deploy({ ...net, env, out: join(tmp, "loopback-geth-key"), live: true, priorityFee: "1000000000" }), "PUBLIC_KEY");
+    assert.match(k.message, why);
+    assert.ok(!k.message.includes(FIXTURE_KEY.slice(2)));
+    await refused(deploy({ ...net, owner: OWNER, env: {}, dryRun: true, priorityFee: "1000000000" }), "PUBLIC_KEY");
+    const dry = { ...net, owner: someone, env: {}, dryRun: true };
+    // the tip must be given
+    assert.match((await refused(deploy(dry), "BAD_OPTION")).message, /is a loopback address, but its node .*and its blocks carry a base fee: --priority-fee WEI is required/);
+    // no --no-verify, no test switch, no other artifacts
+    assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", verify: false }), "BAD_OPTION")).message, /--no-verify is refused on .*: it is a loopback address, but its node/);
+    assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", testNoDebug: true }), "BAD_OPTION")).message, /switches for the tests, on a rehearsal only .*is a loopback address, but its node .*Nothing was sent\.$/);
+    assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", artifacts: "out" }), "BAD_OPTION")).message, /--artifacts out is refused on .*: it is a loopback address, but its node .*committed artifacts\/ directory/);
+    // within the rules a dry run goes through, and says what it took the node for
+    const lines = [];
+    const r = await deploy({ ...dry, priorityFee: "1000000000", log: (l) => lines.push(l) });
+    assert.deepEqual([r.ok, r.loopback, r.rehearsal, r.client, r.artifactsMode], [true, true, false, GETH, "release"]);
+    assert.ok(lines.some((l) => /^efs-deploy: NOTE: http:\/\/127\.0\.0\.1:\d+ is a loopback address, but its node answers/.test(l)), lines.slice(0, 3).join("\n"));
+  } finally { p.restore(); }
+  // (iii) a node that does not answer web3_clientVersion, or answers something that is not a string: a network
+  for (const answer of [{ error: { code: -32601, message: "the method web3_clientVersion does not exist/is not available" } }, { result: { name: "anvil/v1.8.3" } }]) {
+    p = proxyFetch("https://unused.example.org", { answers: { web3_clientVersion: answer } });
+    try {
+      const e = await refused(deploy(options({ out: join(tmp, "loopback-silent") })), "LIVE_NETWORK");
+      assert.match(e.message, /is a loopback address, but its node does not answer web3_clientVersion, not as anvil or Hardhat/);
+    } finally { p.restore(); }
+  }
+  // (iv) Hardhat is a development node too
+  p = proxyFetch("https://unused.example.org", { answers: { web3_clientVersion: { result: "HardhatNetwork/2.22.6/@nomicfoundation/edr/0.4.1" } } });
+  try {
+    const r = await deploy(options({ dryRun: true }));
+    assert.deepEqual([r.ok, r.loopback, r.rehearsal], [true, true, true]);
+  } finally { p.restore(); }
+  await untouched();
+});
+
+test("--replace edges: a transaction already in a block with its receipt lagging is mined, never replaced; a used nonce is looked for under every hash the step signed", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  // (i) G1 is stuck, then mined; the resumed --replace run is told "no receipt" twice while eth_getTransactionByHash
+  // already shows the block: it waits for the receipt and signs nothing new for G1
+  await chain({ arachnid: true });
+  await rpc("evm_setAutomine", [false]);
+  try {
+    const out = join(tmp, "replace-receipt-lags");
+    await refused(deploy(options({ out, stopAfter: "G2", receiptTimeout: 1 })), "NOT_MINED");
+    const [old] = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1.transactions;
+    await rpc("evm_mine", []);
+    await rpc("evm_setAutomine", [true]);
+    assert.equal(await nonce(), 1, "the old G1 is mined");
+    let lag = 2;
+    const p = proxyFetch("https://unused.example.org", { answers: { eth_getTransactionReceipt: (c) => (c.params[0] === old.hash && lag-- > 0 ? { result: null } : undefined) } });
+    const lines = [];
+    let r;
+    try { r = await deploy(options({ out, stopAfter: "G2", resume: true, replace: true, log: (l) => lines.push(l) })); } finally { p.restore(); }
+    assert.ok(lag <= 0, "the receipt was withheld twice");
+    assert.deepEqual([r.ok, r.sent, await nonce()], [true, 1, 2]);
+    const g1 = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1;
+    assert.deepEqual([g1.transactions.length, g1.transactions[0].hash, g1.transactions[0].state, g1.transactions[0].status, g1.replace], [1, old.hash, "mined", "success", undefined]);
+    assert.ok(lines.some((l) => l.includes(`${old.hash} from the earlier run is in block 1; waiting for its receipt`)), lines.join("\n"));
+    assert.ok(!lines.some((l) => /--replace: the step will be sent again/.test(l)), "it was never marked for replacement");
+  } finally {
+    await rpc("anvil_dropAllTransactions", []);
+    await rpc("evm_setAutomine", [true]);
+  }
+
+  // (ii) the journal calls one G1 transaction dropped and another pending; the node still holds the pending one, so
+  // --replace is due at nonce 0. Before the replacement goes out, the "dropped" one is mined (and reverts: too little
+  // gas). The nonce is used: the run finds the receipt under the dropped hash and reports the revert, where it once
+  // looked only at the pending hash and said NONCE_USED. Nothing is sent.
+  await chain({ arachnid: true });
+  await rpc("evm_setAutomine", [false]);
+  try {
+    const out = join(tmp, "replace-dropped-mined");
+    await refused(deploy(options({ out, stopAfter: "G2", receiptTimeout: 1 })), "NOT_MINED");
+    const path = join(out, "journal.json");
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    const [old] = j.steps.G1.transactions;
+    const inPool = await rpc("eth_getTransactionByHash", [old.hash]);
+    await rpc("anvil_dropAllTransactions", []);
+    // the same creation with too little gas for the code deposit: it will be mined and revert, G1's address stays empty
+    const raw = await privateKeyToAccount(FIXTURE_KEY).signTransaction({ chainId: CHAIN_ID, to: inPool.to, data: inPool.input, value: 0n, gas: 1_200_000n, nonce: old.nonce, maxFeePerGas: BigInt(old.maxFeePerGas), maxPriorityFeePerGas: BigInt(old.maxPriorityFeePerGas) });
+    const low = await rpc("eth_sendRawTransaction", [raw]);
+    const ghost = `0x${"ab".repeat(32)}`; // a hash only the journal and the proxy know: "still pending on the node"
+    j.steps.G1.transactions = [{ ...old, hash: low, gasLimit: "1200000", state: "dropped" }, { ...old, hash: ghost, state: "pending" }];
+    writeFileSync(path, JSON.stringify(j, null, 2));
+    let minedLow = false;
+    const p = proxyFetch("https://unused.example.org", { answers: { eth_getTransactionByHash: async (c) => {
+      if (c.params[0] !== ghost) return undefined;
+      // the node holds it, unmined; and now the other transaction at this nonce gets into a block
+      if (!minedLow) { minedLow = true; await rpc("evm_mine", []); await rpc("evm_setAutomine", [true]); }
+      return { result: { hash: ghost, blockNumber: null, blockHash: null, from: OWNER, nonce: "0x0" } };
+    } } });
+    let e;
+    try { e = await refused(deploy(options({ out, stopAfter: "G2", resume: true, replace: true })), "REVERTED"); } finally { p.restore(); }
+    assert.match(e.message, new RegExp(`step G1 .* was mined and reverted \\(${low}, block 1\\)`));
+    assert.equal(await nonce(), 1, "nothing was sent: only the low-gas transaction used a nonce");
+    const g1 = JSON.parse(readFileSync(path, "utf8")).steps.G1;
+    assert.deepEqual(g1.transactions.map((x) => [x.hash, x.state, x.status ?? null]), [[low, "mined", "reverted"], [ghost, "replaced", null]]);
+    assert.equal(g1.replace, undefined);
+  } finally {
+    await rpc("anvil_dropAllTransactions", []);
+    await rpc("evm_setAutomine", [true]);
+  }
+});
+
+test("on a network the cap probe stops a run it cannot classify, and takes a cap with no figure for a cap on everything", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const dry = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000", feeSchedule: "amsterdam" };
+  // an estimate error in words the tool does not know: it may be a cap, so the run would not start
+  let p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" }, eth_estimateGas: { error: { code: -32000, message: "request exceeds defined limit" } } } });
+  try {
+    const lines = [];
+    const r = await deploy({ ...dry, log: (l) => lines.push(l) });
+    assert.ok(r.wouldStop.includes("ESTIMATE_PROBE"), JSON.stringify(r.wouldStop));
+    assert.deepEqual([r.estimateCapProbe.failures, r.estimateCapProbe.cap, r.estimateCapProbe.otherErrors.length], [0, null, 8]);
+    const line = lines.find((l) => /WOULD STOP: the node at https:\/\/rpc\.example\.org \(path and query withheld\) failed 8 of 8 estimates/.test(l));
+    assert.ok(line && line.includes("request exceeds defined limit") && /cannot classify .*Use another endpoint/.test(line) && !line.includes("SECRET"), lines.join("\n"));
+  } finally { p.restore(); }
+  // a cap refusal that states no figure: every step left is above it
+  p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" }, eth_estimateGas: { error: { code: -32003, message: "out of gas: gas required exceeds" } } } });
+  try {
+    const lines = [];
+    const r = await deploy({ ...dry, log: (l) => lines.push(l) });
+    assert.ok(r.wouldStop.includes("ESTIMATE_CAP") && !r.wouldStop.includes("ESTIMATE_PROBE"), JSON.stringify(r.wouldStop));
+    assert.deepEqual([r.estimateCapProbe.failures, r.estimateCapProbe.cap, r.estimateCapProbe.capMessage], [8, 0, "out of gas: gas required exceeds"]);
+    assert.ok(lines.some((l) => /WOULD STOP: .*its answer does not state the cap, so every step left is taken to be above it .*step\(s\) of this run are above it: G1 /.test(l)), lines.join("\n"));
+  } finally { p.restore(); }
+  await untouched();
+});
+
 test("a network gets the committed artifacts/ set, checked against release/release.json; any other directory is refused unfetched", { timeout: 60_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const real = globalThis.fetch;
@@ -880,7 +1064,7 @@ test("off loopback only Sepolia and Humanode Testnet 5, without the test switche
       }
     }
     for (const more of [{ testNoDebug: true }, { testKill: { step: "G1", at: "before-send" } }]) {
-      assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, ...more }), "BAD_OPTION")).message, /switches for the tests, on a loopback RPC only/);
+      assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, ...more }), "BAD_OPTION")).message, /switches for the tests, on a rehearsal only/);
     }
     assert.equal(fetched, 0);
   } finally { globalThis.fetch = real; }
@@ -911,6 +1095,13 @@ test("a node that caps eth_estimateGas: refused up front by default; with --size
   assert.equal(estimateCapOf({ rpc: { code: -32000, message: "gas required exceeds 16777216" } }), 16_777_216);
   assert.equal(estimateCapOf({ rpc: { code: 3, message: "execution reverted" } }), null);
   assert.equal(estimateCapOf({ transport: true, message: "gas required exceeds: 1" }), null);
+  // the other wording (Geth, Erigon, Nethermind, reth), any code, a figure with separators; no figure: 0, a cap not stated
+  assert.equal(estimateCapOf({ rpc: { code: -32000, message: "gas required exceeds allowance (50000000)" } }), 50_000_000);
+  assert.equal(estimateCapOf({ rpc: { code: -32003, message: "Gas required exceeds allowance: 16,777,216" } }), 16_777_216);
+  assert.equal(estimateCapOf({ rpc: { code: 3, message: "err: gas required exceeds allowance (30000000) (supplied gas 30000000)" } }), 30_000_000);
+  assert.equal(estimateCapOf({ message: "eth_estimateGas: gas required exceeds allowance (25000000)" }), 25_000_000);
+  assert.equal(estimateCapOf({ rpc: { code: -32003, message: "out of gas: gas required exceeds" } }), 0);
+  assert.equal(estimateCapOf({ rpc: { code: -32000, message: "insufficient funds for gas * price + value" } }), null);
   const repo = resolve(fileURLToPath(import.meta.url), "../../..");
 
   // (i) no flag: the probe sees the cap, steps are above it: refused before the journal opens, nothing sent
@@ -940,7 +1131,7 @@ test("a node that caps eth_estimateGas: refused up front by default; with --size
   assert.deepEqual([r.ok, r.partial, r.estimateCapProbe.cap], [true, true, CAP]);
   const [g1] = JSON.parse(readFileSync(join(out3, "journal.json"), "utf8")).steps.G1.transactions;
   assert.deepEqual([g1.gasEstimate, g1.unsimulated, g1.estimateCap, g1.status], [null, true, CAP, "success"]);
-  assert.match(g1.gasLimitRule, /^the node refused to estimate above its cap of 3000000 \(4 tries\); the limit is from the measured reference \(deploy\/gas-amsterdam.json: \d+ gas\)/);
+  assert.match(g1.gasLimitRule, /^the node refused to estimate above its cap of 3,000,000 gas \(4 tries\); the limit is from the measured reference \(deploy\/gas-amsterdam.json: \d+ gas\)/);
   const row = JSON.parse(readFileSync(join(out3, "gas-table.json"), "utf8")).steps.find((x) => x.id === "G1");
   assert.equal(row.unsimulated, true);
   assert.match(row.note, /sized from the reference/);

@@ -3106,16 +3106,28 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
      [--accept-weak-estimate] [--dry-run] [--no-verify] [--json] [--i-understand-this-is-a-live-network]
 ```
 
-- **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
+- **A rehearsal, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
   only with `--i-understand-this-is-a-live-network`. Without it the tool stops before any request. `--dry-run`
-  reads the chain and sends nothing, on any RPC. A loopback port that tunnels to a network cannot be told apart.
+  reads the chain and sends nothing, on any RPC.
+- **A loopback host is not enough.** A loopback port can lead to a real network: a local node of that network, an
+  SSH tunnel, a wallet's local RPC. So the rehearsal rules need both a loopback host and a node that answers
+  `web3_clientVersion` as anvil (`anvil/…`) or Hardhat (`HardhatNetwork/…`). The tool asks right after
+  `eth_chainId`; a node that answers anything else, or does not answer, gets every rule for a network (the long
+  flag, the two chain ids, the committed `artifacts/`, no public development key, `--priority-fee`, verify, no test
+  switch, the cap probe, the weak-estimate rule), and the refusal says what the node answered. A forked anvil stays
+  a rehearsal whatever chain id it carries. Below, "loopback" means such a rehearsal, and "an RPC that is not
+  loopback" means anything else. For a loopback host the refusals that follow from the node's answer come after two
+  reads (`eth_chainId`, `web3_clientVersion`), not before any request; nothing is sent either way.
 - **Two networks only.** This preview build accepts an RPC that is not loopback only for chain 11155111 (Sepolia)
   and 14853 (Humanode Testnet 5). `--chain-id` is checked first, with no request; any other id (Ethereum mainnet,
   1, among them) is refused before anything is fetched, and the node's `eth_chainId` must then answer the id given.
   Loopback takes any chain id.
 - **The RPC URL** is `--rpc`, or the `EFS_DEPLOY_RPC` variable when `--rpc` is not given (`--rpc` wins when both
   are): a provider's URL carries an API key, and a variable keeps it out of the shell history. Only the origin of a
-  URL that is not loopback is ever written down (log, journal, manifest, `verify.json`). The tool removes
+  URL whose host is not loopback is ever written down (log, journal, manifest, `verify.json`). A loopback URL is
+  written with its short path, but never with credentials (`user:password@`), a query, or a path that looks like a
+  key (16 or more URL-safe characters); the log says what was withheld. A URL with credentials is refused outright,
+  unshown, before any request. The tool removes
   `EFS_DEPLOY_KEY` and `EFS_DEPLOY_RPC` from its environment once read, and no child process it starts (`git`,
   `ps`) gets either.
 - **Test switches.** `EFS_DEPLOY_TEST_KILL`, `EFS_DEPLOY_TEST_NO_DEBUG` and `EFS_DEPLOY_TEST_ESTIMATE_CAP=N` (the
@@ -3208,9 +3220,14 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   enough fresh slots (`tools/state-gas-probe.mjs` `probeCode`) to need about as much gas as the largest step left,
   sending nothing, and records the tries, the refusals and the smallest cap seen (`estimateCapProbe`). If any try is
   refused with a cap and a step left needs more than it, the run stops with `ESTIMATE_CAP`, naming the cap and the
-  steps (a dry run reports it). Use an endpoint without the cap. A probe that fails any other way says it could not
-  probe and the run goes on. A step whose estimate is refused with the cap later in a run (a load-balanced endpoint
-  can pass the probe by luck) is asked three more times, then stops unsent with `ESTIMATE_CAP`: run again with
+  steps (a dry run reports it). Use an endpoint without the cap. A refusal is any error whose message holds "gas
+  required exceeds", whatever its code: publicnode's wording above, and "gas required exceeds allowance (N)" (Geth,
+  Erigon, Nethermind, reth). When the message states no figure, every step left is taken to be above the cap. A
+  probe that fails any other way cannot be classified: it may be a cap in words the tool does not know, so on an RPC
+  that is not loopback the run stops with `ESTIMATE_PROBE` before the journal opens, quoting the node's error (a dry
+  run reports it); on loopback the tool says it could not probe and goes on. A step whose estimate is refused
+  with the cap later in a run (a load-balanced endpoint can pass the probe by luck) is asked three more times,
+  then stops unsent with `ESTIMATE_CAP`: run again with
   `--resume` against another endpoint of the same chain (the journal records the chain, salt, owner, factory, fee
   schedule and plan, not the RPC URL). Any other estimate error is `ESTIMATE`, as before: a revert is never sized
   around.
@@ -3265,6 +3282,10 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   sent, with `replaces: <old hash>`. Then the run waits for either: whichever is mined is the step's, the other is
   marked `replaced`. Only one can be mined (one nonce), and a step already done on the chain is never sent again.
   A larger `--priority-fee` raises the new offer further. `--resume` without `--replace` waits for the old one.
+  A transaction the node already shows in a block (`eth_getTransactionByHash` with a block number) while its receipt
+  lags is mined, not pending: the run waits for the receipt and never replaces it. When the nonce turns out to be
+  used before the replacement goes out, every hash the step ever signed at that nonce is asked for a receipt (the
+  ones the journal calls dropped or refused too) before the run stops with `NONCE_USED`.
 - **Afterwards** it writes the manifest (the `efs-deployment/1` shape the SDK reads, valid against the schema) and
   `expected.json` under temporary names, `efs-deployment.unverified.json` and `expected.unverified.json`, runs every
   `verify` check against them with reads only, and renames them to `efs-deployment.json` and `expected.json` only
@@ -3294,7 +3315,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
-`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:

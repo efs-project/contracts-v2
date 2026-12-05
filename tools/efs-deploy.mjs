@@ -9,6 +9,9 @@
 //        --rpc URL may instead be the EFS_DEPLOY_RPC variable. An RPC that is not loopback is accepted only for
 //        --chain-id 11155111 (Sepolia) and 14853 (Humanode Testnet 5), before anything is fetched.
 //        EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG (the tests' switches) work on loopback only.
+//        "Loopback" here and below is a rehearsal: a loopback host (127.0.0.0/8, ::1, localhost) whose node
+//        answers web3_clientVersion as anvil or Hardhat. A loopback host with any other node (a local node of a
+//        real network, a tunnel, a wallet's RPC) gets every rule for a network, after two reads.
 //        [--owner 0x…]                          the controller owner and declaration key: the signer (the default)
 //        [--key-file PATH]                      the signing key: a file only its owner can read (mode 600), outside
 //                                               this repository unless git ignores it; or the EFS_DEPLOY_KEY variable,
@@ -131,7 +134,8 @@ const hex = (x) => `0x${BigInt(x).toString(16)}`;
 /** True when an error, or anything it wraps, is a failure to reach the node (rpcClient marks those). */
 const unreachable = (e) => { for (let x = e; x; x = x.cause) if (x.transport) return x; return null; };
 
-/** A loopback RPC URL: 127.0.0.0/8, ::1 or `localhost`, over http or https. Anything else is a network. */
+/** A loopback RPC URL: 127.0.0.0/8, ::1 or `localhost`, over http or https. Anything else is a network. A loopback
+ *  host alone does not make a rehearsal: see `isDevNode`. */
 export function isLoopback(url) {
   let u;
   try { u = new URL(url); } catch { return false; }
@@ -139,11 +143,31 @@ export function isLoopback(url) {
   const h = u.hostname.replace(/^\[|\]$/g, "");
   return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 }
-/** The RPC URL as it may be written down: whole when loopback; otherwise the origin only, because a provider's path
- *  or query usually carries an API key. */
+/** A development node, by its own account of itself (web3_clientVersion): anvil ("anvil/v1.8.3") or Hardhat
+ *  ("HardhatNetwork/2.22.1/…"). A loopback port can lead to a real network (a local node of that network, an SSH
+ *  tunnel, a wallet's local RPC), so the rehearsal rules need both a loopback host and a node that says it is one of
+ *  these two; a node that says anything else, or nothing, gets the rules for a network. */
+export const isDevNode = (clientVersion) => typeof clientVersion === "string" && /^(anvil|hardhatnetwork)\//i.test(clientVersion.trim());
+/** A path segment that looks like a provider's API key: 16 or more URL-safe characters. */
+const KEY_LIKE = /[A-Za-z0-9_-]{16,}/;
+/** The RPC URL as it may be written down, in a log or in a document: never credentials (user:password@), never a
+ *  query, never a path that looks like a key. Off loopback the origin only, because a provider's path usually
+ *  carries an API key; on loopback the origin and a short path. `withheld` names what was left out. */
+export function safeRpc(url) {
+  let u;
+  try { u = new URL(url); } catch { return { url: null, withheld: [] }; }
+  if (!isLoopback(url)) return { url: u.origin, withheld: ["path and query"] };
+  const withheld = [];
+  if (u.username || u.password) withheld.push("credentials");
+  let path = u.pathname === "/" ? "" : u.pathname;
+  if (KEY_LIKE.test(path)) { path = ""; withheld.push("path"); }
+  if (u.search) withheld.push("query");
+  return { url: `${u.origin}${path}`, withheld };
+}
+/** `safeRpc` as one line for a message. */
 export function shownRpc(url) {
-  if (isLoopback(url)) return url;
-  try { return `${new URL(url).origin} (path and query withheld)`; } catch { return "(unparsable)"; }
+  const { url: safe, withheld } = safeRpc(url);
+  return safe === null ? "(unparsable)" : `${safe}${withheld.length ? ` (${withheld.join(", ")} withheld)` : ""}`;
 }
 
 /** The signing key from `--key-file` or `EFS_DEPLOY_KEY`: 64 hex digits, with or without 0x. Never from argv, and
@@ -191,8 +215,10 @@ export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
   return r.error === undefined && r.status === 1;
 }
 
-/** Options checked before anything touches the network. */
-function checkOptions(o) {
+/** Options checked before anything touches the network, and, for a loopback host, a second time once the node has
+ *  answered web3_clientVersion (`node = {client}`): a rehearsal is a loopback host AND an anvil or Hardhat node.
+ *  Until the node has been asked, a loopback host is taken for a rehearsal; a host that is not loopback never is. */
+function checkOptions(o, node = null) {
   const need = (k, flag) => { if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`); };
   need("rpc", "--rpc (or the EFS_DEPLOY_RPC variable)");
   need("chainId", "--chain-id");
@@ -201,21 +227,29 @@ function checkOptions(o) {
   let url;
   try { url = new URL(o.rpc); } catch { usage("BAD_OPTION", "--rpc is not a URL"); }
   if (!["http:", "https:"].includes(url.protocol)) usage("BAD_OPTION", `--rpc must be http or https (got ${url.protocol})`);
-  const loopback = isLoopback(o.rpc);
+  // Node's fetch refuses a URL with credentials, and its error repeats the whole URL: refused here, unshown
+  if (url.username || url.password) usage("BAD_OPTION", `--rpc carries credentials (user:password@ before the host, not shown): a URL with credentials is not supported. Give the endpoint without them (a provider's key goes in the path, and EFS_DEPLOY_RPC keeps it out of the shell history). Nothing was fetched or sent.`);
+  const loopbackHost = isLoopback(o.rpc);
+  const rehearsal = loopbackHost && (node === null || isDevNode(node.client));
+  const loopback = rehearsal; // every rule below that says "loopback" means a rehearsal
+  // why the rules for a network apply here (null on a rehearsal), as the end of a sentence about the RPC
+  const whyNetwork = rehearsal ? null : !loopbackHost ? "is not a loopback address"
+    : `is a loopback address, but its node ${node.client ? `answers web3_clientVersion with ${JSON.stringify(String(node.client).slice(0, 80))}` : "does not answer web3_clientVersion"}, not as anvil or Hardhat, so it is treated as a network (a loopback port can lead to one: a local node, a tunnel, a wallet's RPC)`;
+  const untouched = node === null ? "Nothing was fetched or sent." : "Nothing was sent.";
   // the one rule that keeps a rehearsal a rehearsal: no transaction leaves this machine without the long flag
   if (!loopback && !o.dryRun && !o.live) {
-    fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
+    fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${whyNetwork}: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
   // a network gets the committed artifacts/ set, each unit checked against release/release.json, so that the
   // manifest's release digest is true of what was deployed; loopback keeps --artifacts, $EFS_ARTIFACTS_DIR or out/
   let artifacts = o.artifacts;
   if (!loopback) {
     const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? "artifacts";
-    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is made only from this checkout's committed artifacts/ directory, each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
+    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is made only from this checkout's committed artifacts/ directory, each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
     artifacts = COMMITTED_ARTIFACTS;
   }
   if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
-  if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
+  if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
   const int = (v, flag, { min = 0 } = {}) => {
     const x = Number(v);
     if (!Number.isSafeInteger(x) || x < min) usage("BAD_OPTION", `${flag} must be an integer ≥ ${min} (got ${JSON.stringify(v)})`);
@@ -229,8 +263,8 @@ function checkOptions(o) {
   const chainId = int(o.chainId, "--chain-id", { min: 1 });
   // this preview build goes to two networks only; anything else, Ethereum mainnet first of all, is refused before
   // anything is fetched (eth_chainId must then answer the same id)
-  if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). Nothing was fetched or sent.`);
-  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a loopback RPC only; ${shownRpc(o.rpc)} is not one. Unset them. Nothing was fetched or sent.`);
+  if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). ${untouched}`);
+  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a rehearsal only (a loopback RPC whose node is anvil or Hardhat); ${shownRpc(o.rpc)} ${whyNetwork}. Unset them. ${untouched}`);
   const given = (v) => v !== undefined && v !== null;
   if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
   if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
@@ -254,14 +288,14 @@ function checkOptions(o) {
   }
   if (known && txGasCap === null) usage("BAD_OPTION", `${known.name}: --tx-gas-cap is required (at most ${n(known.txGasCeiling)}): the node does not refuse an over-size estimate, so the tool must hold the limit itself`);
   return {
-    ...o, artifacts, chainId, loopback, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
+    ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
     owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
     fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource: given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : `the default for --fee-schedule ${feeSchedule}`,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
     feeMultiplier: o.feeMultiplier === undefined ? DEFAULTS.feeMultiplier : num(o.feeMultiplier, "--fee-multiplier", { min: 1 }),
     priorityFee: o.priorityFee === undefined ? null : BigInt(int(o.priorityFee, "--priority-fee")),
     receiptTimeoutMs: 1000 * (o.receiptTimeout === undefined ? DEFAULTS.receiptTimeout : num(o.receiptTimeout, "--receipt-timeout", { min: 1 })),
-    pollMs: o.pollMs === undefined ? (loopback ? 50 : DEFAULTS.pollMs) : int(o.pollMs, "--poll-ms", { min: 10 }),
+    pollMs: o.pollMs === undefined ? (rehearsal ? 50 : DEFAULTS.pollMs) : int(o.pollMs, "--poll-ms", { min: 10 }),
     out: o.out ? resolve(o.out) : null,
     testEstimateCap: given(o.testEstimateCap) ? int(o.testEstimateCap, "EFS_DEPLOY_TEST_ESTIMATE_CAP", { min: 21000 }) : null,
   };
@@ -319,7 +353,7 @@ async function feeReader(rpc, o) {
   if (first.baseFee !== null && !o.fixedBaseFee) {
     // on a network the tip is the operator's choice: a public node may answer a few wei, and a tip of 0 may never be
     // included; a usage error, before anything is sent
-    if (!o.loopback && o.priorityFee === null) usage("BAD_OPTION", `${shownRpc(o.rpc)} is not a loopback address and its blocks carry a base fee: --priority-fee WEI is required (the tip every transaction offers, in wei; 1 gwei, --priority-fee 1000000000, is a sensible value for Sepolia). Nothing was sent.`);
+    if (!o.rehearsal && o.priorityFee === null) usage("BAD_OPTION", `${shownRpc(o.rpc)} ${o.whyNetwork}, and its blocks carry a base fee: --priority-fee WEI is required (the tip every transaction offers, in wei; 1 gwei, --priority-fee 1000000000, is a sensible value for Sepolia). Nothing was sent.`);
     if (o.priorityFee !== null) tip = o.priorityFee;
     else {
       tip = await rpc.call("eth_maxPriorityFeePerGas").then(BigInt, (e) => { if (e.transport) throw e; return null; });
@@ -487,16 +521,22 @@ export function keyReferenceToRelease(reference, releaseDigest) {
  *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
 export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
 
-/** The cap a node put on eth_estimateGas, from its refusal: Geth answers a call that needs more than its cap with
- *  `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}` (some versions -32000), and no revert
- *  data. Null for any other error: a revert is never taken for a cap. */
+/** The cap a node put on eth_estimateGas, from its refusal. The wordings seen or documented: publicnode's Sepolia
+ *  backends `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}`; Geth, Erigon, Nethermind
+ *  and reth "gas required exceeds allowance (50000000)", under -32000 or -32003. Any error whose message holds
+ *  "gas required exceeds" is a cap refusal, whatever its code; the figure is read when the message has one, and
+ *  CAP_UNSTATED (0) is returned when it has none: every step is then taken to be above the cap. Null for any other
+ *  error: a revert ("execution reverted") is never taken for a cap. */
+export const CAP_UNSTATED = 0;
 export function estimateCapOf(e) {
   if (!e || e.transport) return null;
-  const m = /gas required exceeds:? (\d+)/.exec(e.rpc?.message ?? e.message ?? "");
-  const code = e.rpc?.code;
-  if (!m || (code !== undefined && code !== -32003 && code !== -32000)) return null;
-  return Number(m[1]);
+  const text = e.rpc?.message ?? e.message ?? "";
+  if (!/gas required exceeds/i.test(text)) return null;
+  const m = /gas required exceeds(?:\s+allowance)?\s*:?\s*\(?\s*(\d[\d,_]*)/i.exec(text);
+  return m ? Number(m[1].replace(/[,_]/g, "")) : CAP_UNSTATED;
 }
+/** "its cap of 50,000,000 gas", or the words for a cap the node did not state. */
+const capWords = (cap) => (cap ? `its cap of ${n(cap)} gas` : "a cap it did not state");
 
 /** A creation's gas on Sepolia under Glamsterdam, measured on 2026-12-05: about 210,697 + 110,925 × N for N fresh
  *  slots (tools/state-gas-probe.mjs probeCode as initcode). */
@@ -505,18 +545,19 @@ export const PROBE_SLOT_GAS = 110_925;
 /** Before the journal is opened, nothing sent: does the node refuse to estimate a transaction as large as the
  *  largest step left? `eth_estimateGas` of a CREATE (from the owner, no fee fields) whose initcode writes enough
  *  fresh slots to need about `target` gas, `tries` times: a load-balanced endpoint answers from several backends,
- *  and they differ. Returns the tries, how many answered with a cap, the smallest cap seen, and any other errors
- *  (then the probe could not tell, and does not stop the run). */
+ *  and they differ. Returns the tries, how many answered with a cap, the smallest cap seen (CAP_UNSTATED when a
+ *  refusal named none), the first refusal's words, and any other errors: an error the probe cannot classify stops
+ *  a run on a network before it starts, and is only reported on a rehearsal. */
 export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
   const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
   const call = { from: owner, data: probeCode(slots) };
-  const out = { target, slots, tries, failures: 0, cap: null, estimates: [], otherErrors: [] };
+  const out = { target, slots, tries, failures: 0, cap: null, capMessage: null, estimates: [], otherErrors: [] };
   for (let i = 0; i < tries; i++) {
     try { out.estimates.push(Number(BigInt(await rpc.call("eth_estimateGas", [call, "latest"])))); } catch (e) {
       if (e.transport) throw e;
       const cap = estimateCapOf(e);
       if (cap === null) out.otherErrors.push((e.rpc?.message ?? e.message).slice(0, 200));
-      else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); }
+      else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); out.capMessage ??= (e.rpc?.message ?? e.message).slice(0, 200); }
     }
   }
   out.couldNotProbe = out.otherErrors.length > 0 && out.failures === 0 && out.estimates.length === 0;
@@ -720,7 +761,7 @@ async function diagnose(rpc, call) {
  */
 export async function deploy(options = {}) {
   const log = options.log ?? (() => {});
-  const o = checkOptions(options);
+  let o = checkOptions(options);
   // a dry run needs no key when it is told the owner: it then computes every address that follows from the owner
   const key = readKey({ keyFile: o.keyFile, env: o.env, optional: o.dryRun && o.owner !== null });
   const account = key === null ? null : privateKeyToAccount(key);
@@ -730,15 +771,16 @@ export async function deploy(options = {}) {
   const owner = account?.address ?? o.owner;
   // a key everyone holds: whoever signs with it next owns the Realm. Fine on a local chain, never on a network; checked
   // before anything is fetched, on a dry run too
-  if (!o.loopback && isPublicDevAccount(owner)) {
-    usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} is not a loopback address; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
-  }
+  const publicKeyRule = () => {
+    if (!o.rehearsal && isPublicDevAccount(owner)) usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} ${o.whyNetwork}; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
+  };
+  publicKeyRule();
   // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
   // endpoints are; the tool then never sends either method
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
-  const rpcOptions = { allow: new Set(allowed), timeoutMs: o.loopback ? 60_000 : 30_000 };
+  const rpcOptions = { allow: new Set(allowed), timeoutMs: o.rehearsal ? 60_000 : 30_000 };
   const { rpc, pub } = clients(o.rpc, o.chainId, { ...rpcOptions, key, pollingInterval: o.pollMs });
-  // testEstimateCap (loopback only): the node answers eth_estimateGas as a capped public node does, with Geth's
+  // testEstimateCap (a rehearsal only): the node answers eth_estimateGas as a capped public node does, with Geth's
   // error, whenever the true estimate is above the cap
   if (o.testEstimateCap !== null) {
     const real = rpc.call;
@@ -758,7 +800,14 @@ export async function deploy(options = {}) {
   let chainHex;
   try { chainHex = await rpc.call("eth_chainId"); } catch (e) { fail(e.transport ? "NODE_UNREACHABLE" : "RPC", `eth_chainId at ${shownRpc(o.rpc)}: ${e.cause?.code ?? e.message}`); }
   if (Number(chainHex) !== o.chainId) fail("CHAIN_ID", `--chain-id is ${o.chainId}, but ${shownRpc(o.rpc)} answers chain ${Number(chainHex)}. Nothing was sent.`, EXIT.MISMATCH, { expected: o.chainId, got: Number(chainHex) });
-  const client = await rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; });
+  const client = await rpc.call("web3_clientVersion").then((v) => (typeof v === "string" ? v : null), (e) => { if (e.transport) throw e; return null; });
+  // a loopback host was taken for a rehearsal so far. It is one only when the node says it is anvil or Hardhat: any
+  // other answer, or none, and every rule for a network is applied now, before anything else is read
+  if (o.loopbackHost && !isDevNode(client)) {
+    o = checkOptions(options, { client });
+    publicKeyRule();
+    log(`efs-deploy: NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
+  }
 
   // 2. the factory, by its pinned runtime code hash
   const factory = await findFactory(rpc, o.factory, { known: o.known, log });
@@ -768,7 +817,7 @@ export async function deploy(options = {}) {
   const planOptions = key === null ? { key: null, owner, factory: factory.address, floorSchedule: like } : { key, factory: factory.address, floorSchedule: like };
   let plan;
   try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
-  if (!o.loopback && !(plan.local.artifacts.mode === "release" && plan.local.artifacts.checkedAgainstRelease && plan.local.artifacts.repoRoot === REPO_ROOT)) {
+  if (!o.rehearsal && !(plan.local.artifacts.mode === "release" && plan.local.artifacts.checkedAgainstRelease && plan.local.artifacts.repoRoot === REPO_ROOT)) {
     fail("ARTIFACTS", `${plan.local.artifacts.dir} was read as ${plan.local.artifacts.mode} artifacts${plan.local.artifacts.checkedAgainstRelease ? "" : " not checked against release/release.json"}; a deployment to a network needs this checkout's committed artifacts/, every unit checked against release/release.json. Nothing was sent.`);
   }
   const planDoc = planDocument(plan);
@@ -816,7 +865,7 @@ export async function deploy(options = {}) {
   const required = (needAtCeiling * 125n + 99n) / 100n;
   const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, planHash: planDoc.planHash };
   const summary = {
-    rpc: shownRpc(o.rpc), loopback: o.loopback, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
+    rpc: shownRpc(o.rpc), loopback: o.loopbackHost, rehearsal: o.rehearsal, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
     hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
@@ -847,26 +896,34 @@ export async function deploy(options = {}) {
   // a node that refuses to estimate above a cap (publicnode's Sepolia backends: 50,000,000) would stop the run at the
   // first step above it, after the steps before were paid for: probed before the journal opens
   const refSameSchedule = !!reference && (reference.schedule === o.feeSchedule || reference.schedule === like);
-  if (reservoir && (!o.loopback || o.testEstimateCap !== null)) {
+  if (reservoir && (!o.rehearsal || o.testEstimateCap !== null)) {
     const remaining = estimate.rows.filter((r) => r.basis !== "done");
     const target = remaining.reduce((x, r) => Math.max(x, r.gas), 0);
     const probe = await estimateCapProbe({ rpc, owner, target });
     summary.estimateCapProbe = probe;
-    if (probe.couldNotProbe) log(`efs-deploy: could not probe the node's eth_estimateGas cap (${probe.otherErrors[0]}); going on`);
+    if (probe.otherErrors.length && !o.rehearsal) {
+      // on a network an estimate failure this tool cannot classify may be a cap in words it does not know: the run
+      // does not start on a guess
+      const message = `the node at ${summary.rpc} failed ${probe.otherErrors.length} of ${probe.tries} estimates of a creation of about ${n(target)} gas with an error this tool cannot classify (${JSON.stringify(probe.otherErrors[0])}): it may be a cap on eth_estimateGas in words this tool does not know, and a step above such a cap would be stopped at its turn, after the steps before it were paid for, so the run does not start. Use another endpoint (on 2026-12-05 Alchemy and Tenderly's public gateway estimated every step on Sepolia).`;
+      if (!o.dryRun) fail("ESTIMATE_PROBE", `${message} Nothing was sent.`, EXIT.FAILURE, { probe });
+      log(`efs-deploy: WOULD STOP: ${message}`);
+      summary.wouldStop.push("ESTIMATE_PROBE");
+    } else if (probe.couldNotProbe) log(`efs-deploy: could not probe the node's eth_estimateGas cap (${probe.otherErrors[0]}); going on`);
     else if (probe.cap === null) log(`efs-deploy: eth_estimateGas cap probe: ${probe.tries} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered; no cap seen`);
     else {
       const over = remaining.filter((r) => r.gas > probe.cap);
       const unsized = o.sizeFromReference ? over.filter((r) => !(refSameSchedule && reference.split.has(r.id))) : over;
-      const seen = `${probe.failures} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered "gas required exceeds: ${probe.cap}"`;
+      const seen = `${probe.failures} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered ${JSON.stringify(probe.capMessage)}`;
+      const above = probe.cap ? `above ${n(probe.cap)} gas` : `a transaction of about ${n(target)} gas, and its answer does not state the cap, so every step left is taken to be above it`;
       if (over.length && unsized.length) {
         const message = o.sizeFromReference
-          ? `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and --size-from-reference needs a measured split in a reference of this release for every step above it; ${unsized.length} have none: ${unsized.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or --gas-reference with the gas-table.json of a rehearsal of this release.`
-          : `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and ${over.length} step(s) of this run need more: ${over.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Each would be stopped at its turn, after the steps before it were paid for, so the run does not start. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia). Or pass --size-from-reference: each such step is then sent with its gas limit taken from the measured reference of this release, without this node simulating it, so a revert would be paid for.`;
+          ? `the node at ${summary.rpc} refuses to estimate ${above} (${seen}), and --size-from-reference needs a measured split in a reference of this release for every step above it; ${unsized.length} have none: ${unsized.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or --gas-reference with the gas-table.json of a rehearsal of this release.`
+          : `the node at ${summary.rpc} refuses to estimate ${above} (${seen}), and ${over.length} step(s) of this run are above it: ${over.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Each would be stopped at its turn, after the steps before it were paid for, so the run does not start. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia). Or pass --size-from-reference: each such step is then sent with its gas limit taken from the measured reference of this release, without this node simulating it, so a revert would be paid for.`;
         if (!o.dryRun) fail("ESTIMATE_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { cap: probe.cap, probe, steps: (o.sizeFromReference ? unsized : over).map((r) => r.id) });
         log(`efs-deploy: WOULD STOP: ${message}`);
         summary.wouldStop.push("ESTIMATE_CAP");
       } else {
-        log(`efs-deploy: WARNING: the node refuses to estimate above ${n(probe.cap)} gas (${seen}).${over.length ? ` --size-from-reference, ${over.map((r) => r.id).join(", ")}: each is sized from the measured reference if the node refuses to estimate it, and is then sent without this node simulating it.` : " No step of this run is above it."}`);
+        log(`efs-deploy: WARNING: the node refuses to estimate ${above} (${seen}).${over.length ? ` --size-from-reference, ${over.map((r) => r.id).join(", ")}: each is sized from the measured reference if the node refuses to estimate it, and is then sent without this node simulating it.` : " No step of this run is above it."}`);
       }
     }
   }
@@ -879,7 +936,7 @@ export async function deploy(options = {}) {
     summary.wouldStop.push("GAS_CAP");
   }
   // a weak estimate (lower bounds, a reference of another schedule or release) cannot be trusted with real money
-  if (!o.loopback && estimate.weak.length && !o.acceptWeakEstimate) {
+  if (!o.rehearsal && estimate.weak.length && !o.acceptWeakEstimate) {
     const message = `the estimate is weak: ${estimate.weak.join("; ")}. On a network the balance check is only as good as the estimate, so the run does not start. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain, or, knowing the cost may be higher than shown, --accept-weak-estimate.`;
     if (!o.dryRun) fail("WEAK_ESTIMATE", `${message} Nothing was sent.`, EXIT.FAILURE, { weak: estimate.weak });
     log(`efs-deploy: WOULD STOP: ${message}`);
@@ -936,20 +993,23 @@ export async function deploy(options = {}) {
       if (replacement) {
         const latest = Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"]));
         if (latest > replacement.nonce) {
-          // the old one was mined meanwhile (or the nonce went to something else): never sent again
-          for (const t of pendingOld) {
+          // the old one was mined meanwhile (or the nonce went to something else): never sent again. Every hash this
+          // step ever signed at that nonce is asked for, the ones marked dropped or refused too: a node may have
+          // held one it later said it did not know
+          const atNonce = entry.transactions.filter((t) => t.nonce === replacement.nonce && t.state !== "mined");
+          for (const t of atNonce) {
             const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
             if (r && r.blockNumber) {
               mined(t, r);
               delete entry.replace;
-              for (const u of pendingOld) if (u !== t) u.state = "replaced";
+              for (const u of atNonce) if (u !== t) u.state = "replaced";
               journal.save();
               log(`efs-deploy: ${step.id}: ${t.hash} from the earlier run was mined (block ${t.blockNumber}) before its replacement was sent; nothing was sent`);
               if (t.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${t.hash}, block ${t.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: t.hash });
               return { ...r, transactionHash: t.hash };
             }
           }
-          fail("NONCE_USED", `step ${step.id}: nonce ${replacement.nonce} of ${account.address} was used by a transaction this journal did not send, and ${pendingOld.map((t) => t.hash).join(", ")} has no receipt. Nothing was sent. Find out what used it, then run again with --resume.`, EXIT.CONFLICT, { step: step.id, nonce: replacement.nonce });
+          fail("NONCE_USED", `step ${step.id}: nonce ${replacement.nonce} of ${account.address} was used by a transaction this journal did not send: none of ${atNonce.map((t) => t.hash).join(", ")} has a receipt. Nothing was sent. Find out what used it, then run again with --resume.`, EXIT.CONFLICT, { step: step.id, nonce: replacement.nonce });
         }
       }
       const call = { from: account.address, to, data };
@@ -963,20 +1023,20 @@ export async function deploy(options = {}) {
       try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); break; } catch (e) {
         if (e.transport) throw e;
         const cap = estimateCapOf(e);
-        if (cap !== null && attempt < 4) { await sleep(o.loopback ? 50 : 2000); continue; }
+        if (cap !== null && attempt < 4) { await sleep(o.rehearsal ? 50 : 2000); continue; }
         if (cap !== null) {
           const m = refSameSchedule ? reference.split.get(step.id) : undefined;
           if (o.sizeFromReference && m) {
             estimated = BigInt(m.total);
             unsimulated = { cap, attempts: attempt, reference: reference.path.split("/").slice(-2).join("/") };
-            log(`efs-deploy: ${step.id} (${entry.what}): the node refused ${attempt} times to estimate above its cap of ${n(cap)} gas; --size-from-reference: its limit is from the measured ${n(m.total)} gas in ${unsimulated.reference}, and it is sent without this node simulating it`);
+            log(`efs-deploy: ${step.id} (${entry.what}): the node refused ${attempt} times to estimate above ${capWords(cap)}; --size-from-reference: its limit is from the measured ${n(m.total)} gas in ${unsimulated.reference}, and it is sent without this node simulating it`);
             break;
           }
           entry.state = "failed";
           entry.failure = { at: "eth_estimateGas", error: e.rpc?.message ?? e.message, estimateCap: cap, attempts: attempt };
           journal.save();
-          if (!o.sizeFromReference) fail("ESTIMATE_CAP", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries: ${e.rpc?.message ?? e.message}). Run again with --resume against an endpoint of chain ${o.chainId} without the cap (the journal does not pin the RPC URL; on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or with --resume --size-from-reference to size such steps from the measured reference of this release without this node simulating them.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
-          fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries), and this step has no measured split in a reference of this release to size it from. Run again with --resume against an endpoint without the cap.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+          if (!o.sizeFromReference) fail("ESTIMATE_CAP", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above ${capWords(cap)} (${attempt} tries: ${e.rpc?.message ?? e.message}). Run again with --resume against an endpoint of chain ${o.chainId} without the cap (the journal does not pin the RPC URL; on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or with --resume --size-from-reference to size such steps from the measured reference of this release without this node simulating them.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+          fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above ${capWords(cap)} (${attempt} tries), and this step has no measured split in a reference of this release to size it from. Run again with --resume against an endpoint without the cap.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
         }
         const why = await diagnose(rpc, call);
         entry.state = "failed";
@@ -1018,7 +1078,7 @@ export async function deploy(options = {}) {
       const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
       const hash = keccak256(raw);
       // on record before it leaves: a run that dies after this line still knows the hash
-      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: unsimulated ? null : estimated.toString(), gasLimitRule: unsimulated ? `the node refused to estimate above its cap of ${unsimulated.cap} (${unsimulated.attempts} tries); the limit is from the measured reference (${unsimulated.reference}: ${estimated} gas), not simulated by this node: ${limit.rule}` : limit.rule, ...(unsimulated ? { unsimulated: true, estimateCap: unsimulated.cap } : {}), ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
+      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: unsimulated ? null : estimated.toString(), gasLimitRule: unsimulated ? `the node refused to estimate above ${capWords(unsimulated.cap)} (${unsimulated.attempts} tries); the limit is from the measured reference (${unsimulated.reference}: ${estimated} gas), not simulated by this node: ${limit.rule}` : limit.rule, ...(unsimulated ? { unsimulated: true, estimateCap: unsimulated.cap } : {}), ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
       entry.transactions.push(tx);
       entry.state = "pending";
       delete entry.failure;
@@ -1141,11 +1201,11 @@ export async function deploy(options = {}) {
       // what the chain reported when this run started; a fixed base fee changes only by an upgrade of the chain
       ...(o.fixedBaseFee ? { baseFee: { fixed: fees.start.baseFee.toString() } } : {}),
     };
-    const deployment = await deploymentDocument({ plan, planHash: planDoc.planHash, pub, url: o.loopback ? o.rpc : new URL(o.rpc).origin, factoryMethod: "preexisting", journal: flat, account, signer, chain });
+    const deployment = await deploymentDocument({ plan, planHash: planDoc.planHash, pub, url: safeRpc(o.rpc).url, factoryMethod: "preexisting", journal: flat, account, signer, chain });
     // the fields that describe the fixture itself are replaced: the factory found here, the one actor, the grade
     deployment.factory = { address: factory.address, method: "preexisting", kind: factory.kind, selection: factory.selection, runtimeCodehash: factory.runtimeCodehash };
     deployment.actors = { owner: account.address, fixturePrincipal: account.address, fixturePrincipalId: plan.seed.principalId, declarationKey: account.address, deployer: account.address };
-    deployment.evidenceGrade = o.loopback ? "local-rehearsal" : "network-deployment";
+    deployment.evidenceGrade = o.rehearsal ? "local-rehearsal" : "network-deployment";
     // --no-seed: the root folder is published (the gateway is bound to it), the sample files are not
     deployment.seed.sampleFiles = o.seed;
     if (deployment.activation.blockNumber === null) {
@@ -1174,7 +1234,7 @@ export async function deploy(options = {}) {
       const v = await verifyChain({
         name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
         docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
-        probeTxGasCap: false, strictBlockGasLimit: o.loopback, gasModelSchedule, planFile: paths.plan, seed: o.seed,
+        probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelSchedule, planFile: paths.plan, seed: o.seed,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
       });
       verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
@@ -1256,7 +1316,12 @@ async function settle({ journal, rpc, pub, o, account, log }) {
       let r = await rpc.call("eth_getTransactionReceipt", [tx.hash]);
       if (!r) {
         const known = await rpc.call("eth_getTransactionByHash", [tx.hash]);
-        if (known && o.replace) {
+        if (known && known.blockNumber) {
+          // already in a block; only its receipt lags (another backend, an index still catching up): mined, never
+          // replaced. Waited for like any receipt
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is in block ${Number(known.blockNumber)}; waiting for its receipt`);
+          r = await waitReceipt({ rpc, pub, hash: tx.hash, step: id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs });
+        } else if (known && o.replace) {
           tx.state = "replacing";
           const floor = replaceFloor(tx);
           const prev = entry.replace;
@@ -1433,6 +1498,8 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --rpc URL                  the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable (a provider URL carries an API
                              key: keep it out of shell history). Not loopback: only --chain-id 11155111 (Sepolia) or
                              14853 (Humanode Testnet 5), checked before anything is fetched
+                             "Loopback" below is a rehearsal: a loopback host whose node answers
+                             web3_clientVersion as anvil or Hardhat; any other node there gets the network rules
   --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
                              with --owner and no key computes every address that follows from that owner. Off
                              loopback, one of the 20 public anvil/hardhat accounts is refused as owner or signer
