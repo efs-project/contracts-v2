@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, estimateCapOf, findFactory, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -975,7 +975,33 @@ test("--replace edges: a transaction already in a block with its receipt lagging
   }
 });
 
-test("on a network the cap probe stops a run it cannot classify, and takes a cap with no figure for a cap on everything", { timeout: 120_000 }, async (t) => {
+test("a rate limit is not a cap: the probes ask a throttled try again, and never count one as a refusal", async () => {
+  const throttle = (message, code) => Object.assign(new Error(message), { rpc: { code, message } });
+  assert.ok(isThrottled(throttle("rate limit exceeded", -32005)) && isThrottled(throttle("Your app has exceeded its compute units per second capacity", 429)) && isThrottled(throttle("Too Many Requests", -32000)));
+  assert.ok(!isThrottled(throttle("out of gas: gas required exceeds: 50000000", -32003)) && !isThrottled(throttle("execution reverted", 3)) && !isThrottled(Object.assign(new Error("rate limit"), { transport: true })));
+  assert.equal(estimateCapOf(throttle("rate limit exceeded", -32005)), null);
+  // every third request is throttled: each try is answered on its second asking, and nothing is counted against the node
+  const flaky = () => { let k = 0; return { calls: () => k, call: async (method) => { if (++k % 3 === 0) throw throttle("rate limit exceeded", -32005); return method === "eth_estimateGas" ? "0x3938700" : "0x"; } }; };
+  let rpc = flaky();
+  const est = await estimateCapProbe({ rpc, owner: OWNER, target: 59_000_000, pauseMs: 1 });
+  assert.deepEqual([est.estimates.length, est.failures, est.cap, est.otherErrors.length, est.couldNotProbe], [8, 0, null, 0, false]);
+  assert.ok(rpc.calls() > 8, "the throttled tries were asked again");
+  rpc = flaky();
+  assert.deepEqual(await callCapProbe({ rpc, owner: OWNER, target: 59_000_000, pauseMs: 1 }).then((x) => [x.failures, x.unanswered, x.cap]), [0, 0, null]);
+  // a node that only ever throttles: no cap is claimed; the estimate probe cannot classify it, the eth_call probe is unanswered
+  const wall = { call: async () => { throw throttle("rate limit exceeded", -32005); } };
+  const e2 = await estimateCapProbe({ rpc: wall, owner: OWNER, target: 59_000_000, tries: 2, pauseMs: 1 });
+  assert.deepEqual([e2.failures, e2.cap, e2.otherErrors], [0, null, ["rate limited, five times in a row: rate limit exceeded", "rate limited, five times in a row: rate limit exceeded"]]);
+  const c2 = await callCapProbe({ rpc: wall, owner: OWNER, target: 59_000_000, tries: 2, pauseMs: 1 });
+  assert.deepEqual([c2.failures, c2.unanswered, c2.unansweredError, c2.cap], [0, 2, "rate limit exceeded", null]);
+  // a real cap among throttles is still a cap
+  let n = 0;
+  const mixed = { call: async () => { if (++n % 2) throw throttle("rate limit exceeded", -32005); throw throttle("out of gas: gas required exceeds: 16777216", -32003); } };
+  const c3 = await callCapProbe({ rpc: mixed, owner: OWNER, target: 59_000_000, tries: 3, pauseMs: 1 });
+  assert.deepEqual([c3.failures, c3.unanswered, c3.cap], [3, 0, 16_777_216]);
+});
+
+test("on a network the cap probes stop a run: an estimate error they cannot classify, a cap with no figure, a node that will not simulate (eth_call) a seed publication", { timeout: 120_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   await chain({ arachnid: true });
   const dry = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, dryRun: true, env: {}, priorityFee: "1000000000", feeSchedule: "amsterdam" };
@@ -998,7 +1024,65 @@ test("on a network the cap probe stops a run it cannot classify, and takes a cap
     assert.deepEqual([r.estimateCapProbe.failures, r.estimateCapProbe.cap, r.estimateCapProbe.capMessage], [8, 0, "out of gas: gas required exceeds"]);
     assert.ok(lines.some((l) => /WOULD STOP: .*its answer does not state the cap, so every step left is taken to be above it .*step\(s\) of this run are above it: G1 /.test(l)), lines.join("\n"));
   } finally { p.restore(); }
+  // an eth_call-only cap: estimates answer, but the node will not simulate a creation this large. A seed publication
+  // is simulated before it is sent, so the run would stop there after everything before it was paid for, with or
+  // without --size-from-reference: refused before it starts
+  for (const more of [{}, { sizeFromReference: true }]) {
+    p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" }, eth_call: (c) => (c.params[0].to ? undefined : { error: { code: -32000, message: "out of gas" } }) } });
+    try {
+      const lines = [];
+      const r = await deploy({ ...dry, ...more, log: (l) => lines.push(l) });
+      assert.ok(r.wouldStop.includes("CALL_CAP") && !r.wouldStop.includes("ESTIMATE_CAP") && !r.wouldStop.includes("ESTIMATE_PROBE"), JSON.stringify(r.wouldStop));
+      assert.deepEqual([r.callCapProbe.tries, r.callCapProbe.failures, r.callCapProbe.cap, r.callCapProbe.error], [8, 8, null, "out of gas"]);
+      assert.equal(r.estimateCapProbe.cap, null, "the estimates answered");
+      assert.ok(lines.some((l) => /WOULD STOP: .*refuses to simulate \(eth_call\) a transaction of about [\d,]+ gas: 8 of 8 tries failed with "out of gas"\. .*so G22\.big\.0 \([\d,]+ gas\), and any smaller publication above the node's cap, would be stopped .*--size-from-reference does not change that.*--no-seed/.test(l)), lines.join("\n"));
+    } finally { p.restore(); }
+  }
+  // the same with a cap the refusal states (2^24 of whole gas, as some public backends answer): every publication above it is named
+  p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" }, eth_call: (c) => (c.params[0].to ? undefined : { error: { code: -32000, message: "gas required exceeds allowance (16777216)" } }) } });
+  try {
+    const lines = [];
+    const r = await deploy({ ...dry, log: (l) => lines.push(l) });
+    assert.ok(r.wouldStop.includes("CALL_CAP"), JSON.stringify(r.wouldStop));
+    assert.equal(r.callCapProbe.cap, 16_777_216);
+    assert.ok(lines.some((l) => /WOULD STOP: .*\(its cap: 16,777,216 gas\)\. .*so G22\.big\.0 \([\d,]+ gas\), G22\.big\.1 \([\d,]+ gas\) would be stopped/.test(l)), lines.join("\n"));
+  } finally { p.restore(); }
+  // a node that simulates it: nothing to stop
+  p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
+  try {
+    const r = await deploy(dry);
+    assert.deepEqual([r.callCapProbe.failures, r.estimateCapProbe.cap, r.wouldStop.includes("CALL_CAP"), r.wouldStop.includes("ESTIMATE_CAP")], [0, null, false, false]);
+  } finally { p.restore(); }
   await untouched();
+});
+
+test("a resumed run: a call mined before the run stopped is not counted in what is left, and gets its state-gas split", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const out = join(tmp, "resume-mined-call");
+  // killed right after G20 (a call, not a creation) was sent: it is in the journal as pending, and anvil mines it at once
+  const killed = spawnSync(process.execPath, [TOOL, "--rpc", url, "--chain-id", String(CHAIN_ID), "--owner", OWNER, "--realm-salt", SALT, "--out", out, "--stop-after", "G20b", "--fee-schedule", "amsterdam", "--json"],
+    { encoding: "utf8", maxBuffer: 256 << 20, env: { ...process.env, ...env, EFS_DEPLOY_TEST_KILL: "G20:after-send" } });
+  assert.equal(killed.signal, "SIGKILL", killed.stderr.slice(-2000));
+  const journal = () => JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  const before = journal().steps.G20;
+  assert.deepEqual([before.state, before.transactions.length, before.transactions[0].state], ["pending", 1, "pending"]);
+  // the tool was killed the moment the node took the transaction; anvil mines it in its own time, a moment later
+  let onChain = null;
+  for (let i = 0; i < 100 && !onChain?.blockNumber; i++) { onChain = await rpc("eth_getTransactionReceipt", [before.transactions[0].hash]); if (!onChain?.blockNumber) await sleep(50); }
+  assert.ok(onChain?.blockNumber, "G20 is on the chain; the journal does not know");
+  const sentSoFar = await nonce();
+  // what is left is G20b alone: the mined G20 is not estimated, and not asked to be paid for, a second time
+  const resume = { out, stopAfter: "G20b", feeSchedule: "amsterdam", resume: true };
+  const dry = await deploy(options({ ...resume, dryRun: true }));
+  const r = await deploy(options(resume));
+  assert.deepEqual([r.ok, r.sent, await nonce()], [true, 1, sentSoFar + 1]);
+  const after = await deploy(options({ ...resume, dryRun: true }));
+  assert.equal(dry.estimate.remaining, after.estimate.remaining + 1, "before the resume only G20b was left");
+  // and the transaction the resume completed has the split the send path would have recorded
+  const g20 = journal().steps.G20.transactions[0];
+  assert.deepEqual([g20.state, g20.status], ["mined", "success"]);
+  assert.ok(Number.isInteger(g20.stateGas) && g20.stateGas > 0 && g20.executionGas === g20.gasUsed - g20.stateGas, JSON.stringify(g20));
 });
 
 test("a network gets the committed artifacts/ set, checked against release/release.json; any other directory is refused unfetched", { timeout: 60_000 }, async (t) => {

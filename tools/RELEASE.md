@@ -3432,6 +3432,21 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   `--resume` against another endpoint of the same chain (the journal records the chain, salt, owner, factory, fee
   schedule and plan, not the RPC URL). Any other estimate error is `ESTIMATE`, as before: a revert is never sized
   around.
+- **A node that caps `eth_call`.** Each seed publication is simulated with `eth_call` before it is sent (its
+  publication number comes from the simulation), and a node's RPC gas cap bounds `eth_call` too, sometimes lower
+  than its estimate cap: on 2026-12-05 some of publicnode's Sepolia backends capped `eth_call` at 16,777,216 of
+  whole gas. `--size-from-reference` cannot help there, because the step stops in the simulation, before its gas
+  limit is ever sized. So on an RPC that is not loopback and a reservoir schedule, before the journal opens, the
+  tool sends `eth_call` 8 times for the same probe creation, sized to the largest seed publication left
+  (`callCapProbe`). Any failure is a cap (that creation cannot revert) and the run stops with `CALL_CAP`, naming
+  the publications that would be stopped (a dry run reports it). Use an endpoint without the cap, or `--no-seed`.
+- **A rate limit is not a cap.** Both probes space their 8 tries a quarter of a second apart, and a try the node
+  answers with its rate limit (code -32005 or 429, or the words "rate limit", "too many requests") is asked again
+  after a growing pause, up to four more times (on 2026-12-05 Tenderly's public gateway answered one quick burst
+  with `-32005 rate limit exceeded`). A try that is still rate-limited then is never counted as a cap: the estimate
+  probe reports it as an error it cannot classify, and the `eth_call` probe as unanswered; either stops the run with
+  `ESTIMATE_PROBE` before the journal opens, because an endpoint that throttles one request for 15 seconds cannot
+  carry 79 transactions.
 - **`--size-from-reference`** (off by default) accepts such a node: the up-front check then requires every step above
   the cap to have a measured split in a reference of this release, else `ESTIMATE_CAP`; and a step the node still
   refuses to estimate after the four tries gets its limit from the reference's measured total (and its state and
@@ -3487,6 +3502,10 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   lags is mined, not pending: the run waits for the receipt and never replaces it. When the nonce turns out to be
   used before the replacement goes out, every hash the step ever signed at that nonce is asked for a receipt (the
   ones the journal calls dropped or refused too) before the run stops with `NONCE_USED`.
+- **What is left, on a resume.** A step whose transaction is mined and succeeded is not counted in the estimate, the
+  balance check or the probes, even when the journal has not yet marked the step done (a run that stopped between
+  the receipt and the mark, or before it read the receipt). A transaction that `--resume` completes gets the same
+  state and execution split in the gas table as one an uninterrupted run sent.
 - **Afterwards** it writes the manifest (the `efs-deployment/1` shape the SDK reads, valid against the schema) and
   `expected.json` under temporary names, `efs-deployment.unverified.json` and `expected.unverified.json`, runs every
   `verify` check against them with reads only, and renames them to `efs-deployment.json` and `expected.json` only
@@ -3516,7 +3535,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
-`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `CALL_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
