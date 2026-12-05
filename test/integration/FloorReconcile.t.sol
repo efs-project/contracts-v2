@@ -387,6 +387,9 @@ contract FloorReconcileTest is FloorBase {
         }
     }
 
+    /// The publication lock's fresh-slot state gas on amsterdam (test/vectors/gas-schedules.json `freshSlot`).
+    uint256 internal constant LOCK_PEAK_STATE_GAS = 97_920;
+
     struct Planned {
         string label;
         uint256 plan; // max(E, V) of the plan (the model's for k; from the measured E, K and the kernel's quote for 1)
@@ -414,7 +417,11 @@ contract FloorReconcileTest is FloorBase {
         x.plan = plan != 0 ? plan : (w.visible > w.exec ? w.visible : w.exec);
         x.exec = w.exec;
         x.visible = w.visible;
+        // on amsterdam the net state gas leaves out the publication lock: its slot is set fresh and cleared in the
+        // same transaction, so its fresh-slot state gas (97,920) is refilled at the end but is still drawn, from the
+        // same gas, while the publication runs. A sender carries it on top (docs/SHANGHAI-PORT.md).
         x.state = w.state > 0 ? uint256(w.state) : 0;
+        if (x.state != 0) x.state += LOCK_PEAK_STATE_GAS;
         x.prefixFloor = w.prefixFloor;
         x.spend = w.exec - w.kernel - _finalPhase(a, b, w.exec);
         (x.least, x.below) = _minimum(a, b, w.exec / 2, x.plan + x.state + 3_000_000);
@@ -429,7 +436,8 @@ contract FloorReconcileTest is FloorBase {
         // exactly the plan admits it: on prague (no state gas) the plan alone; on amsterdam the plan is execution gas
         // and the transaction also carries the state gas, drawn by Foundry from the same gas. Before the Glamsterdam
         // rewrite price one recipe sent with exactly plan + state gas was refused on amsterdam in both states
-        // (24,277 and 14,144 short); with it, 114,791 (A) and 78,791 (B) to spare (measured, see the report).
+        // (24,277 and 14,144 short); with it, 114,791 (A) and 78,791 (B) to spare (measured, see the report). With
+        // the lock in storage one recipe in A was 2,461 short of plan + net state gas; the lock's peak covers it.
         if (mustFit) {
             assertTrue(x.atPlan, string.concat(label, ": admitted with exactly the planned gas"));
         }
