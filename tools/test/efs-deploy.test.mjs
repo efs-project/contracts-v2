@@ -1065,7 +1065,10 @@ test("a resumed run: a call mined before the run stopped is not counted in what 
   const journal = () => JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
   const before = journal().steps.G20;
   assert.deepEqual([before.state, before.transactions.length, before.transactions[0].state], ["pending", 1, "pending"]);
-  assert.ok((await rpc("eth_getTransactionReceipt", [before.transactions[0].hash]))?.blockNumber, "G20 is on the chain; the journal does not know");
+  // the tool was killed the moment the node took the transaction; anvil mines it in its own time, a moment later
+  let onChain = null;
+  for (let i = 0; i < 100 && !onChain?.blockNumber; i++) { onChain = await rpc("eth_getTransactionReceipt", [before.transactions[0].hash]); if (!onChain?.blockNumber) await sleep(50); }
+  assert.ok(onChain?.blockNumber, "G20 is on the chain; the journal does not know");
   const sentSoFar = await nonce();
   // what is left is G20b alone: the mined G20 is not estimated, and not asked to be paid for, a second time
   const resume = { out, stopAfter: "G20b", feeSchedule: "amsterdam", resume: true };
