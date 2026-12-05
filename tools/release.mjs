@@ -40,6 +40,7 @@ const CHECK = !!o.check && o.check !== "0";
 /** Write a generated document, or (--check) compare it with the committed one. `stable` maps a parsed document to
  *  the part that must reproduce on any machine; without it the comparison is byte for byte. */
 const drift = [];
+const warnings = [];
 const generated = new Map();
 const emit = (rel, text, stable) => {
   generated.set(rel, text);
@@ -389,6 +390,21 @@ if (CHECK) {
   emit("deploy/plan.json", toJSON(planDocument(plan)));
   const committed = new Set(readdirSync(join(root, "artifacts")).filter((f) => f.endsWith(".json")).map((f) => `artifacts/${f}`));
   for (const f of committed) if (!generated.has(f)) drift.push(`${f}: committed but no longer generated`);
+  // deploy/gas-amsterdam.json is measured, not generated (a rehearsal's gas table); this checks only that each
+  // creation it measured is the same code, by contract and runtime size; naming another release is a warning below.
+  const gasRefPath = join(root, "deploy/gas-amsterdam.json");
+  if (existsSync(gasRefPath)) {
+    const ref = JSON.parse(readFileSync(gasRefPath, "utf8"));
+    // its state and execution split is trusted by efs-deploy only for the release it was measured on
+    const relDigest = sha256(readFileSync(join(root, "release/release.json")));
+    // a warning, not a failure: measuring it again needs a fork of Sepolia, and a release is not held for that
+    if (ref.releaseDigest !== relDigest) warnings.push(`deploy/gas-amsterdam.json was measured on release ${ref.releaseDigest ?? "(none named)"}; this release is ${relDigest}. efs-deploy will NOT use its state and execution split, so an amsterdam deployment through a node without debug_traceCall stops before sending (STATE_GAS_UNKNOWN). Before the next Sepolia deployment: rerun the amsterdam rehearsal on this release and copy its gas-table.json there (tools/RELEASE.md).`);
+    for (const r of ref.steps ?? []) {
+      const step = plan.steps.find((x) => x.id === r.id);
+      if (!step) drift.push(`deploy/gas-amsterdam.json: step ${r.id} is not in the plan: rerun the amsterdam rehearsal and copy its gas-table.json there`);
+      else if (step.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) drift.push(`deploy/gas-amsterdam.json: ${r.id} measured ${r.contract} at ${r.runtimeBytes} bytes; the plan creates ${step.contract} at ${step.runtimeBytes}: rerun the amsterdam rehearsal and copy its gas-table.json there`);
+    }
+  }
   // the committed sample deployment names this manifest and this plan
   const sample = join(root, "release/efs-deployment.json");
   if (existsSync(sample)) {
@@ -396,6 +412,7 @@ if (CHECK) {
     if (dep.releaseDigest !== sha256(readFileSync(join(root, "release/release.json")))) drift.push("release/efs-deployment.json: releaseDigest is not sha256(release/release.json) (run `efs-fixture up --name sample --write-release`)");
     if (dep.planHash !== planDocument(plan).planHash) drift.push("release/efs-deployment.json: planHash is not this build's plan");
   }
+  for (const w of warnings) console.error(`release: WARNING: ${w}`);
   if (drift.length) {
     console.error(`release: the committed snapshot does not match this build (${drift.length}):\n  ${drift.join("\n  ")}\nRegenerate it in the same push: forge build, the AST build, \`pnpm run release\`, \`pnpm run plan\` (tools/RELEASE.md).`);
     process.exit(1);

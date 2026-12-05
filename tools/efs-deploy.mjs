@@ -1,0 +1,1537 @@
+// SPDX-License-Identifier: MIT
+// The network deployer: the genesis plan of design §8.2 (tools/deploy-plan.mjs) run against a JSON-RPC endpoint.
+// It is the fixture's `up` without the fixture: no anvil is started, no factory is created, nothing is assumed
+// about the node. The plan, the step semantics and the checks are the fixture's own code (buildPlan, runPlanSteps,
+// deploymentDocument, verifyChain); this file adds what a real chain needs: a factory that is already there, fees,
+// gas limits under a cap, a balance check, a journal, resuming, and a gas table.
+//
+//   node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR
+//        --rpc URL may instead be the EFS_DEPLOY_RPC variable. An RPC that is not loopback is accepted only for
+//        --chain-id 11155111 (Sepolia) and 14853 (Humanode Testnet 5), before anything is fetched.
+//        EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG (the tests' switches) work on loopback only.
+//        [--owner 0x…]                          the controller owner and declaration key: the signer (the default)
+//        [--key-file PATH]                      the signing key: a file only its owner can read (mode 600), outside
+//                                               this repository unless git ignores it; or the EFS_DEPLOY_KEY variable,
+//                                               for CI or a secrets manager (typed, it lands in shell history); never
+//                                               argv
+//        [--factory auto|arachnid|safe|0x…]     default auto: Arachnid's proxy when it is there, else Safe's. With
+//                                               this build Humanode Testnet 5 needs --factory arachnid; auto (Safe)
+//                                               is refused there before anything is sent (CHAIN_RULES below)
+//        [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]     recorded in the manifest (default prague)
+//        [--tx-gas-cap N] [--gas-margin 1.25]   the EIP-7825 cap (default 16,777,216; shanghai 30,000,000). On
+//                                               prague and shanghai no transaction's gas limit is above it; on
+//                                               amsterdam it bounds execution gas only (gasLimitFor below)
+//        [--tx-gas-ceiling N]                   a sanity check only: the cap may not be above it (Humanode: 48,000,000
+//                                               unless given; the chain itself refuses above 52,000,000)
+//        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]   --priority-fee is required off
+//                                               loopback when blocks carry a base fee
+//        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
+//        [--accept-weak-estimate]               off loopback a weak estimate is refused without it
+//        [--size-from-reference]                a step the node refuses to estimate (its cap) is sized from the
+//                                               trusted reference, unsimulated; without it ESTIMATE_CAP
+//        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
+//                                               deploy/gas-amsterdam.json, else gas/report.json)
+//        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
+//        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
+//
+// What it does, in order: checks the options; checks `eth_chainId`; finds the factory and compares its runtime code
+// hash with the pinned one; builds the plan; reads the fee and the signer's balance and stops when the balance cannot
+// pay for the plan; then runs each step. A step is first looked for on the chain, so nothing is sent twice. Every
+// transaction is signed locally and written to the journal before it is sent. Afterwards it writes the deployment
+// manifest and runs every `verify` check (reads only). A dry run needs no key when --owner is given.
+//
+// Files in --out: journal.json, plan.json, efs-deployment.json and expected.json (written as *.unverified.json and
+// renamed only once verify passes), gas-table.json, gas-table.md, verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { formatEther, getAddress, keccak256, size } from "viem";
+import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
+import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
+import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
+import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
+import { probeCode } from "./state-gas-probe.mjs";
+
+export const LIVE_FLAG = "i-understand-this-is-a-live-network";
+/** The networks this preview build may deploy to (an RPC that is not loopback). Loopback takes any chain id. */
+export const NETWORK_CHAINS = { 11155111: "Sepolia", 14853: "Humanode Testnet 5" };
+/** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout. */
+export const COMMITTED_ARTIFACTS = join(REPO_ROOT, "artifacts");
+/** The manifest's names in --out: verified, and before verify (or with --no-verify on loopback). */
+export const MANIFEST = "efs-deployment.json";
+export const EXPECTED = "expected.json";
+export const UNVERIFIED_MANIFEST = "efs-deployment.unverified.json";
+export const UNVERIFIED_EXPECTED = "expected.unverified.json";
+export const JOURNAL_SCHEMA = "efs-deploy-journal/1";
+export const GAS_TABLE_SCHEMA = "efs-deploy-gas/1";
+/** The fee schedules the tool knows by name. A schedule that the release prices itself (a key of GAS_SCHEDULES and
+ *  of release.json `gasModel.schedules`) is used as it is. `shanghai` has neither on this release line: Shanghai
+ *  charges storage what Prague does (the EIP-2929 and EIP-3529 prices have not moved since London), so its Realm
+ *  takes Prague's floor prices and `verify` compares them with Prague's gas-model floor. The manifest still says
+ *  `feeSchedule: "shanghai"`, and `gasModelSchedule` names the schedule that was used. */
+export const FEE_SCHEDULES = { prague: { like: "prague" }, amsterdam: { like: "amsterdam" }, shanghai: { like: "prague" } };
+/** What the tool knows about particular chains. Read on 2026-12-04, without sending anything: `eth_getCode` at the
+ *  two factory addresses on Humanode Testnet 5 (https://explorer-rpc-http.testnet5.stages.humanode.io) by this
+ *  tool's author, and the mainnet facts, the gas limits and the fee history from the integration session's read-only
+ *  probe of both chains the same night.
+ *   - factory: Arachnid's proxy is on Testnet 5 and NOT on mainnet, and mainnet cannot get it: its presigned
+ *     transaction offers 100 gwei a gas against a base fee of 715,000 gwei. The Safe singleton factory is on both.
+ *     `auto` names Safe's factory on both chains, so that a Testnet 5 run would predict mainnet's addresses. But
+ *     this build's TypeRegistry admits rule instances only through Arachnid's proxy (TypeRegistry.FACTORY is a
+ *     constant), so with this build `auto` (Safe) is refused with FACTORY_REGISTRY before anything is sent, until
+ *     the registry takes its factory as a constructor value (a later, separate change). Humanode Testnet 5 needs
+ *     `--factory arachnid` with this build; Humanode mainnet cannot be deployed with this build at all.
+ *   - txGasLimit: one transaction may carry at most 52,000,000 gas (the runtime's weight limit for a normal
+ *     extrinsic), though the block is 60,000,000. `eth_estimateGas` there answers figures above the block limit with
+ *     no error and overshoots by up to about 10%, so the node is never trusted to refuse an over-size step.
+ *   - txGasCeiling: this tool's own ceiling for --tx-gas-cap, 48,000,000: nothing between 48M and 52M is planned
+ *     until a real transaction has proved inclusion. `--tx-gas-ceiling` raises it explicitly.
+ *   - the base fee is a constant of the runtime, changed by upgrade and not block by block: 10,000 gwei, then
+ *     4,300,000 gwei, then, since late October 2026, 715,000 gwei. A total cost can move by a large factor at any
+ *     runtime upgrade. */
+const HUMANODE = {
+  factory: "safe", txGasLimit: 52_000_000, txGasCeiling: 48_000_000,
+  feeNote: "Humanode's base fee is a runtime constant that changed three times in autumn 2026 (10,000, then 4,300,000, then 715,000 gwei): this total can move by a large factor at any runtime upgrade",
+};
+export const CHAIN_RULES = {
+  14853: { name: "Humanode Testnet 5", sibling: "Humanode mainnet (5234)", arachnid: "present", ...HUMANODE },
+  5234: { name: "Humanode mainnet", sibling: "Humanode Testnet 5 (14853)", arachnid: "absent", ...HUMANODE },
+};
+/** EIP-7825's per-transaction cap, 2^24. */
+export const EIP7825_CAP = 16_777_216;
+/** EIP-8037's ceiling on a transaction's whole gas limit (2^32 − 1). */
+export const TX_GAS_HARD_MAX = 2n ** 32n - 1n;
+/** The per-transaction cap used when --tx-gas-cap is not given, by fee schedule. prague and amsterdam: EIP-7825's
+ *  2^24 (on amsterdam it bounds execution gas only); shanghai: 30,000,000, the Humanode default (Shanghai has no
+ *  EIP-7825; the chain's own limit is checked by CHAIN_RULES). */
+export const DEFAULT_TX_GAS_CAP = { prague: EIP7825_CAP, amsterdam: EIP7825_CAP, shanghai: 30_000_000 };
+/** Every JSON-RPC method the tool sends. Nothing that asks the node to sign, and no node admin method. */
+const READ_METHODS = [
+  "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call",
+  "eth_estimateGas", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "eth_getTransactionByHash", "eth_accounts", "web3_clientVersion",
+  "debug_traceCall", "debug_traceTransaction",
+];
+const SEND_METHODS = [...READ_METHODS, "eth_sendRawTransaction"];
+const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
+/** The steps of the sample seed (the folder docs/ and its four files): --no-seed leaves them out. The root folder
+ *  (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
+export const isSampleFile = (id) => id.startsWith("G22.") && id !== "G22.root";
+
+const fail = (code, message, exitCode = EXIT.FAILURE, details) => { throw new FixtureError(code, message, exitCode, details); };
+const usage = (code, message) => fail(code, message, EXIT.USAGE);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const n = (x) => BigInt(x).toLocaleString("en-US");
+const eth = (wei) => formatEther(BigInt(wei));
+/** A fee per gas in gwei, exactly: "715,000 gwei", "1.5 gwei". */
+const gwei = (wei) => { const [i, f] = formatEther(BigInt(wei) * 10n ** 9n).split("."); return `${BigInt(i).toLocaleString("en-US")}${f ? `.${f}` : ""} gwei`; };
+const hex = (x) => `0x${BigInt(x).toString(16)}`;
+/** True when an error, or anything it wraps, is a failure to reach the node (rpcClient marks those). */
+const unreachable = (e) => { for (let x = e; x; x = x.cause) if (x.transport) return x; return null; };
+
+/** A loopback RPC URL: 127.0.0.0/8, ::1 or `localhost`, over http or https. Anything else is a network. */
+export function isLoopback(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  if (!["http:", "https:"].includes(u.protocol)) return false;
+  const h = u.hostname.replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
+}
+/** The RPC URL as it may be written down: whole when loopback; otherwise the origin only, because a provider's path
+ *  or query usually carries an API key. */
+export function shownRpc(url) {
+  if (isLoopback(url)) return url;
+  try { return `${new URL(url).origin} (path and query withheld)`; } catch { return "(unparsable)"; }
+}
+
+/** The signing key from `--key-file` or `EFS_DEPLOY_KEY`: 64 hex digits, with or without 0x. Never from argv, and
+ *  no message of this tool contains it. */
+function readKey({ keyFile, env = process.env, optional = false }) {
+  const fromEnv = env.EFS_DEPLOY_KEY;
+  if (keyFile && fromEnv) usage("BAD_KEY", "give the key one way: --key-file or EFS_DEPLOY_KEY, not both");
+  if (!keyFile && !fromEnv && optional) return null;
+  if (!keyFile && !fromEnv) usage("BAD_KEY", "no signing key: set EFS_DEPLOY_KEY or pass --key-file PATH (the key is never read from the command line)");
+  let text = fromEnv;
+  if (keyFile) {
+    const path = resolve(keyFile);
+    let st;
+    try { st = statSync(path); } catch (e) { usage("BAD_KEY", `--key-file ${path}: ${e.code ?? "unreadable"}`); }
+    if (st.mode & 0o077) usage("BAD_KEY", `--key-file ${path} is readable by other users (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`);
+    if (keyFileCommittable(path)) usage("BAD_KEY", `--key-file ${path} is inside this repository and git does not ignore it, so it could be committed. Move it out of the repository (the documented place is ~/.config/efs/deploy.key, mode 600); a file named *.key is ignored by .gitignore. Nothing was read from it and nothing was sent.`);
+    text = readFileSync(path, "utf8");
+  }
+  const key = text.trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) usage("BAD_KEY", `the signing key (${keyFile ? "--key-file" : "EFS_DEPLOY_KEY"}) is not 64 hex digits`);
+  return `0x${key.toLowerCase()}`;
+}
+
+/** The mnemonic every anvil and hardhat node prints at start: its keys are public. */
+export const PUBLIC_DEV_MNEMONIC = "test test test test test test test test test test test junk";
+let publicDev = null;
+/** The 20 addresses of PUBLIC_DEV_MNEMONIC (m/44'/60'/0'/0/0..19), derived on first use (about 2 s) and kept. Only
+ *  addresses are kept; no key is ever printed. */
+export const publicDevAddresses = () => (publicDev ??= new Set(Array.from({ length: 20 }, (_, i) => mnemonicToAccount(PUBLIC_DEV_MNEMONIC, { addressIndex: i }).address)));
+/** True when `address` is one of the public anvil/hardhat accounts. */
+export const isPublicDevAccount = (address) => !!address && publicDevAddresses().has(getAddress(address));
+
+/** The environment for a child process: this one's, without the signing key and the RPC URL (it may carry an API
+ *  key). */
+export const childEnv = (env = process.env) => { const { EFS_DEPLOY_KEY: _k, EFS_DEPLOY_RPC: _r, ...rest } = env; return rest; };
+
+/** True when `path` is inside this repository's worktree and git does not ignore it (`git check-ignore`): a key there
+ *  could be committed. A path outside the worktree, or no git to ask, is allowed. */
+export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
+  let real, top;
+  try { real = realpathSync(path); top = realpathSync(repoRoot); } catch { return false; }
+  if (!real.startsWith(top + sep)) return false;
+  const r = spawnSync("git", ["-C", top, "check-ignore", "-q", "--", real], { stdio: "ignore", env: childEnv() });
+  // 0: ignored; 1: not ignored; anything else (128: not a repository) or no git at all: allowed
+  return r.error === undefined && r.status === 1;
+}
+
+/** Options checked before anything touches the network. */
+function checkOptions(o) {
+  const need = (k, flag) => { if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`); };
+  need("rpc", "--rpc (or the EFS_DEPLOY_RPC variable)");
+  need("chainId", "--chain-id");
+  need("realmSalt", "--realm-salt");
+  if (!o.dryRun) need("out", "--out");
+  let url;
+  try { url = new URL(o.rpc); } catch { usage("BAD_OPTION", "--rpc is not a URL"); }
+  if (!["http:", "https:"].includes(url.protocol)) usage("BAD_OPTION", `--rpc must be http or https (got ${url.protocol})`);
+  const loopback = isLoopback(o.rpc);
+  // the one rule that keeps a rehearsal a rehearsal: no transaction leaves this machine without the long flag
+  if (!loopback && !o.dryRun && !o.live) {
+    fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
+  }
+  // a network gets the committed artifacts/ set, each unit checked against release/release.json, so that the
+  // manifest's release digest is true of what was deployed; loopback keeps --artifacts, $EFS_ARTIFACTS_DIR or out/
+  let artifacts = o.artifacts;
+  if (!loopback) {
+    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? "artifacts";
+    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is made only from this checkout's committed artifacts/ directory, each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
+    artifacts = COMMITTED_ARTIFACTS;
+  }
+  if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
+  if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it is not a loopback address, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
+  const int = (v, flag, { min = 0 } = {}) => {
+    const x = Number(v);
+    if (!Number.isSafeInteger(x) || x < min) usage("BAD_OPTION", `${flag} must be an integer ≥ ${min} (got ${JSON.stringify(v)})`);
+    return x;
+  };
+  const num = (v, flag, { min }) => {
+    const x = Number(v);
+    if (!Number.isFinite(x) || x < min) usage("BAD_OPTION", `${flag} must be a number ≥ ${min} (got ${JSON.stringify(v)})`);
+    return x;
+  };
+  const chainId = int(o.chainId, "--chain-id", { min: 1 });
+  // this preview build goes to two networks only; anything else, Ethereum mainnet first of all, is refused before
+  // anything is fetched (eth_chainId must then answer the same id)
+  if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). Nothing was fetched or sent.`);
+  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a loopback RPC only; ${shownRpc(o.rpc)} is not one. Unset them. Nothing was fetched or sent.`);
+  const given = (v) => v !== undefined && v !== null;
+  if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
+  if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(o.realmSalt)) usage("BAD_OPTION", `--realm-salt must be 0x + 64 hex digits (got ${JSON.stringify(o.realmSalt)})`);
+  const factory = o.factory ?? DEFAULTS.factory;
+  if (factory !== "auto" && !FACTORIES[factory] && !/^0x[0-9a-fA-F]{40}$/.test(factory)) usage("BAD_OPTION", `--factory must be auto, ${Object.keys(FACTORIES).join(", ")} or an address (got ${JSON.stringify(factory)})`);
+  const feeSchedule = o.feeSchedule ?? DEFAULTS.feeSchedule;
+  if (!FEE_SCHEDULES[feeSchedule] && !GAS_SCHEDULES[feeSchedule]) usage("BAD_OPTION", `--fee-schedule must be one of ${[...new Set([...Object.keys(FEE_SCHEDULES), ...Object.keys(GAS_SCHEDULES)])].join(", ")} (got ${JSON.stringify(feeSchedule)})`);
+  if (o.fixedBaseFee && o.priorityFee !== undefined) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
+  // --fixed-base-fee alone, or with the fee the operator believes the chain has, in wei
+  let statedBaseFee = null;
+  if (o.fixedBaseFee !== undefined && o.fixedBaseFee !== null && o.fixedBaseFee !== false && o.fixedBaseFee !== true) {
+    if (!/^[0-9]+$/.test(String(o.fixedBaseFee))) usage("BAD_OPTION", `--fixed-base-fee takes no value or a fee in wei (got ${JSON.stringify(o.fixedBaseFee)})`);
+    statedBaseFee = BigInt(o.fixedBaseFee);
+  }
+  const known = CHAIN_RULES[chainId] ?? null;
+  const txGasCap = given(o.txGasCap) ? int(o.txGasCap, "--tx-gas-cap", { min: 21000 }) : DEFAULT_TX_GAS_CAP[feeSchedule] ?? null;
+  const txGasCeiling = given(o.txGasCeiling) ? int(o.txGasCeiling, "--tx-gas-ceiling", { min: 21000 }) : known?.txGasCeiling ?? null;
+  if (txGasCeiling !== null && txGasCap !== null && txGasCap > txGasCeiling) {
+    usage("BAD_OPTION", `--tx-gas-cap ${n(txGasCap)} is above the ceiling ${n(txGasCeiling)} (${given(o.txGasCeiling) ? "--tx-gas-ceiling" : `this tool's ceiling on ${known.name}: the chain refuses above ${n(known.txGasLimit)}, and nothing above ${n(known.txGasCeiling)} is planned until a real transaction has proved inclusion; --tx-gas-ceiling raises it`}). Nothing was sent.`);
+  }
+  if (known && txGasCap === null) usage("BAD_OPTION", `${known.name}: --tx-gas-cap is required (at most ${n(known.txGasCeiling)}): the node does not refuse an over-size estimate, so the tool must hold the limit itself`);
+  return {
+    ...o, artifacts, chainId, loopback, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
+    owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
+    fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource: given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : `the default for --fee-schedule ${feeSchedule}`,
+    gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
+    feeMultiplier: o.feeMultiplier === undefined ? DEFAULTS.feeMultiplier : num(o.feeMultiplier, "--fee-multiplier", { min: 1 }),
+    priorityFee: o.priorityFee === undefined ? null : BigInt(int(o.priorityFee, "--priority-fee")),
+    receiptTimeoutMs: 1000 * (o.receiptTimeout === undefined ? DEFAULTS.receiptTimeout : num(o.receiptTimeout, "--receipt-timeout", { min: 1 })),
+    pollMs: o.pollMs === undefined ? (loopback ? 50 : DEFAULTS.pollMs) : int(o.pollMs, "--poll-ms", { min: 10 }),
+    out: o.out ? resolve(o.out) : null,
+    testEstimateCap: given(o.testEstimateCap) ? int(o.testEstimateCap, "EFS_DEPLOY_TEST_ESTIMATE_CAP", { min: 21000 }) : null,
+  };
+}
+
+// ---- the factory ---------------------------------------------------------------------------------------------------
+
+/** The CREATE2 factory this deployment goes through, found on the chain. Its runtime code hash is compared with the
+ *  pinned value (tools/deploy-plan.mjs FACTORIES) before anything else happens; the tool never creates a factory. */
+export async function findFactory(rpc, choice, { known = null, log = () => {} } = {}) {
+  const at = async (f) => {
+    const code = await rpc.call("eth_getCode", [f.address, "latest"]);
+    return { ...f, present: code !== "0x", runtimeCodehash: code === "0x" ? null : keccak256(code), pinnedRuntimeCodehash: f.runtimeCodehash, runtimeBytes: size(code) };
+  };
+  const wrong = (f) => fail("FACTORY_CODE", `the factory at ${f.address} (${f.kind}) holds ${f.runtimeBytes} bytes of code with hash ${f.runtimeCodehash}; the pinned runtime hashes to ${f.pinnedRuntimeCodehash}. Nothing was sent.`, EXIT.FAILURE, { factory: f });
+  if (choice === "auto" && known?.factory) {
+    // a chain where `auto` is ruled: the factory its sibling chain also has
+    const found = await at(factoryOf(known.factory));
+    log(`efs-deploy: ${known.name}: --factory auto names the ${known.factory} factory here, the one both Humanode chains have (Arachnid's proxy is ${known.arachnid} on this chain and ${known.arachnid === "present" ? "absent" : "present"} on ${known.sibling}). This build's registry admits rule instances only through Arachnid's proxy, so the ${known.factory} factory is refused before anything is sent. With this build, Humanode Testnet 5 needs --factory arachnid, and Humanode mainnet cannot be deployed at all.`);
+    if (!found.present) fail("FACTORY_MISSING", `${known.name}: the ${known.factory} factory ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
+    if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
+    return { ...found, selection: `auto (${known.name}: ${known.factory})` };
+  }
+  if (choice === "auto") {
+    const seen = [];
+    for (const f of [FACTORIES.arachnid, FACTORIES.safe]) {
+      const found = await at(f);
+      seen.push(found);
+      if (!found.present) continue;
+      if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
+      return { ...found, selection: "auto" };
+    }
+    fail("FACTORY_MISSING", `no CREATE2 factory on this chain: neither Arachnid's proxy (${FACTORIES.arachnid.address}) nor the Safe singleton factory (${FACTORIES.safe.address}) holds code. Arachnid's is created by a presigned transaction that offers 100 gwei a gas, so it can be mined only where the base fee is at or below that; Safe's is created per chain by Safe (github.com/safe-global/safe-singleton-factory). Nothing was sent.`, EXIT.FAILURE, { seen });
+  }
+  const found = await at(factoryOf(choice));
+  if (known?.factory && found.kind !== known.factory) log(`efs-deploy: NOTE: ${known.name}: --factory ${choice}. Addresses created through it cannot be reproduced on ${known.sibling} unless that chain has the same factory (Arachnid's proxy is ${known.arachnid} here). With this build that is expected: the registry admits rule instances only through Arachnid's proxy.`);
+  if (!found.present) fail("FACTORY_MISSING", `--factory ${choice}: ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
+  if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
+  return { ...found, selection: choice };
+}
+
+// ---- fees ----------------------------------------------------------------------------------------------------------
+
+/** The fee one transaction offers, from the chain as it is now. EIP-1559 when the latest block has a base fee:
+ *  maxFeePerGas = base fee × multiplier + tip; with `fixedBaseFee` (a chain whose base fee never moves) maxFeePerGas
+ *  is the base fee read at the start and the tip is 0. Legacy `gasPrice` (eth_gasPrice) when there is no base fee. */
+async function feeReader(rpc, o) {
+  const baseOf = async () => {
+    const b = await rpc.call("eth_getBlockByNumber", ["latest", false]);
+    return { number: Number(b.number), gasLimit: BigInt(b.gasLimit), baseFee: b.baseFeePerGas === undefined || b.baseFeePerGas === null ? null : BigInt(b.baseFeePerGas) };
+  };
+  const first = await baseOf();
+  let tip = 0n;
+  let tipNote = null;
+  if (first.baseFee !== null && !o.fixedBaseFee) {
+    // on a network the tip is the operator's choice: a public node may answer a few wei, and a tip of 0 may never be
+    // included; a usage error, before anything is sent
+    if (!o.loopback && o.priorityFee === null) usage("BAD_OPTION", `${shownRpc(o.rpc)} is not a loopback address and its blocks carry a base fee: --priority-fee WEI is required (the tip every transaction offers, in wei; 1 gwei, --priority-fee 1000000000, is a sensible value for Sepolia). Nothing was sent.`);
+    if (o.priorityFee !== null) tip = o.priorityFee;
+    else {
+      tip = await rpc.call("eth_maxPriorityFeePerGas").then(BigInt, (e) => { if (e.transport) throw e; return null; });
+      if (tip === null) { tip = 0n; tipNote = "none: the node has no eth_maxPriorityFeePerGas, so the tip is 0 (--priority-fee WEI sets it)"; }
+    }
+  }
+  if (first.baseFee === null && o.fixedBaseFee) usage("BAD_OPTION", "--fixed-base-fee: this chain's blocks carry no base fee");
+  // a fixed base fee is still read from the chain (it changes by runtime upgrade): the offer is the larger of what
+  // the chain reports and what was stated, never the stated value alone; the cost is at what the chain reports
+  const fixedOffer = o.fixedBaseFee ? (o.statedBaseFee !== null && o.statedBaseFee > first.baseFee ? o.statedBaseFee : first.baseFee) : null;
+  const scale = (x) => (x * BigInt(Math.round(o.feeMultiplier * 1000))) / 1000n;
+  const of = async (block) => {
+    if (block.baseFee === null) {
+      const gasPrice = BigInt(await rpc.call("eth_gasPrice"));
+      return { mode: "legacy", gasPrice, expected: gasPrice, ceiling: gasPrice, tx: { type: "legacy", gasPrice } };
+    }
+    if (o.fixedBaseFee) {
+      if (block.baseFee > fixedOffer) fail("BASE_FEE_MOVED", `--fixed-base-fee was given, but the base fee is now ${block.baseFee} wei (${gwei(block.baseFee)}, block ${block.number}), above the ${fixedOffer} wei (${gwei(fixedOffer)}) this run offers; a transaction would not be mined. A fixed base fee changes at a runtime upgrade: run again with --resume to read the new one.`);
+      return { mode: "fixed-base-fee", baseFee: first.baseFee, stated: o.statedBaseFee, expected: first.baseFee, ceiling: fixedOffer, tx: { type: "eip1559", maxFeePerGas: fixedOffer, maxPriorityFeePerGas: 0n } };
+    }
+    const max = scale(block.baseFee) + tip;
+    return { mode: "eip1559", baseFee: block.baseFee, tip, multiplier: o.feeMultiplier, expected: block.baseFee + tip, ceiling: max, tx: { type: "eip1559", maxFeePerGas: max, maxPriorityFeePerGas: tip } };
+  };
+  const tipSource = first.baseFee === null ? "legacy gasPrice" : o.fixedBaseFee ? "0 (--fixed-base-fee)" : o.priorityFee !== null ? "--priority-fee" : tipNote ?? "the node's eth_maxPriorityFeePerGas (--priority-fee WEI sets it)";
+  return { first, tipSource, start: await of(first), now: async () => { const b = await baseOf(); return { block: b, fee: await of(b) }; } };
+}
+
+// ---- gas: the limit of one transaction -----------------------------------------------------------------------------
+
+/**
+ * The gas limit to sign for one transaction, or a refusal. The SDK's rule (sdk-v2 packages/sdk/src/actions/
+ * gaslimit.ts `gasLimitOf`), so a deployment and the SDK's sends size limits the same way:
+ *   - not a reservoir schedule (prague, shanghai): one budget. EIP-7825 (or the chain) caps the gas limit itself.
+ *     The limit is the estimate × margin, or the cap when that is lower and the bare estimate fits; an estimate
+ *     above the cap is refused. The cap is never above the block gas limit.
+ *   - a reservoir schedule (amsterdam, EIP-8037): the cap bounds execution gas only; whatever the limit holds above
+ *     2^24 is the reservoir that state gas is drawn from first. The step's state gas (`state`: fresh slots, created
+ *     accounts and code deposit at the EIP-8037 prices; a rewrite is execution gas) and, where a measurement of the
+ *     same step exists, its execution and total gas (`model`) give
+ *       execution = max(estimate − state, model.execution)   the smallest reading the estimate allows, floored by
+ *                                                             the measurement, so an estimate that leaves out state
+ *                                                             gas cannot hide an overrun;
+ *       total     = max(estimate, model.total).
+ *     Refused when execution > cap or total > the ceiling (the block gas limit, and 2^32 − 1). Otherwise
+ *       limit = max(estimate × margin, total × 1.15); once above the cap, at least cap + 1.15 × state, so the
+ *     reservoir alone holds the state gas and execution keeps the whole cap; at most the ceiling. Never clamped at
+ *     the cap: a contract deployment pays 1,530 gas a byte of state gas, legally above 2^24.
+ * Returns {ok: true, gas, rule, execution?, state?} or {ok: false, bound, detail, execution?}.
+ */
+export function gasLimitFor({ reservoir, cap, blockGasLimit, estimate, margin, state = null, model = null }) {
+  const e = BigInt(estimate);
+  const up = (x, f) => (BigInt(x) * BigInt(Math.round(f * 1000)) + 999n) / 1000n;
+  const margined = up(e, margin);
+  const block = BigInt(blockGasLimit);
+  if (!reservoir) {
+    const c = cap !== null && cap !== undefined && BigInt(cap) < block ? BigInt(cap) : block;
+    const which = c === block ? "the block gas limit" : "the cap";
+    if (e > c) return { ok: false, bound: c, detail: `it needs an estimated ${n(e)} gas, and one transaction may carry ${n(c)} (${which})` };
+    return { ok: true, gas: margined > c ? c : margined, rule: margined > c ? `the estimate × ${margin} is above ${which}; ${which}, which the bare estimate fits` : `the estimate × ${margin}` };
+  }
+  const c = BigInt(cap ?? EIP7825_CAP);
+  const ceiling = block < TX_GAS_HARD_MAX ? block : TX_GAS_HARD_MAX;
+  const st = BigInt(state ?? 0);
+  const execution = [e > st ? e - st : 0n, BigInt(model?.execution ?? 0)].reduce((x, y) => (x > y ? x : y));
+  const total = [e, BigInt(model?.total ?? 0)].reduce((x, y) => (x > y ? x : y));
+  if (execution > c) return { ok: false, bound: c, execution, detail: `its execution part is about ${n(execution)} gas (estimate ${n(e)} less ${n(st)} of state gas${model?.execution ? `, at least the ${n(model.execution)} measured` : ""}), above the ${n(c)} cap that EIP-7825 sets on execution gas` };
+  if (total > ceiling) return { ok: false, bound: ceiling, execution, detail: `it needs about ${n(total)} gas in all, and no transaction here may carry more than ${n(ceiling)} (the block gas limit)` };
+  let gas = [margined, up(total, 1.15)].reduce((x, y) => (x > y ? x : y));
+  if (gas > c) { const floor = c + up(st, 1.15); if (floor > gas) gas = floor; }
+  const clamped = gas > ceiling;
+  return { ok: true, gas: clamped ? ceiling : gas, execution, state: st, rule: `reservoir: max(estimate × ${margin}, total × 1.15)${gas > c ? `, at least ${n(c)} + 1.15 × state` : ""}, never clamped at the ${n(c)} execution cap${clamped ? "; the block gas limit" : ""}` };
+}
+
+/** The state gas a call would draw, from the node's simulation of it (debug_traceCall with prestateTracer in diff
+ *  mode), counted like stateGasOf. Null when the node does not serve it (most public endpoints do not). */
+export async function simulatedStateGas(rpc, call, schedule = GAS_SCHEDULES.amsterdam) {
+  let t;
+  try { t = await rpc.call("debug_traceCall", [call, "latest", { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  return countStateGas(t, schedule, "simulated (debug_traceCall prestateTracer)");
+}
+
+/** A lower bound on a step's state gas from the plan alone: a creation's account and code deposit. */
+export function staticStateGas(step, schedule = GAS_SCHEDULES.amsterdam) {
+  if (step.kind !== "CREATE2") return { stateGas: 0, basis: "no static bound for a call" };
+  return { stateGas: schedule.newAccount.stateGas + step.runtimeBytes * schedule.codeDepositPerByte.stateGas, basis: "the plan: one account and its code deposit" };
+}
+
+function countStateGas(t, schedule, basis) {
+  if (!t?.pre || !t?.post) return null;
+  const zero = (v) => v === undefined || v === null || /^0x0*$/.test(v);
+  let freshSlots = 0, accounts = 0, codeBytes = 0;
+  for (const [addr, post] of Object.entries(t.post)) {
+    const pre = t.pre[addr] ?? {};
+    if (post.code && post.code !== "0x" && (!pre.code || pre.code === "0x")) { accounts++; codeBytes += (post.code.length - 2) / 2; }
+    for (const [slot, v] of Object.entries(post.storage ?? {})) if (!zero(v) && zero(pre.storage?.[slot])) freshSlots++;
+  }
+  const stateGas = freshSlots * schedule.freshSlot.stateGas + accounts * schedule.newAccount.stateGas + codeBytes * schedule.codeDepositPerByte.stateGas;
+  return { stateGas, freshSlots, accounts, codeBytes, basis };
+}
+
+/** State gas a mined transaction drew under EIP-8037, from the node's state diff (debug_traceTransaction with
+ *  prestateTracer in diff mode): fresh storage slots × 97,920, created accounts × 183,600, deployed code bytes ×
+ *  1,530 (GAS_SCHEDULES.amsterdam). A computation from the diff, not a figure the chain reports: receipts carry no
+ *  state gas. Best effort: null when the node does not serve the trace. */
+export async function stateGasOf(rpc, hash, schedule = GAS_SCHEDULES.amsterdam) {
+  let t;
+  try { t = await rpc.call("debug_traceTransaction", [hash, { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  return countStateGas(t, schedule, "computed from the state diff (debug_traceTransaction prestateTracer)");
+}
+
+// ---- gas: the estimate before anything is sent ---------------------------------------------------------------------
+
+/** What a step cannot cost less than: the intrinsic gas of its calldata and, for a CREATE2, the creation and the code
+ *  deposit at the schedule's price. Used only for a step the reference has no measurement for. */
+function lowerBound(step, like) {
+  if (!step.data) return 21000;
+  const bytes = Buffer.from(step.data.slice(2), "hex");
+  let gas = 21000;
+  for (const b of bytes) gas += b === 0 ? 4 : 16;
+  if (step.kind === "CREATE2") {
+    const s = GAS_SCHEDULES[like];
+    gas += 32000 + s.newAccount.stateGas + step.runtimeBytes * (s.codeDepositPerByte.executionGas + s.codeDepositPerByte.stateGas);
+  }
+  return gas;
+}
+
+/** Per-step gas from an earlier run of the same plan: this tool's gas-table.json, a fixture journal (fixture.json)
+ *  or gas/report.json (its `fixtureReceipts.journal`: the fixture's receipts on the release's default plan). */
+function readReference(path, plan) {
+  const j = JSON.parse(readFileSync(path, "utf8"));
+  const rows = j.schema === GAS_TABLE_SCHEMA ? j.steps : j.fixtureReceipts?.journal ?? j.journal;
+  assert.ok(Array.isArray(rows), `${path}: no per-step gas (expected a gas-table.json, a fixture.json or gas/report.json)`);
+  const out = new Map();
+  const split = new Map();
+  const stale = [];
+  for (const r of rows) {
+    if (r.gasUsed === null || r.gasUsed === undefined) continue;
+    // a creation measured for other code is no measurement of this one (the size of the code decides its cost)
+    const step = plan?.steps.find((x) => x.id === r.id);
+    if (step?.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) { stale.push(r.id); continue; }
+    out.set(r.id, (out.get(r.id) ?? 0) + Number(r.gasUsed));
+    if (r.stateGas !== null && r.stateGas !== undefined) split.set(r.id, { total: Number(r.gasUsed), execution: Number(r.executionGas), state: Number(r.stateGas) });
+  }
+  return { path, schedule: j.schema === GAS_TABLE_SCHEMA ? j.chain?.feeSchedule ?? null : "prague", steps: out, split, stale, measuredAt: j.measuredAt ?? null, releaseDigest: j.releaseDigest ?? null, splitRefused: null };
+}
+/** sha256(release/release.json) of this checkout, the same value the deployment manifest carries; null without one. */
+export const releaseDigestOf = (repoRoot) => {
+  const path = join(repoRoot, "release/release.json");
+  return existsSync(path) ? `0x${createHash("sha256").update(readFileSync(path)).digest("hex")}` : null;
+};
+/** A reference's state and execution split is used only when the reference was measured on this release: the table
+ *  names the release it ran (`releaseDigest`), and it must be this checkout's. A split measured on other code can be
+ *  too generous with state gas, which hides execution gas from the cap check, so it is dropped (the per-step totals
+ *  stay, for the estimate only) and the reason is kept for the messages. */
+export function keyReferenceToRelease(reference, releaseDigest) {
+  if (!reference || !reference.split.size) return reference;
+  const why = reference.releaseDigest === null ? "it does not name the release it was measured on"
+    : releaseDigest === null ? "this checkout has no release/release.json to compare it with"
+    : reference.releaseDigest !== releaseDigest ? `it was measured on release ${reference.releaseDigest}, and this checkout is release ${releaseDigest}` : null;
+  if (why === null) return reference;
+  return { ...reference, split: new Map(), splitRefused: why };
+}
+/** The per-step reference a schedule is estimated from when --gas-reference is not given: prague and shanghai the
+ *  fixture's receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run
+ *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
+export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
+
+/** The cap a node put on eth_estimateGas, from its refusal: Geth answers a call that needs more than its cap with
+ *  `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}` (some versions -32000), and no revert
+ *  data. Null for any other error: a revert is never taken for a cap. */
+export function estimateCapOf(e) {
+  if (!e || e.transport) return null;
+  const m = /gas required exceeds:? (\d+)/.exec(e.rpc?.message ?? e.message ?? "");
+  const code = e.rpc?.code;
+  if (!m || (code !== undefined && code !== -32003 && code !== -32000)) return null;
+  return Number(m[1]);
+}
+
+/** A creation's gas on Sepolia under Glamsterdam, measured on 2026-12-05: about 210,697 + 110,925 × N for N fresh
+ *  slots (tools/state-gas-probe.mjs probeCode as initcode). */
+export const PROBE_BASE_GAS = 210_697;
+export const PROBE_SLOT_GAS = 110_925;
+/** Before the journal is opened, nothing sent: does the node refuse to estimate a transaction as large as the
+ *  largest step left? `eth_estimateGas` of a CREATE (from the owner, no fee fields) whose initcode writes enough
+ *  fresh slots to need about `target` gas, `tries` times: a load-balanced endpoint answers from several backends,
+ *  and they differ. Returns the tries, how many answered with a cap, the smallest cap seen, and any other errors
+ *  (then the probe could not tell, and does not stop the run). */
+export async function estimateCapProbe({ rpc, owner, target, tries = 8 }) {
+  const slots = Math.min(0xffff, Math.max(1, Math.ceil((target - PROBE_BASE_GAS) / PROBE_SLOT_GAS)));
+  const call = { from: owner, data: probeCode(slots) };
+  const out = { target, slots, tries, failures: 0, cap: null, estimates: [], otherErrors: [] };
+  for (let i = 0; i < tries; i++) {
+    try { out.estimates.push(Number(BigInt(await rpc.call("eth_estimateGas", [call, "latest"])))); } catch (e) {
+      if (e.transport) throw e;
+      const cap = estimateCapOf(e);
+      if (cap === null) out.otherErrors.push((e.rpc?.message ?? e.message).slice(0, 200));
+      else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); }
+    }
+  }
+  out.couldNotProbe = out.otherErrors.length > 0 && out.failures === 0 && out.estimates.length === 0;
+  return out;
+}
+
+/** On a reservoir schedule, before the journal is opened and before anything is sent: does the node simulate a
+ *  call's state diff (debug_traceCall with prestateTracer in diff mode)? If not, a call's state gas can come only
+ *  from a measured split in a reference of the same schedule (a creation still has its static bound: its account
+ *  and code deposit). `missing` lists the call steps of this run that could draw more than the cap in all and have
+ *  no such split: a step the reference does not hold, a reference of another schedule, or a measured total above
+ *  the cap without a split. Each would be refused at its turn, so the run must not start. */
+export async function stateGasPreflight({ rpc, owner, steps, done, reference, cap, feeSchedule, like }) {
+  const probe = await simulatedStateGas(rpc, { from: owner, to: owner, data: "0x" });
+  const traceCall = probe !== null;
+  const sameSchedule = !!reference && (reference.schedule === feeSchedule || reference.schedule === like);
+  const missing = [];
+  if (!traceCall) {
+    for (const step of steps) {
+      if (step.kind === "FACTORY" || step.kind === "CREATE2" || done.has(step.id)) continue;
+      if (sameSchedule && reference.split.has(step.id)) continue;
+      const measured = reference?.steps.get(step.id);
+      const why = !reference ? "no reference" : reference.splitRefused ? `the reference's split is not used: ${reference.splitRefused}` : !sameSchedule ? `the reference is ${reference.schedule ?? "of an unknown"} schedule` : measured === undefined ? "not in the reference" : measured > cap ? `measured ${n(measured)} gas, no split` : null;
+      if (why) missing.push({ id: step.id, what: step.label ?? step.contract, why });
+    }
+  }
+  return { traceCall, reference: sameSchedule && !reference.splitRefused ? reference.path.split("/").slice(-2).join("/") : null, splitRefused: reference?.splitRefused ?? null, missing };
+}
+
+/** Before the journal is opened: the remaining steps that a reference already shows cannot fit one transaction, so
+ *  that a run never pays for the steps before one that will be refused at its turn. On a reservoir schedule a step
+ *  is listed when its measured split (a trusted reference of this schedule) has execution above the cap, or a total
+ *  above the block gas limit; otherwise when its measured total is above the cap or the block gas limit. Steps the
+ *  reference does not measure are left to the check at their turn. */
+export function planCapCheck({ steps, done, reference, reservoir, cap, blockGasLimit, feeSchedule, like }) {
+  const over = [];
+  if (!reference || !(reference.schedule === feeSchedule || reference.schedule === like)) return over;
+  const block = BigInt(blockGasLimit);
+  for (const step of steps) {
+    if (step.kind === "FACTORY" || done.has(step.id)) continue;
+    const what = step.label ?? step.contract;
+    if (reservoir) {
+      const m = reference.split.get(step.id);
+      if (!m) continue;
+      const c = BigInt(cap ?? EIP7825_CAP);
+      const ceiling = block < TX_GAS_HARD_MAX ? block : TX_GAS_HARD_MAX;
+      if (BigInt(m.execution) > c) over.push({ id: step.id, what, gas: m.execution, bound: Number(c), detail: `measured execution ${n(m.execution)} gas, above the ${n(c)} cap on execution gas` });
+      else if (BigInt(m.total) > ceiling) over.push({ id: step.id, what, gas: m.total, bound: Number(ceiling), detail: `measured ${n(m.total)} gas in all, above the block gas limit ${n(ceiling)}` });
+    } else {
+      const total = reference.steps.get(step.id);
+      if (total === undefined) continue;
+      const c = cap !== null && cap !== undefined && BigInt(cap) < block ? BigInt(cap) : block;
+      if (BigInt(total) > c) over.push({ id: step.id, what, gas: total, bound: Number(c), detail: `measured ${n(total)} gas, and one transaction may carry ${n(c)} (${c === block ? "the block gas limit" : "the cap"})` });
+    }
+  }
+  return over;
+}
+
+function estimatePlan({ steps, reference, like, feeSchedule, done }) {
+  const rows = [];
+  // a reference measured on another schedule is still a floor; a creation's lower bound on this schedule (its code
+  // deposit and account, 7.65× dearer on amsterdam) can be above it
+  const sameSchedule = reference && (reference.schedule === feeSchedule || reference.schedule === like);
+  for (const step of steps) {
+    if (step.kind === "FACTORY") continue;
+    const measured = reference?.steps.get(step.id);
+    const bound = lowerBound(step, like);
+    const gas = done.has(step.id) ? 0 : measured === undefined ? bound : sameSchedule ? measured : Math.max(measured, bound);
+    rows.push({ id: step.id, what: step.label ?? step.contract, gas, basis: done.has(step.id) ? "done" : measured === undefined ? "lower-bound" : sameSchedule || measured >= bound ? "reference" : "lower-bound" });
+  }
+  const weak = [];
+  if (!reference) weak.push("no gas reference: every step is a lower bound (calldata and code deposit only)");
+  else if (!sameSchedule) weak.push(`the reference was measured on the ${reference.schedule ?? "unknown"} schedule, this chain is ${feeSchedule}: the estimate is far too low for storage-heavy steps (on amsterdam a fresh slot costs about five times as much). Pass --gas-reference with the gas-table.json of a rehearsal on a fork of this chain`);
+  const bounds = rows.filter((r) => r.basis === "lower-bound").length;
+  if (reference && bounds) weak.push(`${bounds} step(s) are not in the reference and count as lower bounds`);
+  if (reference?.splitRefused) weak.push(`the reference's state and execution split is not used (${reference.splitRefused}); its totals are still the estimate`);
+  if (reference?.stale.length) weak.push(`the reference measured other code for ${reference.stale.join(", ")}: lower bounds there`);
+  return { rows, total: rows.reduce((x, r) => x + r.gas, 0), reference: reference?.path ?? null, weak };
+}
+
+// ---- the journal ---------------------------------------------------------------------------------------------------
+
+/** journal.json in --out: one entry per step, each transaction written BEFORE it is sent (its hash is known once it
+ *  is signed), then completed from its receipt. Replaced atomically on every change. */
+function openJournal({ out, resume, facts, fee, log }) {
+  const path = join(out, "journal.json");
+  const lock = join(out, "efs-deploy.lock");
+  mkdirSync(out, { recursive: true });
+  if (existsSync(lock)) {
+    let held = null;
+    try { held = JSON.parse(readFileSync(lock, "utf8")); } catch { /* unreadable: stale */ }
+    if (held && procMatches(held)) fail("LOCKED", `another efs-deploy (pid ${held.pid}) is running on ${out}`, EXIT.CONFLICT);
+    rmSync(lock, { force: true });
+  }
+  const me = procInfo(process.pid) ?? { pid: process.pid, startTime: null };
+  writeFileSync(lock, toJSON({ pid: me.pid, startTime: me.startTime }), { flag: "wx" });
+  const unlock = () => rmSync(lock, { force: true });
+  try {
+    let j;
+    if (existsSync(path)) {
+      if (!resume) usage("JOURNAL_EXISTS", `${path} exists: this directory holds an earlier run. Pass --resume to continue it, or another --out.`);
+      j = JSON.parse(readFileSync(path, "utf8"));
+      if (j.schema !== JOURNAL_SCHEMA) fail("JOURNAL", `${path} is not an ${JOURNAL_SCHEMA} document`);
+      for (const [k, v] of Object.entries(facts)) {
+        if (JSON.stringify(j[k]) !== JSON.stringify(v)) fail("JOURNAL_MISMATCH", `${path} was written for ${k} ${JSON.stringify(j[k])}; this run has ${JSON.stringify(v)}. A journal is resumed only with the same chain, salt, owner, factory, fee schedule and plan.`, EXIT.MISMATCH);
+      }
+      // a run that never closed its entry was killed or crashed: it lasted until its last write
+      for (const r of j.runs) if (r.endedAt === null) Object.assign(r, { endedAt: r.lastAt, wallMs: Date.parse(r.lastAt) - Date.parse(r.startedAt), outcome: "ended without closing the journal (killed or crashed)" });
+      log(`efs-deploy: resuming ${path} (${Object.keys(j.steps).length} steps on record, ${j.runs.length} earlier run(s))`);
+    } else {
+      // `fee` is the fee read when the first run started: the gas table prices every run at it
+      j = { schema: JOURNAL_SCHEMA, ...facts, fee, runs: [], steps: {} };
+    }
+    const run = { startedAt: new Date().toISOString(), lastAt: null, pid: process.pid, endedAt: null, wallMs: null, outcome: null };
+    j.runs.push(run);
+    const t0 = Date.now();
+    const save = () => { j.updatedAt = run.lastAt = new Date().toISOString(); writeAtomic(path, toJSON(j)); };
+    const stepOf = (step) => (j.steps[step.id] ??= { what: step.label ?? step.contract, kind: step.kind, state: "pending", recognised: null, transactions: [] });
+    save();
+    return {
+      path, j, save, stepOf, unlock,
+      end: (outcome) => { run.endedAt = new Date().toISOString(); run.wallMs = Date.now() - t0; run.outcome = outcome; save(); unlock(); },
+    };
+  } catch (e) {
+    unlock();
+    throw e;
+  }
+}
+
+// ---- receipts ------------------------------------------------------------------------------------------------------
+
+/**
+ * The receipt of `hash`, by a bounded poll that keeps two failures apart. The node not answering (a connection
+ * error, a timeout, a reply that is not JSON) for `unreachableMs` in a row is NODE_UNREACHABLE: nothing is known
+ * about the transaction, and the journal keeps it as pending for the next --resume. The node answering all along
+ * with no receipt until `timeoutMs` is NOT_MINED, with what the node knows about the transaction, the head and the
+ * sender's nonces. viem's own wait hides the first kind inside the second.
+ */
+export async function waitReceipt({ rpc, pub, hash, others = [], step, sender, timeoutMs, pollMs, unreachableMs = Math.min(30_000, timeoutMs), pool = false }) {
+  const t0 = Date.now();
+  let downSince = null;
+  let lastError = null;
+  for (;;) {
+    try {
+      // `others`: transactions at the same nonce (a replaced one); the first of them with a receipt ends the wait
+      for (const h of [hash, ...others]) {
+        const r = await rpc.call("eth_getTransactionReceipt", [h]);
+        downSince = null;
+        if (r && r.blockNumber) return { ...r, transactionHash: r.transactionHash ?? h };
+      }
+    } catch (e) {
+      if (!e.transport) lastError = e.message;
+      else {
+        downSince ??= Date.now();
+        lastError = e.cause?.code ?? e.message;
+        if (Date.now() - downSince >= unreachableMs) {
+          fail("NODE_UNREACHABLE", `step ${step}: the node has not answered for ${Math.round((Date.now() - downSince) / 1000)} s (${lastError}) while waiting for ${hash}. The transaction may or may not be mined; it is in the journal as pending. Run again with --resume when the node answers.`, EXIT.FAILURE, { step, hash, lastError });
+        }
+      }
+    }
+    if (Date.now() - t0 >= timeoutMs) {
+      const found = await whatTheChainKnew(pub, hash, { step, sender, error: lastError, pool });
+      fail("NOT_MINED", `step ${step}: the node answers, but ${hash} has no receipt after ${Math.round(timeoutMs / 1000)} s. It is in the journal as pending. Run again with --resume to wait for it (a longer --receipt-timeout waits longer), or with --resume --replace to send the same step again at the same nonce with a higher fee (when its fee is too low to be mined). What the chain knew:\n${JSON.stringify(found, null, 2)}`, EXIT.FAILURE, { step, hash, found });
+    }
+    await sleep(pollMs);
+  }
+}
+
+/** Why an estimate failed, as far as the node will say: the error of the same call, and, where the node serves
+ *  `debug_traceCall`, the opcode each frame stopped on when it did not end with RETURN, STOP or REVERT (an opcode the
+ *  chain does not have shows here, by name, with its depth and program counter). Best effort; never throws. */
+async function diagnose(rpc, call) {
+  const out = { call: null, haltedAt: null };
+  try { await rpc.call("eth_call", [call, "latest"]); out.call = "the same call succeeds as an eth_call"; } catch (e) { out.call = `${e.rpc?.message ?? e.message}${e.rpc?.data ? ` (data ${String(e.rpc.data).slice(0, 138)})` : ""}`; }
+  try {
+    const t = await rpc.call("debug_traceCall", [call, "latest", { disableStorage: true, disableMemory: true, disableStack: true, enableMemory: false }]);
+    const logs = t?.structLogs ?? [];
+    const clean = new Set(["RETURN", "STOP", "REVERT", "SELFDESTRUCT"]);
+    const halts = [];
+    for (let i = 0; i < logs.length; i++) {
+      const next = logs[i + 1];
+      const ended = !next || next.depth < logs[i].depth;
+      if (ended && !clean.has(logs[i].op)) halts.push({ depth: logs[i].depth, pc: logs[i].pc, op: logs[i].op, error: logs[i].error ?? undefined });
+    }
+    out.haltedAt = halts.slice(0, 8);
+    out.traceFailed = t?.failed ?? null;
+  } catch (e) { out.haltedAt = `debug_traceCall not available (${(e.rpc?.message ?? e.message).slice(0, 120)})`; }
+  return out;
+}
+
+// ---- deploy --------------------------------------------------------------------------------------------------------
+
+/**
+ * Run the plan against `rpc`. Options are the CLI flags in camelCase (rpc, chainId, owner, realmSalt, keyFile,
+ * factory, feeSchedule, hardfork, txGasCap, gasMargin, feeMultiplier, priorityFee, fixedBaseFee, receiptTimeout,
+ * pollMs, gasReference, artifacts, out, resume, dryRun, verify (default true), live), plus `env` (default
+ * process.env, read for EFS_DEPLOY_KEY) and `log`. `testKill: {step, at}` ends the process with SIGKILL at one point
+ * of one step ("before-send", "after-send": sent and in the journal, receipt not yet read; "after-step"); only the
+ * tests use it; `testNoDebug: true` makes the tool behave as on a node without debug_traceCall and
+ * debug_traceTransaction (it never sends them). Returns the result object the CLI prints; throws FixtureError {code, message, exitCode, details}.
+ */
+export async function deploy(options = {}) {
+  const log = options.log ?? (() => {});
+  const o = checkOptions(options);
+  // a dry run needs no key when it is told the owner: it then computes every address that follows from the owner
+  const key = readKey({ keyFile: o.keyFile, env: o.env, optional: o.dryRun && o.owner !== null });
+  const account = key === null ? null : privateKeyToAccount(key);
+  if (account && o.owner !== null && account.address !== o.owner) {
+    usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and the declaration key and publishes the seed, so the owner is the signer: activation, the thirteen declarations and the seed all need its key. Leave --owner out to use the signer.`);
+  }
+  const owner = account?.address ?? o.owner;
+  // a key everyone holds: whoever signs with it next owns the Realm. Fine on a local chain, never on a network; checked
+  // before anything is fetched, on a dry run too
+  if (!o.loopback && isPublicDevAccount(owner)) {
+    usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} is not a loopback address; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
+  }
+  // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
+  // endpoints are; the tool then never sends either method
+  const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
+  const rpcOptions = { allow: new Set(allowed), timeoutMs: o.loopback ? 60_000 : 30_000 };
+  const { rpc, pub } = clients(o.rpc, o.chainId, { ...rpcOptions, key, pollingInterval: o.pollMs });
+  // testEstimateCap (loopback only): the node answers eth_estimateGas as a capped public node does, with Geth's
+  // error, whenever the true estimate is above the cap
+  if (o.testEstimateCap !== null) {
+    const real = rpc.call;
+    rpc.call = async (method, params) => {
+      const r = await real(method, params);
+      if (method === "eth_estimateGas" && BigInt(r) > BigInt(o.testEstimateCap)) {
+        const e = new Error(`eth_estimateGas: out of gas: gas required exceeds: ${o.testEstimateCap}`);
+        e.rpc = { code: -32003, message: `out of gas: gas required exceeds: ${o.testEstimateCap}` };
+        throw e;
+      }
+      return r;
+    };
+  }
+  const started = Date.now();
+
+  // 1. the chain is the one named
+  let chainHex;
+  try { chainHex = await rpc.call("eth_chainId"); } catch (e) { fail(e.transport ? "NODE_UNREACHABLE" : "RPC", `eth_chainId at ${shownRpc(o.rpc)}: ${e.cause?.code ?? e.message}`); }
+  if (Number(chainHex) !== o.chainId) fail("CHAIN_ID", `--chain-id is ${o.chainId}, but ${shownRpc(o.rpc)} answers chain ${Number(chainHex)}. Nothing was sent.`, EXIT.MISMATCH, { expected: o.chainId, got: Number(chainHex) });
+  const client = await rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; });
+
+  // 2. the factory, by its pinned runtime code hash
+  const factory = await findFactory(rpc, o.factory, { known: o.known, log });
+
+  // 3. the plan: every address follows from the factory, the chain id, the salt, the owner and the artifacts
+  const like = GAS_SCHEDULES[o.feeSchedule] ? o.feeSchedule : FEE_SCHEDULES[o.feeSchedule].like;
+  const planOptions = key === null ? { key: null, owner, factory: factory.address, floorSchedule: like } : { key, factory: factory.address, floorSchedule: like };
+  let plan;
+  try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
+  if (!o.loopback && !(plan.local.artifacts.mode === "release" && plan.local.artifacts.checkedAgainstRelease && plan.local.artifacts.repoRoot === REPO_ROOT)) {
+    fail("ARTIFACTS", `${plan.local.artifacts.dir} was read as ${plan.local.artifacts.mode} artifacts${plan.local.artifacts.checkedAgainstRelease ? "" : " not checked against release/release.json"}; a deployment to a network needs this checkout's committed artifacts/, every unit checked against release/release.json. Nothing was sent.`);
+  }
+  const planDoc = planDocument(plan);
+  // the steps this run takes: all of them, less the sample files with --no-seed, up to --stop-after
+  const stopAt = o.stopAfter === null ? plan.steps.length - 1 : plan.steps.findIndex((s) => s.id === o.stopAfter);
+  if (stopAt < 0) usage("BAD_OPTION", `--stop-after ${o.stopAfter}: the plan has no such step (its steps: ${plan.steps.map((s) => s.id).join(" ")})`);
+  const runSteps = plan.steps.filter((s, i) => i <= stopAt && (o.seed || !isSampleFile(s.id)));
+  const partial = stopAt < plan.steps.length - 1;
+  // the registry of this build registers a NATIVE rule only at the address its own factory constant gives; a plan
+  // through another factory would create about fifty contracts and then fail at the first registration (G21). A run
+  // that stops before the first registration (--stop-after) is allowed: it is how such a factory is rehearsed.
+  const registry = plan.local.registryFactory;
+  if (!registry.admitsPlanFactory && runSteps.some((s) => s.id.startsWith("G21."))) {
+    const arachnid = factory.address === FACTORIES.arachnid.address ? null : await rpc.call("eth_getCode", [FACTORIES.arachnid.address, "latest"]);
+    fail("FACTORY_REGISTRY", `this build's TypeRegistry admits NATIVE rule instances only at CREATE2(${registry.admitted.join(" or ") || "an address this tool does not know"}, 0, initcode): TypeRegistry.FACTORY is a constant of the contract. The factory chosen here is ${factory.kind} ${factory.address} (${factory.selection}). Every contract could be created through it, but each of the ${plan.profile.length} registrations (step G21) would revert E_INSTANCE, after the steps before them were paid for. Nothing was sent.${arachnid === null ? "" : ` Arachnid's proxy ${FACTORIES.arachnid.address} ${arachnid === "0x" ? "holds no code on this chain: this build cannot register its Types here" : "holds code on this chain: use --factory arachnid"}.`} --stop-after ${plan.steps[plan.steps.findIndex((s) => s.id.startsWith("G21.")) - 1].id} runs every step before the first registration.`, EXIT.FAILURE, { factory, registry });
+  }
+  if (!registry.admitsPlanFactory) log(`efs-deploy: WARNING: this build's TypeRegistry cannot register Types created through ${factory.kind} ${factory.address}; this run stops at ${o.stopAfter}, before the first registration, and can never be completed into a Realm with Types.`);
+  const relPath = join(plan.local.repoRoot, "release/release.json");
+  const relSchedules = existsSync(relPath) ? JSON.parse(readFileSync(relPath, "utf8")).gasModel?.schedules ?? {} : {};
+  const gasModelSchedule = relSchedules[o.feeSchedule] ? o.feeSchedule : like;
+
+  // 4. the chain's rules and fee, the signer's balance, the estimate
+  const fees = await feeReader(rpc, o);
+  const blockGasLimit = fees.first.gasLimit;
+  const reservoir = GAS_SCHEDULES[like].freshSlot.stateGas > 0;
+  const releaseDigest = releaseDigestOf(plan.local.repoRoot);
+  const balance = BigInt(await rpc.call("eth_getBalance", [owner, "latest"]));
+  const nonceLatest = Number(await rpc.call("eth_getTransactionCount", [owner, "latest"]));
+  const reference = (() => {
+    const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, REFERENCE_BY_SCHEDULE[like] ?? REFERENCE_BY_SCHEDULE.prague);
+    if (!existsSync(path)) { if (o.gasReference) usage("BAD_OPTION", `--gas-reference ${path} does not exist`); return null; }
+    try { return keyReferenceToRelease(readReference(path, plan), releaseDigest); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
+  })();
+  // steps whose contract is already there cost nothing (a resumed run, or shared units someone deployed before)
+  const creations = plan.steps.filter((s) => s.kind === "CREATE2" || s.id.startsWith("G11."));
+  const codes = await rpc.batch(creations.map((s) => ["eth_getCode", [s.address, "latest"]]));
+  const done = new Set(creations.filter((_, i) => codes[i] !== "0x").map((s) => s.id));
+  const journalOnDisk = o.out && existsSync(join(o.out, "journal.json")) ? JSON.parse(readFileSync(join(o.out, "journal.json"), "utf8")) : null;
+  for (const [id, s] of Object.entries(journalOnDisk?.steps ?? {})) if (s.state === "done") done.add(id);
+  const estimate = estimatePlan({ steps: runSteps, reference, like, feeSchedule: o.feeSchedule, done });
+  const need = BigInt(estimate.total) * fees.start.expected;
+  const preflight = reservoir ? await stateGasPreflight({ rpc, owner, steps: runSteps, done, reference, cap: o.txGasCap ?? EIP7825_CAP, feeSchedule: o.feeSchedule, like }) : null;
+  const needAtCeiling = BigInt(estimate.total) * fees.start.ceiling;
+  // the balance the run asks for: the estimate at the most a transaction offers (maxFeePerGas, or gasPrice), × 1.25
+  const required = (needAtCeiling * 125n + 99n) / 100n;
+  const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, planHash: planDoc.planHash };
+  const summary = {
+    rpc: shownRpc(o.rpc), loopback: o.loopback, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
+    ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
+    hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
+    fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
+    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
+    wouldStop: [],
+    estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), requiredBalanceWei: required.toString(), reference: estimate.reference, weak: estimate.weak },
+  };
+  log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
+  log(`efs-deploy: factory ${factory.kind} ${factory.address} (${factory.selection}), runtime code hash ${factory.runtimeCodehash} = pinned`);
+  log(`efs-deploy: owner and signer ${owner}${key === null ? " (no key: a dry run for this owner)" : ""}, balance ${eth(balance)}, nonce ${nonceLatest}`);
+  log(`efs-deploy: plan ${planDoc.planHash} from ${plan.local.artifacts.dir} (${plan.local.artifacts.mode}): ${plan.steps.length} steps, ledger ${plan.addresses.ledgerProxy}, realm ${plan.realm.realmId}; this run: ${runSteps.length - 1} steps${o.seed ? "" : " (--no-seed: the root folder only, no sample files)"}${partial ? `, stopping after ${o.stopAfter}` : ""}`);
+  if (key === null) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
+  log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
+  log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}${gasModelSchedule !== o.feeSchedule ? ` (priced like ${gasModelSchedule})` : ""}`);
+  log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (at ${gwei(fees.start.ceiling)}, the most a transaction offers, × 1.25)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
+  if (fees.start.mode === "eip1559") log(`efs-deploy: tip ${fees.start.tip} wei (${gwei(fees.start.tip)}) a gas, from ${fees.tipSource}; every transaction offers it. The cost above is at base fee + tip; a funds check per transaction asks for its gas limit × maxFeePerGas`);
+  const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
+  if (feeNote) log(`efs-deploy: ${feeNote}`);
+  if (preflight) {
+    log(`efs-deploy: state gas before each send: ${preflight.traceCall ? "the node simulates each call (debug_traceCall prestateTracer)" : `the node does not serve debug_traceCall: ${preflight.reference ? `the measured split in ${preflight.reference}` : `no reference with a measured split${preflight.splitRefused ? ` (the reference's split is not used: ${preflight.splitRefused})` : ""}`}`}`);
+    if (preflight.missing.length) {
+      const message = `the node at ${summary.rpc} does not serve debug_traceCall, and ${preflight.missing.length} call step(s) of this run may draw more than the ${n(o.txGasCap ?? EIP7825_CAP)} cap in all but have no measured state and execution split in a ${o.feeSchedule} reference: ${preflight.missing.map((m) => `${m.id} (${m.why})`).join(", ")}. Without the split all of a call's gas counts as execution, so each of them would be refused at its turn, after the steps before it were paid for. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain under the same schedule, or use a node that serves debug_traceCall.`;
+      if (!o.dryRun) fail("STATE_GAS_UNKNOWN", `${message} Nothing was sent.`, EXIT.FAILURE, { missing: preflight.missing });
+      log(`efs-deploy: WOULD STOP: ${message}`);
+      summary.wouldStop.push("STATE_GAS_UNKNOWN");
+    }
+  }
+  // a node that refuses to estimate above a cap (publicnode's Sepolia backends: 50,000,000) would stop the run at the
+  // first step above it, after the steps before were paid for: probed before the journal opens
+  const refSameSchedule = !!reference && (reference.schedule === o.feeSchedule || reference.schedule === like);
+  if (reservoir && (!o.loopback || o.testEstimateCap !== null)) {
+    const remaining = estimate.rows.filter((r) => r.basis !== "done");
+    const target = remaining.reduce((x, r) => Math.max(x, r.gas), 0);
+    const probe = await estimateCapProbe({ rpc, owner, target });
+    summary.estimateCapProbe = probe;
+    if (probe.couldNotProbe) log(`efs-deploy: could not probe the node's eth_estimateGas cap (${probe.otherErrors[0]}); going on`);
+    else if (probe.cap === null) log(`efs-deploy: eth_estimateGas cap probe: ${probe.tries} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered; no cap seen`);
+    else {
+      const over = remaining.filter((r) => r.gas > probe.cap);
+      const unsized = o.sizeFromReference ? over.filter((r) => !(refSameSchedule && reference.split.has(r.id))) : over;
+      const seen = `${probe.failures} of ${probe.tries} estimates of a creation of about ${n(target)} gas answered "gas required exceeds: ${probe.cap}"`;
+      if (over.length && unsized.length) {
+        const message = o.sizeFromReference
+          ? `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and --size-from-reference needs a measured split in a reference of this release for every step above it; ${unsized.length} have none: ${unsized.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or --gas-reference with the gas-table.json of a rehearsal of this release.`
+          : `the node at ${summary.rpc} refuses to estimate above ${n(probe.cap)} gas (${seen}), and ${over.length} step(s) of this run need more: ${over.map((r) => `${r.id} (${n(r.gas)} gas)`).join(", ")}. Each would be stopped at its turn, after the steps before it were paid for, so the run does not start. Use an endpoint without the cap (on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia). Or pass --size-from-reference: each such step is then sent with its gas limit taken from the measured reference of this release, without this node simulating it, so a revert would be paid for.`;
+        if (!o.dryRun) fail("ESTIMATE_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { cap: probe.cap, probe, steps: (o.sizeFromReference ? unsized : over).map((r) => r.id) });
+        log(`efs-deploy: WOULD STOP: ${message}`);
+        summary.wouldStop.push("ESTIMATE_CAP");
+      } else {
+        log(`efs-deploy: WARNING: the node refuses to estimate above ${n(probe.cap)} gas (${seen}).${over.length ? ` --size-from-reference, ${over.map((r) => r.id).join(", ")}: each is sized from the measured reference if the node refuses to estimate it, and is then sent without this node simulating it.` : " No step of this run is above it."}`);
+      }
+    }
+  }
+  const overCap = planCapCheck({ steps: runSteps, done, reference, reservoir, cap: o.txGasCap, blockGasLimit, feeSchedule: o.feeSchedule, like });
+  summary.overCap = overCap;
+  if (overCap.length) {
+    const message = `${overCap.length} step(s) of this run cannot fit one transaction, by ${reference.path.split("/").slice(-2).join("/")}: ${overCap.map((x) => `${x.id} (${x.what}): ${x.detail}`).join("; ")}. Each would be refused at its turn, after the steps before it were paid for, so the run does not start.${o.txGasCap !== null ? ` (--tx-gas-cap ${n(o.txGasCap)}: ${o.txGasCapSource}.)` : ""} Raise the cap only where the chain allows it, or deploy a build whose steps fit.`;
+    if (!o.dryRun) fail("GAS_CAP", `${message} Nothing was sent.`, EXIT.FAILURE, { step: overCap[0].id, steps: overCap, cap: o.txGasCap, blockGasLimit: blockGasLimit.toString() });
+    log(`efs-deploy: WOULD STOP: ${message}`);
+    summary.wouldStop.push("GAS_CAP");
+  }
+  // a weak estimate (lower bounds, a reference of another schedule or release) cannot be trusted with real money
+  if (!o.loopback && estimate.weak.length && !o.acceptWeakEstimate) {
+    const message = `the estimate is weak: ${estimate.weak.join("; ")}. On a network the balance check is only as good as the estimate, so the run does not start. Pass --gas-reference with the gas-table.json of a rehearsal of this plan on a fork of this chain, or, knowing the cost may be higher than shown, --accept-weak-estimate.`;
+    if (!o.dryRun) fail("WEAK_ESTIMATE", `${message} Nothing was sent.`, EXIT.FAILURE, { weak: estimate.weak });
+    log(`efs-deploy: WOULD STOP: ${message}`);
+    summary.wouldStop.push("WEAK_ESTIMATE");
+  }
+  if (balance < required) {
+    const shortfall = required - balance;
+    const message = `the signer ${owner} holds ${eth(balance)} (${balance} wei). The plan is about ${n(estimate.total)} gas: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (${required} wei), the gas at ${gwei(fees.start.ceiling)} (the most a transaction offers) × 1.25. Short by ${eth(shortfall)} (${shortfall} wei).`;
+    if (!o.dryRun) fail("FUNDS", `${message} Nothing was sent.`, EXIT.FAILURE, { balanceWei: balance.toString(), needWei: required.toString(), expectedCostWei: need.toString(), shortfallWei: shortfall.toString(), gas: estimate.total, feePerGasWei: fees.start.expected.toString(), maxFeePerGasWei: fees.start.ceiling.toString(), margin: 1.25 });
+    summary.wouldStop.push("FUNDS");
+    log(`efs-deploy: NOT ENOUGH FUNDS: ${message}`);
+    summary.shortfallWei = shortfall.toString();
+  }
+
+  if (o.dryRun) {
+    const table = estimate.rows.map((r) => ({ ...r, costWei: (BigInt(r.gas) * fees.start.expected).toString() }));
+    if (o.out) {
+      mkdirSync(o.out, { recursive: true });
+      writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
+      writeFileSync(join(o.out, "dry-run.json"), toJSON({ ...summary, steps: table }));
+    }
+    for (const s of plan.steps) {
+      const r = table.find((x) => x.id === s.id);
+      const skipped = s.kind !== "FACTORY" && !runSteps.includes(s) ? (isSampleFile(s.id) && !o.seed ? " (--no-seed: not sent)" : " (after --stop-after: not sent)") : "";
+      log(`  ${s.id.padEnd(11)} ${s.kind.padEnd(8)} ${(s.label ?? s.contract).slice(0, 44).padEnd(44)} ${s.address ?? s.to ?? ""} ${r ? `${n(r.gas).padStart(11)} gas (${r.basis})` : ""}${skipped}`);
+    }
+    log("efs-deploy: dry run: nothing was sent");
+    return { ok: true, command: "dry-run", ...summary, steps: table, out: o.out, sent: 0, wallMs: Date.now() - started };
+  }
+
+  // 5. the journal, then the steps
+  const journal = openJournal({ out: o.out, resume: !!o.resume, facts, fee: { ...feeFacts(fees.start), feePerGasWei: fees.start.expected.toString(), feePerGas: gwei(fees.start.expected), line: feeLine(fees.start), ...(feeNote ? { note: feeNote } : {}) }, log });
+  const kill = (step, at) => { if (o.testKill && o.testKill.step === step.id && o.testKill.at === at) process.kill(process.pid, "SIGKILL"); };
+  let sent = 0;
+  try {
+    writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
+    await settle({ journal, rpc, pub, o, account, log });
+    // the journal's own pending transactions are settled; anything still pending from this signer is someone else's
+    const [nonceMined, noncePending] = (await rpc.batch([["eth_getTransactionCount", [account.address, "latest"]], ["eth_getTransactionCount", [account.address, "pending"]]])).map(Number);
+    // with --replace, the journal's own pending transactions stay in the pool until their replacements are sent
+    const replacing = new Set(Object.values(journal.j.steps).flatMap((e) => e.transactions.filter((t) => t.state === "replacing").map((t) => t.nonce)));
+    if (noncePending - nonceMined > replacing.size) fail("PENDING", `the signer has ${noncePending - nonceMined} transaction(s) pending on this node that this journal did not send (nonce ${nonceMined} mined, ${noncePending} pending). Wait for them, then run again with --resume.`, EXIT.CONFLICT);
+    let nextNonce = nonceMined;
+
+    const send = async (step, { to, data, publication }) => {
+      const entry = journal.stepOf(step);
+      kill(step, "before-send");
+      const { block, fee: feeNow } = await fees.now();
+      // --replace: this step's transaction from an earlier run is still pending; this one goes out at its nonce, with a
+      // fee of at least the old one × 1.125 + 1 wei, and whichever of them is mined first is the step's
+      const replacement = entry.replace ?? null;
+      const fee = replacement ? replacementFee(feeNow, replacement.floor) : feeNow;
+      const pendingOld = entry.transactions.filter((t) => t.state === "replacing");
+      if (replacement) {
+        const latest = Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"]));
+        if (latest > replacement.nonce) {
+          // the old one was mined meanwhile (or the nonce went to something else): never sent again
+          for (const t of pendingOld) {
+            const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+            if (r && r.blockNumber) {
+              mined(t, r);
+              delete entry.replace;
+              for (const u of pendingOld) if (u !== t) u.state = "replaced";
+              journal.save();
+              log(`efs-deploy: ${step.id}: ${t.hash} from the earlier run was mined (block ${t.blockNumber}) before its replacement was sent; nothing was sent`);
+              if (t.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${t.hash}, block ${t.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: t.hash });
+              return { ...r, transactionHash: t.hash };
+            }
+          }
+          fail("NONCE_USED", `step ${step.id}: nonce ${replacement.nonce} of ${account.address} was used by a transaction this journal did not send, and ${pendingOld.map((t) => t.hash).join(", ")} has no receipt. Nothing was sent. Find out what used it, then run again with --resume.`, EXIT.CONFLICT, { step: step.id, nonce: replacement.nonce });
+        }
+      }
+      const call = { from: account.address, to, data };
+      let estimated;
+      let unsimulated = null;
+      // at "latest", named: a node may estimate at "pending" by default (anvil does), where a transaction of this
+      // step still in the pool (one --replace is replacing) would already have run. A refusal to estimate above the
+      // node's cap is asked again three times (a load-balanced endpoint may answer from another backend); then, with
+      // --size-from-reference, the step is sized from the trusted reference's measurement, else it stops unsent.
+      for (let attempt = 1; ; attempt++) {
+      try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); break; } catch (e) {
+        if (e.transport) throw e;
+        const cap = estimateCapOf(e);
+        if (cap !== null && attempt < 4) { await sleep(o.loopback ? 50 : 2000); continue; }
+        if (cap !== null) {
+          const m = refSameSchedule ? reference.split.get(step.id) : undefined;
+          if (o.sizeFromReference && m) {
+            estimated = BigInt(m.total);
+            unsimulated = { cap, attempts: attempt, reference: reference.path.split("/").slice(-2).join("/") };
+            log(`efs-deploy: ${step.id} (${entry.what}): the node refused ${attempt} times to estimate above its cap of ${n(cap)} gas; --size-from-reference: its limit is from the measured ${n(m.total)} gas in ${unsimulated.reference}, and it is sent without this node simulating it`);
+            break;
+          }
+          entry.state = "failed";
+          entry.failure = { at: "eth_estimateGas", error: e.rpc?.message ?? e.message, estimateCap: cap, attempts: attempt };
+          journal.save();
+          if (!o.sizeFromReference) fail("ESTIMATE_CAP", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries: ${e.rpc?.message ?? e.message}). Run again with --resume against an endpoint of chain ${o.chainId} without the cap (the journal does not pin the RPC URL; on 2026-12-05 Alchemy and Tenderly's public gateway had none on Sepolia), or with --resume --size-from-reference to size such steps from the measured reference of this release without this node simulating them.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+          fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node refuses to estimate above its cap of ${n(cap)} gas (${attempt} tries), and this step has no measured split in a reference of this release to size it from. Run again with --resume against an endpoint without the cap.`, EXIT.FAILURE, { step: step.id, cap, attempts: attempt });
+        }
+        const why = await diagnose(rpc, call);
+        entry.state = "failed";
+        entry.failure = { at: "eth_estimateGas", error: e.rpc?.message ?? e.message, ...why };
+        journal.save();
+        fail("ESTIMATE", `step ${step.id} (${entry.what}) was not sent: the node cannot estimate it: ${e.rpc?.message ?? e.message}. The same call: ${why.call}.${Array.isArray(why.haltedAt) && why.haltedAt.length ? ` The trace stops on ${why.haltedAt.map((h) => `${h.op} (depth ${h.depth}, pc ${h.pc})`).join(", ")}.` : ""}`, EXIT.FAILURE, { step: step.id, ...entry.failure });
+      }
+      }
+      // on a reservoir schedule: the step's state gas, from a simulation where the node serves one, else from the
+      // reference's measurement of the same step, else the plan's lower bound; the measurement also floors execution
+      let split = null;
+      if (reservoir) {
+        const measured = reference?.split.get(step.id) ?? null;
+        const simulated = preflight?.traceCall ? await simulatedStateGas(rpc, call) : null;
+        const bound = staticStateGas(step);
+        const st = simulated ?? (measured ? { stateGas: measured.state, basis: `measured: ${reference.path.split("/").slice(-2).join("/")}` } : bound);
+        split = { state: st.stateGas, basis: st.basis, model: measured ? { execution: measured.execution, total: measured.total } : null };
+      }
+      const limit = gasLimitFor({ reservoir, cap: o.txGasCap, blockGasLimit: block.gasLimit, estimate: estimated, margin: o.gasMargin, state: split?.state ?? null, model: split?.model ?? null });
+      if (!limit.ok) {
+        entry.state = "failed";
+        entry.failure = { at: "gas cap", estimated: estimated.toString(), cap: limit.bound.toString(), ...(split ? { stateGas: split.state, stateBasis: split.basis, execution: limit.execution?.toString() } : {}) };
+        journal.save();
+        fail("GAS_CAP", `step ${step.id} (${entry.what}) was not sent: ${limit.detail}${o.txGasCap !== null && !reservoir ? ` (--tx-gas-cap ${n(o.txGasCap)}: ${o.txGasCapSource})` : ""}; block gas limit ${n(block.gasLimit)}. It cannot fit one transaction.`, EXIT.FAILURE, { step: step.id, estimated: estimated.toString(), cap: limit.bound.toString(), txGasCap: o.txGasCap, blockGasLimit: block.gasLimit.toString() });
+      }
+      const gas = limit.gas;
+      const have = BigInt(await rpc.call("eth_getBalance", [account.address, "latest"]));
+      if (have < gas * fee.ceiling) {
+        fail("FUNDS", `step ${step.id} (${entry.what}) was not sent: a transaction of ${n(gas)} gas offering ${fee.ceiling} wei a gas needs ${eth(gas * fee.ceiling)}; the signer holds ${eth(have)}. Short by ${eth(gas * fee.ceiling - have)} (${gas * fee.ceiling - have} wei). Fund ${account.address} and run again with --resume.`, EXIT.FAILURE, { step: step.id, balanceWei: have.toString(), needWei: (gas * fee.ceiling).toString(), shortfallWei: (gas * fee.ceiling - have).toString() });
+      }
+      // the proof step: the first transaction whose gas limit is above 2^24 goes out as a hard checkpoint; if it is
+      // not mined, or reverts, nothing else is sent. A journal that already holds a mined one has had its proof.
+      const proof = gas > BigInt(EIP7825_CAP) && !Object.values(journal.j.steps).some((x) => x.transactions.some((t) => t.status === "success" && BigInt(t.gasLimit) > BigInt(EIP7825_CAP)));
+      if (proof) {
+        journal.j.proofStep = { id: step.id, gasLimit: gas.toString(), state: "sending" };
+        log(`efs-deploy: PROOF STEP ${step.id} (${entry.what}): the first transaction with a gas limit above ${n(EIP7825_CAP)} (${n(gas)}${split ? `; about ${n(split.state)} state gas, ${n(limit.execution)} execution` : ""}). The run waits for it and stops if it is not mined or reverts; nothing else is sent until it is in a block.`);
+      }
+      const nonce = replacement ? replacement.nonce : Math.max(nextNonce, Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"])));
+      const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
+      const hash = keccak256(raw);
+      // on record before it leaves: a run that dies after this line still knows the hash
+      const tx = { hash, nonce, to, gasLimit: gas.toString(), gasEstimate: unsimulated ? null : estimated.toString(), gasLimitRule: unsimulated ? `the node refused to estimate above its cap of ${unsimulated.cap} (${unsimulated.attempts} tries); the limit is from the measured reference (${unsimulated.reference}: ${estimated} gas), not simulated by this node: ${limit.rule}` : limit.rule, ...(unsimulated ? { unsimulated: true, estimateCap: unsimulated.cap } : {}), ...(split ? { plannedStateGas: split.state, plannedStateBasis: split.basis, plannedExecutionGas: limit.execution.toString() } : {}), ...feeFacts(fee), publication, sentAt: new Date().toISOString(), state: "pending", ...(replacement ? { replaces: replacement.of.at(-1) } : {}) };
+      entry.transactions.push(tx);
+      entry.state = "pending";
+      delete entry.failure;
+      journal.save();
+      let r;
+      try {
+        try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
+          if (e.transport) fail("NODE_UNREACHABLE", `step ${step.id}: the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}); ${hash} may or may not have reached it. It is in the journal as pending. Run again with --resume.`, EXIT.FAILURE, { step: step.id, hash });
+          if (!/already known|already imported|known transaction/i.test(e.message)) {
+            tx.state = "refused";
+            tx.error = e.rpc?.message ?? e.message;
+            entry.state = "failed";
+            journal.save();
+            fail("REFUSED", `step ${step.id} (${entry.what}): the node refused the transaction: ${tx.error}`, EXIT.FAILURE, { step: step.id, hash, error: tx.error });
+          }
+        }
+        sent++;
+        nextNonce = nonce + 1;
+        kill(step, "after-send");
+        r = await waitReceipt({ rpc, pub, hash, others: pendingOld.map((t) => t.hash), step: step.id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false });
+        if (replacement) {
+          // whichever was mined is the step's; the others can no longer be (one nonce)
+          const winner = [tx, ...pendingOld].find((t) => t.hash === r.transactionHash) ?? tx;
+          for (const t of [tx, ...pendingOld]) if (t !== winner) t.state = "replaced";
+          delete entry.replace;
+          if (winner !== tx) {
+            mined(winner, r);
+            journal.save();
+            log(`efs-deploy: ${step.id}: the earlier ${winner.hash} was mined (block ${winner.blockNumber}), not its replacement ${hash}`);
+            if (winner.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${winner.hash}, block ${winner.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: winner.hash });
+            return { ...r, transactionHash: winner.hash };
+          }
+          log(`efs-deploy: ${step.id}: replacement ${hash} (nonce ${nonce}, ${floorLine(feeFacts(fee))}) was mined; ${replacement.of.join(", ")} replaced`);
+        }
+        mined(tx, r);
+        if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, step.id);
+        journal.save();
+        log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} ${tx.status === "success" ? "ok " : "REVERTED"} ${n(tx.gasUsed).padStart(11)} gas (limit ${n(gas)}${tx.stateGas !== undefined && tx.stateGas !== null ? `; state ${n(tx.stateGas)}, execution ${n(tx.executionGas)}` : ""}) block ${tx.blockNumber} ${hash}`);
+        if (tx.status !== "success") {
+          entry.state = "failed";
+          journal.save();
+          const why = await diagnose(rpc, call);
+          fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${hash}, block ${tx.blockNumber}, ${n(tx.gasUsed)} of ${n(gas)} gas). The same call now: ${why.call}.`, EXIT.FAILURE, { step: step.id, hash, gasUsed: tx.gasUsed, gasLimit: gas.toString(), ...why });
+        }
+      } catch (e) {
+        if (!proof || !(e instanceof FixtureError)) throw e;
+        journal.j.proofStep.state = `failed: ${e.code}`;
+        journal.save();
+        fail("PROOF_STEP", `the proof step ${step.id} (${entry.what}, gas limit ${n(gas)}, above ${n(EIP7825_CAP)}) did not go through: ${e.code}: ${e.message}\nNothing else was sent. Find out why this chain did not take a transaction above 2^24 before going on; run again with --resume once it is understood.`, e.exitCode, { step: step.id, hash, cause: e.code, causeDetails: e.details });
+      }
+      if (proof) { journal.j.proofStep.state = "mined"; journal.j.proofStep.hash = hash; journal.save(); log(`efs-deploy: proof step ${step.id} mined in block ${tx.blockNumber}: this chain takes a gas limit of ${n(gas)}`); }
+      return { ...r, transactionHash: hash };
+    };
+
+    await runPlanSteps({
+      plan: { ...plan, steps: runSteps }, pub, sender: account.address, send,
+      onStep: async (step, { sent: didSend, why }) => {
+        const entry = journal.stepOf(step);
+        entry.state = "done";
+        // found done on the chain while a --replace was due: the earlier transaction was mined after all, or not
+        for (const t of entry.transactions.filter((x) => x.state === "replacing")) {
+          const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+          if (r && r.blockNumber) mined(t, r); else t.state = "replaced";
+        }
+        delete entry.replace;
+        if (!didSend) {
+          entry.recognised = why;
+          if (!entry.transactions.some((t) => t.status === "success")) log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} not sent: ${why}`);
+        }
+        journal.save();
+        kill(step, "after-step");
+      },
+    });
+  } catch (e) {
+    const down = unreachable(e);
+    journal.end(e instanceof FixtureError ? e.code : down ? "NODE_UNREACHABLE" : "FAILURE");
+    try { writeGasTable({ o, journal: journal.j, plan, summary, runSteps }); } catch { /* the failure below is the one to report */ }
+    if (e instanceof FixtureError) throw e;
+    if (down) fail("NODE_UNREACHABLE", `the node stopped answering (${down.cause?.code ?? down.message}). Everything sent so far is in ${journal.path}; run again with --resume.`);
+    fail("FAILURE", `${e.shortMessage ?? e.message}\nEverything sent so far is in ${journal.path}; after fixing the cause, run again with --resume.`, EXIT.FAILURE, { stack: e.stack });
+  }
+
+  // a run that stopped where it was told to: no manifest and no verify (they describe a whole Realm)
+  if (partial) {
+    journal.end(`stopped after ${o.stopAfter}`);
+    const gas = writeGasTable({ o, journal: journal.j, plan, summary, runSteps });
+    log(`efs-deploy: stopped after ${o.stopAfter} as asked: ${gas.totals.transactions} transactions, ${n(gas.totals.gasUsed)} gas; largest ${gas.totals.largest?.id ?? "-"} ${gas.totals.largest ? n(gas.totals.largest.gasUsed) : ""}. No manifest and no verify: the Realm is not complete. Run again with --resume (and a later --stop-after, or none) to continue.`);
+    return { ok: true, command: "deploy", partial: true, stoppedAfter: o.stopAfter, ...summary, sent, resumed: !!o.resume, out: o.out, journal: journal.path, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs, addresses: plan.addresses, verified: { skipped: true } };
+  }
+
+  // 6. the manifest, read back from the chain; 7. verify: the fixture's checks, reads only
+  // the manifest and expected.json are written under a temporary name, verified there, and take their real names
+  // only once verify passes: an efs-deployment.json in --out is always a verified one
+  const final = { manifest: join(o.out, MANIFEST), expected: join(o.out, EXPECTED) };
+  const unverified = { manifest: join(o.out, UNVERIFIED_MANIFEST), expected: join(o.out, UNVERIFIED_EXPECTED) };
+  const paths = { ...final, journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
+  let verified = { skipped: true };
+  let outcome = "FAILURE";
+  try {
+    // a lagging node may have answered "unknown" for a transaction that was mined (it was then marked dropped or
+    // replaced, and the step found done on the chain): ask once more for the receipt of every such transaction
+    for (const entry of Object.values(journal.j.steps)) {
+      if (entry.state !== "done" || entry.transactions.some((t) => t.status === "success")) continue;
+      for (const t of entry.transactions.filter((x) => x.state !== "mined")) {
+        const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
+        if (r && r.blockNumber) { const was = t.state; mined(t, r); log(`efs-deploy: ${t.hash} (${entry.what}), marked ${was} earlier, has a receipt now: block ${t.blockNumber}`); }
+      }
+    }
+    journal.save();
+    const flat = journalRows(journal.j, plan);
+    const accounts = await rpc.call("eth_accounts").catch((e) => { if (e.transport) throw e; return []; });
+    const signer = { signerCapable: accounts.length > 0, accounts: accounts.length, signing: "local (eth_sendRawTransaction)", unsignedSend: "not probed" };
+    const head = await rpc.call("eth_getBlockByNumber", ["latest", false]);
+    const chain = {
+      hardfork: o.hardfork, feeSchedule: o.feeSchedule, gasModelSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null,
+      txGasCapRule: o.txGasCap === null ? null : reservoir
+        ? `${o.txGasCapSource}; EIP-8037: the cap bounds execution gas only, and a gas limit above it holds a state-gas reservoir, so the deployer sized each limit from eth_estimateGas without clamping it at the cap; it did not probe the chain`
+        : `${o.txGasCapSource}; the deployer signed nothing above it and did not probe the chain${o.known ? ` (${o.known.name} refuses a transaction above ${n(o.known.txGasLimit)} gas)` : ""}`,
+      blockGasLimit: Number(head.gasLimit), atBlock: Number(head.number), snapshot: "taken when the deployment finished; read live values from the chain",
+      // what the chain reported when this run started; a fixed base fee changes only by an upgrade of the chain
+      ...(o.fixedBaseFee ? { baseFee: { fixed: fees.start.baseFee.toString() } } : {}),
+    };
+    const deployment = await deploymentDocument({ plan, planHash: planDoc.planHash, pub, url: o.loopback ? o.rpc : new URL(o.rpc).origin, factoryMethod: "preexisting", journal: flat, account, signer, chain });
+    // the fields that describe the fixture itself are replaced: the factory found here, the one actor, the grade
+    deployment.factory = { address: factory.address, method: "preexisting", kind: factory.kind, selection: factory.selection, runtimeCodehash: factory.runtimeCodehash };
+    deployment.actors = { owner: account.address, fixturePrincipal: account.address, fixturePrincipalId: plan.seed.principalId, declarationKey: account.address, deployer: account.address };
+    deployment.evidenceGrade = o.loopback ? "local-rehearsal" : "network-deployment";
+    // --no-seed: the root folder is published (the gateway is bound to it), the sample files are not
+    deployment.seed.sampleFiles = o.seed;
+    if (deployment.activation.blockNumber === null) {
+      // the activation was on the chain before this journal began: the ledger itself says when
+      const d = await pub.readContract({ address: plan.addresses.ledgerReads, abi: plan.local.abis.LedgerReads, functionName: "describe", args: [plan.addresses.ledgerProxy] });
+      deployment.activation.blockNumber = Number(d.revisionBlock);
+    }
+    if (deployment.genesis.blockNumber === null) {
+      // the genesis call (G18) is not in this journal: the first block in which the ledger proxy it creates holds code
+      const found = await creationBlock(rpc, plan.addresses.ledgerProxy, Number(head.number));
+      if (found) Object.assign(deployment.genesis, { blockNumber: found.number, blockHash: found.hash });
+      log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}` : "its block could not be read from the chain"}`);
+    }
+    if (deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
+      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not say (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`);
+    }
+    const expected = expectedDocument(plan, deployment);
+    const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-1.schema.json");
+    if (schemaErrors.length) fail("MANIFEST", `the deployment manifest does not validate against schemas/efs-deployment-1.schema.json: ${schemaErrors.join("; ")}`);
+    // an older verified manifest in --out no longer describes this run until this one is verified
+    for (const p of Object.values(final)) rmSync(p, { force: true });
+    writeFileSync(unverified.manifest, toJSON(deployment));
+    writeFileSync(unverified.expected, toJSON(expected));
+    if (o.verify !== false) {
+      const t0 = Date.now();
+      const v = await verifyChain({
+        name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
+        docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
+        probeTxGasCap: false, strictBlockGasLimit: o.loopback, gasModelSchedule, planFile: paths.plan, seed: o.seed,
+        rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
+      });
+      verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
+      writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
+      if (v.ok) {
+        renameSync(unverified.manifest, final.manifest);
+        renameSync(unverified.expected, final.expected);
+      } else {
+        // verify.json keeps the failures; no manifest is left that a reader could take for a deployment
+        for (const p of Object.values(unverified)) rmSync(p, { force: true });
+        paths.manifest = paths.expected = null;
+      }
+    } else {
+      Object.assign(paths, unverified);
+      log(`efs-deploy: --no-verify: the manifest is ${unverified.manifest}, not verified; run again with --resume (without --no-verify) to verify it and give it its name`);
+    }
+    outcome = verified.skipped ? "deployed" : verified.ok ? "verified" : "VERIFY_FAILED";
+  } catch (e) {
+    outcome = e instanceof FixtureError ? e.code : unreachable(e) ? "NODE_UNREACHABLE" : "FAILURE";
+    if (!(e instanceof FixtureError) && unreachable(e)) fail("NODE_UNREACHABLE", `every step is on the chain, but the node stopped answering before the manifest and the verify checks were done (${unreachable(e).cause?.code ?? unreachable(e).message}). Run again with --resume: nothing will be sent, and they will be written.`);
+    throw e;
+  } finally {
+    journal.end(outcome);
+  }
+  const gas = writeGasTable({ o, journal: journal.j, plan, summary, runSteps });
+  log(`efs-deploy: ${gas.totals.transactions} transactions, ${n(gas.totals.gasUsed)} gas, ${eth(gas.totals.costAtFeeWei)} at ${journal.j.fee.feePerGas} a gas (paid ${eth(gas.totals.paidWei)}); largest ${gas.totals.largest?.id ?? "-"} ${gas.totals.largest ? n(gas.totals.largest.gasUsed) : ""}; ${(gas.wallMs / 1000).toFixed(1)} s over ${gas.runs} run(s)`);
+  log(`efs-deploy: ${paths.manifest ? `manifest ${paths.manifest}` : `no manifest (verify failed; ${paths.verify} lists the failures)`}; gas table ${gas.paths.markdown}`);
+  const result = {
+    ok: verified.skipped || verified.ok, command: "deploy", ...summary, sent, resumed: !!o.resume,
+    out: o.out, ...paths, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs,
+    addresses: plan.addresses, root: plan.seed.root, verified,
+  };
+  if (!result.ok) fail("VERIFY_FAILED", `the deployment is on the chain, but ${verified.failures.length} of ${verified.checks} verify checks failed, so no efs-deployment.json was written (${paths.verify} lists the failures):\n  ${verified.failures.join("\n  ")}`, EXIT.MISMATCH, result);
+  return result;
+}
+
+const feeFacts = (fee) => (fee.mode === "legacy"
+  ? { feeMode: fee.mode, gasPrice: fee.gasPrice.toString() }
+  : { feeMode: fee.mode, baseFeePerGas: fee.baseFee.toString(), maxFeePerGas: fee.tx.maxFeePerGas.toString(), maxPriorityFeePerGas: fee.tx.maxPriorityFeePerGas.toString(), ...(fee.multiplier ? { multiplier: fee.multiplier } : {}), ...(fee.stated ? { statedBaseFeePerGas: fee.stated.toString() } : {}) });
+const feeLine = (fee) => (fee.mode === "legacy" ? `legacy gasPrice ${fee.gasPrice} wei (${gwei(fee.gasPrice)})`
+  : fee.mode === "fixed-base-fee" ? `fixed base fee ${fee.baseFee} wei (${gwei(fee.baseFee)}) as the chain reports it${fee.stated !== null ? `, ${gwei(fee.stated)} stated` : ""}; maxFeePerGas ${gwei(fee.tx.maxFeePerGas)} (the larger), tip 0`
+  : `EIP-1559: base fee ${fee.baseFee} wei (${gwei(fee.baseFee)}) × ${fee.multiplier} + tip ${fee.tip} = maxFeePerGas ${fee.tx.maxFeePerGas}`);
+
+/** On a reservoir schedule: the state gas a mined transaction drew (stateGasOf) and the execution part, its gas used
+ *  less that. The execution part is what EIP-7825's cap counts; above the cap less the intrinsic cost it would not
+ *  run on a chain that enforces the split (anvil's amsterdam does not: it neither caps execution gas nor holds a
+ *  reservoir), so the journal and the gas table flag it. */
+async function splitStateGas(rpc, tx, cap, log, id) {
+  const sg = await stateGasOf(rpc, tx.hash);
+  if (!sg) { tx.stateGas = null; return; }
+  tx.stateGas = sg.stateGas;
+  tx.executionGas = tx.gasUsed - sg.stateGas;
+  tx.stateDiff = { freshSlots: sg.freshSlots, accounts: sg.accounts, codeBytes: sg.codeBytes };
+  tx.executionOverCap = tx.executionGas > cap;
+  if (tx.executionOverCap) log(`efs-deploy: WARNING: ${id}: execution gas ${n(tx.executionGas)} (gas used ${n(tx.gasUsed)} less ${n(sg.stateGas)} of state gas, ${sg.basis}) is above the ${n(cap)} cap: a chain that enforces EIP-7825 on execution gas would not run it`);
+}
+
+function mined(tx, r) {
+  tx.state = "mined";
+  tx.status = Number(r.status) === 1 ? "success" : "reverted";
+  tx.gasUsed = Number(r.gasUsed);
+  tx.effectiveGasPrice = r.effectiveGasPrice === undefined || r.effectiveGasPrice === null ? null : BigInt(r.effectiveGasPrice).toString();
+  tx.blockNumber = Number(r.blockNumber);
+  tx.blockHash = r.blockHash;
+}
+
+/** A resumed run starts by asking the chain about every transaction the journal still calls pending (or, from an
+ *  earlier --replace, replacing). A receipt completes it. A transaction the node still holds is waited for; with
+ *  --replace it is not: it is marked `replacing` and its step records the nonce to reuse and the fee floor
+ *  (`entry.replace`), so that at the step's turn the same step is sent again at that nonce with a higher fee
+ *  (`send`). One the node does not know is marked dropped when its nonce is still free (the step is then sent again,
+ *  with that same nonce, so at most one of the two can ever be mined) and replaced when the nonce was used by
+ *  something else. What the step needs is decided afterwards by the chain's state, not by this bookkeeping. */
+async function settle({ journal, rpc, pub, o, account, log }) {
+  for (const [id, entry] of Object.entries(journal.j.steps)) {
+    delete entry.replace;
+    for (const tx of entry.transactions) {
+      if (tx.state !== "pending" && tx.state !== "replacing") continue;
+      let r = await rpc.call("eth_getTransactionReceipt", [tx.hash]);
+      if (!r) {
+        const known = await rpc.call("eth_getTransactionByHash", [tx.hash]);
+        if (known && o.replace) {
+          tx.state = "replacing";
+          const floor = replaceFloor(tx);
+          const prev = entry.replace;
+          entry.replace = { nonce: tx.nonce, of: [...(prev?.of ?? []), tx.hash], floor: prev ? maxFloor(prev.floor, floor) : floor };
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is still pending on the node; --replace: the step will be sent again at nonce ${tx.nonce} with a fee of at least ${floorLine(entry.replace.floor)}`);
+        } else if (known) {
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is still pending on the node; waiting for it (run again with --resume --replace to send it again at the same nonce with a higher fee)`);
+          r = await waitReceipt({ rpc, pub, hash: tx.hash, step: id, sender: account.address, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs });
+        } else {
+          const latest = Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"]));
+          tx.state = latest > tx.nonce ? "replaced" : "dropped";
+          log(`efs-deploy: ${id}: ${tx.hash} from the earlier run is unknown to the node (${tx.state}: its nonce ${tx.nonce} is ${latest > tx.nonce ? "used" : "free"})`);
+        }
+      }
+      if (r) {
+        mined(tx, r);
+        log(`efs-deploy: ${id}: ${tx.hash} from the earlier run was mined in block ${tx.blockNumber} (${tx.status}, ${n(tx.gasUsed)} gas)`);
+      }
+      journal.save();
+    }
+    // a replacement is due only while one of the step's transactions is still pending
+    if (entry.replace && !entry.transactions.some((t) => t.state === "replacing")) delete entry.replace;
+  }
+}
+
+/** The least fee a replacement of `tx` may offer: each of its fee fields × 1.125 + 1 wei (nodes ask for a 10% bump;
+ *  12.5% clears every common rule). */
+export const bump = (x) => (BigInt(x) * 1125n + 999n) / 1000n + 1n;
+function replaceFloor(tx) {
+  return tx.gasPrice !== undefined ? { gasPrice: bump(tx.gasPrice).toString() } : { maxFeePerGas: bump(tx.maxFeePerGas).toString(), maxPriorityFeePerGas: bump(tx.maxPriorityFeePerGas).toString() };
+}
+function maxFloor(a, b) {
+  const out = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) out[k] = (BigInt(a[k] ?? 0) > BigInt(b[k] ?? 0) ? a[k] : b[k]);
+  return out;
+}
+const floorLine = (f) => (f.gasPrice !== undefined ? `gasPrice ${f.gasPrice} wei` : `maxFeePerGas ${f.maxFeePerGas} wei, tip ${f.maxPriorityFeePerGas} wei`);
+/** The fee of a replacement: what the fee reader gives now, raised field by field to the floor. */
+export function replacementFee(fee, floor) {
+  const up = (x, f) => (f !== undefined && BigInt(f) > x ? BigInt(f) : x);
+  if (fee.tx.type === "legacy") {
+    const gasPrice = up(fee.tx.gasPrice, floor.gasPrice);
+    return { ...fee, ceiling: gasPrice, tx: { type: "legacy", gasPrice }, gasPrice };
+  }
+  const maxFeePerGas = up(fee.tx.maxFeePerGas, floor.maxFeePerGas);
+  const maxPriorityFeePerGas = up(fee.tx.maxPriorityFeePerGas, floor.maxPriorityFeePerGas);
+  return { ...fee, ceiling: maxFeePerGas, tx: { type: "eip1559", maxFeePerGas, maxPriorityFeePerGas } };
+}
+
+/** The first block in which `address` holds code, or null when the node cannot say: searched back from `head` in
+ *  doubling steps, then halved. A node that keeps no state for an older block answers an error there; then null. */
+export async function creationBlock(rpc, address, head) {
+  const has = async (b) => (await rpc.call("eth_getCode", [address, hex(b)])) !== "0x";
+  try {
+    if (!(await has(head))) return null;
+    let hi = head;
+    let lo = null;
+    for (let step = 1; lo === null; step *= 2) {
+      const b = Math.max(0, hi - step);
+      if (!(await has(b))) lo = b; else if (b === 0) return { number: 0, hash: (await rpc.call("eth_getBlockByNumber", ["0x0", false])).hash }; else hi = b;
+    }
+    // code at hi, none at lo
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (await has(mid)) hi = mid; else lo = mid; }
+    return { number: hi, hash: (await rpc.call("eth_getBlockByNumber", [hex(hi), false])).hash };
+  } catch (e) {
+    if (e.transport) throw e;
+    return null;
+  }
+}
+
+/** The journal as the fixture's flat list (one row per step: its successful transaction), for deploymentDocument. */
+function journalRows(j, plan) {
+  const rows = [];
+  for (const step of plan.steps) {
+    const tx = j.steps[step.id]?.transactions.find((t) => t.status === "success");
+    if (tx) rows.push({ id: step.id, label: step.label ?? step.contract, txHash: tx.hash, blockNumber: tx.blockNumber, blockHash: tx.blockHash, gasUsed: tx.gasUsed, publication: tx.publication });
+  }
+  return rows;
+}
+
+/** gas-table.json and gas-table.md: per step of this run, the transactions that were mined (a reverted one counts:
+ *  it was paid for), the gas they used, what that costs at the chain's fee as read when the first run started, and
+ *  what was paid; on a reservoir schedule also the state gas and the execution part (computed from state diffs where
+ *  the node serves them). Totals, the largest transaction, and every transaction whose gas limit is above 2^24. */
+function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) {
+  const feePerGas = BigInt(j.fee.feePerGasWei);
+  const steps = [];
+  let largest = null;
+  const aboveCap = [];
+  const executionOverCap = [];
+  let stateGas = 0;
+  let stateKnown = true;
+  for (const step of runSteps) {
+    if (step.kind === "FACTORY") continue;
+    const entry = j.steps[step.id];
+    const txs = (entry?.transactions ?? []).filter((t) => t.state === "mined");
+    const gasUsed = txs.reduce((x, t) => x + t.gasUsed, 0);
+    const paid = txs.reduce((x, t) => x + BigInt(t.gasUsed) * BigInt(t.effectiveGasPrice ?? feePerGas), 0n);
+    const split = txs.length && txs.every((t) => t.stateGas !== undefined && t.stateGas !== null);
+    if (txs.length && !split) stateKnown = false;
+    const sg = split ? txs.reduce((x, t) => x + t.stateGas, 0) : null;
+    if (sg !== null) stateGas += sg;
+    for (const t of txs) {
+      if (!largest || t.gasUsed > largest.gasUsed) largest = { id: step.id, what: entry.what, gasUsed: t.gasUsed, gasLimit: Number(t.gasLimit), hash: t.hash };
+      if (BigInt(t.gasLimit) > BigInt(EIP7825_CAP)) aboveCap.push({ id: step.id, what: entry.what, gasLimit: Number(t.gasLimit), gasEstimate: t.gasEstimate === null ? null : Number(t.gasEstimate), gasUsed: t.gasUsed, stateGas: t.stateGas ?? null, executionGas: t.executionGas ?? null });
+      if (t.executionOverCap) executionOverCap.push({ id: step.id, executionGas: t.executionGas, hash: t.hash });
+    }
+    steps.push({
+      id: step.id, what: step.label ?? step.contract, kind: step.kind, contract: step.contract, ...(step.kind === "CREATE2" ? { runtimeBytes: step.runtimeBytes } : {}),
+      state: entry?.state ?? "not reached", transactions: txs.length, ...(txs.some((t) => t.unsimulated) ? { unsimulated: true } : {}),
+      ...(split ? { stateDiff: ["freshSlots", "accounts", "codeBytes"].reduce((m, k) => ({ ...m, [k]: txs.reduce((x, t) => x + (t.stateDiff?.[k] ?? 0), 0) }), {}) } : {}),
+      gasUsed: txs.length ? gasUsed : null,
+      stateGas: sg, executionGas: sg === null ? null : gasUsed - sg,
+      ...(sg === null && txs.some((t) => t.plannedStateGas !== undefined) ? { planned: { stateGas: txs.reduce((x, t) => x + (t.plannedStateGas ?? 0), 0), executionGas: txs.reduce((x, t) => x + Number(t.plannedExecutionGas ?? 0), 0), basis: txs[0].plannedStateBasis } } : {}),
+      gasLimit: txs.length ? txs.reduce((x, t) => Math.max(x, Number(t.gasLimit)), 0) : null,
+      costAtFeeWei: txs.length ? (BigInt(gasUsed) * feePerGas).toString() : null, paidWei: txs.length ? paid.toString() : null,
+      note: txs.some((t) => t.unsimulated) ? "sized from the reference: the node refused to estimate it (its cap), so it was sent without the node simulating it" : entry?.state === "done" && !txs.length ? `not sent: ${entry.recognised ?? "already on the chain"}` : entry?.state === "failed" ? `failed${entry.failure ? ` at ${entry.failure.at}` : ""}` : txs.some((t) => t.status === "reverted") ? "includes a reverted transaction" : undefined,
+    });
+  }
+  const totalGas = steps.reduce((x, s) => x + (s.gasUsed ?? 0), 0);
+  const reservoir = summary.gasLimitRule === "reservoir";
+  const totals = {
+    steps: steps.length, done: steps.filter((s) => s.state === "done").length, transactions: steps.reduce((x, s) => x + s.transactions, 0), gasUsed: totalGas,
+    costAtFeeWei: (BigInt(totalGas) * feePerGas).toString(), paidWei: steps.reduce((x, s) => x + BigInt(s.paidWei ?? 0), 0n).toString(), largest,
+    gasLimitAbove2to24: aboveCap,
+    ...(reservoir ? {
+      stateGas: stateKnown ? stateGas : null, executionGas: stateKnown ? totalGas - stateGas : null,
+      stateGasShare: stateKnown && totalGas ? Number((stateGas / totalGas).toFixed(4)) : null,
+      stateGasBasis: stateKnown ? "computed from each transaction's state diff (debug_traceTransaction prestateTracer): fresh slots × 97,920, accounts × 183,600, code bytes × 1,530; receipts carry no state gas" : "no measured split for this run: the node did not serve a state diff (debug_traceTransaction) for every transaction. stateGas and executionGas are null, not zero; a step's `planned` holds the split its gas limit was sized from (a simulation, a reference's measurement or the static bound)",
+      executionOverCap,
+    } : {}),
+  };
+  const wallMs = j.runs.reduce((x, r) => x + (r.wallMs ?? 0), 0);
+  const doc = {
+    schema: GAS_TABLE_SCHEMA, releaseDigest: summary.releaseDigest ?? null, chainId: j.chainId, planHash: j.planHash, factory: j.factory, owner: j.owner,
+    measuredAt: { client: summary.client ?? null, firstBlock: summary.atBlock, chainId: j.chainId, hardfork: o.hardfork },
+    chain: { feeSchedule: o.feeSchedule, hardfork: o.hardfork, txGasCap: o.txGasCap, blockGasLimit: summary.blockGasLimit, gasLimitRule: summary.gasLimitRule },
+    fee: { ...j.fee, note: "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice" },
+    runs: j.runs.length, wallMs, totals, steps,
+  };
+  const row = (c) => `| ${c.join(" | ")} |`;
+  const md = [
+    `# Deployment gas: chain ${j.chainId}`,
+    "",
+    `Plan \`${j.planHash}\`, factory \`${j.factory}\`, fee schedule ${o.feeSchedule}, hardfork ${o.hardfork}. Fee: ${j.fee.line}.`,
+    `Cost is gas used × ${feePerGas} wei (at ${j.fee.feePerGas} a gas), in units of 10^18 wei. Paid is what the receipts say was charged.`,
+    ...(reservoir ? [stateKnown ? `State gas is computed from each transaction's state diff (fresh slots × 97,920, accounts × 183,600, code bytes × 1,530); execution is gas used less state gas, the part EIP-7825's ${n(o.txGasCap ?? EIP7825_CAP)} cap counts.` : `No measured split for this run: the node did not serve a state diff for every transaction, so state gas and execution show "-" where it is missing. gas-table.json gives each such step the planned split its gas limit was sized from.`] : []),
+    ...(j.fee.note ? [`Note: ${j.fee.note}.`] : []),
+    "",
+    row(["Step", "What", "Txs", "Gas limit", "Gas used", ...(reservoir ? ["State gas", "Execution"] : []), `Cost at ${j.fee.feePerGas}`, "Paid", "Note"]),
+    row(["---", "---", "---:", "---:", "---:", ...(reservoir ? ["---:", "---:"] : []), "---:", "---:", "---"]),
+    ...steps.map((s) => row([s.id, s.what, s.transactions, s.gasLimit === null ? "-" : n(s.gasLimit), s.gasUsed === null ? "-" : n(s.gasUsed), ...(reservoir ? [s.stateGas === null ? "-" : n(s.stateGas), s.executionGas === null ? "-" : n(s.executionGas)] : []), s.costAtFeeWei === null ? "-" : eth(s.costAtFeeWei), s.paidWei === null ? "-" : eth(s.paidWei), s.note ?? ""])),
+    row(["**Total**", `${totals.done} of ${totals.steps} steps done`, totals.transactions, "", n(totals.gasUsed), ...(reservoir ? [totals.stateGas === null ? "-" : n(totals.stateGas), totals.executionGas === null ? "-" : n(totals.executionGas)] : []), eth(totals.costAtFeeWei), eth(totals.paidWei), ""]),
+    "",
+    `Largest transaction: ${largest ? `${largest.id} (${largest.what}), ${n(largest.gasUsed)} gas used of a ${n(largest.gasLimit)} limit` : "none"}.`,
+    `Transactions with a gas limit above 16,777,216: ${aboveCap.length ? aboveCap.map((t) => `${t.id} (${n(t.gasLimit)})`).join(", ") : "none"}.`,
+    ...(reservoir && totals.stateGasShare !== null ? [`State gas: ${n(totals.stateGas)} of ${n(totals.gasUsed)} (${(totals.stateGasShare * 100).toFixed(1)}%). Execution above the cap: ${executionOverCap.length ? executionOverCap.map((t) => `${t.id} (${n(t.executionGas)})`).join(", ") : "none"}.`] : []),
+    `Wall time: ${(wallMs / 1000).toFixed(1)} s over ${j.runs.length} run(s).`,
+    "",
+  ].join("\n");
+  const paths = { json: join(o.out, "gas-table.json"), markdown: join(o.out, "gas-table.md") };
+  writeFileSync(paths.json, toJSON(doc));
+  writeFileSync(paths.markdown, md);
+  return { totals, wallMs, runs: j.runs.length, paths };
+}
+
+// ---- CLI -----------------------------------------------------------------------------------------------------------
+
+const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
+const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
+/** A flag that may be followed by a value. */
+const OPTIONAL = ["fixed-base-fee"];
+const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
+  --rpc URL                  the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable (a provider URL carries an API
+                             key: keep it out of shell history). Not loopback: only --chain-id 11155111 (Sepolia) or
+                             14853 (Humanode Testnet 5), checked before anything is fetched
+  --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
+                             with --owner and no key computes every address that follows from that owner. Off
+                             loopback, one of the 20 public anvil/hardhat accounts is refused as owner or signer
+  --key-file PATH            the signing key, in a file only its owner can read (mode 600), kept outside this
+                             repository (refused inside it unless git ignores it). Else the EFS_DEPLOY_KEY variable,
+                             for CI or a secrets manager; do not type it (it lands in shell history)
+  --factory auto|arachnid|safe|0x…     default auto: Arachnid's proxy when it is on the chain, else Safe's.
+                             With this build, Humanode Testnet 5 (14853) needs --factory arachnid. There auto names
+                             the Safe factory, which is refused before anything is sent until the registry takes its
+                             factory as a constructor value. Humanode mainnet (5234) has no Arachnid proxy and cannot
+                             be deployed with this build at all.
+  --fee-schedule prague|amsterdam|shanghai   default prague        --hardfork NAME   default: the fee schedule's name
+  --tx-gas-cap N             the per-transaction cap (default 16,777,216; 30,000,000 with --fee-schedule shanghai).
+                             prague and shanghai: no transaction's gas limit is above it; the tool holds this itself
+                             and never trusts the node to refuse. amsterdam: it bounds execution gas only (EIP-8037):
+                             a limit is eth_estimateGas × margin, never clamped at it, at most the block gas limit
+  --tx-gas-ceiling N         a sanity check: --tx-gas-cap may not be above it. Humanode refuses a transaction above
+                             52,000,000 gas; on its two chains the ceiling is 48,000,000 unless this raises it
+  --gas-margin 1.25          gas limit = eth_estimateGas × margin, or the cap when that is lower and the bare estimate
+                             fits; a step whose estimate is above the cap or the block gas limit is not sent
+  --fee-multiplier 2         maxFeePerGas = base fee × multiplier + tip
+  --priority-fee WEI         the tip. Required on an RPC that is not loopback when blocks carry a base fee (1 gwei,
+                             1000000000, suits Sepolia); on loopback the node's eth_maxPriorityFeePerGas, else 0
+  --fixed-base-fee [WEI]     the base fee is a constant of the chain, changed only by an upgrade: the chain's current
+                             base fee is read and offered with no tip (the larger of it and WEI, when WEI is given).
+                             Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
+                             total cost can move by a large factor at any runtime upgrade.
+  --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
+  --size-from-reference      on a node that refuses to estimate above a cap (publicnode's Sepolia: 50,000,000): send a
+                             step it will not estimate with its limit from the measured reference of this release,
+                             without the node simulating it (a revert would be paid for). Off by default: without it
+                             such a run is refused before anything is sent (ESTIMATE_CAP)
+  --accept-weak-estimate     off loopback, a weak estimate (steps counted at their lower bound, a reference of
+                             another schedule or release) is refused unless this is given
+  --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
+                             state gas where the node has no debug_traceCall (default by schedule:
+                             deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
+  --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else out/ of this checkout. Any other RPC: only the
+                             committed artifacts/ of this checkout (the default there), each unit checked against
+                             release/release.json; another directory is refused before anything is fetched
+  --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
+  --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
+  --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
+  --replace                  with --resume: a transaction left pending (NOT_MINED) is not waited for; its step is
+                             sent again at the same nonce with each fee at least the old × 1.125 + 1 wei, and
+                             whichever of the two is mined is the step's
+  --no-verify                skip the verify checks: loopback only; the manifest stays efs-deployment.unverified.json
+                             until a --resume without it verifies it       --json      one JSON object on stdout
+  --${LIVE_FLAG}   required to send to an RPC that is not loopback
+  exit: 0 ok, 1 a verify check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure`;
+
+function parseCli(argv) {
+  if (!argv.length || argv.includes("--help") || argv.includes("-h")) throw new FixtureError("USAGE", USAGE, EXIT.USAGE);
+  const o = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--") continue; // pnpm run passes it through
+    const k = a.startsWith("--") ? a.slice(2) : null;
+    if (k && FLAGS.includes(k)) { o[k] = true; continue; }
+    if (k === "key" || k?.startsWith("key=")) throw new FixtureError("USAGE", `unknown option ${JSON.stringify(a.split("=")[0])} (the signing key is never given on the command line: use EFS_DEPLOY_KEY or --key-file)\n${USAGE}`, EXIT.USAGE);
+    if (k && OPTIONAL.includes(k)) { o[k] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : true; continue; }
+    // never echo what may be a key: a name with "key" in it is shown without its value, 64 hex digits not at all
+    const shown = /key/i.test(a) ? a.split("=")[0] : /[0-9a-fA-F]{64}/.test(a) ? "(an argument of 64 hex digits, not shown)" : a;
+    if (!k || !VALUES.includes(k)) throw new FixtureError("USAGE", `unknown option ${JSON.stringify(shown)}${/key/i.test(a) ? " (the signing key is never given on the command line: use EFS_DEPLOY_KEY or --key-file)" : ""}\n${USAGE}`, EXIT.USAGE);
+    if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) throw new FixtureError("USAGE", `${a} needs a value`, EXIT.USAGE);
+    o[k] = argv[++i];
+  }
+  return o;
+}
+
+async function main() {
+  const json = process.argv.includes("--json");
+  const log = json ? (...a) => console.error(...a) : (...a) => console.log(...a);
+  const print = (obj) => process.stdout.write(`${JSON.stringify(obj, (_, v) => (typeof v === "bigint" ? v.toString() : v))}\n`);
+  try {
+    const o = parseCli(process.argv.slice(2));
+    if (o.seed && o["no-seed"]) throw new FixtureError("USAGE", "--seed and --no-seed: give one", EXIT.USAGE);
+    // the tests' hooks: EFS_DEPLOY_TEST_KILL=<step id>:<before-send|after-send|after-step> ends this process with SIGKILL
+    // there; EFS_DEPLOY_TEST_NO_DEBUG=1 never sends debug_traceCall or debug_traceTransaction, like a public endpoint
+    const [killStep, killAt] = (process.env.EFS_DEPLOY_TEST_KILL ?? "").split(":");
+    // the key and the RPC URL leave this process's environment once read: no child process (git, ps) gets them
+    const env = { EFS_DEPLOY_KEY: process.env.EFS_DEPLOY_KEY };
+    const rpc = o.rpc ?? process.env.EFS_DEPLOY_RPC;
+    delete process.env.EFS_DEPLOY_KEY;
+    delete process.env.EFS_DEPLOY_RPC;
+    const result = await deploy({
+      env, rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
+      txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,
+    });
+    if (json) print(result);
+    process.exitCode = EXIT.OK;
+  } catch (e) {
+    const fe = e instanceof FixtureError ? e : new FixtureError("FAILURE", e.stack ?? e.message, EXIT.FAILURE);
+    if (json) print({ ok: false, command: "deploy", error: { code: fe.code, message: fe.message, exitCode: fe.exitCode, details: fe.details } });
+    else console.error(fe.code === "USAGE" ? fe.message : `efs-deploy: ${fe.code}: ${fe.message}`);
+    process.exitCode = fe.exitCode;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

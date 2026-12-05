@@ -613,6 +613,72 @@ Newly done in the list release (items 49 to 59):
 - **The `Index.sol` comment on the later row** (item 50) and **the gateway's header comment on a first segment starting
   `0x`** (item 55): both now say what the code does.
 
+**Found by the 2026-12-04 audit** (three independent audits of main `b2b7e21`: the kernel, ingress, control and
+registry; the index and readers; the gateway and tools). No finding lets an unprivileged author, relayer, Type owner
+or reader admit content as another principal, change an admitted row, leave partial state after a refusal, or stop a
+Realm. Each kernel finding below was written as a test by the auditor and run unmodified by an independent verifier;
+the tests are in `test/known/`, one file per finding. **Those tests pin today's wrong behaviour: a pass there is not
+a passing gate, and each fix must invert its test in the same change.** No fix is made here: every one moves a code
+hash the execution set pins.
+
+Gates (each blocks freezing a Realm; both are one-way doors and want a ruling first):
+
+- **K-1. A Realm with the signed lane (b1) cannot be frozen with the canary the design names**
+  (`test/known/K1_FreezeSignedCanary.t.sol`). Design §8.10 step 7 asks the signed lane's canary to publish a
+  `realm-notice/1` `frozen` notice, but `RealmNoticeRule` admits `frozen` and `migration` only from the controller's
+  contract principal, and a signed-lane author is always a key principal: the freeze reverts `E_CANARY(1)`, and it
+  also refuses to drop b1. Two things do pass and should not be what a freeze relies on: a `successor` notice signed
+  by the final set's `noticePrincipal`, and a signed canary that publishes NO record (`RealmController._signedCanary`
+  reads word `a` of the first admission row without its kind, so one BIND at the native canary's record satisfies
+  it). Switching b1 off in an earlier revision and then freezing native-only is not an answer: it kills the lane the
+  canary exists to prove. The controller's own suite missed this because it registers an accept-everything rule for
+  the notice Type. The ruling needed is what a lane canary publishes: (1) let a key the owner names also publish
+  `frozen`; (2) a notice kind of its own, "this lane works", that any key may publish and that claims nothing
+  (recommended: the lane is proved before the freeze and only the controller can ever announce one); (3) no signed
+  canary (not recommended). Whatever the ruling: `_signedCanary` requires the first row's kind to be PUBLISH, and the
+  controller suite registers the real rule. What moves: `RealmController` (in the execution set; for a new Realm its
+  init code hash is a genesis argument, so the genesis addresses move); with choice (1) or (2) also
+  `RealmNoticeRule`, whose code hash is the notice Type's rule id, so the notice Type id and everything that pins it.
+- **K-2. A CUSTOM (grade 2) Type registered before a chain-id change is dead after the Realm accepts the new id**
+  (`test/known/K2_CustomTypeAfterChainChange.t.sol`). `TypeRegistry._bindingId` folds `block.chainid` into a row
+  written once at registration; `DescribedTypeRule` recomputes it at every acceptance and refuses a difference
+  (`E_BINDING(10)`); `registerDescribed` returns early for an existing row, so a fresh binding signature repairs
+  nothing. After the supported chain-acceptance change (design §8.9) NATIVE and STRUCTURAL Types write again and
+  every grade-2 Type is refused for good. Two fixes: the registry rewrites the binding id of an existing grade-2 row
+  on a valid binding signature for the current chain id (moves the registry implementation only; each creator must
+  act, and a lost key leaves the Type dead); or the wrapper binds to the Realm's origin instead of the chain (moves
+  `DescribedTypeRule`'s code hash, which is the rule id inside every grade-1 and grade-2 Type id, so it must precede
+  the first persistent Realm).
+
+For the next release that changes the kernel (small; each moves `LedgerCore`'s pinned hashes and so the execution
+set):
+
+- **K-3. After a transition expires, anyone can restart its cooldown from the current block**
+  (`test/known/K3_AbortRestartsCooldown.t.sol`). `abortTransition` has no controller gate (by design, so anyone can
+  clear an expired transition) and counts the cooldown from `block.number`, where the two lazy-expiry sites count
+  from the deadline. The controller loses `beginTransition` (the write pause) for up to `maxTransitionBlocks`, once
+  per expired transition; activation itself is not blocked. Fix: when the deadline has passed, the cooldown ends at
+  `deadline + maxTransitionBlocks`.
+- **K-4. Two refusals are untyped panics** (`test/known/K4_LimitsAndGasPanics.t.sol`). (a) `LedgerIngress._accept`
+  computes `gasleft() - kernelTail` unguarded, so a publication that reaches its first rule with less than
+  `kernelTail` gas answers `Panic(0x11)` where `E_GAS` belongs (a window about `kernelTail × 64/63` wide just under
+  the first gas that answers `E_GAS`); a panic has no retry class, `E_GAS` is "resubmit". Fix: compute the available
+  gas as zero there, as `_final` does. (b) `limits.maxRefs` only sizes the publication's reference buffer and no
+  activation checks it: with `maxRefs = 1` a lone two-reference PUBLISH answers `Panic(0x32)` while the same leaf
+  behind a CREATE is admitted. Fix: a typed per-leaf check against the limit, and domain checks for `maxRefs` and
+  `witnessRetention` at activation (read, not run: design §4.2 says 0 and 3..255 are refused for the latter).
+- **K-5. An implementation with another hot ABI id can be activated over a kept index**
+  (`test/known/K5_KeptIndexHotAbi.t.sol`). The hot-ABI membership check exists only on the new-index path; the
+  kept-index path returns before it, and the superset rule of design §8.3 step 5g is implemented nowhere. A missing
+  check: no broken read or write is shown. Fix: when the implementation changes, its supported list must contain
+  every id of the current revision's implementation.
+
+Not concrete, recorded so they are not rediscovered: `CodeScan` walks `0xEF`-prefixed code other than the 23-byte
+designator as legacy code (none can exist under EIP-3541; refusing any runtime that starts `0xEF` is cheap
+hardening before a fork admits EOF); the final floor is checked before the kernel's own O(n) memory growth (a whole
+revert, never partial state; not measured); `E_INDEX_GAS(0, 0)` and `E_WORK_MODEL(1, 0)` are gas shortages with
+unhelpful arguments.
+
 **Open:**
 
 - **Model the kernel's n² term, together with the long-tier rows, at the next regeneration** (item 57). The model's
@@ -3211,6 +3277,280 @@ with the same runtime and records `"anvil_setCode"`. The runtime is read from th
 (14-byte prologue, then 69 bytes). `verify` compares it with `test/harness/doubles/Factory.sol`'s `RUNTIME` (now
 equal; see HARNESS-BUG below).
 
+The factory is a parameter of the plan: `buildPlan({ factory })` takes `arachnid` (the default, and the committed
+`deploy/plan.json`), `safe` or an address, and every CREATE2 address follows from it (`FACTORIES`, `factoryOf` in
+`tools/deploy-plan.mjs`). The Safe singleton factory `0x914d7Fec6aaC8cd542e72Bca78B30650d45643d7` has the same
+calling convention and, read on Sepolia and on Humanode Testnet 5 on 2026-12-04, the same 69 bytes of runtime, so
+both are pinned to the one code hash. The fixture itself only ever creates Arachnid's.
+
+**The registry names one factory.** `TypeRegistry.FACTORY` is a constant in the contract, Arachnid's address, and a
+described NATIVE registration reverts `E_INSTANCE` unless the rule instance is `CREATE2(FACTORY, 0, initcode)`. So a
+plan through any other factory creates every contract and then fails at the first registration (G21.0). This was
+measured on a local chain with only the Safe factory: 51 steps and 67,073,341 gas were spent before the failure. The
+plan records which known factories the registry admits (`plan.local.registryFactory`, found by searching the
+registry's runtime for the address as a PUSH20), and the network deployer refuses such a plan before it sends
+anything. Until the contract takes its factory as a parameter, a Realm with Types needs Arachnid's proxy on the chain.
+
+## The network deployer (`tools/efs-deploy.mjs`)
+
+The same plan, run against a JSON-RPC endpoint instead of the fixture's own anvil. It imports the plan
+(`buildPlan`), the step semantics (`runPlanSteps`), the manifest (`deploymentDocument`, `expectedDocument`) and the
+checks (`verifyChain`) from the fixture tools; what it adds is what a real chain needs.
+
+```text
+node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x…
+     --out deploy-out/<chain> [--owner 0x…] [--factory auto|arachnid|safe|0x…]
+     [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]
+     [--tx-gas-cap N] [--tx-gas-ceiling N] [--gas-margin 1.25] [--fee-multiplier 2] [--priority-fee WEI]
+     [--fixed-base-fee [WEI]] [--receipt-timeout 180] [--poll-ms 1000] [--gas-reference FILE] [--artifacts DIR]
+     [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--size-from-reference]
+     [--accept-weak-estimate] [--dry-run] [--no-verify] [--json] [--i-understand-this-is-a-live-network]
+```
+
+- **Loopback only, unless told.** A transaction is sent to an RPC that is not `127.0.0.0/8`, `::1` or `localhost`
+  only with `--i-understand-this-is-a-live-network`. Without it the tool stops before any request. `--dry-run`
+  reads the chain and sends nothing, on any RPC. A loopback port that tunnels to a network cannot be told apart.
+- **Two networks only.** This preview build accepts an RPC that is not loopback only for chain 11155111 (Sepolia)
+  and 14853 (Humanode Testnet 5). `--chain-id` is checked first, with no request; any other id (Ethereum mainnet,
+  1, among them) is refused before anything is fetched, and the node's `eth_chainId` must then answer the id given.
+  Loopback takes any chain id.
+- **The RPC URL** is `--rpc`, or the `EFS_DEPLOY_RPC` variable when `--rpc` is not given (`--rpc` wins when both
+  are): a provider's URL carries an API key, and a variable keeps it out of the shell history. Only the origin of a
+  URL that is not loopback is ever written down (log, journal, manifest, `verify.json`). The tool removes
+  `EFS_DEPLOY_KEY` and `EFS_DEPLOY_RPC` from its environment once read, and no child process it starts (`git`,
+  `ps`) gets either.
+- **Test switches.** `EFS_DEPLOY_TEST_KILL`, `EFS_DEPLOY_TEST_NO_DEBUG` and `EFS_DEPLOY_TEST_ESTIMATE_CAP=N` (the
+  tool's own RPC layer answers `eth_estimateGas` with Geth's cap error whenever the true estimate is above N, and the
+  cap probe runs on loopback) exist for the tests and work only on a
+  loopback RPC; set with any other RPC, the run is refused before anything is fetched.
+- **The key** comes from `--key-file` or from `EFS_DEPLOY_KEY`, never from the command line, and is in no log,
+  journal or manifest. Keep it in `~/.config/efs/deploy.key`, mode 600 (`mkdir -p ~/.config/efs`, write the 64 hex
+  digits into the file, `chmod 600 ~/.config/efs/deploy.key`). A key file that other users can read is refused, and
+  so is one inside this repository that git does not ignore (it could be committed); `.gitignore` ignores `*.key`
+  and `/deploy-out/`. `EFS_DEPLOY_KEY` is for CI or a secrets manager that sets the variable; typed on a command line
+  it lands in the shell history. On an RPC that is not loopback, a signer or `--owner` that is one of the 20
+  accounts of the public anvil/hardhat mnemonic (`test test … junk`, m/44'/60'/0'/0/0 to 19, the fixture key among
+  them) is refused before anything is fetched, on a dry run too (`PUBLIC_KEY`): anyone holds those keys, so anyone
+  could take over the Realm. An argument that looks like a key is not echoed in an error.
+  `--owner` defaults to the key's address and, when given, must be it: the owner holds the controller, signs the
+  thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
+  no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
+  so the descriptor blobs (G11), the registrations (G21) and the plan hash it shows are not the deployment's.
+- **The artifacts.** On an RPC that is not loopback the plan is built only from this checkout's committed
+  `artifacts/` directory (the release layout), and every unit's creation and runtime code is checked against its
+  hashes in `release/release.json` as it is read, so the manifest's `releaseDigest` is true of what was deployed.
+  That is the default there; `--artifacts` naming any other directory, or `EFS_ARTIFACTS_DIR` pointing elsewhere,
+  is refused before anything is fetched. On loopback `--artifacts` keeps its default: `$EFS_ARTIFACTS_DIR`, else
+  `out/`. The committed set builds the same plan as `out/` (the same plan hash).
+- **The methods it sends** are a fixed list of reads plus `eth_sendRawTransaction`. No signing method and no node
+  admin method (`anvil_*`, `evm_*`) is on it; a dry run and the verify pass drop `eth_sendRawTransaction` too. The
+  reads include `debug_traceCall` and `debug_traceTransaction`, used only for state gas (below) and only where the
+  node serves them.
+- **The factory** must already be on the chain. `auto` takes Arachnid's proxy when it holds code, else the Safe
+  singleton factory, else stops. The runtime code hash is compared with the pinned one before anything is sent. The
+  tool never creates a factory. See "The registry names one factory" above: with this build only Arachnid's works,
+  and a plan through any other factory is refused with `FACTORY_REGISTRY` before anything is sent (`--stop-after`
+  a step before G21 runs the creations alone, for a rehearsal).
+- **Fees.** With a base fee in the latest block: `maxFeePerGas = base fee × --fee-multiplier + tip`, read again for
+  every transaction. On an RPC that is not loopback the tip must be given with `--priority-fee WEI` (1 gwei,
+  `--priority-fee 1000000000`, is a sensible value for Sepolia): without it the run stops before anything is sent,
+  because a public node may answer a tip of a few wei and a transaction may then never be included. On loopback the
+  tip is `--priority-fee` or the node's `eth_maxPriorityFeePerGas`; a node without that method gets a tip of 0, and
+  the log says so. The log always states the tip and where it came from. `--fixed-base-fee [WEI]` is for a chain whose base fee
+  is a constant changed only by an upgrade: the chain's current base fee is read and offered with no tip, or WEI when
+  that is larger; never WEI alone. Without a base fee: legacy `gasPrice` from `eth_gasPrice`.
+- **Gas on prague and shanghai.** Each limit is `eth_estimateGas × --gas-margin` (1.25), or the cap when that is
+  lower and the bare estimate fits. The cap is `--tx-gas-cap`: 16,777,216 (EIP-7825) by default, 30,000,000 with
+  `--fee-schedule shanghai`, never above the block gas limit. The tool holds the cap itself on what it signs; it
+  does not rely on the node to refuse. A step whose estimate is above the cap is not sent (`GAS_CAP`).
+- **Gas on amsterdam** (EIP-8037's reservoir; `gasLimitFor`, the SDK's rule). The 16,777,216 cap counts execution
+  gas only; state gas is paid from the part of the limit above it. For each step the tool needs the state part:
+  from the node's simulation of the call (`debug_traceCall`, prestateTracer in diff mode: fresh slots × 97,920,
+  created accounts × 183,600, code bytes × 1,530), else the measured split of the same step in the reference
+  (below), else, for a creation, its account and code deposit. Then execution = max(estimate − state, the
+  reference's execution) and total = max(estimate, the reference's total). The step is refused unsent (`GAS_CAP`)
+  if execution is above the cap or total is above min(2^32 − 1, the block gas limit). The limit is
+  max(estimate × 1.25, total × 1.15) and, when that is above 2^24, at least 2^24 + 1.15 × state. Rewrites of
+  existing slots count as execution. Exactly 2^24 of execution is sent; one more is refused.
+- **The whole plan is checked first.** Before the journal is opened, every remaining step that the reference
+  measured is checked against the cap: on amsterdam, a step whose measured split (a reference of this release and
+  schedule) has execution above the cap, or a total above the block gas limit; on prague and shanghai, a step whose
+  measured total is above the cap or the block gas limit. Any such step stops the run with `GAS_CAP` before anything
+  is sent, one message listing every one of them, so the steps before it are never paid for. A dry run reports the
+  same (`overCap`) without failing. A step the reference does not measure is still checked at its turn, unsent.
+- **No `debug_traceCall`.** Most public endpoints do not serve it. Then a call's state gas can only come from a
+  reference of the same schedule, so before the journal is opened the tool checks every call step of the run: one
+  with no measured split that may be above the cap (not in the reference, a reference of another schedule, or a
+  measured total above the cap) stops the run with `STATE_GAS_UNKNOWN`, listing the steps, and nothing is sent. A
+  dry run reports the same without failing. A creation with no split still uses its static bound; a constructor that
+  writes many slots could then read as over the cap and be refused at its turn.
+- **The reference.** `--gas-reference FILE` is a rehearsal's `gas-table.json`, a fixture journal or
+  `gas/report.json`. By default: `deploy/gas-amsterdam.json` on amsterdam, `gas/report.json` otherwise.
+  `deploy/gas-amsterdam.json` is measured, not generated: the gas table of a run on a fork of Sepolia under
+  `--hardfork amsterdam`, with each step's state and execution split; its `origin` says where it came from. It must
+  be measured again after any change to a contract's code, the seed or the plan's steps: rerun that rehearsal and
+  copy its `gas-table.json`. The table names the release it was measured on (`releaseDigest`,
+  sha256 of `release/release.json`, which every gas table the tool writes carries). The tool uses a reference's state
+  and execution split only when that digest is its own checkout's: a split measured on other code could be too
+  generous with state gas and hide execution gas from the cap check. A reference of another release, or one that
+  names none, keeps its per-step totals for the estimate and loses its split, so on a node without
+  `debug_traceCall` the run stops with `STATE_GAS_UNKNOWN` before anything is sent. `pnpm release:check` fails when
+  a creation it measured has another contract or code size than the plan, or when one of its steps is not in the
+  plan. When the committed reference names another release it prints a `WARNING` and still passes: a release is not
+  held for a rehearsal that needs a fork of Sepolia (about 16 minutes, a Sepolia RPC to read from). The warning
+  means the next Sepolia deployment needs the amsterdam rehearsal run again on that release first. A creation row
+  whose code differs is skipped by the tool (its static bound is used instead).
+- **A node that caps `eth_estimateGas`.** Some public endpoints refuse to estimate a transaction above a cap: on
+  2026-12-05 most of publicnode's Sepolia backends (Geth 1.17.9) answered any estimate above 50,000,000 with
+  `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}` and no revert data, and a few did so
+  above 16,777,216; Alchemy and Tenderly's public gateway had no cap. G22.big.0 needs about 59.3M, so on such an
+  endpoint a run would stop at about step 70 after roughly 600M gas was paid. So, on an RPC that is not loopback and
+  a reservoir schedule, before the journal opens the tool asks `eth_estimateGas` 8 times for a creation that writes
+  enough fresh slots (`tools/state-gas-probe.mjs` `probeCode`) to need about as much gas as the largest step left,
+  sending nothing, and records the tries, the refusals and the smallest cap seen (`estimateCapProbe`). If any try is
+  refused with a cap and a step left needs more than it, the run stops with `ESTIMATE_CAP`, naming the cap and the
+  steps (a dry run reports it). Use an endpoint without the cap. A probe that fails any other way says it could not
+  probe and the run goes on. A step whose estimate is refused with the cap later in a run (a load-balanced endpoint
+  can pass the probe by luck) is asked three more times, then stops unsent with `ESTIMATE_CAP`: run again with
+  `--resume` against another endpoint of the same chain (the journal records the chain, salt, owner, factory, fee
+  schedule and plan, not the RPC URL). Any other estimate error is `ESTIMATE`, as before: a revert is never sized
+  around.
+- **`--size-from-reference`** (off by default) accepts such a node: the up-front check then requires every step above
+  the cap to have a measured split in a reference of this release, else `ESTIMATE_CAP`; and a step the node still
+  refuses to estimate after the four tries gets its limit from the reference's measured total (and its state and
+  execution split), with `gasEstimate: null`, `unsimulated: true` and a `gasLimitRule` that says so in the journal, a
+  log line, and a note in the gas table. What it gives up: such a step is sent without this node having simulated
+  it, so a revert would be paid for. The plan is deterministic and was rehearsed on a fork, and the proof step still
+  stops the run early, but an endpoint without the cap is the better choice for a live run. Geth also refuses a
+  transaction whose gas limit × fee is above `--rpc.txfeecap` (1 ETH by default): the largest limit, 76.5M gas, is
+  refused there above about 13 gwei `maxFeePerGas` (the tool reports `REFUSED`); at a 1 gwei tip that is no issue,
+  and the endpoints without the estimate cap had neither cap.
+- **The proof step.** The first transaction whose limit is above 2^24 is a hard checkpoint: the log names it, the
+  journal records it as `proofStep`, and the run waits for its receipt. If it is not mined or it reverts, the run
+  stops with `PROOF_STEP` and sends nothing more. A journal that already holds a mined one has had its proof.
+- **Funds.** Before the first transaction the plan's gas is estimated on the target schedule (the reference; a step
+  it lacks counts its lower bound, and a reference of another schedule is only a floor). The log states two
+  figures: the expected cost (the gas at base fee + tip) and the balance required: the gas at the most a
+  transaction offers (`maxFeePerGas`, or `gasPrice`) × 1.25. A signer holding less than the balance required stops
+  the run with the shortfall (`FUNDS`). Each transaction is checked again against its own limit × `maxFeePerGas`.
+  On an RPC that is not loopback a weak estimate (steps counted at their lower bound, a reference of another
+  schedule, or a reference whose split is not trusted) stops the run before anything is sent (`WEAK_ESTIMATE`)
+  unless `--accept-weak-estimate` is given; a dry run lists what would stop the run in `wouldStop`.
+- **Which steps.** `--no-seed` runs the plan without the sample files: the root folder is still published (G22.root),
+  and verify checks it alone; the manifest records `seed.sampleFiles: false`. `--stop-after STEP` stops after that
+  step and writes the journal and gas table but no manifest and no verify (the result says `partial`).
+- **The journal** (`journal.json`) gets each transaction before it is sent: its hash is known once it is signed.
+  A receipt completes the entry. `--resume` first settles what the journal calls pending (mined, still in the
+  node's pool, dropped, or replaced), then walks the plan again. Every step is looked for on the chain first, so
+  nothing is sent twice: a creation whose address holds the planned code is skipped and one that holds other code
+  stops the run; the genesis call, the activations, the listings, the registrations and the seed publications are
+  each recognised from the ledger's own state. A resumed run with another chain, salt, owner, factory, fee schedule
+  or plan is refused.
+- **Receipts** are waited for with a bounded poll. The node not answering for 30 seconds is `NODE_UNREACHABLE`
+  (nothing is known; resume later). The node answering with no receipt until `--receipt-timeout` is `NOT_MINED`,
+  with what the node knows about the transaction, the head and the signer's nonces.
+- **A stuck transaction.** A run that stops with `NOT_MINED` (`step G…: the node answers, but 0x… has no receipt
+  after 180 s`) left a transaction that the node holds but no block takes, usually because its fee is now below what
+  blocks are paying. Look the hash up on a block explorer. If it is pending there too, run the same command again
+  with `--resume --replace`:
+
+  ```sh
+  node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+    --fee-schedule amsterdam --priority-fee 1000000000 --out deploy-out/sepolia --i-understand-this-is-a-live-network \
+    --resume --replace
+  ```
+
+  `--replace` (only with `--resume`) does not wait for a transaction the journal calls pending: the same step is
+  sent again at the same nonce, offering at least the old `maxFeePerGas` and `maxPriorityFeePerGas` (or `gasPrice`)
+  × 1.125 + 1 wei each, and at least what the chain asks now. The new transaction is in the journal before it is
+  sent, with `replaces: <old hash>`. Then the run waits for either: whichever is mined is the step's, the other is
+  marked `replaced`. Only one can be mined (one nonce), and a step already done on the chain is never sent again.
+  A larger `--priority-fee` raises the new offer further. `--resume` without `--replace` waits for the old one.
+- **Afterwards** it writes the manifest (the `efs-deployment/1` shape the SDK reads, valid against the schema) and
+  `expected.json` under temporary names, `efs-deployment.unverified.json` and `expected.unverified.json`, runs every
+  `verify` check against them with reads only, and renames them to `efs-deployment.json` and `expected.json` only
+  when every check passes. When a check fails, both temporary files are deleted and `verify.json` lists the
+  failures (`VERIFY_FAILED`): an `efs-deployment.json` in `--out` is always a verified one. `--no-verify` is refused
+  on an RPC that is not loopback; on loopback it leaves `efs-deployment.unverified.json`, and a later `--resume`
+  without `--no-verify` verifies it and gives it its name. The gas cap probe, which sends a
+  transaction, is the fixture's alone. `chain` records `hardfork`, `feeSchedule`, `gasModelSchedule`, `txGasCap`,
+  `blockGasLimit` and, with `--fixed-base-fee`, `baseFee: { "fixed": "<wei>" }` as the chain reported it; `factory`
+  records `address`, `runtimeCodehash`, `method` (`preexisting`), `kind` and `selection`; `evidenceGrade` is
+  `local-rehearsal` on loopback and `network-deployment` otherwise. `genesis.blockNumber` and
+  `activation.blockNumber` are never null: a step this journal did not send is dated from the chain (the activation
+  by the ledger's own record; the genesis call by the first block in which the ledger proxy holds code), a
+  transaction a lagging node had called unknown is asked for its receipt again, and if a block still cannot be
+  told the manifest is not written (`MANIFEST`; run again with `--resume` once the node has caught up).
+- **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
+  used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
+  say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
+  step also has its state gas and execution gas, computed from the mined transaction's state diff
+  (`debug_traceTransaction`), and the totals give the state-gas share. Receipts carry no state gas. Where the node
+  serves no state diff the split is `null` (shown as `-`), the table says there is no measured split for the run,
+  and each step's `planned` holds the split its limit was sized from.
+
+Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.json` (both only after verify passed;
+`efs-deployment.unverified.json` and `expected.unverified.json` with `--no-verify` on loopback), `gas-table.json`,
+`gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
+check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
+`{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
+`BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
+`GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
+`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
+
+**Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
+an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`). `shanghai` has
+no schedule in this release: Shanghai charges storage what Prague does, so the Realm takes Prague's floor prices,
+`verify` compares them with Prague's gas-model floor, and the manifest says `feeSchedule: "shanghai"`,
+`gasModelSchedule: "prague"`.
+
+**Rehearsing amsterdam on anvil.** anvil 1.8.3 started with `--fork-url <Sepolia> --hardfork amsterdam` prices state
+gas as Sepolia does (a fresh slot measured 110,066 gas), so its gas used is the real figure. It does not split the
+limit: it has no execution cap and no reservoir, and it reports no state gas. With `--enable-tx-gas-limit` it
+refuses any limit above 2^24, which Sepolia does not; do not pass it. So a fork rehearsal proves the gas used and
+the state diffs, and the tool's own refusal is what holds the execution cap. Check `anvil_nodeInfo().hardFork` is
+`Amsterdam`. A fork's state saved with `anvil_dumpState` is gzipped hex: gunzip it before saving. Restart it with
+the same `--fork-url`, `--fork-block-number <the dump's block>`, `--hardfork amsterdam` (it must be passed again) and
+`--load-state state.json`. A fork at an older block needs an archive endpoint as `--fork-url`; a non-archive public
+endpoint serves only recent blocks (publicnode stopped serving a block within about two hours).
+
+**Humanode** (chains 14853, Testnet 5, and 5234, mainnet; facts read on 2026-12-04 and kept in `CHAIN_RULES`):
+
+- With this build, Humanode Testnet 5 needs `--factory arachnid`. There `--factory auto` names the Safe factory, the
+  one both chains have, and is refused with `FACTORY_REGISTRY` before anything is sent until the registry takes its
+  factory as a constructor value (a later, separate change). Humanode mainnet has no Arachnid proxy and cannot get
+  one (its presigned transaction offers 100 gwei a gas against a base fee of 715,000 gwei), so it cannot be deployed
+  with this build at all.
+- One transaction may carry at most 52,000,000 gas, though the block is 60,000,000, and `eth_estimateGas` there
+  overshoots by up to about 10% and can answer above the block limit with no error. The tool's own ceiling for
+  `--tx-gas-cap` on these chains is 48,000,000 unless `--tx-gas-ceiling` raises it; the default cap with
+  `--fee-schedule shanghai` is 30,000,000.
+- The base fee is a constant of the runtime, changed by upgrade: 10,000 gwei, then 4,300,000 gwei, then, since late
+  October 2026, 715,000 gwei. Every cost the tool prints names the fee it was computed at, and can move by a large
+  factor at any runtime upgrade.
+- The release is compiled for Prague. Humanode is Shanghai: a step that executes `TSTORE` or `MCOPY` fails there.
+
+```sh
+# a dry run with no key: reads the chain, prints the plan and its cost, sends nothing
+node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --owner 0x… --realm-salt 0x… \
+  --fee-schedule amsterdam --priority-fee 1000000000 --dry-run
+# Sepolia (amsterdam): a live network, so the long flag; the key from a file
+node tools/efs-deploy.mjs --rpc https://… --chain-id 11155111 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+  --fee-schedule amsterdam --priority-fee 1000000000 --out deploy-out/sepolia --i-understand-this-is-a-live-network
+# Humanode Testnet 5 (a build for Shanghai; Arachnid's proxy, with this build's registry)
+node tools/efs-deploy.mjs --rpc https://… --chain-id 14853 --realm-salt 0x… --key-file ~/.config/efs/deploy.key \
+  --factory arachnid --fee-schedule shanghai --fixed-base-fee --out deploy-out/testnet5 --i-understand-this-is-a-live-network
+# continue a run that stopped: the same command with --resume
+```
+
+`tools/test/efs-deploy.test.mjs` (in `pnpm test:tools`) starts one anvil on 127.0.0.1 under a watchdog and covers the
+refusals that send nothing, a dry run with and without a key, a whole verified deployment with its manifest and gas
+table, the same deployment killed with SIGKILL at seven points and resumed each time to the same verified state, the
+receipt wait, the Humanode rules, the Safe factory alone up to the registrations, `--no-seed`, the gas limit rule on
+each schedule (2^24 of execution sent, one more refused), the execution-cap refusal and the proof step on a chain
+that stops mining, and a node without `debug_traceCall` (refused before the first send with no reference; with the
+reference, a big call sized from its measured split and a stale creation row from its static bound).
+
 ## Files
 
 | Path | What it is |
@@ -3218,6 +3558,7 @@ equal; see HARNESS-BUG below).
 | `tools/deploy-plan.mjs` | Library and CLI. Computes the whole §8.2 plan offline from `out/`: every CREATE2 address from its initcode, `RealmGenesis` and its nonce-1/2/3 creations, the ProxyAdmins (`CREATE(proxy, 1)`) and every runtime codehash, with immutables filled at their offsets. It also holds a JS twin of `src/profiles/FilesTypes.sol` (descriptors, Type ids, EIP-712 declaration signatures), the index manifest hash, `limitsProfileId`, `domainSeparator`, the execution set, the seed actions and a small schema validator. |
 | `tools/efs-fixture.mjs` | `up` / `verify` / `status` / `list` / `down` / `reset` / `gc` (above); also a library (`up`, `verify`, `down`, `reset`, `status`, `list`, `gc`). |
 | `tools/fixture-registry.mjs` | The machine-wide registry and lease library (above); Node built-ins only. |
+| `tools/efs-deploy.mjs` | The network deployer (above): the plan against a JSON-RPC endpoint, journaled and resumable; also a library (`deploy`). |
 | `tools/artifacts-snapshot.mjs` | A self-contained snapshot of the release units' artifacts and sources (above). |
 | `tools/test/*.test.mjs` | The tooling tests (`pnpm test:tools`). |
 | `tools/release.mjs` | Writes `release/release.json`, `release/errors.json` and `artifacts/`. |

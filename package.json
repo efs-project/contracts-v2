@@ -34,6 +34,7 @@
     "fixture:reset": "node tools/efs-fixture.mjs reset",
     "fixture:gc": "node tools/efs-fixture.mjs gc",
     "fixture:snapshot": "node tools/artifacts-snapshot.mjs",
+    "deploy:network": "node tools/efs-deploy.mjs",
     "gas:report": "node tools/gas-report.mjs",
     "gas:model": "node tools/gas-model.mjs",
     "gas:model:check": "node tools/gas-model.mjs --check 1 --skip-amsterdam 1 --skip-prague 1",
