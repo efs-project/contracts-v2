@@ -28,7 +28,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, deploy, findFactory, gasLimitFor, isLoopback, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, EIP7825_CAP, LIVE_FLAG, deploy, findFactory, gasLimitFor, isLoopback, isPublicDevAccount, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -130,6 +130,25 @@ test("--no-verify on an RPC that is not loopback is refused before anything is f
     const e = await refused(deploy({ rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, owner: OWNER, realmSalt: SALT, out: join(tmp, "live-nv"), env, live: true, verify: false }), "BAD_OPTION");
     assert.match(e.message, /--no-verify is refused/);
     assert.equal(e.exitCode, 2);
+    assert.equal(fetched, 0);
+  } finally { globalThis.fetch = real; }
+});
+
+test("a public anvil/hardhat account is refused as signer or owner off loopback, before anything is fetched", async () => {
+  const real = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
+  try {
+    assert.ok(isPublicDevAccount(OWNER), "the fixture key is anvil's account 0");
+    assert.ok(isPublicDevAccount("0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199"), "account 19");
+    assert.ok(!isPublicDevAccount("0x000000000000000000000000000000000000dEaD"));
+    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, realmSalt: SALT, out: join(tmp, "live-dev"), live: true };
+    // the signer
+    const signer = await refused(deploy({ ...live, env }), "PUBLIC_KEY");
+    assert.match(signer.message, /anyone holds this key, so anyone could take over the Realm/);
+    assert.ok(!signer.message.includes(FIXTURE_KEY.slice(2)));
+    // the owner of a dry run with no key
+    await refused(deploy({ ...live, owner: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", dryRun: true, env: {} }), "PUBLIC_KEY");
     assert.equal(fetched, 0);
   } finally { globalThis.fetch = real; }
 });

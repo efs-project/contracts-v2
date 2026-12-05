@@ -3114,7 +3114,10 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   digits into the file, `chmod 600 ~/.config/efs/deploy.key`). A key file that other users can read is refused, and
   so is one inside this repository that git does not ignore (it could be committed); `.gitignore` ignores `*.key`
   and `/deploy-out/`. `EFS_DEPLOY_KEY` is for CI or a secrets manager that sets the variable; typed on a command line
-  it lands in the shell history. An argument that looks like a key is not echoed in an error.
+  it lands in the shell history. On an RPC that is not loopback, a signer or `--owner` that is one of the 20
+  accounts of the public anvil/hardhat mnemonic (`test test … junk`, m/44'/60'/0'/0/0 to 19, the fixture key among
+  them) is refused before anything is fetched, on a dry run too (`PUBLIC_KEY`): anyone holds those keys, so anyone
+  could take over the Realm. An argument that looks like a key is not echoed in an error.
   `--owner` defaults to the key's address and, when given, must be it: the owner holds the controller, signs the
   thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
   no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
@@ -3211,7 +3214,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 `efs-deployment.unverified.json` and `expected.unverified.json` with `--no-verify` on loopback), `gas-table.json`,
 `gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
-`{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `OWNER`,
+`{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `FUNDS`, `STATE_GAS_UNKNOWN`,
 `GAS_CAP`, `ESTIMATE`, `PROOF_STEP`, `REFUSED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.

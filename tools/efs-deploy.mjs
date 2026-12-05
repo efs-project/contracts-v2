@@ -42,7 +42,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, keccak256, size } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
 import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
@@ -154,6 +154,15 @@ function readKey({ keyFile, env = process.env, optional = false }) {
   if (!/^[0-9a-fA-F]{64}$/.test(key)) usage("BAD_KEY", `the signing key (${keyFile ? "--key-file" : "EFS_DEPLOY_KEY"}) is not 64 hex digits`);
   return `0x${key.toLowerCase()}`;
 }
+
+/** The mnemonic every anvil and hardhat node prints at start: its keys are public. */
+export const PUBLIC_DEV_MNEMONIC = "test test test test test test test test test test test junk";
+let publicDev = null;
+/** The 20 addresses of PUBLIC_DEV_MNEMONIC (m/44'/60'/0'/0/0..19), derived on first use (about 2 s) and kept. Only
+ *  addresses are kept; no key is ever printed. */
+export const publicDevAddresses = () => (publicDev ??= new Set(Array.from({ length: 20 }, (_, i) => mnemonicToAccount(PUBLIC_DEV_MNEMONIC, { addressIndex: i }).address)));
+/** True when `address` is one of the public anvil/hardhat accounts. */
+export const isPublicDevAccount = (address) => !!address && publicDevAddresses().has(getAddress(address));
 
 /** The environment for a child process: this one's, without the signing key. */
 export const childEnv = (env = process.env) => { const { EFS_DEPLOY_KEY: _, ...rest } = env; return rest; };
@@ -616,6 +625,11 @@ export async function deploy(options = {}) {
     usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and the declaration key and publishes the seed, so the owner is the signer: activation, the thirteen declarations and the seed all need its key. Leave --owner out to use the signer.`);
   }
   const owner = account?.address ?? o.owner;
+  // a key everyone holds: whoever signs with it next owns the Realm. Fine on a local chain, never on a network; checked
+  // before anything is fetched, on a dry run too
+  if (!o.loopback && isPublicDevAccount(owner)) {
+    usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} is not a loopback address; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
+  }
   // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
   // endpoints are; the tool then never sends either method
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
@@ -1107,7 +1121,8 @@ const FLAGS = ["resume", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
   --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
-                             with --owner and no key computes every address that follows from that owner
+                             with --owner and no key computes every address that follows from that owner. Off
+                             loopback, one of the 20 public anvil/hardhat accounts is refused as owner or signer
   --key-file PATH            the signing key, in a file only its owner can read (mode 600), kept outside this
                              repository (refused inside it unless git ignores it). Else the EFS_DEPLOY_KEY variable,
                              for CI or a secrets manager; do not type it (it lands in shell history)
