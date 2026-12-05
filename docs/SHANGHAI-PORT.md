@@ -1,7 +1,12 @@
-# A Shanghai build of the contracts (design note; nothing here is built)
+# A Shanghai build of the contracts (design note, and what was built on the proposal branch)
 
-Status: a proposal for review, written 2026-12-01 for the Humanode question. It changes no file under `src/`. A
-decision is needed from James before any of it is built (the last section).
+Status: a proposal for review, written 2026-12-01 for the Humanode question. On `main` it changes no file under
+`src/`, and a decision is needed from James before it is merged anywhere (section "The decision").
+
+On 2026-12-04 the note was built on a branch, `fable/2026-12-04-shanghai-port`, so the decision can be made on
+measurements and not on a crude patch. That branch compiles the default profile for Shanghai. **"As built"**, the last
+section, says what was built and measured there. The sections before it are the note as it was written and are not
+changed: where it says "nothing is built", read "nothing is built on main".
 
 ## Why
 
@@ -115,3 +120,56 @@ deployment anywhere, because the layout id is a one-way door.
 It builds nothing. It does not settle the open pre-freeze gates (tools/RELEASE.md §15): the provisional Topics Type
 ids, the freeze and upgrade machinery, the signed lane, the model's known gaps. A Shanghai build makes a deployment
 on Humanode possible; it does not make a lasting one ready.
+
+## As built (branch `fable/2026-12-04-shanghai-port`, 2026-12-04, against main `b2b7e21`)
+
+The kernel's behaviour changed in two places and nowhere else: the publication lock is read and written with
+`SLOAD` and `SSTORE`, and every `mcopy` is a call of `Mem.copy`. Nothing under `src/profiles/` changed.
+
+### The lock: every path that sets it
+
+`LedgerStorage._lockWord` is an `SLOAD` and `_setLockWord` an `SSTORE` at the same slot
+(`0x4c4f67d8…2c00`, the ERC-7201 root of `efs.ledger.lock`). The word and its packing did not change.
+
+Who writes the word: `LedgerCore._run` (twice: PREPARING with a zero snapshot, then with the registry's mutation
+count), `_begin` (APPLYING), `_final` (FINAL, then zero). Nothing else. `LedgerControl` reads it once
+(`_checkIndex`, the kept-index branch of an activation) and never writes it. `LedgerIngress` has no `SSTORE` at all
+(`tools/checks.mjs` lints its bytecode) and reads the phase only as the index echoes it. `LedgerApply` does not touch
+it. `TypeRegistry`, `RealmController`, `RealmIndex`, `IndexReads` and the stores read `phase()` on the ledger.
+
+Why no returning path leaves it set (the comment at the clear in `_final` says the same):
+
+- only `_run` takes the word from zero, and `_run` is private, reached from `execute` and `executeSigned`, each
+  `return _run(...)`;
+- `_run` has one `return`, on the line after `_final`. `_begin`, `_applyOne`, `_notifyIndex`, `_recheck`,
+  `_emitAdmitted` and `_final` have none;
+- the only assembly in `LedgerCore` that ends a call is the `revert` in `_bubble`;
+- a delegate runs in its own `DELEGATECALL` frame, so what it does ends that frame and not the kernel's; a failed
+  delegate call is bubbled as a revert;
+- every other exit between the first write and the clear is a revert or running out of gas. Both undo the frame's
+  writes, the lock's among them, back to the zero the call started from.
+
+No returning path with the word nonzero was found.
+
+### The copy helper: the 16 sites
+
+`src/lib/Mem.sol`, `Mem.copy(dst, src, length)`: whole words in a loop, then the last partial word under a mask. It
+writes exactly `[dst, dst + length)`. It copies forward, so it is right when the regions do not overlap or when
+`dst <= src`, and wrong when `dst` is inside `(src, src + length)`. `MCOPY` is a memmove; none of the sites needed
+one:
+
+| Site | Destination | Source | Why they do not overlap |
+|---|---|---|---|
+| `LedgerCore._applyOne` | a slot of the `effects` buffer | the apply delegate's reply | `effects` is allocated before the loop, the reply after it |
+| `LedgerReads.describe` (2) | the free memory pointer | the `Description` struct, then its `limits` | every allocated object ends at or below the free pointer |
+| `LedgerReads._slice` | `out`, a new `bytes` | the body words read after it | `out` is allocated first and ends below `words` |
+| `LedgerReads._return` (4) | the free memory pointer | the `Revision` struct, its `components`, its `limits` | as `describe` |
+| `LedgerReads._returnFlat` | the free memory pointer | a struct | as `describe` |
+| `IndexDeployer._createReads` (2) | `code`, a new `bytes` | the initcode, then the encoded arguments | `code` is allocated after both |
+| `EfsWeb3Gateway._cut`, `EfsWeb3Content._cut` | `out`, a new `bytes` | a range of `b` | `out` is allocated after `b` |
+| `CodeScan.scan` | scratch reserved at the free memory pointer | the runtime | the scratch is above the runtime |
+| `LensReader` (the record body) | `body`, a new `bytes` | the facet's reply | `body` is allocated after the reply |
+| `FilesPageReader._bytes` | `out`, a new `bytes` | the facet's reply | `out` is allocated after the reply |
+
+The 8 `mcopy` calls in tests were four copies of one pattern (initcode, then constructor arguments). They now call
+`test/harness/MemJoin.sol`, which calls `Mem.copy`.
