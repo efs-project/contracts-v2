@@ -1,7 +1,9 @@
 # A Shanghai build of the contracts (design note, and what was built on the proposal branch)
 
-Status: a proposal for review, written 2026-12-01 for the Humanode question. On `main` it changes no file under
-`src/`, and a decision is needed from James before it is merged anywhere (section "The decision").
+Status: decided on 2026-12-06 (section "The decision"). The core build stays modern (Prague, and later forks) on
+`main`; the Shanghai build is a derived edition for chains like Humanode, kept on this branch and never merged into
+`main`. The note was written 2026-12-01 as a proposal for the Humanode question; on `main` it changes no file under
+`src/`.
 
 On 2026-12-04 the note was built on a branch, `fable/2026-12-04-shanghai-port`, so the decision can be made on
 measurements and not on a crude patch. That branch compiles the default profile for Shanghai. **"As built"**, the last
@@ -97,6 +99,26 @@ note.
 
 ## The decision: one bytecode, or two editions
 
+**Decided by James on 2026-12-06: two editions, Ethereum first.** His words: "I'd rather EFS v2 be modern and try to
+use all new EVM features but Humanode is a thing I'm targeting to see if any opportunities come from it. So if we
+need Humanode / old EVM stuff then lets try to design it in a way where it's somewhat hidden and doesn't cause too
+much grief to the "real" codebase. And yes, this might cause bugs but I'd rather EFS v2 be Ethereum aligned with
+forks for alternatives than compromise the core project for Humanode or other non-Ethereum chains."
+
+What follows from it:
+
+- The core build on `main` is compiled for the current Ethereum fork and may use every new EVM feature. It takes no
+  cost, in code or in gas, for an older chain's sake.
+- The Shanghai build is a derived edition. It lives on this branch, `main` never builds it by default, and `main`'s
+  required checks do not depend on it. A bug that exists only in the edition is an accepted risk.
+- The 13 Type ids are the same in both (section "What did not move"), so a record id means the same thing on every
+  chain. The layout id, the release digest and the addresses differ by edition.
+- The first release of the edition is this branch's build (release digest `0xe1fea933…bb81`), deployed to Humanode
+  Testnet 5 with `docs/HUMANODE-TESTNET5-RUNBOOK.md`. How the edition is kept after that (a fork branch, an overlay,
+  or another shape) is a separate proposal.
+- The recommendation below, one Shanghai bytecode on every chain, was the contracts dev's and the integration
+  owner's. It is overruled. The two options are kept as they were written, for the record.
+
 **One bytecode.** Compile the release for Shanghai on every chain. Shanghai bytecode runs on Prague and Amsterdam
 chains unchanged.
 - For: one kernel to review, audit, measure and keep; one layout id and one execution set definition; every chain's
@@ -110,7 +132,7 @@ chains unchanged.
 - Against: two kernels and two layouts to review and keep in step for as long as both exist; every later change is
   made, measured and released twice; a difference between them is a bug nobody is looking for.
 
-**Recommendation: one bytecode, compiled for Shanghai.** The cost is about 0.1% of a typical publication (2,300 gas
+**Recommendation (overruled on 2026-12-06, see above): one bytecode, compiled for Shanghai.** The cost is about 0.1% of a typical publication (2,300 gas
 in 2.3 million). The saving is half the surface that has to be right before a freeze. Record ids are portable either
 way, so this is a choice about engineering cost, not about users' data. It should be made before the first lasting
 deployment anywhere, because the layout id is a one-way door.

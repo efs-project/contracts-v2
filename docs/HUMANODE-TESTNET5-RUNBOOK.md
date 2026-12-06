@@ -1,0 +1,211 @@
+# Deploying EFS v2 to Humanode Testnet 5: the runbook
+
+For James. You run this yourself, with your own key. No agent runs it and no agent sees the key.
+
+What you get at the end: EFS v2 (the Shanghai edition) on Humanode Testnet 5, with a root folder and a `docs/` folder
+of four sample files, checked against the chain, and one file to hand to the SDK and client sessions.
+
+It takes about 20 minutes. Each command below is complete: copy it whole.
+
+## Before you start
+
+| You need | Detail |
+|---|---|
+| Test HMND on the deploying account | The tool will not start with less than **102,361 HMND**. It expects to spend about **81,889 HMND**; the rest is its safety margin and stays in the account. |
+| The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
+| A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
+
+The HMND figures are at Humanode's base fee of 715,000 gwei, read from the chain on 2026-12-06. That fee is set by
+Humanode's runtime and changed three times in autumn 2026. The dry run in step 3 prints the figure for the day.
+
+If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
+the four sample files. It needs 78,892 HMND and spends about 63,113. The sample files can be added later through the
+client, a file at a time.
+
+The account that deploys becomes the owner of this EFS: it holds the upgrade controller and it signed the thirteen
+Type declarations. For a test network any account of yours will do. Do not use an account that holds anything you
+would mind losing.
+
+## 1. Get the code
+
+```bash
+git clone --branch fable/2026-12-04-shanghai-port https://github.com/efs-project/contracts-v2 ~/Code/EFS/contracts-v2-humanode
+```
+
+```bash
+cd ~/Code/EFS/contracts-v2-humanode
+```
+
+```bash
+pnpm install --frozen-lockfile
+```
+
+Check that you have the build this runbook was tested with:
+
+```bash
+shasum -a 256 release/release.json
+```
+
+It must print `e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81`. If it prints anything else, stop and
+tell the contracts dev: the contracts changed after this runbook was written.
+
+You do not need Foundry. The tool deploys the compiled contracts that are committed in `artifacts/`, and checks each
+one against `release/release.json` as it reads it.
+
+## 2. Put the key in a file
+
+Copy the private key to the clipboard from your wallet, then:
+
+```bash
+mkdir -p ~/.config/efs && chmod 700 ~/.config/efs
+```
+
+```bash
+pbpaste > ~/.config/efs/deploy.key && chmod 600 ~/.config/efs/deploy.key
+```
+
+Then copy something else, so the key is no longer on the clipboard. Never type the key on a command line: it would
+stay in your shell history. The tool reads the file, never prints the key, and writes it to no log or output file.
+A leading `0x` in the file is fine.
+
+## 3. Dry run: look before anything is sent
+
+This reads the chain and sends nothing.
+
+```bash
+node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
+  --realm-salt 0x996295eba4b05920e45c2ffa96a63059cfc2103e8ddaec75cb197e0376959bbb \
+  --key-file ~/.config/efs/deploy.key --factory arachnid --fee-schedule shanghai --fixed-base-fee \
+  --out deploy-out/testnet5 --dry-run
+```
+
+Read these lines before going on:
+
+| Line starts with | It should say |
+|---|---|
+| `efs-deploy: chain 14853 (Humanode Testnet 5)` | block gas limit 60,000,000, tx gas cap 30,000,000 |
+| `efs-deploy: factory arachnid 0x4e59…956C` | `= pinned` at the end |
+| `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
+| `efs-deploy: plan 0x…` | 80 steps, and the ledger address and realm id this deployment will have |
+| `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
+| `efs-deploy: estimate 114,529,772 gas for 79 of 79 steps` | the expected cost and the balance required, in HMND |
+| last line | `efs-deploy: dry run: nothing was sent` |
+
+If you see `NOT ENOUGH FUNDS`, the line says how much is missing. If you see `WOULD STOP`, do not go on: send the
+output to the contracts dev.
+
+There is no priority fee to choose. Humanode's fee is fixed, so the tool offers exactly the base fee the chain
+reports and a tip of 0.
+
+## 4. Send the first transaction only
+
+This is a cheap proof that your account can send on Testnet 5 before the rest is paid for. It deploys one contract
+(about 4.2 million gas, about 2,991 HMND) and stops.
+
+The long flag `--i-understand-this-is-a-live-network` is what allows sending. From here on, transactions are real.
+
+```bash
+node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
+  --realm-salt 0x996295eba4b05920e45c2ffa96a63059cfc2103e8ddaec75cb197e0376959bbb \
+  --key-file ~/.config/efs/deploy.key --factory arachnid --fee-schedule shanghai --fixed-base-fee \
+  --out deploy-out/testnet5 --i-understand-this-is-a-live-network --stop-after G1
+```
+
+It should print one step line, `efs-deploy: G1  LedgerIngress  ok  4,183,075 gas …`, then
+`efs-deploy: stopped after G1 as asked`. That is success.
+
+## 5. Run the rest
+
+The same command with `--resume` in place of `--stop-after G1`. It sends the other 78 transactions one at a time and
+waits for each. Expect 10 to 20 minutes. Leave the terminal open.
+
+```bash
+node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
+  --realm-salt 0x996295eba4b05920e45c2ffa96a63059cfc2103e8ddaec75cb197e0376959bbb \
+  --key-file ~/.config/efs/deploy.key --factory arachnid --fee-schedule shanghai --fixed-base-fee \
+  --out deploy-out/testnet5 --i-understand-this-is-a-live-network --resume
+```
+
+Each step prints one line ending in `ok`, its gas, its block and its transaction hash. When all are sent the tool
+checks the whole deployment against the chain by itself. A good run ends with these three lines:
+
+```text
+efs-deploy verify: OK — every address, runtime, describe() field, executionSet(), manifestHash(), Type id and seed row matches
+efs-deploy: 79 transactions, 114,5…,… gas, 81888.… at 715,000 gwei a gas …
+efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
+```
+
+The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (739 checks). If that
+file exists, the deployment is complete and verified.
+
+## 6. Read it back
+
+Run the command of step 5 again, exactly as it is. Everything is already on the chain, so it sends nothing. It
+reads the deployment back from the chain and checks it again. It should end with the same `verify: OK` line and
+exit without an error. You can run this at any later time as a health check; it costs nothing.
+
+## 7. Hand it over
+
+Tell the PM session that the deployment is done and give it this path:
+
+```text
+~/Code/EFS/contracts-v2-humanode/deploy-out/testnet5/efs-deployment.json
+```
+
+That one file is what the SDK and the client read: the chain, every contract address, the realm id, the block the
+ledger was created in, the Type ids, the readers and the sample files. Nothing secret is in `deploy-out/`: no key,
+and of the RPC only its address. `gas-table.md` beside it says what each step cost.
+
+## If it stops
+
+The run keeps a journal in `deploy-out/testnet5/journal.json`: every transaction is written there before it is sent.
+So a stopped run is never started over. **Run the command of step 5 again, with `--resume`.** It finds what is
+already on the chain and sends only what is missing; nothing is ever sent twice.
+
+Never delete `deploy-out/testnet5/` and never drop `--resume` after step 4.
+
+| It printed | What it means | What to do |
+|---|---|---|
+| `NODE_UNREACHABLE`, or the terminal closed, or the Mac slept | The connection was lost. Nothing is known about the last transaction yet. | Run step 5 again. |
+| `FUNDS` | The account holds less than the remaining steps need. The line says how much is missing. | Top the account up, run step 5 again. |
+| `NOT_MINED` | A transaction was accepted by the node but no block took it within 3 minutes. | Wait a few minutes and run step 5 again: it first looks for that transaction. If it stops the same way twice, send the output to the contracts dev. |
+| `BASE_FEE_MOVED` | Humanode changed its base fee during the run. | Run step 5 again: it reads the new fee and prints the new cost. Check the balance still covers it. |
+| `REVERTED`, `GAS_CAP`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | A real problem, not a hiccup. | Do not retry. Send the last 30 lines to the contracts dev. What is already deployed stays valid; the run can go on from there once the cause is known. |
+
+## What this run will show for the first time
+
+These could not be tested without sending to Testnet 5, and nobody has sent yet:
+
+- **Large transactions.** Humanode's own limit is 52 million gas per transaction by its runtime's rules, but the
+  largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Three steps
+  are larger: G19a (6.1 million, about 31,200 HMND into the run), and the two halves of the 20 KB sample file
+  (12.6 and 5.9 million, about 65,300 HMND in). If a large step is not taken into a block, the run stops with
+  `NOT_MINED` and everything before it stays valid. With `--no-seed` only G19a is above 5.3 million.
+- **A new account sending at all.** Step 4 proves that for 2,991 HMND.
+- **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
+  14853, the same fixed fee and block size). The gas figures are the EVM's and should match closely; a limit that
+  only Humanode has can only show on Humanode.
+
+## What was rehearsed
+
+- The whole plan on a local Humanode-shaped chain, with this tool and these flags: 79 transactions, 114,529,772 gas,
+  739 checks passed.
+- This runbook's own sequence there: the dry run, the first transaction alone, the resume to the end, the read-back
+  (which sent nothing).
+- Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-06): the chain, the factory
+  and the fee answered as the table in step 3 says.
+
+## Notes for the agents
+
+- The realm salt above is `keccak256("efs/humanode-testnet5/preview/1")`. With the owner's address and the chain id
+  it fixes the realm id and every address. A second, separate EFS on the same chain needs another salt.
+- The edition's release is `release/release.json` on this branch (digest `0xe1fea933…bb81`): ABIs in `artifacts/`,
+  the gas model with its `shanghai` schedule in `gas/model.json`. The 13 Type ids are the same as the Prague build's.
+- The deployment document's `chain` says `feeSchedule: "shanghai"`, `gasModelSchedule: "shanghai"`,
+  `txGasCap: 30000000`, `baseFee: { "fixed": "<wei, as the chain reported it>" }`, and `evidenceGrade` is
+  `network-deployment`. Sign from the latest block's base fee, not from the manifest's value: the fee moves with
+  runtime upgrades.
+- A local chain of the same shape, for work before the real deployment exists:
+  `anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`, then this tool with
+  `--rpc http://127.0.0.1:<port>` and the same flags without the long one. The tool details are in
+  `tools/RELEASE.md`, "The network deployer".
