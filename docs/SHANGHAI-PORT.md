@@ -114,8 +114,8 @@ What follows from it:
 - The 13 Type ids are the same in both (section "What did not move"), so a record id means the same thing on every
   chain. The layout id, the release digest and the addresses differ by edition.
 - The first release of the edition is this branch's build (release digest `0xe1fea933…bb81`), deployed to Humanode
-  Testnet 5 with `docs/HUMANODE-TESTNET5-RUNBOOK.md`. How the edition is kept after that (a fork branch, an overlay,
-  or another shape) is a separate proposal.
+  Testnet 5 with `docs/HUMANODE-TESTNET5-RUNBOOK.md`. How the edition is kept after that is in `docs/EDITIONS.md`:
+  a fork branch with a guarded delta, and tags for its releases.
 - The recommendation below, one Shanghai bytecode on every chain, was the contracts dev's and the integration
   owner's. It is overruled. The two options are kept as they were written, for the record.
 
