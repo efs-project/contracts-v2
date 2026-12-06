@@ -21,6 +21,7 @@
 //   node --test tools/test/efs-deploy.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -516,6 +517,20 @@ test("a fixed base fee is read from the chain: the offer is the larger of it and
   // one (the Shanghai build), else prague's
   const ownSchedule = JSON.parse(readFileSync(join(REPO, "release/release.json"), "utf8")).gasModel?.schedules?.shanghai ? "shanghai" : "prague";
   assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.gasModelSchedule], [30_000_000, "the default for --fee-schedule shanghai", ownSchedule]);
+  // the default reference is one of that schedule, so the estimate is not weak (on a network a weak estimate stops
+  // the run): the Shanghai build's own deploy/gas-shanghai.json, else the fixture's prague receipts
+  assert.equal(alone.estimate.reference, join(REPO, ownSchedule === "shanghai" ? "deploy/gas-shanghai.json" : "gas/report.json"));
+  assert.deepEqual(alone.estimate.weak, []);
+  if (ownSchedule === "shanghai") {
+    // the same run without it: the fixture's receipts are labelled prague, and the tool says the estimate is weak
+    const other = await deploy(options({ dryRun: true, fixedBaseFee: true, feeSchedule: "shanghai", gasReference: join(REPO, "gas/report.json") }));
+    assert.match(other.estimate.weak[0], /the reference was measured on the prague schedule, this chain is shanghai/);
+    // and the committed reference is this release's, measured on the whole plan
+    const ref = JSON.parse(readFileSync(join(REPO, "deploy/gas-shanghai.json"), "utf8"));
+    assert.equal(ref.releaseDigest, `0x${createHash("sha256").update(readFileSync(join(REPO, "release/release.json"))).digest("hex")}`);
+    assert.deepEqual([ref.chain.feeSchedule, ref.chainId, ref.totals.done, ref.totals.steps], ["shanghai", 14853, 79, 79]);
+    assert.equal(alone.estimate.gas, ref.totals.gasUsed);
+  }
   await refused(deploy(options({ dryRun: true, fixedBaseFee: "1 gwei" })), "BAD_OPTION");
   await untouched();
 });

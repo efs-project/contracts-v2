@@ -3397,7 +3397,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   dry run reports the same without failing. A creation with no split still uses its static bound; a constructor that
   writes many slots could then read as over the cap and be refused at its turn.
 - **The reference.** `--gas-reference FILE` is a rehearsal's `gas-table.json`, a fixture journal or
-  `gas/report.json`. By default: `deploy/gas-amsterdam.json` on amsterdam, `gas/report.json` otherwise.
+  `gas/report.json`. By default: `deploy/gas-amsterdam.json` on amsterdam, `deploy/gas-shanghai.json` on shanghai
+  (this build prices shanghai itself), `gas/report.json` otherwise. `deploy/gas-shanghai.json` is measured the same
+  way as the amsterdam file: the gas table of a whole run, sample files included, on a local chain shaped like
+  Humanode Testnet 5 (anvil `--hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`);
+  it carries no state and execution split, which only a reservoir schedule needs. Without it a `--fee-schedule
+  shanghai` run on a network stops with `WEAK_ESTIMATE`: the fixture's receipts in `gas/report.json` are labelled
+  prague.
   `deploy/gas-amsterdam.json` is measured, not generated: the gas table of a run on a fork of Sepolia under
   `--hardfork amsterdam`, with each step's state and execution split; its `origin` says where it came from. It must
   be measured again after any change to a contract's code, the seed or the plan's steps: rerun that rehearsal and
@@ -3538,11 +3544,12 @@ check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--js
 `GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `CALL_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
 
-**Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
-an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`). `shanghai` has
-no schedule in this release: Shanghai charges storage what Prague does, so the Realm takes Prague's floor prices,
-`verify` compares them with Prague's gas-model floor, and the manifest says `feeSchedule: "shanghai"`,
-`gasModelSchedule: "prague"`.
+**Fee schedules.** `--fee-schedule` is recorded as given. A schedule the release prices itself (a key of
+`gasModel.schedules` in `release/release.json`) plans the Realm with that schedule's floor prices
+(`buildPlan({ floorSchedule })`), and `verify` compares them with the same schedule of the gas model. This build,
+the Shanghai port, prices `shanghai`, `prague` and `amsterdam`: a `--fee-schedule shanghai` manifest says
+`feeSchedule: "shanghai"`, `gasModelSchedule: "shanghai"`. (The Prague build on `main` has no shanghai schedule:
+there a shanghai Realm takes Prague's floor prices and its manifest says `gasModelSchedule: "prague"`.)
 
 **Rehearsing amsterdam on anvil.** anvil 1.8.3 started with `--fork-url <Sepolia> --hardfork amsterdam` prices state
 gas as Sepolia does (a fresh slot measured 110,066 gas), so its gas used is the real figure. It does not split the
@@ -3568,7 +3575,9 @@ endpoint serves only recent blocks (publicnode stopped serving a block within ab
 - The base fee is a constant of the runtime, changed by upgrade: 10,000 gwei, then 4,300,000 gwei, then, since late
   October 2026, 715,000 gwei. Every cost the tool prints names the fee it was computed at, and can move by a large
   factor at any runtime upgrade.
-- The release is compiled for Prague. Humanode is Shanghai: a step that executes `TSTORE` or `MCOPY` fails there.
+- This build is compiled for Shanghai (`docs/SHANGHAI-PORT.md`): it has no `TSTORE`, `TLOAD` or `MCOPY`, which
+  Humanode does not execute. The Prague build on `main` cannot run there.
+- The run James makes on Testnet 5 has its own short runbook: `docs/HUMANODE-TESTNET5-RUNBOOK.md`.
 
 ```sh
 # a dry run with no key: reads the chain, prints the plan and its cost, sends nothing

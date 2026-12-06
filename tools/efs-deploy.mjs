@@ -33,7 +33,8 @@
 //        [--size-from-reference]                a step the node refuses to estimate (its cap) is sized from the
 //                                               trusted reference, unsimulated; without it ESTIMATE_CAP
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
-//                                               deploy/gas-amsterdam.json, else gas/report.json)
+//                                               deploy/gas-amsterdam.json, shanghai deploy/gas-shanghai.json,
+//                                               else gas/report.json)
 //        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
 //        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
 //
@@ -516,10 +517,12 @@ export function keyReferenceToRelease(reference, releaseDigest) {
   if (why === null) return reference;
   return { ...reference, split: new Map(), splitRefused: why };
 }
-/** The per-step reference a schedule is estimated from when --gas-reference is not given: prague and shanghai the
- *  fixture's receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run
- *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
-export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
+/** The per-step reference a schedule is estimated from when --gas-reference is not given: prague the fixture's
+ *  receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run on a fork of
+ *  Sepolia under --hardfork amsterdam, with each step's state and execution gas; shanghai (where the release prices
+ *  it, the Shanghai build) deploy/gas-shanghai.json, the gas table of the deployer's run on a local chain shaped
+ *  like Humanode Testnet 5. */
+export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json", shanghai: "deploy/gas-shanghai.json" };
 
 /** The cap a node put on eth_estimateGas, from its refusal. The wordings seen or documented: publicnode's Sepolia
  *  backends `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}`; Geth, Erigon, Nethermind
@@ -1619,7 +1622,8 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              another schedule or release) is refused unless this is given
   --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
                              state gas where the node has no debug_traceCall (default by schedule:
-                             deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
+                             deploy/gas-amsterdam.json on amsterdam, deploy/gas-shanghai.json on shanghai in
+                             the Shanghai build, gas/report.json otherwise)
   --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else out/ of this checkout. Any other RPC: only the
                              committed artifacts/ of this checkout (the default there), each unit checked against
                              release/release.json; another directory is refused before anything is fetched
