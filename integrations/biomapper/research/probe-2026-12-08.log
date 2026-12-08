@@ -1,0 +1,67 @@
+
+== testnet5: chainId 14853, block 17409849, time 2026-12-08T06:04:36.000Z
+Biomapper 0x82309C161eD219A0f36C5915A4a3e710B1141C7C: code 2148 bytes, keccak 0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b
+BiomapperLog 0x3f2B3E471b207475519989369d5E4F2cAbd0A39F: code 2148 bytes, keccak 0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b
+generationsHead 16613195, generationsTail 7688662
+  generation at block 16613195 (2026-10-13) prev 13903776 next 0
+  generation at block 13903776 (2026-04-07) prev 11334095 next 16613195
+  generation at block 11334095 (2025-10-10) prev 8607817 next 13903776
+  generation at block 8607817 (2025-04-03) prev 7688662 next 11334095
+  generation at block 7688662 (2025-01-29) prev 0 next 8607817
+  first page: 6 accounts, next cursor 0x0000000000000000000000000000000000000000
+  listAddressesPerGeneration(head): 6 accounts in 1 page(s)
+  sample 0xF7f3ba5E363599dD58C016b9F1B6c5aA82A33441: generationBiomapping(head) 16613248, biomappingsHead 16613248, biomappingsTail 7690265
+  not biomapped 0x000000000000000000000000000000000000dEaD: generationBiomapping(head) 0
+  eth_estimateGas: generationBiomapping 32265, generationsHead 31991 (each includes the 21,000 base)
+
+== mainnet: chainId 5234, block 21027448, time 2026-12-08T06:05:06.000Z
+Biomapper 0x45E7F628eFd31774De8299EABC80D73Be3E751B3: code 2206 bytes, keccak 0x705b7ef234767bd6917de9215955288b677c1ea7110e81e3d422d2b8f29589ad
+BiomapperLog 0x877Bb6c2d22918563c4688e68b62c2F678Cc0BFD: code 2206 bytes, keccak 0x705b7ef234767bd6917de9215955288b677c1ea7110e81e3d422d2b8f29589ad
+generationsHead 20232728, generationsTail 5150047
+  generation at block 20232728 (2026-10-13) prev 17549815 next 0
+  generation at block 17549815 (2026-04-09) prev 16674439 next 20232728
+  generation at block 16674439 (2026-02-07) prev 14955433 next 17549815
+  generation at block 14955433 (2025-10-10) prev 12243364 next 16674439
+  generation at block 12243364 (2025-04-03) prev 9745757 next 14955433
+  generation at block 9745757 (2024-10-10) prev 9745710 next 12243364
+  generation at block 9745710 (2024-10-10) prev 7645316 next 9745757
+  generation at block 7645316 (2024-05-07) prev 5492847 next 9745710
+  generation at block 5492847 (2023-12-06) prev 5150047 next 7645316
+  generation at block 5150047 (2023-11-12) prev 0 next 5492847
+  first page: 60 accounts, next cursor 0x0000000000000000000000000000000000000000
+  listAddressesPerGeneration(head): 60 accounts in 1 page(s)
+  sample 0xa5d767ad6976B626a3Fec2bCac549CDD92Cb78E8: generationBiomapping(head) 20232750, biomappingsHead 20232750, biomappingsTail 5150679
+  not biomapped 0x000000000000000000000000000000000000dEaD: generationBiomapping(head) 0
+  eth_estimateGas: generationBiomapping 32300, generationsHead 32021 (each includes the 21,000 base)
+
+== testnet5: 6 accounts in the generation that began at block 16613195
+  0xF7f3ba5E363599dD58C016b9F1B6c5aA82A33441 biomapped at block 16613248 (2026-10-13T16:40:48.000Z)
+    tx 0x778812126134cba656024f96484c93d6266f12513f6a52a85dd2a9c45d4f0402 from 0xf7f3ba5e363599dd58c016b9f1b6c5aa82a33441 selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 262370 effectiveGasPrice 4300000 gwei fee 1128.191 status success logs 1
+  0x27Dd8B2c3B90aC47a1BFc4Fb955Cb90E54567D77 biomapped at block 17097830 (2026-11-16T12:45:36.000Z)
+    tx 0x79b9a74660c93e3547231cbf173d381ac2f0febaf3886b499389157156d5820b from 0x27dd8b2c3b90ac47a1bfc4fb955cb90e54567d77 selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 242377 effectiveGasPrice 715000 gwei fee 173.299555 status success logs 1
+  0xbff8FAe51005A3eB435acbC233Ccf41A776bc606 biomapped at block 17098080 (2026-11-16T13:10:36.000Z)
+    tx 0x129096d0ac5459b48ad7562f757a7d2c95a12e5e672998f6edc379d7775c3eb9 from 0xbff8fae51005a3eb435acbc233ccf41a776bc606 selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 242377 effectiveGasPrice 715000 gwei fee 173.299555 status success logs 1
+  0x7D381ec0718EEaa374D8fa77C14Cd81F186D7815 biomapped at block 17239392 (2026-11-26T09:04:18.000Z)
+    tx 0x8e8fd9adc70aff11efc241e85aeb848055fbd52c1299b2300ac051aeb363b7e4 from 0x7d381ec0718eeaa374d8fa77c14cd81f186d7815 selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 245270 effectiveGasPrice 715000 gwei fee 175.36805 status success logs 1
+  0x9989ae20aD935925c00533Ee0F282e74B19185D5 biomapped at block 17240621 (2026-11-26T11:08:36.000Z)
+    tx 0xed2b9e5f2c11ddfbb34d0cc4b0f0b1db0215139ef641439f1d4b812310014b88 from 0x9989ae20ad935925c00533ee0f282e74b19185d5 selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 242377 effectiveGasPrice 715000 gwei fee 173.299555 status success logs 1
+  0x680889e2014140A99ea748170C1c0Bd5795849bD biomapped at block 17260312 (2026-11-27T20:08:30.000Z)
+    tx 0x56bf411e624207649f840be9257b59f8dd7bd9a42d08c0f4c229db9dd2688070 from 0x680889e2014140a99ea748170c1c0bd5795849bd selector 0xa06a2065 input 132 bytes value 1.337 gasUsed 242377 effectiveGasPrice 715000 gwei fee 173.299555 status success logs 1
+  eth_call at head-1000: generationsHead 16613195
+  eth_call at head-100000: generationsHead 16613195
+  eth_call at head-1000000: generationsHead 13903776
+  CORS: POST with Origin -> access-control-allow-origin: *
+  CORS preflight: 200 allow-origin * allow-headers *
+
+== mainnet: 60 accounts in the generation that began at block 20232728
+  0xa5d767ad6976B626a3Fec2bCac549CDD92Cb78E8 biomapped at block 20232750 (2026-10-13T16:50:06.000Z)
+    tx 0xfd9fd4c1c9456e23de0bcf84b1de450aceb96e1c9ffcc41b60ad6013e9313908 from 0xa5d767ad6976b626a3fec2bcac549cdd92cb78e8 selector 0xa06a2065 input 132 bytes value 450 gasUsed 263096 effectiveGasPrice 10000 gwei fee 2.63096 status success logs 1
+  0x58E7B108988e6520A1EDaE1Dc2D2Cad05B2B0018 biomapped at block 20936225 (2026-12-01T21:09:12.000Z)
+    tx 0x3b7be46ab9cf13c70d257c87fb5042dbabcbee36f67dbb7d2682100eecbb14f9 from 0x58e7b108988e6520a1edae1dc2d2cad05b2b0018 selector 0xa06a2065 input 132 bytes value 450 gasUsed 245996 effectiveGasPrice 715000 gwei fee 175.88714 status success logs 1
+  eth_call at head-1000: generationsHead 20232728
+  eth_call at head-100000: generationsHead 20232728
+  eth_call at head-1000000: generationsHead 17549815
+  CORS: POST with Origin -> access-control-allow-origin: *
+  CORS preflight: 200 allow-origin * allow-headers *
+https://testnet5.biomapper.hmnd.app/: HTTP 200, 403 bytes, title Humanode Biomapper
+https://mainnet.biomapper.hmnd.app/: HTTP 200, 403 bytes, title Humanode Biomapper
