@@ -183,6 +183,28 @@ contract FilesFinalValidatorTest is Test {
         _bad(_list(_bind(0, late, ROLE, FILE, 2)), 2, 0);
     }
 
+    /// docs/design/shared-paths.md step 1: a shared path is a valid parent when it was registered strictly before the
+    /// statement. Leaf i is admitted at TERMINAL - 5 + i; PATH_LATE is registered at TERMINAL - 3.
+    function test_the_parent_may_be_a_topic_registered_strictly_before() public {
+        _ok(_list(_bind(0, WORD_A, ROLE, FILE, 2))); // /a/readme.txt
+        _ok(_list(_bind(0, PATH_AB, ROLE, FILE, 2))); // /a/b/readme.txt
+        _bad(_list(_bind(0, PATH_LATE, ROLE, FILE, 2)), 2, 0); // registered after the statement
+        _bad(_list(_bind(2, PATH_LATE, ROLE, FILE, 2)), 2, 2); // registered at the statement's own admission
+        _ok(_list(_bind(3, PATH_LATE, ROLE, FILE, 2))); // registered one admission before
+        // the name law and the target laws still hold at a path
+        _bad(_list(_bind(0, PATH_AB, keccak256("missing"), FILE, 2)), 1, 0);
+        _bad(_list(_bind(0, PATH_AB, ROLE, PATH_AB, 1)), 3, 0); // self-link
+        _bad(_list(_bind(0, PATH_AB, ROLE, WORD_B, 1)), 5, 0); // a record target is a directory record only
+        _ok(_list(_bind(0, PATH_AB, ROLE, CHILD_DIR, 1)));
+        // a first "not this" at a path obeys the same parent law
+        Effect memory m = _bind(0, PATH_AB, ROLE, 0, 0);
+        m.kind = ActionKind.UNBIND;
+        m.transitionKind = 6;
+        _ok(_list(m));
+        m.subject = PATH_LATE;
+        _bad(_list(m), 2, 0);
+    }
+
     // L FilesDirectory test_self_link_raw_ingress_rejected, test_unrelated_record_target_raw_ingress_rejected,
     // test_lookalike_type_with_wrong_rule_is_not_a_directory
     function test_the_target_is_a_file_subject_or_another_directory() public {

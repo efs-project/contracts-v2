@@ -45,13 +45,19 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           the name and parent laws only (a mask has no target), so a first "not this" can only be said about an
 ///           entry that could exist: a real name under a directory or a home. A mask or release of an existing
 ///           binding is never judged, so anyone can still hide another author's real entry. The parent is a directory record
-///           (the seed root is one) or a HOME: an address-shaped word (top 96 bits zero), the left-padded address
+///           (the seed root is one), a SHARED PATH (below), or a HOME: an address-shaped word (top 96 bits zero), the left-padded address
 ///           `bytes32(uint256(uint160(addr)))`, which equals `Keys.principal(addr)` for a key account. Nothing about
 ///           the address is checked (no code, balance or history needed; a precompile 0x1..0xff is an ordinary
 ///           unowned home). The zero address is never a home: the kernel's shape law refuses a zero subject on
 ///           every bind kind before this hook runs. A directory record id and a minted subject id are keccak-256
 ///           outputs (`Keys.record*`, `Keys.subject`), so producing one that is address-shaped (12 leading zero
-///           bytes) takes about 2^96 hash evaluations: the two parent forms cannot be confused in practice.
+///           bytes) takes about 2^96 hash evaluations: a home cannot be confused with a record. A SHARED PATH is a `topic/1` or `topic-word/1`
+///           record first admitted STRICTLY BEFORE the statement's own admission, the law a tag's topic obeys (code
+///           9): `/humanode/test.txt` is the entry (FOLDER, the id of `/humanode`, keccak("test.txt")) → the file.
+///           An earlier action of the same publication counts, so a file at a new path registers the path, then
+///           the entry, in one publication. Strictly before (and not "by the terminal admission", as for a
+///           directory record) so that a later generation can roll named entries up a path as tags are, from live
+///           folds or from history, with one as-of rule (docs/design/shared-paths.md, steps 1 and 5).
 ///         - TAG: position (topic, role = thing) → the thing. On a first statement (either sign) the subject is a
 ///           home or a registered topic: a `topic/1` or `topic-word/1` record first admitted STRICTLY BEFORE the
 ///           statement's own admission (`first != 0 && first < e.admission`). A topic registered later in the same
@@ -89,7 +95,8 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///      manifest hash. Each pair of ids is loaded (two cold `SLOAD`s) the first time a publication needs it.
 ///      Refusal codes (`E_FILES_FINAL(code, leaf)`):
 ///       1 FOLDER: no `files-name/3` record for the role at or before the terminal admission;
-///       2 FOLDER: the parent is neither a directory record admitted by then nor an address-shaped home;
+///       2 FOLDER: the parent is neither a directory record admitted by then, nor a topic registered strictly before
+///         the statement, nor an address-shaped home;
 ///       3 FOLDER: self-link (target == parent);
 ///       4 FOLDER: a subject target not created by then;
 ///       5 FOLDER: a record target that is not a directory record admitted by then;
@@ -271,7 +278,8 @@ contract FilesFinalValidator is IIndexHook {
         return created != 0 && created < admission;
     }
 
-    /// FOLDER, on every BIND and on a first mask: the name and parent laws of §12.2, with a home as a valid parent.
+    /// FOLDER, on every BIND and on a first mask: the name and parent laws of §12.2, with a home or a shared path as
+    /// a valid parent (docs/design/shared-paths.md, step 1).
     function _folderPlace(Loaded memory l, Effect calldata e, uint64 terminal) private view {
         ILedgerHot hot = _hot(l);
         if (l.name == 0) {
@@ -282,9 +290,21 @@ contract FilesFinalValidator is IIndexHook {
         if (!_record(hot, Keys.recordFromHash(l.name, e.role), l.name, terminal)) {
             revert E_FILES_FINAL(1, e.leaf);
         }
-        // the parent: a directory record (the seed root is one) or a home (an address-shaped word)
-        if (uint256(e.subject) >> 160 != 0 && !_record(hot, e.subject, l.directory, terminal)) {
-            revert E_FILES_FINAL(2, e.leaf);
+        // the parent: a home (an address-shaped word), a directory record (the seed root is one), or a shared path
+        // (a topic/1 or topic-word/1 record registered strictly before this statement, the TAG law of code 9)
+        if (uint256(e.subject) >> 160 != 0) {
+            (bytes32 t, uint64 first,,,) = hot.recordHeader(e.subject);
+            if (t == l.directory) {
+                if (first == 0 || first > terminal) revert E_FILES_FINAL(2, e.leaf);
+            } else {
+                if (l.topic == 0) {
+                    l.topic = topicTypeId;
+                    l.word = topicWordTypeId;
+                }
+                if ((t != l.topic && t != l.word) || first == 0 || first >= e.admission) {
+                    revert E_FILES_FINAL(2, e.leaf);
+                }
+            }
         }
     }
 
