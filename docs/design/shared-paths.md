@@ -1,4 +1,4 @@
-# Shared paths: the chain side (design note, revision 2, 2026-12-08)
+# Shared paths: the chain side (design note, revision 3, 2026-12-08)
 
 Status: a design note with options, plus one small spike. Written against `main` at 2a89a4d, for the integration owner
 to turn into an options paper for James. The SDK's side is sdk-v2 `docs/design/shared-paths.md` (f2ac892); section 6
@@ -13,6 +13,12 @@ What revision 2 changes. The note now follows James's four layers ("Bottom is EF
 bytes (section 1.2), which he cares most about. It records what he has since decided, says how his "typed item
 attached to a path" relates to the folder options, gives the read count for settings that cascade, answers what the
 "everyone" tier of a setting needs from the chain (section 4.3), and folds in the spike's result.
+
+What revision 3 changes. Step 1 of section 8 is built and on `main` at 382ca33 (a registered path is a place for named
+entries; `docs/TAG-DESIGN.md` section 1 describes what is built). Section 10 is new: it checks this note against six
+earlier designs. Four recommendations change because of it, and section 9 marks them: the bytes record is on hold and
+is the Exact Blob of the media design, a tag attaches to the file by default, created folders stay, and the authors
+list for properties is dropped. Sections 1 to 8 are left as revision 2 wrote them.
 
 Scope: `main` only. Nothing of v2 is deployed from `main`, so every change here is a change to the first release
 itself, not an upgrade. The Shanghai edition follows later (section 8).
@@ -589,18 +595,24 @@ new release snapshot.
 - A view and the lens list are saved on the device and may be saved to the chain. Settings cascade: device, then
   chain, then up the path, each lens author in order.
 
-**Still asked**, each with a recommendation:
+**Still asked**, each with a recommendation. Revision 3 changed asks 1, 2, 5, 9 and 10 after the check against earlier
+designs (section 10); each says how.
 
 1. **One record that stands for the bytes (`blob/1`), with tags, names and files linking to it.** Recommended: yes. It
    is the one addition to the bottom layer.
+   *Revision 3: on hold. It is the Exact Blob of the media design, and the link from a descriptor to its versions
+   comes first (section 10.1).*
 2. **What a tag attaches to by default: the bytes, or the file that has versions.** Recommended: the bytes, and the
    file when the user is tagging a document they keep editing.
+   *Revision 3: withdrawn. The file by default, the exact version for a tag about content, the bytes as a third
+   choice (section 10.2).*
 3. **The folder is the path itself, shown in its parent through a named entry (A2),** with no separate folder Type.
    Recommended: yes. A separate Type (A3) only if "folder" must be told apart from "album" on the chain.
 4. **Folder names are tag words: lower case, no spaces, with a label for the pretty name.** Recommended: yes. It is
    what keeps a shared folder one place.
 5. **Created folders go away entirely.** Nobody can then rename or move a folder in one step, under their own address
    either. Recommended: yes.
+   *Revision 3: withdrawn. Created folders stay for trees that one address owns (section 10.4).*
 6. **Under an address, sub-folders are that address's own tree,** not the shared tree seen through that address.
    Recommended: yes.
 7. **"This place and below" covers named files as well as tags.** About 0.06M gas more per folder level for each new
@@ -610,17 +622,230 @@ new release snapshot.
    settings, and no files or tags, in a first release. Recommended: yes.
 9. **After the demo, a place names its community with a setting read through the lens,** in place of a list inside the
    client. Recommended: yes.
+   *Revision 3: as a working default the community is a setting read from the fixed list, not through the lens
+   (section 10.7).*
 10. **Every property keeps a list of who has stated it, for all authors,** so that settings, labels and global names
     can have an "everyone" tier. About 26k gas at an author's first statement at a position. Recommended: yes, and the
     lens list and the community are never read from that tier.
+    *Revision 3: dropped. Settings are read from a fixed list by ruling, so nothing needs this list (section 10.7).*
 
-## 10. Checked, and not checked
+## 10. Prior designs
+
+Added in revision 3. James said this note redesigns things that were already written, and he was right about parts of
+it. This section takes the six places where an earlier design covers the same ground. For each it gives what the
+earlier design says, what is built at `main` 382ca33, and a recommendation. Quotes are from the planning vault at
+115f7f2 unless a commit is named. Where a recommendation of sections 1 to 9 changes, section 9 is marked.
+
+### 10.1 `blob/1` is the Exact Blob under a new name
+
+What was already written:
+
+- `Designs/media-library/media-infrastructure.md`, MEDIA-02: "Every Exact Blob binds algorithm-tagged digest, exact
+  length and, when needed, a chunk/range commitment independently of every Locator."
+- This repository, `docs/LARGE-FILES.md`: "the file's identity is the descriptor's sha256 and length, and the
+  carrier's own reference is only where to look."
+- `Designs/efsv2/owner-rulings.md`, item 13: 'James wants "given a sha256, find the file on-chain."'
+
+So `blob/1` = (hash algorithm, sha256, length) is the Exact Blob in its smallest form. It is not a new idea, and this
+note stops using the name `blob/1`. What the earlier designs leave open is whether an Exact Blob is a record on the
+chain: the media design calls its names "proposal-only engineering inputs until Stage B".
+
+ChunkTree is named once in that design ("ByteDigest/ChunkTree proposal") and defined nowhere in `Designs/`. The built
+thing that does its job is `files-span/1`, a tree over chunks stored on the chain, each chunk hashed when it is
+admitted. That is MEDIA-02's "chunk/range commitment, when needed". It belongs to one way of holding the bytes, not to
+the bytes: another chunk size gives another tree for the same file.
+
+What is built, against the ruling's own words:
+
+| Step | Built | How |
+|---|---|---|
+| sha256 → every descriptor and outside location of those bytes, whoever published it | Yes | The `digest` list, kept from the first block. |
+| A descriptor → the versions that use it | **No** | A version names its descriptor inside its body and declares no reference (`FilesRootRule`: "refs none"), so no list is kept. |
+| A version → its file | Yes | The file's id is the first word of the version. |
+| The bytes of a small inline file → anything | No | Those bytes have no sha256 on the chain (section 1.2). |
+
+So item 13 is half built: the chain answers "where are these bytes", and it does not yet answer "which files hold
+them". I had not seen that gap when I wrote section 1.2.
+
+Two small changes, each its own release:
+
+| | L. The link from a descriptor to its versions | X. The Exact Blob record |
+|---|---|---|
+| What | A version that names a descriptor also declares it as a reference. The index then keeps the list (descriptor → versions) with code it already has. | One record Type, body (hash algorithm, sha256, length), three words. Its rule reads nothing. Anyone publishes it once. |
+| Gives | "Given a sha256, find the file", all on the chain: the ruling as James worded it. | One id for the bytes that a tag or a name can attach to, the same for every uploader, carrier and media type. |
+| Cost | About one fresh slot per version that names a descriptor. Two rules change (`files-root/1`, `files-child/1`). | One small record the first time anyone tags or names those bytes. |
+| Needs the other | No. | No. |
+
+Nothing smaller than X gives an id for the bytes. A sha256 by itself is not a record, so the kernel refuses it as the
+thing a statement is about, and a descriptor's id changes with the carrier and the media type.
+
+**Recommendation.** The hold stands; neither is needed for December 15. When this is taken up, L first, because it
+finishes a ruling James already made. X second, when the first feature tags or names bytes, which section 10.2 makes
+the less common case. The cost question about small inline files (section 1.2) stays as it was.
+
+### 10.2 What a tag attaches to: September's rule
+
+What was already written (`Reviews/2026-09-09-files-browser-mvp/tag-system-2026-09-10.md` at e6de414, from James's own
+examples): "Three tag subjects, from the owner's own examples", with the rule "a tag follows its declared subject; an
+indexing shortcut must never silently change what was tagged", and the defaults '"Tag file" = FILE; image-content
+annotations = REVISION; LOCATION is an advanced option'. Those defaults are marked "Codex's, agreed". They were not a
+ruling by James, and the November tag spec still lists "Tag targets: file or revision" as open.
+
+On today's chain a tag names any record, any created thing or an address. So:
+
+| Subject | The id the tag names | Admitted today |
+|---|---|---|
+| The file (the default) | The file's id. The tag follows new versions. | Yes. It is what the SDK does. |
+| This version | The version record's id. The tag stays with those contents. | Yes. |
+| The bytes, wherever they are | The Exact Blob's id (10.1 X). A descriptor's id works today but splits by carrier and media type. | A descriptor: yes. The Exact Blob: not built. |
+| The location ("whatever is at `/docs/efs.doc`") | A position, which is not a record. | No. September called it advanced, and nothing asks for it now. |
+
+**Recommendation.** I withdraw "the bytes by default" (section 1.2 and ask 2 of section 9). The file by default; the
+exact version when the tag is about content that an edit could change; the bytes as a third choice once X exists. The
+chain needs nothing for the first two. The location stays unbuilt.
+
+### 10.3 A2 is not the dirnode
+
+What was already written (`Designs/efsv2/efs-v2-holistic-redesign.md`, July): "an attester mints an empty DATA (their
+dirnode) and PINs it at the folder anchor", "All mutable folder state (description, icon, sort preference, movedTo
+provenance) binds to the dirnode", "Anchors stay pure deterministic path IDs", and "Children deliberately do NOT hang
+off the dirnode".
+
+| | The July dirnode | A2 (section 3.3) |
+|---|---|---|
+| Where a folder's children hang | At the path id, never at the dirnode. | At the path id. Step 1 built this for files. |
+| What says "this folder exists" | Each author's own empty object, pinned at the folder's own path. | Each author's named entry in the parent, pointing at the child path. |
+| An author's folder state (description, icon, sort) | Binds to that author's dirnode. | Properties at the path id, one value per author per key. |
+| The state after a reorganisation | Moves: the author pins the same dirnode at another path, or at two. | Stays at the path. An alias joins the old place and the new one. |
+| Listing children for a reader | Per-author lists merged across the lens. | The same. It is built, and step 1 uses it. A2 extends it to sub-folders. |
+| Listing with no lens | "the global walk demotes to discovery". | The place's "everyone" list. |
+
+They are the same family: children hang at a permanent shared path, and everything else is one author's statement.
+A2 is not the dirnode, because A2 has no per-author folder object. Of the two things asked about:
+
+- **Per-author folder state.** A2 has it, as properties at the path. What it lacks is the object: a folder's state
+  cannot be moved or placed at a second path in one statement.
+- **Child enumeration.** A2 has it. July's per-author lists are today's per-author lists at a place.
+
+The v1 sentence "Paths are global; writes are attester-keyed. There is no clobbering — and that itself is the footgun"
+(`Designs/sdk-architecture.md`) is about two apps writing a file at one path and each seeing its own. That is the lens
+model itself, which shared paths keep on purpose. It is not a folder mechanism.
+
+James's "we ran into this problem in v1 and solved it" I read as v1's anchor: a name under a parent that exists once
+created, belongs to nobody and can be empty. A2 is that anchor on v2's records. I could not find a second candidate,
+so this reading is worth one line of confirmation from him.
+
+**Recommendation.** A2 as written, still held as step 2. No dirnode now. If a per-author folder object is wanted
+later it needs no chain change: a property at the path that points at a thing the author created, and the state binds
+to that thing.
+
+### 10.4 Why the Files spine left the July path model
+
+No document gives the reason. A search of the Files spine, the owner rulings, `Decisions.md`, the August reviews and
+the commit that introduced the spine found none. Two `fs-pass` documents were not read in full.
+
+The nearest text is Codex's, three weeks before the switch (`Designs/efsv2/mountable-filesystem-semantics.md`,
+2026-07-23): "If a folder node's logical identity derives from its path lineage, moving the node cannot be modeled
+solely as mutating a parent/name field", and "This is one of the strongest pressure points against the current
+path-derived namespace design. It does not yet falsify it". Its open question, "Is path-derived TAGDEF identity worth
+the redirect complexity once subtree rename is implemented against real applications?", was never answered in
+writing. The spine then states the property as a requirement: "Renames must not re-identify descendants", and
+"Rename/move is O(1) in subtree size because child and descendant Object IDs do not contain path names."
+
+So the problem the spine solved is this one: when a folder's id comes from its path, renaming or moving it either
+changes the id of everything below it or leaves a redirect at every path it vacated.
+
+Do shared paths walk back into it?
+
+| Case | Answer |
+|---|---|
+| A file | No. A file's id is (creator, salt), not its path. Step 1's entry is a placement, so moving or renaming a file is one release and one bind, as before. |
+| A shared folder | Yes, on purpose. James ruled that a shared folder is aliased, never renamed. An alias joins two places and not their sub-paths; a word synonym covers one word wherever it appears, and every reader has to apply it. That is the redirect cost July accepted. |
+| A folder in someone's own tree | It would, under ask 5 of section 9 ("created folders go away entirely"). |
+
+**Recommendation.** I withdraw ask 5. Created folders are the spine's answer to exactly this problem and they are
+built; step 1 accepts both kinds of place side by side. Keep created folders for trees that one address owns, where
+rename and move matter, and shared paths for shared places, where meeting at one name matters more. Take it up again
+after the demo, with whatever the Codex designers answer.
+
+### 10.5 Aliases: "path moved to path" and the object-id rule
+
+What was already written (`Reviews/2026-09-26-efs-v2-naming-reconciliation/README.md`): "aliases point at object ids,
+never at names. So there are no redirect chains and no surprise retargeting". That document is my own proposal and
+was not adopted. It is about an alias entry inside a created folder. James's later ruling on topics ("a new one is
+aliased to it") is about paths.
+
+Read by the letter, a path alias points at an id. Read honestly, a path's id is its words, so it points at a name.
+The rule's two purposes have to be checked one at a time:
+
+| Purpose of the rule | Holds for a path alias |
+|---|---|
+| No surprise retargeting: reusing a name must not change what an alias means. | Yes. A path id can never come to mean other words, and the alias is one author's statement, read through the lens. Nobody else can retarget it. What is listed at the target is lens-resolved for every reader anyway. |
+| No chains, by construction. | **No.** `/a` → `/b` and `/b` → `/c` can both be written, by different authors, and a loop cannot be refused when it is written. Readers bound the hops (section 2.2). |
+
+**Recommendation.** Keep both rules, each with its scope written down:
+
+- A named entry points at the id of a thing (a file, or under A2 the child path that the validator checks). It never
+  points at another name.
+- A path alias is `same` or `moved-to` between two path records, one author's, read through the lens. The SDK follows
+  a small fixed number of hops, stops at a loop and shows where it stopped. The chain's gateway does not follow an
+  alias (unchanged).
+
+### 10.6 A settings block: the statement for a PROPERTY
+
+What was already written (`Ideas.md`, 2026-11-25, no ruling): 'A child can block inheritance. "No logo here, and
+don't use my parent's" needs an explicit statement. T-4's negative number (it can stand alone with no earlier
+positive) is the primitive.'
+
+For a PROPERTY that statement exists today and needs no chain change. For the SDK:
+
+| | |
+|---|---|
+| The position | (PROPERTY, the place, the key), the key as `EfsTopics.propertyKey` derives it. |
+| The author never stated anything there | An UNBIND with expected revision 0: `EfsFiles.loneNegative(Purpose.PROPERTY, place, key, strength)`. The kernel records it as a first mask. |
+| The author has a value there | The ordinary mask of their own value: `EfsFiles.unbind(Purpose.PROPERTY, place, key, expectedRevision)`. |
+| Taking the block back | RELEASE. A released head falls through, so the place inherits again. |
+
+What the walk reads, one `Selection` per level from `LensReader.resolveManyAt`:
+
+| `status` at a level | The SDK's rule |
+|---|---|
+| `PRESENT` | Use the value. Stop. |
+| `MASKED` | None here, and do not use the parent's. Stop with no value. `principalId` says who blocked it. |
+| `ABSENT_PROVEN` | Nothing said here. Go up one level. |
+| `UNKNOWN` | Stop and report unknown. Never skip past it. |
+
+- Inside one level a mask by an earlier author hides a later author's value. With the fixed list (the user, the OS
+  maintainer, the EFS defaults) the user's block beats the maintainer's value at that level.
+- One call with the whole list resolves each level first and then walks up: the path decides before trust does. For
+  the other order, trust before path, the SDK resolves each author's column separately. `Ideas.md` leaves that
+  choice per kind of setting, and it is not ruled.
+- Checked: a lone negative PROPERTY at a topic is admitted and is a measured row of the gas model. Not tested here:
+  reading it back through `resolveManyAt` at a shared path. The statuses are from the reader's code and interface.
+
+### 10.7 Three more corrections
+
+- **The authors list for properties (ask 10 of section 9) is dropped.** James ruled (planning 366e175) that settings
+  are read from a fixed list: the user, the OS maintainer's address, the EFS defaults. They are never read from the
+  lens list or from "everyone". So no setting needs that list, and data properties do not need it on their own. Only
+  a later "everyone's value of a property" feature would.
+- **Section 4.4, H2, was circular** as written: it found the community through the lens, and the community was to
+  join the lens. As a working default, `efs/community` is a setting read from the fixed list, and `efs/view` is data
+  read through the lens. Whether a folder's look is a setting or data is with James. No chain change either way.
+- Section 4.2's "asks each lens author in order" becomes "asks each address of the fixed list in order", by the same
+  ruling. The read is the same call.
+
+## 11. Checked, and not checked
 
 - Checked against the code at 2a89a4d: the validator's laws and codes (`src/profiles/FilesFinalValidator.sol`); the
   lists a named entry writes and their keys (`src/index/RealmIndex.sol`, `_firstStatementLists` and `_walk`); the
   readers named in section 3.1; the path record's parent rule (`TopicRule`); the property keys (`EfsTopics`); the
   rules of the bytes, span, content and version records (`src/profiles/Files*Rule.sol`) and the digest list
   (`docs/LARGE-FILES.md`); `ILensReader.resolveManyAt`.
+- Checked for section 10, against `main` at 382ca33: `FilesRootRule` ("refs none"), the digest specs and the family
+  table (`docs/DESIGN.md` section 10.2), `docs/LARGE-FILES.md`, `EfsFiles.loneNegative`, `EfsTopics.propertyKey`, the
+  `Selection` and `Status` shapes (`src/interfaces/Readers.sol`, `Results.sol`) and the lens reader's fall-through law.
+  The quotes from the planning vault were collected by a search agent and not re-read line by line.
 - Tested by the spike: section 7, and nothing more.
 - Gas figures are the measured ones in `docs/TAG-DESIGN.md`. The sums built from them here are estimates. Nothing was
   measured for this note.
