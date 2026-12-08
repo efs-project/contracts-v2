@@ -156,6 +156,79 @@ That one file is what the SDK and the client read: the chain, every contract add
 ledger was created in, the Type ids, the readers and the sample files. Nothing secret is in `deploy-out/`: no key,
 and of the RPC only its address. `gas-table.md` beside it says what each step cost.
 
+## 8. Optional: the one-person-one-vote poll
+
+Do this after step 7, on the same day or later. It deploys three small contracts for the HumanodeCon poll: a vote
+counter, the gate that asks Humanode's Biomapper who is a unique human, and a gate marked TEST for rehearsals. They
+are not part of EFS and EFS does not depend on them. They have no owner, so the account that deploys them gets no
+power over them: any account of yours with about **1,090 HMND** will do. It expects to spend about **870 HMND**.
+
+The command lives on another branch. Switch the same clone to it; `deploy-out/` stays where it is:
+
+```bash
+cd ~/Code/EFS/contracts-v2-humanode && git fetch origin fable/2026-12-08-biomapper && git checkout --detach FETCH_HEAD
+```
+
+Check that you have the build this section was tested with:
+
+```bash
+shasum -a 256 integrations/poll/artifacts/poll-artifacts.json release/release.json
+```
+
+The first line must start with `471ea81c51bb756d8c6fca4b92590d1770e64e2e7002ae4c800ae4bf5cb31113` and the second with
+`e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81`. If either differs, stop and tell the contracts
+dev.
+
+Dry run. It reads the chain and sends nothing:
+
+```bash
+node integrations/poll/deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 --key-file ~/.config/efs/deploy.key --fixed-base-fee --out deploy-out/testnet5-poll --dry-run
+```
+
+| Line starts with | It should say |
+|---|---|
+| `poll-deploy: Humanode Testnet 5, chain 14853` | and ends with `(dry run: nothing will be sent)` |
+| `poll-deploy: P1  GatedPoll` | `0x9011B7C70D4E433251d37be9Bde23AE90e4C20e8  to deploy` |
+| `poll-deploy: P2  TestGate` | `0x1cD163bebB14Fa3BDe75a290A32e15E8b1FF6270  to deploy` |
+| `poll-deploy: P3  BiomapperGate` | `0x4741486A36483d4DE6f42cd57F5FD9e712EA90E6  to deploy` |
+| `poll-deploy: sender` | your account's address and its balance |
+| `poll-deploy: fee:` | `fixed-base-fee, 715,000 gwei expected` (another figure means Humanode changed its fee: the cost line below is then the one to trust) |
+| `poll-deploy: cost:` | `3 transaction(s)`, about 1.2 million gas, and what the balance must cover |
+| the last line | `poll-deploy: dry run: nothing was sent` |
+
+A line that starts with `poll-deploy: WARNING` says the balance is short, and by how much.
+
+Then send. Same command, with the long flag in place of `--dry-run`:
+
+```bash
+node integrations/poll/deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 --key-file ~/.config/efs/deploy.key --fixed-base-fee --out deploy-out/testnet5-poll --i-understand-this-is-a-live-network
+```
+
+It prints the same lines, then one line for each contract ending in its gas, its cost, its block and its
+transaction hash, then a list of checks. A good run ends with:
+
+```text
+poll-deploy: verify: 18 checks passed
+poll-deploy: wrote …/deploy-out/testnet5-poll/poll-deployment.json
+```
+
+Give that file's path to the PM session, as in step 7. Running the same command again later sends nothing: it finds
+the three contracts, checks them again and rewrites the file. There is no journal and no `--resume` here; the
+command is safe to repeat as it is.
+
+| It printed | What to do |
+|---|---|
+| `NOT_MINED`, or the connection dropped | Wait a few minutes and run the same command again. It skips what is deployed. |
+| `PENDING` | A transaction of this account is still waiting. Wait, then run the same command again. |
+| `INSUFFICIENT_FUNDS` | Top the account up by the amount it names, run the same command again. |
+| `FEE_MOVED` | Humanode changed its fee during the run. Run the dry run again and read the new cost. |
+| `REVERTED`, `WRONG_CODE`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | Do not retry. Send the output to the contracts dev. |
+
+What this deploys, why, and what a vote costs (about 65 HMND for the first vote in a poll) is in
+`integrations/poll/README.md`. This section was rehearsed on a local Humanode-shaped chain (deploy, vote, change,
+take back, every refusal), and its dry run was run against the real Testnet 5 with no key on 2026-12-08: nothing
+was sent, and it estimated 1,216,429 gas, 869.75 HMND.
+
 ## If it stops
 
 The run keeps a journal in `deploy-out/testnet5/journal.json`: every transaction is written there before it is sent.

@@ -11,6 +11,7 @@
 // works only on anvil, and it refuses any RPC that is not a loopback host answering as anvil. It never signs: the
 // transactions go out through an impersonated throwaway address that exists only on the local chain.
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 
 const doc = JSON.parse(readFileSync(new URL("./biomapper-standin.json", import.meta.url), "utf8"));
 const { biomapper: BIOMAPPER, biomapperLog: LOG } = doc.chain;
@@ -21,12 +22,18 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i < 0 ? unde
 const fail = (message) => { console.error(`biomapper-standin: ${message}`); process.exit(1); };
 const rpcUrl = opt("rpc");
 if (typeof rpcUrl !== "string") fail("--rpc URL is required (a local anvil, for example http://127.0.0.1:8545)");
-const host = new URL(rpcUrl).hostname.replace(/^\[|\]$/g, "");
-if (!(host === "localhost" || host === "::1" || /^127\./.test(host))) fail(`${host} is not a loopback host. This tool rewrites contract code with anvil's own methods and is for a local chain only. Nothing was sent.`);
+// loopback only: the literal name localhost, or an IP literal in 127.0.0.0/8 or ::1. A DNS name that merely starts
+// with "127." is a network host and is refused.
+let parsed;
+try { parsed = new URL(rpcUrl); } catch { fail("--rpc is not a URL. Nothing was sent."); }
+// the URL parser has already normalised the host: every spelling of ::1 arrives as "::1", decimal and hex IPv4 as dotted
+const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+const loopback = host === "localhost" || (isIP(host) === 4 && /^127(\.\d{1,3}){3}$/.test(host)) || host === "::1";
+if (!loopback) fail(`${host} is not a loopback host. This tool rewrites contract code with anvil's own methods and is for a local chain only. Nothing was sent.`);
 
 let id = 0;
 async function rpc(method, params = []) {
-  const res = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
+  const res = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), redirect: "error" });
   const j = await res.json();
   if (j.error) throw new Error(`${method}: ${j.error.message}`);
   return j.result;

@@ -1,6 +1,7 @@
 # One person, one vote on a folder, with Humanode's Biomapper
 
-**Status: research and a proposal (2026-12-08). Nothing here is built except the local stand-in.** Written for the
+**Status (2026-12-08): option (a) was chosen by the PM and is built, on this branch only, in `integrations/poll/`
+(Part 3). Nothing is deployed. Parts 1 and 2 are the research and the proposal as they were written.** Written for the
 PM after James's ruling of 2026-12-08: Biomapper must work from the single-page client with no central backend, for
 "one person one vote folder governance for something like the background and maybe data shown". Testnet 5 only for
 now. Nothing was sent to any network for this document.
@@ -123,3 +124,74 @@ Nothing found blocks it. Open risks, in order:
 4. **A generation change before the 15th** would empty the list of unique humans. None is announced, and the
    current one is two months old.
 5. **Sending from a new account on Testnet 5 is unproven** until James's first transaction.
+
+## Part 3. What was built
+
+The PM chose (a), the counter with a Biomapper gate, and kept (b), tags, as the fallback. It is in
+[`integrations/poll/`](../integrations/poll/README.md): a Foundry project of its own, compiled for Shanghai, outside
+`src/` and outside the release. `release/release.json` is unchanged.
+
+**The rule that makes a tally impossible to forge.** There is no registration. A poll's id is
+
+```text
+pollId = keccak256(abi.encode(POLL_DOMAIN, bytes32 author, address gate, bytes32 scope, uint16 choices, bytes32 subject))
+```
+
+with `author` the principal id of the poll file revision's publisher, `subject` the `keccak256` of the poll file's
+bytes, and the other three from the file. Every vote carries the five values; the counter computes the id itself,
+asks that gate about that scope, and refuses a choice outside that range. A reader recomputes the id from the poll
+file, its bytes and its publisher, and reads only that tally. A vote cast under any other gate, generation, number
+of choices, author or file lands under another id that no reader of the real file looks at. The tests
+`test_hijack_*` and the hijack step of `integrations/poll/tools/integration.mjs` try each variation.
+
+**Gates.** `BiomapperGate` holds the `BiomapperLog` address as an immutable and has no owner and no upgrade; the
+generation is the poll's `scope`, so the rule is fixed in the poll, not in the gate. `TestGate` says TEST in its
+`KIND` and `WARNING`, and anyone can make any account eligible in it. A reader calls a gate "verified humans" only
+when its chain, address and runtime code hash are on the list it ships; the labels are a courtesy. Addresses and
+code hashes are in the README and in `integrations/poll/artifacts/poll-artifacts.json` (`pins`).
+
+**Three rules for the reader that the contracts cannot enforce** (found in review; the README has the detail). The
+counter must be pinned by chain, address and code hash as well as the gate, because a poll file can name any
+contract as its counter. A node that says it is anvil or Hardhat is a rehearsal even with chain id 14853, because
+the same addresses and code then sit over a stand-in Biomapper. And the scope must be one of `BiomapperLog`'s real
+generations, with a note when it is not the current one.
+
+**What "unique humans" rests on.** One account, one vote is the counter's. One person, one account in a generation
+is Humanode's: the mock behaves so, the real contract's source is not public, and `BiomapperLog` is a proxy that
+its owner can upgrade.
+
+**Choices.** A poll has 1 to 256 choices. A vote outside the range is refused on chain (`ChoiceOutOfRange`).
+
+**What changed from the proposal.**
+
+| Proposal (Part 2) | As built |
+|---|---|
+| "Its record id is the poll's id" | The poll's id is a hash of five values: the publisher, the gate, the generation, the number of choices and a digest of the file's bytes. The counter enforces the gate, the generation and the number of choices; the publisher and the digest tie the id to one file, and the reader checks those. The counter never reads an EFS record. A changed file is still a new poll |
+| "About 60,000 to 90,000 gas for a vote" | Measured: about 91,100 gas (65 HMND) for the first vote in a poll, 74,000 (53 HMND) after that, 57,800 to 62,600 (41 to 45 HMND) for a change, 29,500 (21 HMND) to take a vote back |
+| Deployment cost not stated | 1,139,479 gas measured locally (815 HMND); Testnet 5's own estimate is 1,216,429 gas (870 HMND) |
+
+The gas was measured on local anvils, not on Humanode; only the Biomapper read and the deployment estimate come
+from Testnet 5 itself. On a chain with the new storage prices (Sepolia today) a first vote would cost several times
+more gas.
+
+**The poll file**, as agreed with the SDK session (the SDK owns the format):
+
+```json
+{
+  "format": "efs-poll/1",
+  "question": "…",
+  "choices": [ { "label": "…", "target": "<a REVISION record id>" } ],
+  "count": { "kind": "counter", "chainId": 14853, "counter": "0x…", "gate": "0x…", "scope": "0x…32 bytes" }
+}
+```
+
+For the fallback (b) `count` is `{ "kind": "tags", "chainId", "gate", "scope" }` with no counter. Readers refuse
+unknown fields in `count`. The file never contains its own id.
+
+**Still open, unchanged from Part 2:** made-up accounts cannot be biomapped (the TEST gate is for them, and shows as
+TEST); nobody on the team has enrolled a face on Testnet 5 yet; a voter needs test HMND for the vote and for
+`proveUniqueness` (about 173 HMND); a poll counts in the generation it names, so a poll made just before Humanode
+starts a new generation keeps counting the old one's humans.
+
+**For James:** the deploy command is section 8 of
+[`HUMANODE-TESTNET5-RUNBOOK.md`](HUMANODE-TESTNET5-RUNBOOK.md).
