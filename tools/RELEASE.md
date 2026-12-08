@@ -50,10 +50,92 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**This release IS a re-vendor point: the Swarm release** (items 71 to 78, against `19891fe`, the guard release).
-Re-vendor `release/`, `artifacts/` (one unit changed: `EfsWeb3Content.json`), `deploy/plan.json`, `schemas/` (the
+**This release IS a re-vendor point: the shared-paths release** (items 79 to 84, against `2a89a4d`). One law
+changed, in one contract: `FilesFinalValidator` accepts a registered topic as the place of a named entry. Re-vendor
+`release/`, `artifacts/` (one unit changed: `FilesFinalValidator.json`), `deploy/plan.json`, `gas/model.json` and
+`test/vectors/` (`topics.json` has one more builder; `floor-plan.json` moved in its gas figures only, by tens of
+gas, and no planned batch size changed; the others are byte-identical) together, and re-pin the values that moved in
+"The identity table (this release against `2a89a4d`)". `schemas/`, `test/snapshots/abi/`, `release/errors.json` and
+`vectors/layout.json` did not change against `2a89a4d`. A consumer still on `b2b7e21` (the Swarm release) also takes
+what the deployer changed on `main` after it: `schemas/efs-deployment-1.schema.json` and
+`deploy/gas-amsterdam.json`; the release documents of `2a89a4d` are the Swarm release's. What a consumer must change,
+as one list:
+
+- **A named entry may sit at a topic** (item 79). `BIND(FOLDER, topicId, keccak256(name) → target)` is admitted when
+  `topicId` is a `topic-word/1` or `topic/1` record registered strictly before the bind; an earlier action of the
+  same publication counts. `/humanode/test.txt` is the entry at `pathId(["humanode"])` named `test.txt`. Before this
+  release the same publication was refused with `E_INDEX_CALL(E_FILES_FINAL(2, leaf))`. A planner that refused a
+  write at a topic path can now plan it: the registration actions of
+  every word page and path record that does not exist yet, parents first (`EfsTopics.registerPath`, or
+  `registerChild` for one new leaf), then the file's recipe with the topic id as its folder
+  (`EfsFiles.createFile(t, principal, topicId, …)`), in one publication.
+- **The order is the tag's order** (item 79): strictly before, never "in the same publication, later". A path
+  registered by a later action of the publication, a path never registered and a record of any other Type are
+  refused with code 2. Registering a page or path that exists is a new occurrence (gas, never a refusal), so a
+  planner that cannot tell may always include the registration.
+- **A topic id is a place for every folder recipe** (item 79): create, edit, rename, move, remove, hide and restore
+  are the folder's, with the topic id as `folder`. A `files-directory/1` record may be entered at a topic by name; it
+  is still its creator's folder. An address target is refused there as in a folder (code 6).
+- **Nobody owns a shared path** (item 79). The chain checks nothing about who registered the topic or who else has
+  entries at it. Two authors can hold the same name at one path; a lens decides which is shown, exactly as in a
+  folder or a home.
+- **Read it with the folder readers, by the topic's id** (item 80; no reader changed).
+  `FilesPageReader.listDirectory(topicId, principals, …)` and `lookupName(topicId, keccak256(name), principals, …)`
+  through a lens; `TopicEveryoneReader.everyone` with `purpose = FOLDER`, `below = false` for every author's entries
+  at the exact place; `TopicLookupReader.byName(Keys.position(FOLDER, topicId, keccak256(name)), …)` for the authors
+  of one name. `LensReader` resolves the position as any other.
+- **What these reads do not give** (item 80). Named entries do not roll up: `everyone` with `purpose = FOLDER`,
+  `below = true` answers INVALID, as before. A deeper path is not a row of its parent's listing: a topic's children
+  come from `TopicLookupReader.children`, and a consumer that shows `/humanode/projects` under `/humanode` merges the
+  two itself. A path's tags and its named entries are two lists: `TopicMineReader` and `everyone` with
+  `purpose = TAG` never return a named entry, and tagging a file under a path gives it no name there.
+- **`web3://` does not serve a topic path** (unchanged): `EfsWeb3Gateway` still answers 501 for it. A file at a
+  shared path is fetched by its object or revision link (`/~efs/o/<file id>`, `/~efs/v/<revision id>`).
+- **Gas: price it as a folder entry** (item 81). No row was added to the planning model: a bind at a topic is
+  `bindFolderFreshFile` (and the later-statement rows of FOLDER), a new path is `publishNew["topic-word/1"]` and
+  `publishNew["topic/1"]`. Three new validation composites hold the model to that: a file at an existing path as its
+  first entry, the same with the author's lists existing, and a file at a path registered in the same publication. The
+  model under-predicts them by 4.6% to 8.8% on prague and 3.9% to 9.1% on amsterdam (execution gas 9.9% to 11.6%),
+  inside its 15% bound; the same recipe in a folder is under-predicted by 4.4% to 5.7% and 3.8% to 6.6% (8.8% to
+  10.5%). Every fitted constant of the file moved by at most 61 gas (the validator was recompiled, and every
+  publication's calldata names the execution set, which moved), so re-vendor it; the amsterdam maxima
+  `maxUnderErrorPercent` and `maxUnderExecutionErrorPercent` are now the new-path composite's, 9.14 and 11.58 (were
+  6.62 and 10.52).
+- **`test/vectors/topics.json` has a thirteenth builder** (item 82): `builders[12]`, "a named entry at /cars/tesla:
+  readme.txt", the action `EfsFiles.bind(Purpose.FOLDER, pathId(/cars/tesla), keccak256("readme.txt"), thing, 0)`
+  with its `actionsHash` and `bodiesHash`. Nothing else in the file moved. A test that pins the builder count (12)
+  changes.
+- **Addresses moved** (item 84): on the fixture Realm `FilesFinalValidator` is
+  `0xaD22057B2f74De49ed72f9A8A0A58D3925efa942`, `RealmIndex` is `0xbF651e01584a49F1a25D624E03A9Ef3278a50c33` (its
+  manifest pins the validator) and `IndexReads` is `0x187AC50ccd9a87147ca88bE3f92e387C60222BfB` (it names the index).
+  With them moved the index manifest hash, the index obligations, both execution sets, the plan hash and the release
+  digest. **A publication names the execution set it expects** (`Native.expectedExecutionSet`, and a signed intent's):
+  the live set is `0x2495e81e58aa832b8e001ab8aec5f87c2ba56c19f5f4cf8914c0571e691252a4`. The ledger proxy, the
+  registry, the realm id and origin, the domain separator, both stores, every reader, the gateway and `KeysView` did
+  not move.
+- **A deployment made from an earlier release keeps the earlier law.** The validator is pinned by the index's
+  manifest, so a Realm deployed before this release refuses a named entry at a topic with code 2 until its index is
+  replaced. Nothing is deployed from `main` today.
+- **`deploy/gas-amsterdam.json` was measured again** on this release (a fork of Sepolia at block 12,298,130 under
+  `--hardfork amsterdam`): 79 transactions, 671,221,671 gas (was 670,790,321; the validator's creation is 8,304,023,
+  was 7,878,643), verify OK. `gas/report.json` was regenerated from the fixture's receipts.
+
+What did not change: the kernel and its ABI, the registry, every rule and every Type id, the stores, every reader's
+code, the gateway's code; the layout id, the hot ABI ids, both store ABI ids, the status vocabulary id, the limits
+profile id; every ABI and selector, every error (`release/errors.json`); the work model and the floor's formula; the
+seed (version, counts and every seeded id); the laws for folders and homes as places (a directory record is still
+judged "by the terminal admission"), and every law for HEAD, TAG, SAME and BROADER.
+
+**Not in this release, so do not build on it:** a folder that is itself a shared path (today a folder under a path
+is still a `files-directory/1` record entered by name, its creator's), a root place, address trees with words below
+an address, roll-up of named entries, and a gateway that serves topic paths.
+
+### The Swarm release's consumer list (the SDK's earlier re-vendor, against `19891fe`)
+
+The Swarm release (items 71 to 78) was a re-vendor point too; a consumer already on `b2b7e21` has done this list. It
+compares against `19891fe`, the guard release ("The identity table of the Swarm release"). Then: re-vendor `release/`, `artifacts/` (one unit changed: `EfsWeb3Content.json`), `deploy/plan.json`, `schemas/` (the
 release schema names `constants.files.locator`) and `test/vectors/` (one new file, `locators.json`; the others are
-byte-identical) together, and re-pin the values that moved in "The identity table (this release against `19891fe`)".
+byte-identical) together, and re-pin the values that moved in "The identity table of the Swarm release (against `19891fe`)".
 `gas/model.json`, `test/snapshots/abi/` and `vectors/layout.json` did not change, and neither did any contract but the
 gateway's content server. What a consumer must change, as one list:
 
@@ -2643,7 +2725,7 @@ snapshot (`pnpm abi:check`); `gas/model.json`; `release/errors.json`; `vectors/l
 `media.json`, `names.json`, `numbers.json`, `topics.json` and `floor-plan.json`; the seed's root and its first three
 files.
 
-### The identity table (this release against `19891fe`)
+### The identity table of the Swarm release (against `19891fe`)
 
 Read from `release/release.json`, `deploy/plan.json` and the sample `release/expected.json` (default fixture
 configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of this release, against the same files at
@@ -2741,6 +2823,209 @@ embedded address (immutables are part of the runtime codehash). Every unit of th
 | seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
 | seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | new |
 | plan steps | `80` | yes (was `79`) |
+
+### The shared-paths release (against `2a89a4d`)
+
+One piece: a named file can sit at a topic path. `/humanode/test.txt` is a named entry whose place is the id of the
+topic `/humanode`, written with the folder recipes and read with the folder readers. One law of one contract changed
+(`FilesFinalValidator`, the FOLDER parent law); the kernel, the index's own code, the registry, the rules, the stores
+and every reader did not. Items 79 to 84.
+
+**79. The parent law** (`src/profiles/FilesFinalValidator.sol`, `_folderPlace`; docs/DESIGN.md §12.5 "Shared
+paths"; docs/TAG-DESIGN.md §1). On every FOLDER BIND and on a FOLDER first mask the parent (`Effect.subject`) is
+judged, as before, after the name law. It is now one of three things:
+
+| Parent | Accepted when | Unchanged? |
+|---|---|---|
+| a home | the word is address-shaped (top 96 bits zero); nothing about the address is checked | yes |
+| a folder | a `files-directory/1` record first admitted at or before the publication's terminal admission | yes |
+| a shared path | a `topic/1` or `topic-word/1` record first admitted strictly before the statement's own admission (`first != 0 && first < admission`) | new |
+
+Anything else is `E_FILES_FINAL(2, leaf)` inside `E_INDEX_CALL`: a topic never registered, a topic registered by a
+later action of the same publication (or by the action at the statement's own leaf, which cannot happen: a bind is not
+a publish), a record of any other Type (a file's root, a name, a text, a location), an id that names nothing. The rule
+for a topic is the TAG law of code 9, to the comparison: the same two Type ids (the validator's fifth and sixth
+constructor arguments, loaded once per publication the first time a topic is judged by either law), the same "strictly
+before". A withdrawal by a topic's first registrant lowers an occurrence count and keeps the first admission, so a
+withdrawn registration still registers the place. The name law (1), the self-link law (3) and the target laws (4, 5,
+6) are unchanged and apply at a topic as at a folder; a mask or release of an existing binding is never judged, at a
+topic either. The validator reads what it read before: `recordHeader` once for a parent that is not address-shaped (it
+was one call for a folder parent already), so a bind in a folder costs what it did but for the recompiled branch: the
+FOLDER constants of `gas/model.json` moved by 37 to 61 gas down on prague and 13 to 49 down on amsterdam. Runtime
+4,802 bytes (was 4,527).
+
+**80. What reads it, unchanged** (`test/readers/SharedPaths.t.sol`, the real kernel, registry, generation-1 index and
+validator). A FOLDER first statement writes the role-scope list, the `place` list `Keys.placeList(FOLDER, place)` and
+the `position-authors` list of its position, keyed by the place id whatever kind of place it is; none of them walks
+a topic's ancestors. So with `place = topicId`: `FilesPageReader.listDirectory` pages the lens authors' entries and
+`lookupName` resolves one name; `TopicEveryoneReader.everyone` (`purpose = FOLDER`, `below = false`) lists every
+author's entries and `below = true` is INVALID as before; `TopicLookupReader.byName` lists the authors of one name;
+`TopicMineReader` and the TAG views do not see named entries. The seven tests: a named file under `/humanode`
+created, listed and looked up; `/humanode/projects` as its own place; two authors at one name and a hide; tags and
+names at one place; a new path and its first file in one publication; an unregistered path and a path registered
+after the entry refused with code 2; other records still no place.
+
+**81. The planning model** (`gas/model.json`, `test/integration/GasModel.t.sol`
+`test_model_validate_file_at_path`). No fitted row was added: a named entry at a topic is priced by the FOLDER rows.
+Three validation composites (never fitted) hold the model to that on both schedules:
+
+| Composite (`validate …`) | prague: measured, predicted, error | amsterdam: measured, predicted, error (execution gas) |
+|---|---|---|
+| `create file at a path` (the first entry at `/shared/docs`) | 1,692,514, 1,570,865, −7.19% | 6,009,018, 5,505,723, −8.38% (−9.93%) |
+| `create file at a path lists exist` (a second file there) | 1,647,158, 1,570,865, −4.63% | 5,728,278, 5,505,723, −3.89% (−10.81%) |
+| `create file at a new path` (the page `notes` and `/shared/notes` ahead of the recipe; the name published before) | 2,038,034, 1,858,711, −8.80% | 7,182,484, 6,525,715, −9.14% (−11.58%) |
+| for comparison, `create file` in a folder | 1,666,186, 1,570,865, −5.72% | 5,894,658, 5,505,723, −6.60% (−8.78%) |
+| for comparison, `create file lists exist` in a folder | 1,642,742, 1,570,865, −4.38% | 5,723,874, 5,505,723, −3.81% (−10.52%) |
+
+With the author's lists existing, a file at a path costs 4,416 gas more than the same file in a folder on prague and
+4,404 more on amsterdam: the validator loads the two topic Type ids, two cold reads, the first time a publication
+judges a topic. As a first entry the path composite is 26,328 above the folder's on prague and 114,360 on amsterdam,
+of which 97,920 is state gas: one more fresh slot. That slot is not a cost of topics. The same recipe at a one-word
+topic measured 12,787 BELOW the folder's on prague (1,653,399; a probe, not committed), so the difference follows
+where the entry lands in the author's own lists (the composite publishes three records first), the effect
+`tagLists.priceAsNew` describes; it was not traced to a named slot.
+
+What else moved in the file: three rows in `rows` and three in `validation` per schedule are new (397 → 400
+rows). Most measured rows moved by exactly 12 gas down (277 of the 397 on prague, 290 on amsterdam), and so did 342
+(348) of their kernel-only figures, which never run the validator. Twelve gas is the price of one calldata byte
+turning from nonzero to zero: a publication's native context carries the execution set, and the execution set moved
+(read from the uniform difference, not traced). The other rows moved by more, the ones that bind at FOLDER among
+them, with the recompiled parent law. The fitted constants follow: 35 of 116 moved on prague and 26 on
+amsterdam, none by more than 61 gas; the kernel's floor terms by at most 36. `planning`, `laterLists`, `tagLists`
+and `reads` are unchanged. The stated maxima are unchanged but for prague's `maxAbsErrorPercent` and
+`maxOverErrorPercent` (11.15 → 11.14) and amsterdam's `maxUnderErrorPercent` (6.62 → 9.14) and
+`maxUnderExecutionErrorPercent` (10.52 → 11.58), both now the new-path composite's. `pnpm gas:model:check` passes.
+
+**82. Vectors.** `test/vectors/topics.json` `builders[12]`: "a named entry at /cars/tesla: readme.txt", one action,
+`EfsFiles.bind(Purpose.FOLDER, pathId(/cars/tesla), keccak256("readme.txt"), thing, 0)` (purpose
+`keccak256("efs/purpose/folder/1")`, subject the path id, role the name's hash, target `inputs.thing`), with
+`actionsHash` and `bodiesHash` as for every builder; `test/profiles/TopicVectors.t.sol` builds the same action with
+`EfsFiles.bind` and checks both hashes. The file's `purposes` object is unchanged (it lists the four purposes of
+statements about topics). `test/vectors/floor-plan.json` (written from the model) moved in `E`, `K` and `V` only, by
+tens of gas; every `k`, budget, floor and slot count is unchanged.
+
+**83. Tests** (no consumer change). `test/profiles/FilesFinalValidator.t.sol`
+`test_the_parent_may_be_a_topic_registered_strictly_before`: a word page and a path as parents; a path registered
+at the statement's own admission and after it refused, one admission later accepted; the name, self-link and target
+laws at a path; a first mask at a path and at a late path. `test/readers/SharedPaths.t.sol` (item 80).
+`test/readers/Homes.t.sol` `test_other_parent_is_still_refused` is unchanged and still passes: a parent that is
+neither a record nor address-shaped is code 2.
+
+**84. Identities of this release** (items 79 to 83 together, against `2a89a4d`; every value is in the table below).
+**Source changed in one contract:** `FilesFinalValidator` (runtime 4,527 → 4,802 bytes); in `artifacts/` exactly
+`FilesFinalValidator.json`. Comments changed in `EfsFiles.sol` and `EfsTopics.sol` (no unit compiles from those
+libraries, so the manifest does not list them). **Moved:** `FilesFinalValidator`'s address and code; `RealmIndex`'s
+address and runtime codehash (its manifest pins the validator's address and codehash; its compiled code is
+unchanged); `IndexReads`'s address (its constructor takes the index; same runtime codehash); the index manifest hash
+and the index obligations; both execution sets; the plan hash and `deploy/plan.json`; the release digest,
+`release/efs-deployment.json` and `release/expected.json`; `gas/model.json`; `test/vectors/floor-plan.json` and
+`topics.json`; `gas/report.json` (the fixture's receipts) and `deploy/gas-amsterdam.json` (measured again). **Not
+moved:** every other address (deployment is by CREATE2 from each unit's own initcode and arguments), so the ledger
+proxy, the registry proxy, the realm id and origin, the domain separator, the stores, the listed readers, the
+gateway and `KeysView`; the limits profile id; the layout id; the hot ABI ids; both store ABI ids; the status
+vocabulary id; every Type id, rule and descriptor; every ABI snapshot (`pnpm abi:check`); `release/errors.json`;
+`vectors/layout.json`; `test/vectors/ids.json`, `media.json`, `names.json`, `numbers.json` and `locators.json`; the
+seed (version, counts, root and every file); the plan's 80 steps.
+
+### The identity table (this release against `2a89a4d`)
+
+Read from `release/release.json`, `deploy/plan.json` and the sample `release/expected.json` (default fixture
+configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of this release, against the same files at
+`2a89a4d` (`git show 2a89a4d:<file>`), whose values are the Swarm release's. Addresses are the fixture Realm's; on any
+other `(chainId, realmSalt)` recompute them with `tools/deploy-plan.mjs`. A "runtime" that moved without a source
+change is an embedded address or a pinned value (immutables are part of the runtime codehash). Every unit of the
+release is listed, moved or not.
+
+| pin | this release | moved against `2a89a4d` |
+|---|---|---|
+| release digest (`sha256(release/release.json)`) | `0xd0781eb3dccc28194398776bcc307afd1a68cbf947b1127a16ea50beda581b2d` | yes (was `0xf4f74273…851f`) |
+| plan hash | `0xa542247b72cfba876eddcd14a20ce6b03096b3fefa22fb515363fd5eab19423c` | yes (was `0x01266b40…981c`) |
+| execution set (the live set: revision 2, capability b0) | `0x2495e81e58aa832b8e001ab8aec5f87c2ba56c19f5f4cf8914c0571e691252a4` | yes (was `0xbc587f0e…3b75`) |
+| genesis execution set (revision 1, `genesisActivation`) | `0x25634354d38353ff681455ba61016dd88eb05494091166a024df9cdfe6335047` | yes (was `0x35a59781…9854`) |
+| index obligations | `0xd7aac3b8bf94d3f940c378610c4201d84c769e0a0cb7af331f7a82b85f521a72` | yes (was `0xa1a5dfec…40b9`) |
+| index manifest hash | `0xce53783a9519e54c839766b9faa453691bfd86e3981be7d131d01f68c4d2c05e` | yes (was `0xfc9d3bb3…4ecb`) |
+| layout id | `0xc59a1669be13ef347b3e85757f16896d2f324b1bdbc062719a24496e7173b212` | no |
+| ABI id `efs/ledger-hot/2` | `0xf37d24d0ced96ce84fa2a8dd011fc0594eec8f33e3212c27762b76fc9e469856` | no |
+| store ABI ids (posting / bitmap) | `0x420c69c26d04ae5ba1cacc694d440d5257b35567851f953775e889406066128a / 0x2d01560e82c334b2278e6228309ae5d2129bc4d82e60e7111ee8b9276987ba36` | no |
+| status vocabulary id | `0xd873af00e96f1b685c8cf256f1c6cdd79cc546a37704b0b913b514bfdb690f87` | no |
+| limits profile id | `0xb52ff16cc1562ad12f4db14bdf87874da17a06b33eb927deb9ee890a2bd21183` | no |
+| realm id | `0xb0bc374c748b3d12d43bfecd806fb3eec7e08007eda33037fcc7865cb1ed1d0e` | no |
+| realm origin | `0x04508ea4199508f841063fe9dbb142d2439899aff51bd89d101ada6422aa6d65` | no |
+| domain separator | `0xdd27eb3c16b33a736b2cc85dae41c65a49a71c4cf49d79b6f0c71ebaeaeb42f9` | no |
+| ledger proxy | `0xBfe0D63fe8bEe7e225ed521756f9AA15f68e03C5` | no |
+| registry proxy | `0x2286f131F684819b6D779f40C0C77f647aC0074D` | no |
+| `gas/model.json` sha256 | `0x795cd1be250c30cad80e4b960231972cc6a99a3a54c90447a6dc9234a5c3d6ed` | yes (was `0x8c054dcc…08fa`) |
+| `release/errors.json` sha256 | `0x6f74cddca908d1110cce98dc57ee46473b799c5092efb84c85f67c90fe951500` | no |
+| `vectors/layout.json` sha256 | `0xfaf24b138bff4c623dafae929f45239458d909812d64ad0a436e5670bb9607e8` | no |
+| `test/vectors/ids.json` sha256 | `0xd20b4f83d59eae8341bf52358ab351b64d123f5489cb4a90213d5a88a3949df1` | no |
+| `test/vectors/floor-plan.json` sha256 | `0xf98f5c94fd90d7cccd64b874f4e59eb65c5e72ccd9dce506b57b433477c5047d` | yes (was `0x5d397bc3…1431`) |
+| `test/vectors/media.json` sha256 | `0x5bab21ac11d16645abd04c71ec40324d32e6b9a4e998b28806cb8aa5a6616206` | no |
+| `test/vectors/names.json` sha256 | `0x5f39d18c2cc1b05adba8ae0f92236c46d5ed1c1bcb879f989798ed021cf2cf70` | no |
+| `test/vectors/numbers.json` sha256 | `0x32239292bbf0733f1ef315d2407c9a772ebd6485803835269da5a82d81d67ccf` | no |
+| `test/vectors/topics.json` sha256 | `0x5a586b30407c81615ed06a5b0d9ba4f6ed22b26e05720b4fd315c593e9dbca64` | yes (was `0xbc9d4b6b…9692`) |
+| `test/vectors/locators.json` sha256 | `0x8a3d153bbd76219cc98a51bc618e85bc401e3d5e9ed947e07463072290cda41c` | no |
+| Type id `files-root/1` | `0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c` | no |
+| Type id `files-child/1` | `0xac734de0aa9841fab3eb4903db9ac72ff7fcdb722838b85978106322acf04120` | no |
+| Type id `files-directory/1` | `0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba` | no |
+| Type id `files-name/3` | `0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d` | no |
+| Type id `files-bytes/1` | `0x9e6efb2374eb521d6f32e828be5cfc1b801c3d139bd0d65fe20c03123bb938f0` | no |
+| Type id `files-content/1` | `0xca1cd7e79576ec700b74d301e12f0ada3c15fe92727cfd1ca6853dda1bbb5dfe` | no |
+| Type id `files-external/1` | `0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386` | no |
+| Type id `directory-alias/1` | `0x0c48b987487897968c6b3688da60e3c6db8e645aac2b481b3a1cc36789aecb61` | no |
+| Type id `realm-notice/1` | `0xc9efe343865f6f02915f75a1793e2a303b257cbe4bbd4a128ab936cc18cf5c24` | no |
+| Type id `files-span/1` | `0xda1abbbbdcaac315756b708a21cb7bcab21bdca7ddcf994eca8597d20fa2debd` | no |
+| Type id `topic-word/1` | `0xe742938125784d985d5eab20872be5045976e9fc0807804f173ece59a3fb3859` | no |
+| Type id `topic/1` | `0x275a99cc5a7334c2ffd88257784015ec18f18ec8ffcd6b3e12233e5e3f67bfde` | no |
+| Type id `text/1` | `0x0b71fa4391f889f8a5c5b80499ad7b3921ec96111ed99aa0d60410a3bdb26a06` | no |
+| `LedgerIngress` (address, runtime codehash) | `0x30C74eB10B83bd40e4D579aD1053D4c81dB32D58 / 0x66e46be64c258da040dbf8f001a6cf34e623dd9b4fb98f75826da782da7c041f` | no |
+| `LedgerApply` (address, runtime codehash) | `0x4Eb1ab68E26a13a5aFB7dc4866eEAd6d6eA88343 / 0x7d788fac98935e8c48d36d9e4886246093bef0a0eb20d445a7d28db275637669` | no |
+| `LedgerControl` (address, runtime codehash) | `0xE7535F4D849a37e6b2ade25e7220737722016B5d / 0xe8684aee2878a85db878cbec8af8fde38ffb3ceb66a865e8c6816d0def6ec106` | no |
+| `LedgerCore` (address, runtime codehash) | `0x16aCCC3Ff676bC80F566b139f6bC14B9F8F72692 / 0x0806060003db340a491efa65ea562c16f379aaad7db350797bcdcb89cbc0b5a1` | no |
+| `LedgerReads` (address, runtime codehash) | `0x76E3Fb2DF9cbce48C4819b2C51c17216668E9366 / 0x7aafb133b4b1b130b239da67027f7de118918861850b94584b68c101e0b71657` | no |
+| `LedgerViews` (address, runtime codehash) | `0x54d177c72277283a97f5c7A11ceD8b948B30D4cB / 0x24642309b6289562d6d0803dcf2c7ac29e44489a6f735fcbbb0673d56a2a16e7` | no |
+| `DescriptorStore` (address, runtime codehash) | `0xdD13148b5d7cbFdE29C52a1D3C9D22e969BDE71c / 0x96d412de94866a8ce21410434df2a38eb4e3573169f024ddf9669887df72f5dc` | no |
+| `IndexReplayDecoder` (address, runtime codehash) | `0x5fdA1ac334D046E3666FceBe45dBd3F5DaFdd3f4 / 0xf183f5c83d76686f23bc41f8f4e6f6f06447adc54da83f5f2751128ebf00dd03` | no |
+| `ReaderDirectory` (address, runtime codehash) | `0x77865D8B084589021D9695865475cBED4fc16c31 / 0xb929f9e1714d97a570f12cf66daeeff6f06cfb10b373c1a1b22cc51238c31b5f` | no |
+| `TypeRegistry` (address, runtime codehash) | `0x0A5eFCc70026787b94bf6872A8148CA1A29C08C9 / 0xa7e9307a6ef01411f232895f1ae4a5f40b095b5c8da8788a259ffc06846178d3` | no |
+| `RealmGenesis` (address, runtime codehash) | `0x1B23A4045B88604c813FB7a61Ea3763669987457 / 0x38095a53568bfa1e1f7408baa49c8fe96cfd532e6a7ba681c5fa6dd9b7529528` | no |
+| `RealmController` (address, runtime codehash) | `0x96d683FE78383A574AB78bD1322A9cED48E0E898 / 0x9bca8d252c52e02d86801d7058f2957da7d5d26be3fb7c706433c4ab6610d157` | no |
+| `PostingStore` (address, runtime codehash) | `0x445Adc287bE173b99d43b53Ffb7caD5c0f6c87C9 / 0x256dff59adb799909ea6953b60a7c475c40ad2d6ca2086ea544ecea865844ee5` | no |
+| `BitmapStore` (address, runtime codehash) | `0x058644673E3eb00D6B6773A5EA66e4b261b29a5F / 0xb60edaff99f20d541dcba4907599c715fb1901bdc5a5c5714e114dc354565084` | no |
+| `IndexReads` (address, runtime codehash) | `0x187AC50ccd9a87147ca88bE3f92e387C60222BfB / 0x37a201ce8653b36c8acf45713046d295b3c403b3d27fcebad988bced6f67368a` | yes (was `0xCd1C862A…Aa69 / 0x37a201ce…368a`) |
+| `RealmIndex` (address, runtime codehash) | `0xbF651e01584a49F1a25D624E03A9Ef3278a50c33 / 0x8d3876609b478d75bda3a9ca2806f8357c83fcec0f86a8c221919d712fdde094` | yes (was `0x37A79310…D568 / 0x3dd317e6…1b92`) |
+| `FilesFinalValidator` (address, runtime codehash) | `0xaD22057B2f74De49ed72f9A8A0A58D3925efa942 / 0x97df3ed9bf2ba9c26dd9909f5fba5961c422ad2a78007040a916d83111602076` | yes (was `0x5232Bb9c…182B / 0xeb744b64…1619`) |
+| `FilesRootRule` (address, runtime codehash) | `0xd65df37B79581dEdC752ECDf3325bD91e54c561E / 0xcb7ba484cea9625fa2a8cbc35f81b312a1c936f2c69339e325fa5c4a7b5a9f39` | no |
+| `FilesChildRule` (address, runtime codehash) | `0x4d670A2Ef8915ccb1347b6BcC01C1efd073fB6A8 / 0x38d96ac3bc562bdc7adf3708808ab74c2420b46a2df59af8107e4e952f90f9d4` | no |
+| `FilesDirectoryRule` (address, runtime codehash) | `0x5A266C0a5428e3caDe9F4c5a8B830DCBDf478615 / 0xaea9d912818cd9f49a7b8426807494ca91551040ec499ec6dfaec6e40ad6bfd2` | no |
+| `FilesNameRule` (address, runtime codehash) | `0x0558440B6fb7A98665c3Ff1b2eDC4830C135aE7F / 0x80c8f4aa1066d240d09f1c110c60a94cdbf16e157d5f5721116e00077d169308` | no |
+| `FilesBytesRule` (address, runtime codehash) | `0xdD9AE013bf2CCaf784626D70bcab5Be307b07e40 / 0x26b7e1529674fd83c36fbe5ccc9dab915a2f1821d853c707a2cd187e68066d2c` | no |
+| `FilesContentRule` (address, runtime codehash) | `0x24a5E41C539FB0e1FF5924239fE23D3bF86De11E / 0x9989c5027fc25da8bceb23b0b5dab216bb1f33c2f8b8fd5d04bc8485bcc712a9` | no |
+| `FilesExternalContentRule` (address, runtime codehash) | `0x9A0B471E27F1CDC8478E214c301aA6Aa4F189FaF / 0x637f6861202f82a7432588841d9a5544375dac5d0e77710db9b7b986f7f06f55` | no |
+| `DirectoryAliasRule` (address, runtime codehash) | `0x60B6B7611961E258dC8FF63b37830281Ce0F4bDa / 0xc10493df425c8ccfa89ee4f6948a0a85bacc0426127510fa337562fe68ddb667` | no |
+| `RealmNoticeRule` (address, runtime codehash) | `0xB0be8d1E04D0B5D5268C05a6330c3254d6e5df34 / 0x52b5a16a788796687ec4607ff1ef59c4d99140c5eea9f583e8239b9d79b0ddcc` | no |
+| `RefuseAllPolicy` (address, runtime codehash) | `0xeba0FBaa0F4bE2a8444C994783120094fFe2BBB1 / 0xefcebe5a8ee27ed2e419e3753d17a6ad67a87fe257797ad10652bd3bc44b2a44` | no |
+| `TransparentUpgradeableProxy` (address, runtime codehash) | `0xBfe0D63fe8bEe7e225ed521756f9AA15f68e03C5 / 0x63a4ca1c06a88336a85eee37080f91b5a96b8792eade6945233c5ce60c3f1664` | no |
+| `ProxyAdmin` (address, runtime codehash) | `0x7b58aB6F3717cFbC99A6AD4a21c5Ea79E6ee2eEd / 0xf32a01cd7613147ce1fce81b16c52ddeb9377c8a9ec26c61cbfca5f1251752b2` | no |
+| `LensReader` (address, runtime codehash) | `0x76aC4EaEF8dC01614C1Bc7c1D4882927D9593a13 / 0xe273b886d1b079ecf6a3ce28f209ae6fde6d11ab17d82936ef4d7f21205ff4c3` | no |
+| `FilesPageReader` (address, runtime codehash) | `0x16Fb0a61A74f6C1D6b6a79d220AE2a7a07BE2dEf / 0xcace635ef5e5086d1fb867cbed954ecb1d4e40ef23bed0b3b6351df8cc8da48f` | no |
+| `TopicMineReader` (address, runtime codehash) | `0x6DaF20f45f52bd80e81399C6626F1d59F4CBaA38 / 0x7e75f416febaa61b200e90163c81dee5c49a45a53cf9e3a7e43ce08f674740ee` | no |
+| `TopicEveryoneReader` (address, runtime codehash) | `0x7d97EA09063231DE65FC6375A0DE76A4d375Cd98 / 0xffd8db4d768751309a0356e518cc5ca1a577000aae6d256d17c3459cee066187` | no |
+| `TopicLookupReader` (address, runtime codehash) | `0x06d4E948c027Df63c93A6C8e534897b09a77aE20 / 0x32ae3d9d1ec674143b91b9ec62a2672bd226a910452dc9ecb0a5a2511b623555` | no |
+| `FilesSpanRule` (address, runtime codehash) | `0x248C3f75c03d525c1813e6dCeDFAd10E2193a8b7 / 0x15a6e10285c6953d9157a023a600f567b5cd2dfb807070c85517f6774fb8e5f6` | no |
+| `KeysView` (address, runtime codehash) | `0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F / 0xaede6581bd6c30cad13acfdab4ccf0792e45c4e1686c453545d4559831201ab3` | no |
+| `EfsWeb3Content` (address, runtime codehash) | `0x185F202Da31CFc4194aa159de4646D5Df06881F1 / 0x4fa72b62fd3b0d3272297b475de0a636d2ec5099959aaa26f2e8d938055619ea` | no |
+| `EfsWeb3Gateway` (address, runtime codehash) | `0x012d9f8301561D51fD513077A1B8b8ab7F62181E / 0x3a949bc084fbb0803329d6463c79d7a6af914a40124dde6e2595467380c15354` | no |
+| `TopicWordRule` (address, runtime codehash) | `0x131C5d9fEf6aa4477bFBDD3EdDf4B4D3F9F21450 / 0xee656292391d6fd99176abf04a8875989c323535087836c801e6a24d15c7edac` | no |
+| `TopicRule` (address, runtime codehash) | `0x7fb25Cdd0840Fcd5dB5b6eFE32cC80A99336aeda / 0x6c3de3abe7422d0f0150b084e5a14ea4918c75f7f681ba9da0424f2460b6d69a` | no |
+| `TextRule` (address, runtime codehash) | `0xD10088139D60Be3faB03FD3012F3706C3Ac69485 / 0xb839d97202882243312d2792eebda9be94bb272490e3d652c73f2a1a9a0661a5` | no |
+| seed version | `efs-fixture-seed/5` | no |
+| seed root directory record | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037` | no |
+| seed counts (admissions / records / bindings / publications) | `33 / 20 / 9 / 7` | no |
+| seed file `readme.txt` (subject / HEAD record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6` | no |
+| seed file `big.bin` (subject / HEAD record) | `0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e / 0xebc3a9818efbd7ddc6404e9631df1e819575aa221e4ee32ee7d32b8ce1a70953` | no |
+| seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
+| seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | no |
+| plan steps | `80` | no |
 
 ## The fixture: many instances at once
 
