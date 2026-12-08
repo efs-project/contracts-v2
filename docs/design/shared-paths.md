@@ -11,8 +11,8 @@ and at 7351a02 ("Layers, names per folder, folders as typed items, and settings 
 What revision 2 changes. The note now follows James's four layers ("Bottom is EFS v2 data model > tags > app concepts
 (files and folders) > complex app stuff"), so a reader sees what each layer adds. It adds the bottom layer's answer on
 bytes (section 1.2), which he cares most about. It records what he has since decided, says how his "typed item
-attached to a path" relates to the folder options, gives the read count for settings that cascade, and folds in the
-spike's result.
+attached to a path" relates to the folder options, gives the read count for settings that cascade, answers what the
+"everyone" tier of a setting needs from the chain (section 4.3), and folds in the spike's result.
 
 Scope: `main` only. Nothing of v2 is deployed from `main`, so every change here is a change to the first release
 itself, not an upgrade. The Shanghai edition follows later (section 8).
@@ -51,7 +51,7 @@ The forks, with the state of each:
 | C. One segment, two meanings (3.4) | A trailing `/` means a folder. Otherwise the name first, then the sub-folder. | The SDK's proposal, with two additions. |
 | E. Created folders (3.5) | Remove them and their alias Type. | Open with James. |
 | F. "This place and below" for files (3.6) | Keep the roll-up lists for named entries too. | Open with James. |
-| H. Views, settings, community (4) | Properties at the path. Settings walk up the path. | Saving and the cascade are ruled. A place naming its community is open. |
+| H. Views, settings, community (4) | Properties at the path. Settings walk up the path and end at the root. An all-authors list for properties, for the "everyone" tier. | Saving and the cascade are ruled. The list and a place naming its community are open. |
 
 ## The four layers
 
@@ -60,7 +60,7 @@ The forks, with the state of each:
 | 1. The data model | Records (their id is a hash of their content), things someone creates, statements (one author says one thing at one position), the lists, the lens law. Bytes. | All of it. | One new record for "these bytes" (1.2). |
 | 2. Tags | Paths of words that nobody owns. A tag: "this thing is in this path, with this number". Labels, `same`, properties. | All of it. | Paths under an address (2.3). A root place (2.4). |
 | 3. Files and folders | A file with versions. A named entry: "at this place, this name is this thing". Folders. | Files, versions and named entries, but under created folders and addresses only. | Named entries under any path. Folders become paths. Created folders go. |
-| 4. Apps | A place's view, settings, a poll, a community. | Properties, which carry all of these. | Nothing on the chain. Two key names. |
+| 4. Apps | A place's view, settings, a poll, a community. | Properties, which carry all of these. | Four key names. One list, for the "everyone" tier (4.3). |
 
 Each layer uses only the ones below it. A tag never needs a file. A view never needs anything but properties and the
 lens.
@@ -211,12 +211,18 @@ it" is the right answer.
 
 What does `/` list? The top has no place id to say anything at (the kernel refuses a zero subject).
 
-- **G1 (recommended): one fixed root place.** A constant id that is neither a record nor an address. Statements at it
-  are read through the lens like any others: which top-level places show, and the settings of last resort (section
-  4.2). A named entry there may point only at a word page with the same word: `humanode` → `/humanode/`. No files and
-  no tags at the root in a first release; a later release can allow more and cannot take a permission back.
+- **G1 (recommended): one fixed root place.** A constant id that is neither a record nor an address; proposed
+  `keccak256("efs/place/root/1")` = `0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4`. Statements
+  at it are read through the lens like any others.
+  - **Settings may sit on the root.** James's own example of the cascade ends at `root/lensList`. A property is
+    accepted at any place id today, the root included, with no validator law involved, so the walk of section 4.2 ends
+    there. G1 restricts named entries and tags at the root, never properties.
+  - **Named entries at the root:** only a word page with the same word, `humanode` → `/humanode/`. That is the list of
+    top-level places. No files and no tags at the root in a first release; a later release can allow more and cannot
+    take a permission back.
 - **G2: no root on the chain.** The client's default config names the starting places. Then the top of the tree is the
-  one listing a community cannot shape with ordinary statements, and settings have no last level on the chain.
+  one listing a community cannot shape with ordinary statements, and settings have no last level on the chain. James's
+  `root/lensList` rules this out in direction.
 
 ## 3. Layer 3: files and folders
 
@@ -388,15 +394,16 @@ This fork is separable. Without it everything else works, and "below" covers tag
 
 ## 4. Layer 4: views, settings and communities
 
-Nothing in this layer needs a chain change. It is properties, read through the lens.
+This layer is properties, read through the lens. It needs one thing from the chain, and only for the "everyone" tier:
+a list of who has stated a property (section 4.3).
 
 ### 4.1 The view of a place
 
 - One statement: (PROPERTY, the place, key `efs/view`) → a file. One value per author.
-- **The key: `efs/view`, as the SDK proposes. Confirmed.** The chain only sees the key's hash
+- **The keys: `efs/view` and `efs/lenslist`, as the SDK proposes. Both confirmed.** The chain only sees a key's hash
   (`EfsTopics.propertyKey`). The three keys built so far (`label:<language>`, `definition`, `moved-to`) keep their
-  text. New system keys take the `efs/` prefix, which leaves bare words to apps. The key hashes go into the test
-  vectors.
+  text. New system keys take the `efs/` prefix, which leaves bare words to apps: `efs/view`, `efs/lenslist`,
+  `efs/name` (section 3.2), `efs/community` (section 4.4). The key hashes go into the test vectors.
 - The value is a file, so a config is edited like any file. **The config's bytes must be read through the HEAD of the
   author whose property it is**, never through the reader's lens. Otherwise another lens author's version of that file
   could stand in for the community's config.
@@ -425,16 +432,49 @@ the path's words with no chain read.
 | Calls from the client | **1.** `LensReader.resolveManyAt(lens, positions)` takes the four positions and the lens and returns one answer per level, in order. The client takes the first level with a value. |
 | Then, to read the setting | One more call when the value is a file (its bytes, through that author's HEAD). None when the value is a small record. |
 
-- A stored lens list (`efs/lenslist`, the name is for conversation) is one setting among the others. It has to be read
-  with a lens that does not depend on itself: the reader's own address, then the client's built-in list.
-- The root level needs the root place of section 2.4. A property may be written at any place id today, so no chain
-  change is needed for it beyond fixing the constant.
-- Under an address path the walk goes up through that address's tree and ends at the address (section 2.3).
+- A stored lens list (`efs/lenslist`) is one setting among the others. It has to be read with a lens that does not
+  depend on itself: the reader's own address, then the client's built-in list.
+- The root level is the root place of section 2.4. A property may be written at any place id today, so no chain change
+  is needed for it beyond fixing the constant.
+- Under an address path the walk goes up through that address's tree to the address (section 2.3), and then to the
+  root, so the root is the last level of every path.
 - "Not this" at a level: the natural rule is that it stops the walk, so a folder can refuse a setting it would
   inherit. That is an SDK rule; the chain returns each level's state.
 - One call takes at most 64 positions and 64 lens authors. A deeper path is split by the SDK.
 
-### 4.3 How a place finds its community
+### 4.3 The "everyone" tier of a setting
+
+The integration owner's interim rule: for a setting, "everyone" is asked only after the whole walk up finds nothing
+from any lens author, and before the app's default. That needs "who has stated this key at this place", for all
+authors.
+
+**The SDK dev is right: the chain does not keep that list for properties.** The list of a position's authors
+(`position-authors`, family 20) is written for tags and named entries only. A property writes its author's own lists
+and the list of what points at its value, and nothing keyed by the position for all authors.
+
+| | P1. Keep the authors list for every property (recommended) | P2. A separate purpose for settings, which keeps it | P3. No chain change |
+|---|---|---|---|
+| What | `position-authors` is written for PROPERTY as for TAG and FOLDER: one entry at each author's first statement at a (thing, key), with the exact count of who has a value now. | A new purpose, say `efs/purpose/setting/1`, with the list. `property` stays without. | "Everyone" for a setting comes from an indexer that reads events, or does not exist. |
+| Cost per write | About 26k gas at an author's first statement at a position (measured for the same list on HEAD: 26,054 today; 16,154 of execution plus 97,920 of state gas on Glamsterdam). Nothing on an edit. About 4% on a first property statement of 0.65M. | The same, for settings only. | None. |
+| Who gets it | Settings, and also labels and global names: "what does anyone call this thing" is the same question. | Settings only. A global name's public tier would need the list a second time. | Nobody. |
+| Chain work | `RealmIndex`: one more purpose in two places. `TopicLookupReader.byName` reads the list by position and does not ask the purpose, so it should serve a property's authors as it is; to be tested. | A purpose constant, the same index change, and every writer and reader of settings learns a second purpose. | None. |
+
+**Recommendation: P1.** The need is not special to settings, the cost is small and paid once per author per position,
+and adding the list later means building it from history at several times the price.
+
+**A warning that matters more than the list.** The public tier of a setting is open to anyone with a fresh account.
+So:
+
+- **Never read `efs/lenslist` or `efs/community` from "everyone".** Those two settings decide whose statements are
+  trusted. A stranger who sets one at a place that no lens author has configured would put themselves into the
+  reader's lens for that place.
+- **A view from "everyone" is a stranger's config file rendered by the client.** It should need the reader's own act,
+  as "view everyone" does for a listing, and not load by default.
+- **There is no cheap "most common value".** The list gives the authors, newest first, and the count of how many have
+  a value. It does not group by value. Picking the newest is picking the last spammer. A rule for which value wins is
+  an SDK decision, and it should be made before "everyone" is switched on for any key.
+
+### 4.4 How a place finds its community
 
 Open. For the demo, the DAO's address goes in the default lens list.
 
@@ -473,7 +513,7 @@ that statement, so it must never decide a view on its own.
    `TopicLookupReader.byName`, as it is. All three are exercised at a path id by the spike. The author is on every
    row; the publisher is one read per row (section 1.3). New reads come only with forks F and D.
 6. **The view config's key and the place's entry.** `efs/view`, confirmed. "The place's entry" is the address named by
-   `efs/community`, read as a setting (section 4.3); for the demo it is the DAO's address in the default lens list.
+   `efs/community`, read as a setting (section 4.4); for the demo it is the DAO's address in the default lens list.
 7. **Per-row kind.** With A2 a named row's target kind says file or sub-folder with no further read. A tagged thing's
    Type stays one read per row; a small reader can batch it later.
 
@@ -519,7 +559,7 @@ new release snapshot.
 | 3 | `blob/1`, and a named entry may point at one. | A Type and its rule, `FilesTypes`, validator, `EfsFiles`, vectors. | S to M |
 | 4 | Remove created folders and the alias Type. | `FilesTypes`, `FilesProfile`, two rules deleted, validator, `FilesPageReader`'s wording, the gateway's object links, `script/Genesis.s.sol`, the seed in `tools/deploy-plan.mjs` and `tools/efs-fixture.mjs`, the gas tools. Folder records appear in 22 files, 126 mentions. | M |
 | 5 | `home-path/1`. | A new rule, `TopicRule` (one more parent Type), `TopicTypes`, the index's walk, validator, the topic readers, `EfsTopics`, vectors. | M |
-| 6 | Roll-ups for named entries. | `RealmIndex` (the walk for FOLDER), `TopicMineReader` and `TopicEveryoneReader` ("below" for FOLDER), the rebuild-equals-live tests. | M |
+| 6 | Roll-ups for named entries, and the authors list for properties (section 4.3). | `RealmIndex` (the walk for FOLDER; PROPERTY in the authors list), `TopicMineReader` and `TopicEveryoneReader` ("below" for FOLDER), a test of `byName` at a property position, the rebuild-equals-live tests. | M |
 | 7 | The gateway serves shared paths: `/humanode/test.txt`, `/humanode/`, `/0x…/notes/x`. | `EfsWeb3Gateway` (a topic path answers 501 today), with the rule of section 3.4 on the chain. | M to L |
 | 8 | Measure and document. | The gas model, `test/vectors` (home path ids, the blob id, property keys, the root id), the deploy plan, `docs/TAG-DESIGN.md`, `docs/DESIGN.md` §12. | M |
 
@@ -565,10 +605,14 @@ new release snapshot.
    Recommended: yes.
 7. **"This place and below" covers named files as well as tags.** About 0.06M gas more per folder level for each new
    file. Recommended: yes.
-8. **The top of the tree is one fixed place,** for top-level folders and for the settings of last resort. Recommended:
-   yes.
+8. **The top of the tree is one fixed place,** for top-level folders and for the settings of last resort. His
+   `root/lensList` example settles this in direction; what is asked is only that the root holds sub-folders and
+   settings, and no files or tags, in a first release. Recommended: yes.
 9. **After the demo, a place names its community with a setting read through the lens,** in place of a list inside the
    client. Recommended: yes.
+10. **Every property keeps a list of who has stated it, for all authors,** so that settings, labels and global names
+    can have an "everyone" tier. About 26k gas at an author's first statement at a position. Recommended: yes, and the
+    lens list and the community are never read from that tier.
 
 ## 10. Checked, and not checked
 
@@ -581,5 +625,5 @@ new release snapshot.
 - Gas figures are the measured ones in `docs/TAG-DESIGN.md`. The sums built from them here are estimates. Nothing was
   measured for this note.
 - Not built or run: folders as entries (A2), the root place, `blob/1`, `home-path/1`, roll-ups for names, the gateway
-  at a shared path. The settings walk in one call is from reading the reader's interface, not from a test.
-
+  at a shared path. The settings walk in one call is from reading the reader's code, not from a test. The cost of the
+  authors list for properties is the measured cost of the same list on HEAD, not a measurement of its own.
