@@ -1,6 +1,6 @@
 {
   "schema": "efs-fixture-expected/1",
-  "seedVersion": "efs-fixture-seed/5",
+  "seedVersion": "efs-fixture-seed/6",
   "chainId": 31337,
   "ledger": "0x7a9A496390A13935166f242cc01Bb1665196cb30",
   "executionSet": "0x6093881a53a2377d033a8784e9f1c049b950dbaedd8708ff51d606e0b347d851",
@@ -62,19 +62,19 @@
     {
       "name": "remote.txt",
       "subjectId": "0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385",
-      "headRecordId": "0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3",
+      "headRecordId": "0x89d4a683fc15ace98a12ab415a7441c418d98094fc1e442aa361d3281b0bec2a",
       "headRevision": 1,
       "form": 1,
       "nameRecordId": "0x529dcfd4aaf966e29a331fe2e441fe64de15f23748eebfe351eeeda2f6ec9def",
       "headKey": "0xc2985e61e824f8c05efcbabbe239665dacfdaaf0aae53f4d51f5e98cddac4ca8",
       "bindingKey": "0x54bd9cab3672a5aaf4235e3747d77634e21a73563e048b33cdd6f1371d230bea",
-      "externalRecordId": "0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034",
+      "externalRecordId": "0xaa6723885fa446acd3d11011320f32fabcef3cd2a3ffad6c970d3107759b21c6",
       "sentinelRecordId": "0xbf5a2dbc18a9610675e00c4fad0055677102632721f9d2f87d3c1ae3ea2fcb52",
-      "locator": "web3://0x0000000000000000000000000000000000000000:31337/remote.txt",
+      "locator": "web3://0x77118b9a38e43cdd59260514e73437aefbe494a7:31337/~efs/v/0x42b61fcb5f6d9fa66c55cafce9bacd130e2e7990a74d18ddaa518a9bb731640a",
       "media": "text/plain; charset=utf-8",
-      "length": 51,
-      "sha256": "0xf380db5ea46344a51cadc1c4a23bf27333ce2f315061ed1bcbf2db9d0fe2a9cc",
-      "text": "This file lives at its locator, not on the ledger.\n"
+      "length": 74,
+      "sha256": "0x82c3bc82027a1363233b87261b6e2f399980caa1bc2193d167e49d0b2a03ac17",
+      "text": "This file is read through a web3:// link from this network's EFS gateway.\n"
     },
     {
       "name": "kite.txt",
@@ -95,8 +95,8 @@
     }
   ],
   "counts": {
-    "admissions": 33,
-    "records": 20,
+    "admissions": 34,
+    "records": 21,
     "bindings": 9,
     "publications": 7
   },
@@ -156,7 +156,7 @@
       "key": "0xc2985e61e824f8c05efcbabbe239665dacfdaaf0aae53f4d51f5e98cddac4ca8",
       "state": 1,
       "revision": 1,
-      "target": "0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3",
+      "target": "0x89d4a683fc15ace98a12ab415a7441c418d98094fc1e442aa361d3281b0bec2a",
       "what": "HEAD remote.txt → files-root/1 record (form 1)"
     },
     {
@@ -219,7 +219,7 @@
       "typeId": "0xda1abbbbdcaac315756b708a21cb7bcab21bdca7ddcf994eca8597d20fa2debd"
     },
     {
-      "id": "0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3",
+      "id": "0x89d4a683fc15ace98a12ab415a7441c418d98094fc1e442aa361d3281b0bec2a",
       "typeId": "0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c"
     },
     {
@@ -227,7 +227,7 @@
       "typeId": "0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d"
     },
     {
-      "id": "0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034",
+      "id": "0xaa6723885fa446acd3d11011320f32fabcef3cd2a3ffad6c970d3107759b21c6",
       "typeId": "0xb7c77ee54932f287dbd1d65f78662e9e63a8d80d9364c12616f4b76783350386"
     },
     {

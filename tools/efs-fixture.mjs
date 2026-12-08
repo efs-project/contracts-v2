@@ -1257,6 +1257,14 @@ export async function verifyChain({
       eq(`gateway ${label} headers`, [moved.headers["x-efs-record"], moved.headers["x-efs-descriptor"], moved.headers["x-efs-sha256"], moved.headers["x-efs-length"], moved.headers.location, moved.headers["x-efs-media-type"] ?? null, moved.headers["content-type"] ?? null, moved.headers["x-efs-withdrawn"] ?? null],
         [f.headRecordId, f.externalRecordId, f.sha256, String(f.length), f.locator, f.media, null, null]);
     }
+    // remote.txt's locator leads somewhere on this chain: it names this gateway, by its address in lowercase, and
+    // this chain id, with a revision link. Followed as a web3:// client follows it, it is 200 with exactly the bytes
+    // the location record claims, so the sample file reads on whatever chain this deployment is on.
+    const own = `web3://${gw.toLowerCase()}:${dep.chainId}`;
+    eq("gateway remote locator", [gwRemote.locator.slice(0, own.length + 10), gwRemote.locator.length], [`${own}/~efs/v/0x`, own.length + 8 + 66]);
+    const followed = await web3Get(gwRemote.locator.slice(own.length));
+    eq("gateway remote locator bytes", [followed.status, size(followed.body), sha256(followed.body), hexToString(followed.body), followed.headers["x-efs-record"]],
+      [200, gwRemote.length, gwRemote.sha256, gwRemote.text, gwRemote.locator.slice(own.length + 8)]);
     // the Swarm file is the 73 bytes its record claims (the fixture never fetches the locator)
     eq("gateway swarm file", [gwKite.locator.startsWith("bzz://"), gwKite.length, size(toHex(gwKite.text)), sha256(toHex(gwKite.text))], [true, 73, 73, gwKite.sha256]);
     const listed = await web3Get(base);

@@ -3,16 +3,16 @@
   "origin": {
     "what": "the gas table of the deployer's rehearsal on a local chain shaped like Humanode Testnet 5: anvil under --hardfork shanghai, chain id 14853, a fixed base fee of 715,000 gwei, 60,000,000-gas blocks, Arachnid's proxy, the whole plan with the sample files. efs-deploy reads it on --fee-schedule shanghai when --gas-reference is not given: for the estimate, the balance check and the whole-plan cap check",
     "client": "anvil 1.8.3 (--hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000)",
-    "planHash": "0x6f0df5622fd19066f379a4e94db52c73e4617815277bf9993dd524c9e52096a3",
+    "planHash": "0x4ab221b990ae9f3aeab3f0e4beceec77b3374441d2eee235bcaca40cf14a1efb",
     "chainId": 14853,
-    "date": "2026-12-05",
+    "date": "2026-12-08",
     "contracts": "the Solidity of the Shanghai port (branch fable/2026-12-04-shanghai-port), default FOUNDRY_PROFILE (shanghai, via-IR): the committed artifacts/",
     "notMeasured": "anvil's Shanghai is not Humanode's runtime: the gas used is the EVM's, but only Testnet 5 itself can show a limit of that chain",
     "regenerate": "after any change to a contract's code, the seed, or the plan's steps: rerun the rehearsal and copy its gas-table.json here. `pnpm release:check` fails when a creation measured here is no longer the plan's contract at the same code size, or when a step measured here has left the plan; and warns, without failing, when `releaseDigest` here is not sha256(release/release.json)"
   },
   "releaseDigest": "0xe1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81",
   "chainId": 14853,
-  "planHash": "0x6f0df5622fd19066f379a4e94db52c73e4617815277bf9993dd524c9e52096a3",
+  "planHash": "0x4ab221b990ae9f3aeab3f0e4beceec77b3374441d2eee235bcaca40cf14a1efb",
   "factory": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
   "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "measuredAt": {
@@ -36,23 +36,23 @@
     "feePerGasWei": "715000000000000",
     "feePerGas": "715,000 gwei",
     "line": "fixed base fee 715000000000000 wei (715,000 gwei) as the chain reports it; maxFeePerGas 715,000 gwei (the larger), tip 0",
-    "note": "costAtFeeWei = gasUsed \u00d7 feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed \u00d7 each receipt's effectiveGasPrice"
+    "note": "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice"
   },
   "runs": 1,
-  "wallMs": 7723,
+  "wallMs": 5320,
   "totals": {
     "steps": 79,
     "done": 79,
     "transactions": 79,
-    "gasUsed": 114529772,
-    "costAtFeeWei": "81888786980000000000000",
-    "paidWei": "10999095992577168335109",
+    "gasUsed": 114869074,
+    "costAtFeeWei": "82131387910000000000000",
+    "paidWei": "10999109922205261459310",
     "largest": {
       "id": "G22.big.0",
       "what": "seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
       "gasUsed": 12609327,
       "gasLimit": 16099752,
-      "hash": "0x7bc6235301124e4582f06276f280a3361ccd70fa8021d0e17e440bd2dfd089e4"
+      "hash": "0x9f8a899bfe721874f3eac1f8c37664851356eedf677472a5787c268f9a13a296"
     },
     "gasLimitAbove2to24": []
   },
@@ -710,12 +710,12 @@
       "contract": "RealmController",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 4438335,
+      "gasUsed": 4438323,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 5812728,
-      "costAtFeeWei": "3173409525000000000000",
-      "paidWei": "11543336563249158360"
+      "gasLimit": 5812713,
+      "costAtFeeWei": "3173400945000000000000",
+      "paidWei": "11543305353338514168"
     },
     {
       "id": "G20b",
@@ -729,7 +729,7 @@
       "executionGas": null,
       "gasLimit": 878315,
       "costAtFeeWei": "484606265000000000000",
-      "paidWei": "1575017728509878220"
+      "paidWei": "1575017640371181838"
     },
     {
       "id": "R0",
@@ -744,7 +744,7 @@
       "executionGas": null,
       "gasLimit": 483105,
       "costAtFeeWei": "272924795000000000000",
-      "paidWei": "778658247659955781"
+      "paidWei": "778658204085889979"
     },
     {
       "id": "R1",
@@ -759,7 +759,7 @@
       "executionGas": null,
       "gasLimit": 4896923,
       "costAtFeeWei": "2761151965000000000000",
-      "paidWei": "6905433543033651348"
+      "paidWei": "6905433156603675782"
     },
     {
       "id": "R2",
@@ -774,7 +774,7 @@
       "executionGas": null,
       "gasLimit": 3599619,
       "costAtFeeWei": "2029823510000000000000",
-      "paidWei": "4523564586536790652"
+      "paidWei": "4523564333396507100"
     },
     {
       "id": "R3",
@@ -788,7 +788,7 @@
       "executionGas": null,
       "gasLimit": 205839,
       "costAtFeeWei": "117739765000000000000",
-      "paidWei": "232694154954473576"
+      "paidWei": "232694141932784909"
     },
     {
       "id": "R4",
@@ -802,7 +802,7 @@
       "executionGas": null,
       "gasLimit": 205537,
       "costAtFeeWei": "117566735000000000000",
-      "paidWei": "203467588404869512"
+      "paidWei": "203467577018818978"
     },
     {
       "id": "G21.0",
@@ -816,7 +816,7 @@
       "executionGas": null,
       "gasLimit": 330225,
       "costAtFeeWei": "186340440000000000000",
-      "paidWei": "282400764052462896"
+      "paidWei": "282400748249229888"
     },
     {
       "id": "G21.1",
@@ -830,7 +830,7 @@
       "executionGas": null,
       "gasLimit": 317502,
       "costAtFeeWei": "179197590000000000000",
-      "paidWei": "237923645789089656"
+      "paidWei": "237923632474834032"
     },
     {
       "id": "G21.2",
@@ -844,7 +844,7 @@
       "executionGas": null,
       "gasLimit": 307992,
       "costAtFeeWei": "173816500000000000000",
-      "paidWei": "202172693876539100"
+      "paidWei": "202172682562908200"
     },
     {
       "id": "G21.3",
@@ -858,7 +858,7 @@
       "executionGas": null,
       "gasLimit": 307159,
       "costAtFeeWei": "173341025000000000000",
-      "paidWei": "176621418104257460"
+      "paidWei": "176621408220424945"
     },
     {
       "id": "G21.4",
@@ -872,7 +872,7 @@
       "executionGas": null,
       "gasLimit": 306949,
       "costAtFeeWei": "173220905000000000000",
-      "paidWei": "154614936535719884"
+      "paidWei": "154614927883396246"
     },
     {
       "id": "G21.5",
@@ -886,7 +886,7 @@
       "executionGas": null,
       "gasLimit": 321314,
       "costAtFeeWei": "181374765000000000000",
-      "paidWei": "141819776007030858"
+      "paidWei": "141819768070679952"
     },
     {
       "id": "G21.6",
@@ -900,7 +900,7 @@
       "executionGas": null,
       "gasLimit": 344089,
       "costAtFeeWei": "194178270000000000000",
-      "paidWei": "133012637576604246"
+      "paidWei": "133012630133194422"
     },
     {
       "id": "G21.7",
@@ -914,7 +914,7 @@
       "executionGas": null,
       "gasLimit": 306425,
       "costAtFeeWei": "172922035000000000000",
-      "paidWei": "103779589356304820"
+      "paidWei": "103779583548784783"
     },
     {
       "id": "G21.8",
@@ -928,7 +928,7 @@
       "executionGas": null,
       "gasLimit": 306370,
       "costAtFeeWei": "172890575000000000000",
-      "paidWei": "90895180087738270"
+      "paidWei": "90895175001128290"
     },
     {
       "id": "G21.9",
@@ -942,7 +942,7 @@
       "executionGas": null,
       "gasLimit": 325593,
       "costAtFeeWei": "183762865000000000000",
-      "paidWei": "84632101255804755"
+      "paidWei": "84632096519606047"
     },
     {
       "id": "G21.10",
@@ -956,7 +956,7 @@
       "executionGas": null,
       "gasLimit": 309229,
       "costAtFeeWei": "174523635000000000000",
-      "paidWei": "70415921159735697"
+      "paidWei": "70415917218918792"
     },
     {
       "id": "G21.11",
@@ -970,7 +970,7 @@
       "executionGas": null,
       "gasLimit": 350198,
       "costAtFeeWei": "197611700000000000000",
-      "paidWei": "69846045427656680"
+      "paidWei": "69846041518814340"
     },
     {
       "id": "G21.12",
@@ -984,7 +984,7 @@
       "executionGas": null,
       "gasLimit": 307843,
       "costAtFeeWei": "173732130000000000000",
-      "paidWei": "53800778770998030"
+      "paidWei": "53800775760208068"
     },
     {
       "id": "R5a",
@@ -999,7 +999,7 @@
       "executionGas": null,
       "gasLimit": 2713943,
       "costAtFeeWei": "1530533290000000000000",
-      "paidWei": "415203938244079686"
+      "paidWei": "415203915009942162"
     },
     {
       "id": "R5",
@@ -1014,7 +1014,7 @@
       "executionGas": null,
       "gasLimit": 4394163,
       "costAtFeeWei": "2477789600000000000000",
-      "paidWei": "594149414032709920"
+      "paidWei": "594149380785278560"
     },
     {
       "id": "R6",
@@ -1029,7 +1029,7 @@
       "executionGas": null,
       "gasLimit": 4340334,
       "costAtFeeWei": "2447379220000000000000",
-      "paidWei": "521973971007520672"
+      "paidWei": "521973941799846708"
     },
     {
       "id": "R7",
@@ -1044,7 +1044,7 @@
       "executionGas": null,
       "gasLimit": 4677713,
       "costAtFeeWei": "2637570650000000000000",
-      "paidWei": "500243519782192370"
+      "paidWei": "500243491790743290"
     },
     {
       "id": "R8",
@@ -1059,7 +1059,7 @@
       "executionGas": null,
       "gasLimit": 4786109,
       "costAtFeeWei": "2698668830000000000000",
-      "paidWei": "455719597320539422"
+      "paidWei": "455719571820949750"
     },
     {
       "id": "R9",
@@ -1073,7 +1073,7 @@
       "executionGas": null,
       "gasLimit": 205193,
       "costAtFeeWei": "117370110000000000000",
-      "paidWei": "17654279618744484"
+      "paidWei": "17654278630865712"
     },
     {
       "id": "R10",
@@ -1087,7 +1087,7 @@
       "executionGas": null,
       "gasLimit": 205097,
       "costAtFeeWei": "117315055000000000000",
-      "paidWei": "15452318105384654"
+      "paidWei": "15452317240698864"
     },
     {
       "id": "R11",
@@ -1101,7 +1101,7 @@
       "executionGas": null,
       "gasLimit": 205422,
       "costAtFeeWei": "117500955000000000000",
-      "paidWei": "13552784444890113"
+      "paidWei": "13552783686474858"
     },
     {
       "id": "G22.root",
@@ -1115,7 +1115,7 @@
       "executionGas": null,
       "gasLimit": 906440,
       "costAtFeeWei": "479125790000000000000",
-      "paidWei": "48393213653607974"
+      "paidWei": "48393210945039522"
     },
     {
       "id": "G22.folder",
@@ -1129,7 +1129,7 @@
       "executionGas": null,
       "gasLimit": 1723327,
       "costAtFeeWei": "955181370000000000000",
-      "paidWei": "84686157980803980"
+      "paidWei": "84686153240966916"
     },
     {
       "id": "G22.file",
@@ -1138,12 +1138,12 @@
       "contract": "LedgerCore",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 1737033,
+      "gasUsed": 1737021,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 2351143,
-      "costAtFeeWei": "1241978595000000000000",
-      "paidWei": "96962269270691733"
+      "gasLimit": 2351128,
+      "costAtFeeWei": "1241970015000000000000",
+      "paidWei": "96961593996727317"
     },
     {
       "id": "G22.big.0",
@@ -1157,7 +1157,7 @@
       "executionGas": null,
       "gasLimit": 16099752,
       "costAtFeeWei": "9015668805000000000000",
-      "paidWei": "620972247001148913"
+      "paidWei": "620972177057212044"
     },
     {
       "id": "G22.big.1",
@@ -1171,21 +1171,21 @@
       "executionGas": null,
       "gasLimit": 7732734,
       "costAtFeeWei": "4226746810000000000000",
-      "paidWei": "270030356621250628"
+      "paidWei": "270030326206408198"
     },
     {
       "id": "G22.remote",
-      "what": "seed docs/remote.txt (PUBLISH sentinel bytes, PUBLISH files-external/1, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
+      "what": "seed docs/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 2447073,
+      "gasUsed": 2764499,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 3326248,
-      "costAtFeeWei": "1749657195000000000000",
-      "paidWei": "100559689736428503"
+      "gasLimit": 3721357,
+      "costAtFeeWei": "1976616785000000000000",
+      "paidWei": "113603938420227718"
     },
     {
       "id": "G22.swarm",
@@ -1194,12 +1194,12 @@
       "contract": "LedgerCore",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 2218766,
+      "gasUsed": 2240666,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 3041614,
-      "costAtFeeWei": "1586417690000000000000",
-      "paidWei": "80710123517477080"
+      "gasLimit": 3040725,
+      "costAtFeeWei": "1602076190000000000000",
+      "paidWei": "81628534238431756"
     }
   ]
 }

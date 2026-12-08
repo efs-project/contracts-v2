@@ -148,6 +148,32 @@ on Humanode possible; it does not make a lasting one ready.
 The kernel's behaviour changed in two places and nowhere else: the publication lock is read and written with
 `SLOAD` and `SSTORE`, and every `mcopy` is a call of `Mem.copy`. Nothing under `src/profiles/` changed.
 
+### The seed's remote file (2026-12-08)
+
+On main the seed's `docs/remote.txt` names `web3://0x0000000000000000000000000000000000000000:31337/remote.txt`, a
+constant: the zero address on anvil's chain id. On any other chain a reader has no endpoint for chain 31337, so the
+sample file could not be read (`UNSUPPORTED_LOCATOR`), and on chain 31337 there is no contract at the zero address.
+This edition's seed (`efs-fixture-seed/6`) builds the locator from the deployment:
+
+```text
+web3://<the deployment's EfsWeb3Gateway, lowercase>:<the deployment's chain id>/~efs/v/<revision record id>
+```
+
+The revision is a second `files-root/1` record of `remote.txt`'s own subject, form 0, holding the 74 bytes of the
+text. `G22.remote` publishes it before the location record and never binds it as the HEAD; the HEAD stays the form-1
+revision naming the `files-external/1` record. A revision link is fixed bytes and has no folder name in it, so the
+sha256 in the location record holds whatever is renamed or republished later. The gateway cannot serve
+`/remote.txt` or `/docs/remote.txt`: a first segment that is a plain word is a topic path (501), and the file's own
+path is the location itself (307).
+
+`tools/deploy-plan.mjs` (`remoteLocator`, `seedRootDirectory`, `seedPlan`), no contract and no artifact: the
+release digest did not move. Verify follows the locator as a `web3://` client does and compares the body with the
+length, sha256 and text the location record claims (two more checks: 741 on a network deployment). The step is one
+action longer (34 admissions, 21 records): 2,764,499 gas, was 2,447,073; `G22.swarm` after it is 2,240,666, was
+2,218,766; the whole plan 114,869,074, was 114,529,772 (`deploy/gas-shanghai.json`, measured again). Main still
+has the constant: the same change there waits on the SDK's fixtures, which pin the old file as their "no contract
+at a `web3://` address" case.
+
 ### The lock: every path that sets it
 
 `LedgerStorage._lockWord` is an `SLOAD` and `_setLockWord` an `SSTORE` at the same slot
@@ -531,12 +557,12 @@ tools/RELEASE.md "The identity table of the Shanghai port".
 | `TopicWordRule` (address, runtime codehash) | `0x131C5d9fEf6aa4477bFBDD3EdDf4B4D3F9F21450 / 0xee656292391d6fd99176abf04a8875989c323535087836c801e6a24d15c7edac` | no |
 | `TopicRule` (address, runtime codehash) | `0x7fb25Cdd0840Fcd5dB5b6eFE32cC80A99336aeda / 0x6c3de3abe7422d0f0150b084e5a14ea4918c75f7f681ba9da0424f2460b6d69a` | no |
 | `TextRule` (address, runtime codehash) | `0xD10088139D60Be3faB03FD3012F3706C3Ac69485 / 0xb839d97202882243312d2792eebda9be94bb272490e3d652c73f2a1a9a0661a5` | no |
-| seed version | `efs-fixture-seed/5` | no |
+| seed version | `efs-fixture-seed/6` | yes (was `efs-fixture-seed/5`; the remote file, below) |
 | seed root directory record / principal | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037 / 0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266` | no |
-| seed counts (admissions / records / bindings / publications) | `33 / 20 / 9 / 7` | no |
+| seed counts (admissions / records / bindings / publications) | `34 / 21 / 9 / 7` | yes (was `33 / 20 / 9 / 7`) |
 | seed file `readme.txt` (subject / HEAD record / location record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6` | no |
 | seed file `big.bin` (subject / HEAD record / location record) | `0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e / 0xebc3a9818efbd7ddc6404e9631df1e819575aa221e4ee32ee7d32b8ce1a70953` | no |
-| seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x376647d8cac1ac2432213227f5a77a917a34eb74b1ac791c6baac32fd86f49f3 / 0x92b89d01f6f0623c3287498a9d0d418597e9b39bd5d3fe08352b30d103443034` | no |
+| seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x89d4a683fc15ace98a12ab415a7441c418d98094fc1e442aa361d3281b0bec2a / 0xaa6723885fa446acd3d11011320f32fabcef3cd2a3ffad6c970d3107759b21c6` | yes (was `0x376647d8…49f3 / 0x92b89d01…3034`) |
 | seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | no |
 | plan steps | `80` | no |
 | toolchain evmVersion | `shanghai` | yes (was `prague`) |

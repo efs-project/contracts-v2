@@ -762,13 +762,12 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
 
   const realmOrigin = keys.realmOrigin(chainId, ledgerProxy, realmSalt);
   const realm = { chainId, realmSalt, realmOrigin, realmId: keys.realmId(realmOrigin, executionProfileId), executionProfileId, domainSeparator: domainSeparator(chainId, ledgerProxy), limitsProfileId: limitsHash, indexObligations: keccak256(enc(["address", "bytes32", "bytes32"], [index.address, index.runtimeCodehash, mHash])) };
-  const seed = seedPlan({ ids, principalId: keys.principal(owner), limits });
   // R5a–R5: the web3:// gateway (ERC-5219 with ERC-7617 chunks; docs/LARGE-FILES.md) in two immutable contracts. R5a
   // the content server (a revision record served: inline bytes, a chunk of a span tree, a location), R5 the entry
   // point a web3:// URL names (parsing, names, lens, HEAD selection, listings), bound to the seed's root directory
   // record, the page reader and the content server by address and codehash. Readers outside the execution set and
   // outside the ReaderDirectory (not IReaders).
-  const rootDirectory = seed.expected.root.directoryRecordId;
+  const rootDirectory = seedRootDirectory({ ids, principalId: keys.principal(owner) });
   const contentTypes = { root: ids[T.ROOT], child: ids[T.CHILD], content: ids[T.CONTENT], external_: ids[T.EXTERNAL], bytes_: ids[T.BYTES], span: ids[T.SPAN] };
   const web3Content = add("R5a", "EfsWeb3Content", [ledgerProxy, reads.address, contentTypes], {
     LEDGER: ledgerProxy, READS: reads.address, LAYOUT: layoutId,
@@ -778,6 +777,8 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
     LEDGER: ledgerProxy, READS: reads.address, VIEWS: views.address, PAGER: page.address, CONTENT: web3Content.address, CONTENT_CODEHASH: web3Content.runtimeCodehash,
     LAYOUT: layoutId, ROOT_DIRECTORY: rootDirectory, DIRECTORY_TYPE: ids[T.DIRECTORY],
   });
+  // the seed comes after the gateway: docs/remote.txt's locator names the gateway's address on this chain
+  const seed = seedPlan({ ids, principalId: keys.principal(owner), limits, chainId, gateway: gateway.address });
   // R6–R11: the three topic readers (docs/TAG-DESIGN.md §6; the lens view, the public views, the lookups) and their
   // ReaderDirectory listings
   const topicMine = add("R6", "TopicMineReader", [ledgerProxy, views.address, reads.address], { LEDGER: ledgerProxy, VIEWS: views.address, READS: reads.address, LAYOUT: layoutId });
@@ -984,11 +985,25 @@ export function filesDirectoryBody(creatorPrincipal, salt) {
 }
 /** The canonical chunk payload of efs/chunking/1 (EfsFiles.CHUNK_PAYLOAD). */
 export const CHUNK_PAYLOAD = 8160;
-export const SEED_VERSION = "efs-fixture-seed/5";
+export const SEED_VERSION = "efs-fixture-seed/6";
 /** The seed's big file: about 20 KB of deterministic bytes (three chunks, two span nodes). */
 export const BIG_FILE = { name: "big.bin", length: 20_000, seed: h("efs-fixture/big.bin"), media: "application/octet-stream" };
-/** The seed's remote file: a files-external/1 record naming a web3:// locator for a short known text. */
-export const REMOTE_FILE = { name: "remote.txt", text: "This file lives at its locator, not on the ledger.\n", locator: "web3://0x0000000000000000000000000000000000000000:31337/remote.txt", media: "text/plain; charset=utf-8" };
+/** The seed's remote file: a files-external/1 record naming a web3:// locator for a short known text. The locator is
+ *  not a constant: it names the deployment's own gateway on the deployment's own chain (`remoteLocator`), so the
+ *  file reads on every chain it is seeded on. */
+export const REMOTE_FILE = { name: "remote.txt", text: "This file is read through a web3:// link from this network's EFS gateway.\n", media: "text/plain; charset=utf-8" };
+/** The locator of the seed's remote file, in the one spelling of efs/locators/1 (the address in lowercase, the chain
+ *  id written): a revision link (`/~efs/v/<record id>`) served by `gateway` on chain `chainId`. A revision link is
+ *  fixed bytes, whoever's HEAD moves and whatever a folder is named, so the sha256 in the location record holds. */
+export const remoteLocator = ({ gateway, chainId, revision }) => {
+  assert.match(gateway, /^0x[0-9a-fA-F]{40}$/, "the gateway's address");
+  assert.ok(Number.isSafeInteger(chainId) && chainId > 0, "a positive chain id");
+  assert.match(revision, /^0x[0-9a-f]{64}$/, "a revision record id");
+  return `web3://${gateway.toLowerCase()}:${chainId}/~efs/v/${revision}`;
+};
+/** The Realm root's `files-directory/1` record id for a seed published by `principalId`: the gateway is bound to it,
+ *  and the seed's remote file names the gateway, so the root's id is computed before either. */
+export const seedRootDirectory = ({ ids, principalId }) => keys.record(ids[T.DIRECTORY], filesDirectoryBody(principalId, h("root")));
 /** The seed's Swarm file: a files-external/1 record naming a `bzz://` locator, in the one spelling of efs/locators/1.
  *  The reference is a real public upload of exactly these 73 bytes (no trailing newline); the fixture never fetches
  *  it. `sha256` is stated here and asserted against the text when the seed is built. */
@@ -1002,10 +1017,12 @@ export const SWARM_FILE = {
  * The seed of design §12.2 (G22) and docs/LARGE-FILES.md, as the fixture principal: the root; the folder docs/;
  * docs/readme.txt (form 0, inline bytes); docs/big.bin (form 1 naming a files-content/1 carrier-2 descriptor over
  * an efs/chunking/1 span tree, split into publications under the Realm limits); docs/remote.txt (form 1 naming a
- * files-external/1 record with a web3:// locator and the empty files-bytes/1 sentinel); docs/kite.txt (form 1 naming
- * a files-external/1 record with a bzz:// locator, which references the sentinel remote.txt's step published).
+ * files-external/1 record with a web3:// locator and the empty files-bytes/1 sentinel; the locator is a revision
+ * link to the file's own bytes, published in the same step as an inline revision that is not its HEAD, served by
+ * `gateway` on `chainId`); docs/kite.txt (form 1 naming a files-external/1 record with a bzz:// locator, which
+ * references the sentinel remote.txt's step published).
  */
-export function seedPlan({ ids, principalId, limits = LIMITS }) {
+export function seedPlan({ ids, principalId, limits = LIMITS, chainId, gateway }) {
   const action = (o) => ({ kind: 0, typeId: ZERO, bodyHashOrRecordId: ZERO, purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO, ...o });
   const create = (salt) => ({ a: action({ kind: ACTION.CREATE, saltOrStrength: salt }), b: "0x" });
   const publish = (typeId, body) => ({ a: action({ kind: ACTION.PUBLISH, typeId, bodyHashOrRecordId: keccak256(body) }), b: body });
@@ -1017,6 +1034,7 @@ export function seedPlan({ ids, principalId, limits = LIMITS }) {
   const rootSalt = h("root");
   const rootBody = filesDirectoryBody(principalId, rootSalt);
   const rootDir = keys.record(ids[T.DIRECTORY], rootBody);
+  assert.equal(rootDir, seedRootDirectory({ ids, principalId }), "the root directory the gateway was bound to");
   const docsSalt = h("docs");
   const docsBody = filesDirectoryBody(principalId, docsSalt);
   const docsDir = keys.record(ids[T.DIRECTORY], docsBody);
@@ -1063,15 +1081,23 @@ export function seedPlan({ ids, principalId, limits = LIMITS }) {
     from = end;
   });
 
-  // docs/remote.txt: the empty files-bytes/1 sentinel, a files-external/1 record, the form-1 revision naming it
+  // docs/remote.txt: the empty files-bytes/1 sentinel, a files-external/1 record, the form-1 revision naming it.
+  // Where the locator leads: the same text as an inline (form 0) revision of this file, published in this step and
+  // never bound as its HEAD, read through the deployment's own gateway by its revision link. So the sample reads on
+  // every chain, a reader checks the sha256 against bytes that cannot change, and no folder name is in the link.
   const text = stringToHex(REMOTE_FILE.text);
   const sentinelBody = concat([sha256("0x"), "0x"]);
   const sentinelId = keys.record(ids[T.BYTES], sentinelBody);
-  const locator = stringToHex(REMOTE_FILE.locator);
-  const externalBody = filesExternalBody({ sentinel: sentinelId, length: size(text), sha256: sha256(text), locator: REMOTE_FILE.locator, media: REMOTE_FILE.media });
+  const remoteSubject = keys.subject(principalId, h("remote.txt"));
+  const inlineBody = concat([enc(["bytes32", "uint256"], [remoteSubject, 0n]), text]);
+  const inlineId = keys.record(ids[T.ROOT], inlineBody);
+  const locator = remoteLocator({ gateway, chainId, revision: inlineId });
+  const externalBody = filesExternalBody({ sentinel: sentinelId, length: size(text), sha256: sha256(text), locator, media: REMOTE_FILE.media });
   const externalId = keys.record(ids[T.EXTERNAL], externalBody);
   const remote = fileIn("remote.txt", REMOTE_FILE.name, 1, enc(["bytes32"], [externalId]));
-  steps.push(step("G22.remote", "seed docs/remote.txt (PUBLISH sentinel bytes, PUBLISH files-external/1, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)", [publish(ids[T.BYTES], sentinelBody), publish(ids[T.EXTERNAL], externalBody), ...remote.actions], { subject: remote.file }, "head(HEAD remote.txt) → form-1 root naming the files-external/1 record"));
+  assert.equal(remote.file, remoteSubject, "the inline revision is of remote.txt's own subject");
+  const [remoteCreate, ...remoteRest] = remote.actions;
+  steps.push(step("G22.remote", "seed docs/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)", [publish(ids[T.BYTES], sentinelBody), remoteCreate, publish(ids[T.ROOT], inlineBody), publish(ids[T.EXTERNAL], externalBody), ...remoteRest], { subject: remote.file }, "head(HEAD remote.txt) → form-1 root naming the files-external/1 record; the revision its locator names is admitted"));
 
   // docs/kite.txt: a second location record, on Swarm. It references the sentinel G22.remote published (an existing
   // record needs no second PUBLISH), so the step is the location, then the file
@@ -1106,7 +1132,7 @@ export function seedPlan({ ids, principalId, limits = LIMITS }) {
       files: [
         { ...readme.ids, length: size(readmeText), sha256: sha256(readmeText) },
         { ...big.ids, contentRecordId: contentId, media: BIG_FILE.media, spanRootId: tree.root, length: BIG_FILE.length, sha256: bigSha, chunkCount: tree.chunks.length, spanCount: tree.spans.length, chunkPayload: CHUNK_PAYLOAD, payloadSeed: BIG_FILE.seed, publications: ends.length },
-        { ...remote.ids, externalRecordId: externalId, sentinelRecordId: sentinelId, locator: REMOTE_FILE.locator, media: REMOTE_FILE.media, length: size(text), sha256: sha256(text), text: REMOTE_FILE.text },
+        { ...remote.ids, externalRecordId: externalId, sentinelRecordId: sentinelId, locator, media: REMOTE_FILE.media, length: size(text), sha256: sha256(text), text: REMOTE_FILE.text },
         { ...kite.ids, externalRecordId: swarmId, sentinelRecordId: sentinelId, locator: SWARM_FILE.locator, media: SWARM_FILE.media, length: SWARM_FILE.length, sha256: SWARM_FILE.sha256, text: SWARM_FILE.text },
       ],
       counts: { admissions, records: records.size, bindings: bindings.size, publications: steps.length },
