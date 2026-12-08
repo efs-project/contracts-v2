@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Action, Purpose} from "../../src/interfaces/Actions.sol";
 import {AcceptContext, IAcceptor, RefHeader} from "../../src/interfaces/IAcceptor.sol";
 import {Keys} from "../../src/lib/Keys.sol";
+import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {E_TOPIC_REFUSED} from "../../src/profiles/TopicProfile.sol";
 import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
@@ -246,7 +247,10 @@ contract TopicVectorsTest is Test {
         _check(10, a, b);
         (a, b) = _single(EfsTopics.broader(tesla, cars, 0));
         _check(11, a, b);
-        assertFalse(_has("builders", 12), "every builder vector is checked");
+        // a named entry at a shared path: the place is the topic's id
+        (a, b) = _single(EfsFiles.bind(Purpose.FOLDER, tesla, keccak256("readme.txt"), thing, 0));
+        _check(12, a, b);
+        assertFalse(_has("builders", 13), "every builder vector is checked");
     }
 
     /// The vectors name the release's Type ids (the fixture declaration key), from `Genesis.profile`.

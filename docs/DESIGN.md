@@ -1498,7 +1498,7 @@ Purposes `HEAD`, `FOLDER`, `TAG`, `PROPERTY`, `SAME` and `BROADER` are closure c
 - **Remove:** `RELEASE` (my claim stops; a lower-ranked author's same-named entry shows through). **Hide:** `UNBIND` (a mask, which stops a lens search: for a reader that ranks me first the name is absent whatever any lower-ranked author binds there; only an explicit hide masks). **Restore:** `BIND` (the kept target word makes a same-target restore a rewrite).
 - **Staged save:** one publication of ≤ `maxActions` leaves with CAS per head; the M1 supported maximum is published in `limits` after C1 — estimate ≈ 20 edits (≈ 8.3M today for the batch, ≈ 0.40M marginal per edit after the first, since the per-publication overhead inside the single-edit row's ≈ 0.76M is paid once; §14) or ≈ 9 file creates per publication, conservative against the 2^24 execution cap; larger saves are split by the SDK and **labelled non-atomic**; stage-then-commit (kinds 8/9, capability b9) is reserved for a later kernel upgrade.
 
-`FilesFinalValidator` (gen 1, `purposeFilter = FOLDER`): for every FOLDER bind, a valid `files-name/3` record whose id is `recordFromHash(nameType, role)` is admitted at or before the terminal admission, the parent is a validated directory record or a home (an address-shaped word, §12.5) — these two laws (codes 1 and 2) also judge a FOLDER first mask (FIRST_MASK), so a first "not this" can only be said about an entry that could exist —, the target (`Effect.target`/`targetKind`) is a file subject or directory record, no self-link (an ADDRESS target on a FOLDER bind is refused with code 6, an unknown target kind); for every BIND at HEAD, an ADDRESS target is refused with code 7 (it would confirm and never be readable) and any target that is not a revision of the bind's own file with code 8; a TAG, SAME or BROADER statement is judged as §12.5 says (codes 9–15); every other purpose, PROPERTY included, is not judged, whatever its target kind. Masks and releases of an existing binding are never refused. It reads only `recordHeader`, `bodyWord` and `subjectCreatedAt` on the ledger and the effects (write-once facts).
+`FilesFinalValidator` (gen 1, `purposeFilter = FOLDER`): for every FOLDER bind, a valid `files-name/3` record whose id is `recordFromHash(nameType, role)` is admitted at or before the terminal admission, the parent is a validated directory record, a home (an address-shaped word, §12.5) or a shared path (a `topic/1` or `topic-word/1` record admitted strictly before the statement, §12.5) — these two laws (codes 1 and 2) also judge a FOLDER first mask (FIRST_MASK), so a first "not this" can only be said about an entry that could exist —, the target (`Effect.target`/`targetKind`) is a file subject or directory record, no self-link (an ADDRESS target on a FOLDER bind is refused with code 6, an unknown target kind); for every BIND at HEAD, an ADDRESS target is refused with code 7 (it would confirm and never be readable) and any target that is not a revision of the bind's own file with code 8; a TAG, SAME or BROADER statement is judged as §12.5 says (codes 9–15); every other purpose, PROPERTY included, is not judged, whatever its target kind. Masks and releases of an existing binding are never refused. It reads only `recordHeader`, `bodyWord` and `subjectCreatedAt` on the ledger and the effects (write-once facts).
 
 ### 12.3 The PM's first milestone, mapped, with acceptance rows
 
@@ -1570,6 +1570,20 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   history; a precompile is an ordinary home; the zero address is refused by the shape law). A record or subject id is
   a keccak output, so an address-shaped one costs about 2^96 hash evaluations: the two parent forms cannot be confused.
   `FilesPageReader` and `LensReader` list a home unchanged.
+- **Shared paths.** A FOLDER bind may also name a topic as its parent: a `topic/1` or `topic-word/1` record first
+  admitted strictly before the statement's own admission (`first != 0 && first < e.admission`, the TAG law of code 9;
+  an earlier action of the same publication counts, so `registerPath` then `EfsFiles.createFile(…, topicId, …)` is one
+  publication). `/humanode/test.txt` is `BIND(FOLDER, pathId(/humanode), keccak("test.txt") → file)`. A topic never
+  registered, one registered later in the publication, and a record of any other Type are refused with code 2; the
+  name, target and self-link laws (codes 1, 3–6) are unchanged, and a first mask is judged by codes 1 and 2 as at any
+  place. Nothing is checked about the topic's registrant or the place's other authors: a shared path belongs to no
+  one, and an entry there is its author's own statement (two authors can hold one name; a lens decides which shows).
+  "Strictly before" rather than a directory record's "by the terminal admission": one registration law for every
+  statement placed at a topic. No list was added: a FOLDER first statement writes the role-scope, `place` and
+  `position-authors` lists keyed by the place id (§10.2), with no walk of the topic's ancestors, so named entries do
+  not roll up (`TopicEveryoneReader` answers INVALID for FOLDER "and below"). `FilesPageReader.listDirectory` and
+  `lookupName`, `TopicEveryoneReader.everyone` (FOLDER, exact) and `TopicLookupReader.byName` take the topic id
+  unchanged (`test/readers/SharedPaths.t.sol`). `EfsWeb3Gateway` does not serve topic paths (501).
 - **Statements.** One bind each, at the purposes below. The validator judges a first statement (FIRST_BIND or
   FIRST_MASK) and every BIND; it never judges a mask or a release of an existing binding, so an author can always
   mask or release a binding of theirs that exists (a lone hide of another author's real folder entry is a first mask

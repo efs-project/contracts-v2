@@ -1490,6 +1490,42 @@ contract GasModelTest is FilesRecipesBase {
         _exec("model validate rename move lists exist", a, b);
     }
 
+    /// A file at a shared path: the FOLDER place is a registered topic (`FilesFinalValidator`, the parent law), priced
+    /// by the folder rows. `/shared/docs` is registered unmeasured; then the create-file recipe as the first entry at
+    /// the path, the same recipe again (the author's lists at the path exist), and a file at a path that is new: the
+    /// word page `notes` and the path record `/shared/notes` ahead of the recipe, in one publication.
+    function test_model_validate_file_at_path() public {
+        _rememberTopics();
+        EfsTopics.Types memory tt = _topicTypes();
+        bytes[] memory w = new bytes[](2);
+        (w[0], w[1]) = (bytes("shared"), bytes("docs"));
+        (Action[] memory a, bytes[] memory b, bytes32 path) = EfsTopics.registerPath(tt, w);
+        _do(a, b);
+        (a, b,,) = EfsFiles.createFile(
+            _types(), p, path, _salt("vp", 0), "readme.txt", "Meeting at 10:00.\n", true
+        );
+        _exec("model validate create file at a path", a, b);
+        (a, b,,) = EfsFiles.createFile(
+            _types(), p, path, _salt("vp", 1), "second.txt", "Meeting at 11:00.\n", true
+        );
+        _exec("model validate create file at a path lists exist", a, b);
+        (Action[] memory ra, bytes[] memory rb, bytes32 fresh) =
+            EfsTopics.registerChild(tt, EfsTopics.wordPageId(tt.word, "shared"), "notes", true);
+        (Action[] memory ca, bytes[] memory cb,,) = EfsFiles.createFile(
+            _types(), p, fresh, _salt("vp", 2), "readme.txt", "Meeting at 12:00.\n", false
+        );
+        a = new Action[](ra.length + ca.length);
+        b = new bytes[](ra.length + ca.length);
+        for (uint256 i; i < ra.length; ++i) {
+            (a[i], b[i]) = (ra[i], rb[i]);
+        }
+        for (uint256 i; i < ca.length; ++i) {
+            (a[ra.length + i], b[ra.length + i]) = (ca[i], cb[i]);
+        }
+        assertEq(a.length, 6, "word page, path, CREATE, root, HEAD, FOLDER");
+        _exec("model validate create file at a new path", a, b);
+    }
+
     function test_model_validate_two_chunks() public {
         (Action memory x0, bytes memory y0) =
             _publish(T_BYTES, EfsFiles.bytesBody(_payload(8160, _salt("two", 0))));

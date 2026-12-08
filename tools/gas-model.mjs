@@ -259,6 +259,10 @@ const VALIDATION = [
     actions: [pub("files-child/1 form 0", 114), "bindHeadRebind"] },
   { state: "listsNew", key: "validate rename move", what: "rename + move (EfsFiles.move): PUBLISH name (9 B), RELEASE FOLDER, BIND FOLDER fresh (another folder)",
     actions: [pub("files-name/3", 9), later("releaseFolder", true, 1), "bindFolderFreshFile"] },
+  { state: "listsNew", key: "validate create file at a path", what: "create file at a shared path (the FOLDER place is a registered two-word topic; the first entry at the path): CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
+    actions: ["create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
+  { state: "listsNew", key: "validate create file at a new path", what: "create file at a new shared path, registered in the same publication: PUBLISH topic-word (5 B), PUBLISH topic, CREATE, PUBLISH root form 0 (18-byte document), BIND HEAD, BIND FOLDER (the name published before)",
+    actions: [pub("topic-word/1", 5), pub("topic/1", 64), "create", pub("files-root/1 form 0", 82), "bindHeadFresh", "bindFolderFreshFile"] },
   { state: "listsNew", key: "validate two chunks", what: "two 8,192-byte files-bytes/1 records (16,384 body bytes, the publication cap)",
     actions: [pub("files-bytes/1", 8192), pub("files-bytes/1", 8192)] },
   { state: "listsNew", key: "validate 40kb last publication", what: "last publication of a 40,000-byte file: chunk 4 (7,392 B), four spans, files-content/1 carrier 2, CREATE, root form 1, name (7 B), BIND HEAD, BIND FOLDER",
@@ -270,6 +274,8 @@ const VALIDATION = [
   // the ordinary state: the author's lists exist (a folder that already holds one of the author's files, a file
   // already edited, a folder that already holds the author's entries, roll-ups that already hold entries)
   { state: "listsExist", key: "validate create file lists exist", what: "M1 create file in a folder that already holds one of the author's files: CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
+    actions: ["create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
+  { state: "listsExist", key: "validate create file at a path lists exist", what: "create file at a shared path that already holds one of the author's files: CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
     actions: ["create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
   { state: "listsExist", key: "validate edit lists exist", what: "a second edit of a file: PUBLISH child form 0 (18-byte document), BIND HEAD rebind",
     actions: [pub("files-child/1 form 0", 114), "bindHeadRebind"] },

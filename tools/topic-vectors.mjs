@@ -18,6 +18,8 @@ const h = (s) => keccak256(stringToHex(s));
 const enc = (types, values) => encodeAbiParameters(types.map((type) => ({ type })), values);
 const bytesOf = (hex) => Buffer.from(hex.slice(2), "hex");
 
+/** The Files profile's FOLDER purpose (src/interfaces/Actions.sol), for a named entry at a shared path. */
+const FOLDER = h("efs/purpose/folder/1");
 export const PURPOSES = { TAG: h("efs/purpose/tag/1"), PROPERTY: h("efs/purpose/property/1"), SAME: h("efs/purpose/same/1"), BROADER: h("efs/purpose/broader/1") };
 export const KIND = { PUBLISH: 1, BIND: 3, UNBIND: 4 };
 export const CLASSES = { 1: "C1 control", 2: "bidirectional control", 3: "invisible (Cf, Zl, Zp, default-ignorable)", 4: "joiner or variation selector", 5: "noncharacter, object or replacement character", 6: "whitespace a text admits (Unicode White_Space minus ASCII, U+0085 and U+2028-2029)" };
@@ -461,6 +463,9 @@ export function topicVectors(plan) {
     many("label /cars/tesla in English", "EfsTopics.label(t, pathId(/cars/tesla), \"en\", \"Tesla, Inc.\", 0)", topics.label(t, tesla, "en", "Tesla, Inc.")),
     one("/cars/tesla is the same as /tesla", "EfsTopics.same(pathId(/cars/tesla), pathId(/tesla), 0)", topics.same(tesla, topics.wordPageId(t, "tesla"))),
     one("/cars/tesla is narrower than /cars", "EfsTopics.broader(pathId(/cars/tesla), pathId(/cars), 0)", topics.broader(tesla, cars)),
+    // a named entry at a shared path: the place is the topic's id (FilesFinalValidator's parent law; the topic
+    // registered strictly before). `thing` stands for the file's subject id
+    one("a named entry at /cars/tesla: readme.txt", "EfsFiles.bind(Purpose.FOLDER, pathId(/cars/tesla), keccak256(\"readme.txt\"), thing, 0)", bind(FOLDER, tesla, keccak256(hexOf("readme.txt")), thing)),
   ];
   return {
     schema: "efs/vectors/topics/1",

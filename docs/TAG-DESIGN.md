@@ -26,6 +26,9 @@ recommendation was overruled and this document replaces it. The spike's own reco
 - **A tag on a topic that was never registered is refused.** Registering is publishing one small record per new word
   and per new path, and it rides in the same transaction as the first tag, ahead of it.
 - **Anyone can attach files to any address, and tag any address,** including one that has never transacted.
+- **Anyone can put a named file at any topic,** such as `/humanode/test.txt`. The topic must be registered first, as
+  for a tag. Nobody owns the place: each author's entries there are their own, and a reader's lens decides whose are
+  shown.
 - **Every tag is listed** under its topic and every parent topic, per author and across all authors. The lists are
   written at an author's first statement about a thing in a topic and never rewritten.
 - **A 64-word path works.** There is no depth limit.
@@ -101,6 +104,27 @@ the non-ASCII side (the generator of Q53 replaces the table, and the word Type's
 **Cost.** A word page is 0.54M alone and 0.21M as an extra action in a batch (1.65M / 0.70M on Glamsterdam). A path
 record is 0.65M alone and 0.28M in a batch (2.11M / 0.95M).
 
+**A topic is also a place for named entries: a shared path.** `/humanode/test.txt` is the named entry (`FOLDER`, the
+id of `/humanode`, the hash of `test.txt`) → the file: the entry a folder or a home holds (section 3), with the
+topic's id as the place. What was built is one law and nothing else, no new Type, list or reader:
+
+- **The law.** The validator accepts a topic as an entry's parent under the rule a tag's topic obeys: a `topic/1` or
+  `topic-word/1` record registered strictly before the statement, an earlier action of the same publication counting.
+  So a file at a new path registers the path and makes the entry in one transaction. A path never registered, a path
+  registered later in the same publication, and a record of any other Type are refused (code 2). The name, target and
+  self-link laws are a folder's.
+- **Whose it is.** Nobody's. Nothing is checked about who registered the topic or who else has entries there. An
+  entry is its author's statement, so two authors can hold the same name at one path, and hiding (a mask) or
+  removing (a release) touches only the author's own entry.
+- **Reading.** The folder readers take a topic's id as the folder: `FilesPageReader.listDirectory` and `lookupName`
+  resolve names through a lens; `TopicEveryoneReader.everyone` with purpose FOLDER lists every author's entries at
+  the exact place; `TopicLookupReader.byName` lists the authors of one name.
+- **Names and tags are separate.** A path's named entries and its tags are two lists at one place. Tagging a file
+  under `/humanode` gives it no name there, and a named entry is not a tag.
+- **Not built.** Named entries are not rolled up to parent topics (a FOLDER view "and below" answers INVALID). These
+  readers do not show a deeper path as a row of its parent's listing: a topic's children come from
+  `TopicLookupReader.children`. The `web3://` gateway does not serve topic paths (501, section 3).
+
 ## 2. The tag and its number
 
 A tag is a bind at position (TAG, topic, thing), targeting the thing.
@@ -134,7 +158,8 @@ A nonzero number costs 12 gas more than zero.
 TAG, SAME and BROADER, and only a statement that asserts something or creates a new position for its author: an
 author can always mask or release a binding of theirs that already exists, and no law refuses that.
 
-- **Folders.** 1: a folder entry needs a name record. 2: its parent is a folder or a home (an address). 3: an entry
+- **Folders.** 1: a folder entry needs a name record. 2: its parent is a folder, a home (an address) or a topic
+  registered strictly before the statement (a shared path, section 1). 3: an entry
   cannot point at its own folder. 4: a file it names must already exist. 5: a record it names must be a folder.
   6: nothing else may be named, an address included (it would confirm and never be readable). Codes 1 and 2 apply
   to a first "not this" too, so it can only be said about an entry that could exist.
@@ -175,7 +200,8 @@ path segment decides the kind of path:
   that file's current version.
 - `/~efs/v/<revision id>`: exactly that version's bytes, whoever's version it is and whether or not it is current.
 - Any other `~` path is the system's and refused (400); any other first word is a topic path, which this gateway does
-  not serve yet (501). No folder is ever served at a topic path, so a topic link can never mean a folder.
+  not serve yet (501). No folder is ever served at a topic path, so a topic link can never mean a folder. A named
+  entry at a topic (section 1) exists on chain and is read through the page readers; this gateway does not serve it.
 - An existing object the gateway does not serve is 501, never 404; 404 means the id names nothing. `?lens=` replaces
   the default authors.
 
