@@ -35,7 +35,7 @@
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
 //                                               deploy/gas-amsterdam.json, shanghai deploy/gas-shanghai.json,
 //                                               else gas/report.json)
-//        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
+//        [--seed | --no-seed] [--no-gateway] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
 //        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
 //
 // What it does, in order: checks the options; checks `eth_chainId`; finds the factory and compares its runtime code
@@ -123,6 +123,10 @@ const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeM
 /** The steps of the sample seed (the sample folder, humanode/ in this edition, and its four files): --no-seed leaves them out. The root folder
  *  (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
 export const isSampleFile = (id) => id.startsWith("G22.") && id !== "G22.root";
+/** The two steps of the web3:// gateway (R5a its content server, R5 its entry point): --no-gateway leaves them out.
+ *  Nothing else in the plan depends on them: no reader, no directory listing and no Type names the gateway. Only the
+ *  sample file remote.txt does (its locator leads to it), so --no-gateway needs --no-seed. */
+export const isGateway = (id) => id === "R5a" || id === "R5";
 
 const fail = (code, message, exitCode = EXIT.FAILURE, details) => { throw new FixtureError(code, message, exitCode, details); };
 const usage = (code, message) => fail(code, message, EXIT.USAGE);
@@ -225,6 +229,8 @@ function checkOptions(o, node = null) {
   need("chainId", "--chain-id");
   need("realmSalt", "--realm-salt");
   if (!o.dryRun) need("out", "--out");
+  // --no-gateway: the sample file remote.txt is read through this deployment's own gateway, so the sample files go too
+  if (o.gateway === false && o.seed !== false) usage("BAD_OPTION", "--no-gateway needs --no-seed: the sample file remote.txt points at this deployment's own web3:// gateway, so it cannot be published and read back without one. Nothing was sent.");
   let url;
   try { url = new URL(o.rpc); } catch { usage("BAD_OPTION", "--rpc is not a URL"); }
   if (!["http:", "https:"].includes(url.protocol)) usage("BAD_OPTION", `--rpc must be http or https (got ${url.protocol})`);
@@ -290,7 +296,7 @@ function checkOptions(o, node = null) {
   if (known && txGasCap === null) usage("BAD_OPTION", `${known.name}: --tx-gas-cap is required (at most ${n(known.txGasCeiling)}): the node does not refuse an over-size estimate, so the tool must hold the limit itself`);
   return {
     ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
-    owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
+    owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, gateway: o.gateway !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
     fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource: given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : `the default for --fee-schedule ${feeSchedule}`,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
     feeMultiplier: o.feeMultiplier === undefined ? DEFAULTS.feeMultiplier : num(o.feeMultiplier, "--fee-multiplier", { min: 1 }),
@@ -867,10 +873,10 @@ export async function deploy(options = {}) {
     fail("ARTIFACTS", `${plan.local.artifacts.dir} was read as ${plan.local.artifacts.mode} artifacts${plan.local.artifacts.checkedAgainstRelease ? "" : " not checked against release/release.json"}; a deployment to a network needs this checkout's committed artifacts/, every unit checked against release/release.json. Nothing was sent.`);
   }
   const planDoc = planDocument(plan);
-  // the steps this run takes: all of them, less the sample files with --no-seed, up to --stop-after
+  // the steps this run takes: all of them, less the sample files with --no-seed and the gateway with --no-gateway, up to --stop-after
   const stopAt = o.stopAfter === null ? plan.steps.length - 1 : plan.steps.findIndex((s) => s.id === o.stopAfter);
   if (stopAt < 0) usage("BAD_OPTION", `--stop-after ${o.stopAfter}: the plan has no such step (its steps: ${plan.steps.map((s) => s.id).join(" ")})`);
-  const runSteps = plan.steps.filter((s, i) => i <= stopAt && (o.seed || !isSampleFile(s.id)));
+  const runSteps = plan.steps.filter((s, i) => i <= stopAt && (o.seed || !isSampleFile(s.id)) && (o.gateway || !isGateway(s.id)));
   const partial = stopAt < plan.steps.length - 1;
   // the registry of this build registers a NATIVE rule only at the address its own factory constant gives; a plan
   // through another factory would create about fifty contracts and then fail at the first registration (G21). A run
@@ -925,14 +931,14 @@ export async function deploy(options = {}) {
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
     hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
-    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
+    seed: o.seed, gateway: o.gateway, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
     wouldStop: [],
     estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), requiredBalanceWei: required.toString(), reference: estimate.reference, weak: estimate.weak },
   };
   log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
   log(`efs-deploy: factory ${factory.kind} ${factory.address} (${factory.selection}), runtime code hash ${factory.runtimeCodehash} = pinned`);
   log(`efs-deploy: owner and signer ${owner}${key === null ? " (no key: a dry run for this owner)" : ""}, balance ${eth(balance)}, nonce ${nonceLatest}`);
-  log(`efs-deploy: plan ${planDoc.planHash} from ${plan.local.artifacts.dir} (${plan.local.artifacts.mode}): ${plan.steps.length} steps, ledger ${plan.addresses.ledgerProxy}, realm ${plan.realm.realmId}; this run: ${runSteps.length - 1} steps${o.seed ? "" : " (--no-seed: the root folder only, no sample files)"}${partial ? `, stopping after ${o.stopAfter}` : ""}`);
+  log(`efs-deploy: plan ${planDoc.planHash} from ${plan.local.artifacts.dir} (${plan.local.artifacts.mode}): ${plan.steps.length} steps, ledger ${plan.addresses.ledgerProxy}, realm ${plan.realm.realmId}; this run: ${runSteps.length - 1} steps${o.seed ? "" : " (--no-seed: the root folder only, no sample files)"}${o.gateway ? "" : " (--no-gateway: the web3:// gateway is not created)"}${partial ? `, stopping after ${o.stopAfter}` : ""}`);
   if (key === null) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
   log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
   log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}${gasModelSchedule !== o.feeSchedule ? ` (priced like ${gasModelSchedule})` : ""}`);
@@ -1044,7 +1050,7 @@ export async function deploy(options = {}) {
     }
     for (const s of plan.steps) {
       const r = table.find((x) => x.id === s.id);
-      const skipped = s.kind !== "FACTORY" && !runSteps.includes(s) ? (isSampleFile(s.id) && !o.seed ? " (--no-seed: not sent)" : " (after --stop-after: not sent)") : "";
+      const skipped = s.kind !== "FACTORY" && !runSteps.includes(s) ? (isSampleFile(s.id) && !o.seed ? " (--no-seed: not sent)" : isGateway(s.id) && !o.gateway ? " (--no-gateway: not sent)" : " (after --stop-after: not sent)") : "";
       log(`  ${s.id.padEnd(11)} ${s.kind.padEnd(8)} ${(s.label ?? s.contract).slice(0, 44).padEnd(44)} ${s.address ?? s.to ?? ""} ${r ? `${n(r.gas).padStart(11)} gas (${r.basis})` : ""}${skipped}`);
     }
     log("efs-deploy: dry run: nothing was sent");
@@ -1292,6 +1298,13 @@ export async function deploy(options = {}) {
     deployment.evidenceGrade = o.rehearsal ? "local-rehearsal" : "network-deployment";
     // --no-seed: the root folder is published (the gateway is bound to it), the sample files are not
     deployment.seed.sampleFiles = o.seed;
+    // --no-gateway: the gateway and its content server are not created. The manifest keeps their planned addresses
+    // (the schema needs the object, and they are where a later run without the flag would create them) and says so.
+    deployment.readers.web3Gateway.deployed = o.gateway;
+    if (!o.gateway) {
+      deployment.capabilities.web3Gateway = false;
+      for (const c of Object.values(deployment.contracts)) if (isGateway(c.step)) c.deployed = false;
+    }
     if (deployment.activation.blockNumber === null) {
       // the activation was on the chain before this journal began: the ledger itself says when
       const d = await pub.readContract({ address: plan.addresses.ledgerReads, abi: plan.local.abis.LedgerReads, functionName: "describe", args: [plan.addresses.ledgerProxy] });
@@ -1318,7 +1331,7 @@ export async function deploy(options = {}) {
       const v = await verifyChain({
         name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
         docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
-        probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelSchedule, planFile: paths.plan, seed: o.seed,
+        probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelSchedule, planFile: paths.plan, seed: o.seed, gateway: o.gateway,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
       });
       verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
@@ -1577,7 +1590,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
 const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
-const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
+const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", "no-gateway", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
@@ -1628,6 +1641,9 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              committed artifacts/ of this checkout (the default there), each unit checked against
                              release/release.json; another directory is refused before anything is fetched
   --seed | --no-seed         publish the sample folder and its files (default --seed); the root folder is always published
+  --no-gateway               do not create the web3:// gateway (steps R5a and R5); needs --no-seed. The manifest keeps
+                             the planned addresses with deployed: false. Give it again on every --resume: a run
+                             without it creates the gateway
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
   --replace                  with --resume: a transaction left pending (NOT_MINED) is not waited for; its step is
@@ -1675,7 +1691,7 @@ async function main() {
     const result = await deploy({
       env, rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], gateway: !o["no-gateway"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,
     });
     if (json) print(result);

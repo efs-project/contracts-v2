@@ -634,6 +634,38 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
   assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
 });
 
+test("--no-gateway: needs --no-seed; the gateway is not created, the manifest says so, and a later run without the flag creates it", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const out = join(tmp, "no-gateway");
+  // with the sample files it is refused before anything is read or sent: remote.txt points at the gateway
+  const e = await refused(deploy(options({ out, gateway: false })), "BAD_OPTION");
+  assert.match(e.message, /--no-gateway needs --no-seed/);
+  assert.ok(!existsSync(join(out, "journal.json")));
+  await untouched();
+  const plan = await buildPlan({ chainId: CHAIN_ID, realmSalt: SALT });
+  const r = await deploy(options({ out, seed: false, gateway: false }));
+  assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
+  assert.equal(r.sent, 79 - 6 - 2);
+  for (const addr of [plan.addresses.web3Gateway, plan.addresses.web3Content]) assert.equal(await rpc("eth_getCode", [addr, "latest"]), "0x");
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual([dep.seed.sampleFiles, dep.readers.web3Gateway.deployed, dep.capabilities.web3Gateway, dep.readers.web3Gateway.txHash], [false, false, false, null]);
+  assert.deepEqual([dep.readers.web3Gateway.address, dep.readers.web3Gateway.content.address], [plan.addresses.web3Gateway, plan.addresses.web3Content]);
+  assert.deepEqual([dep.contracts.EfsWeb3Gateway.deployed, dep.contracts.EfsWeb3Content.deployed, dep.contracts.LensReader.deployed], [false, false, undefined]);
+  // the same run again sends nothing
+  const again = await deploy(options({ out, seed: false, gateway: false, resume: true }));
+  assert.deepEqual([again.verified.ok, again.sent], [true, 0]);
+  // a later run without the flag creates the two contracts at the planned addresses, and the manifest says so
+  const later = await deploy(options({ out, seed: false, resume: true }));
+  assert.equal(later.verified.ok, true, later.verified.failures?.join("\n"));
+  assert.equal(later.sent, 2);
+  for (const addr of [plan.addresses.web3Gateway, plan.addresses.web3Content]) assert.notEqual(await rpc("eth_getCode", [addr, "latest"]), "0x");
+  const dep2 = JSON.parse(readFileSync(later.manifest, "utf8"));
+  assert.deepEqual([dep2.readers.web3Gateway.deployed, dep2.capabilities.web3Gateway, dep2.contracts.EfsWeb3Gateway.deployed], [true, true, undefined]);
+  assert.ok(dep2.readers.web3Gateway.txHash);
+});
+
 test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   // the execution check, with a cap of 100,000. The default amsterdam reference (deploy/gas-amsterdam.json) measured

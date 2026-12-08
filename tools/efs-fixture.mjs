@@ -861,14 +861,16 @@ export async function verify(o = {}) {
  * of the comparison (it moves on a live chain). `gasModelSchedule` names the release's gas-model schedule whose floor
  * prices the Realm must have (default `rules.feeSchedule`). `seed: false` is a deployment of the root folder without
  * the sample files (tools/efs-deploy.mjs --no-seed): the checks that read the sample files back are left out, and
- * the files are checked to be absent. `docName` and `expectedName` are the two documents' file names in `docDir`
+ * the files are checked to be absent. `gateway: false` is a deployment without the web3:// gateway
+ * (tools/efs-deploy.mjs --no-gateway): its two addresses are checked to hold no code, the manifest to say so, and
+ * every read through it is left out. `docName` and `expectedName` are the two documents' file names in `docDir`
  * (tools/efs-deploy.mjs verifies its manifest under a temporary name before it takes the real one). Sends nothing
  * else; every other check is a read.
  */
 export async function verifyChain({
   name, url, chainId, realmSalt, artifacts, planOptions = {}, docDir, missingHint = "", signerCapable, rules, probeTxGasCap = false, strictBlockGasLimit = true,
   gasModelSchedule = rules.feeSchedule, planFile: planFileOption = null, extraDocuments = [], rpcOptions = { forbid: UNSIGNED }, label = "efs-fixture verify", log = quiet,
-  seed = true, docName = "efs-deployment.json", expectedName = "expected.json",
+  seed = true, gateway = true, docName = "efs-deployment.json", expectedName = "expected.json",
 }) {
   const depPath = join(docDir, docName);
   const expPath = join(docDir, expectedName);
@@ -975,6 +977,8 @@ export async function verifyChain({
   const harnessNote = harness === null ? "not present (a release directory without the test harness)" : harness === FACTORY_RUNTIME() ? "matches" : `differs (${(harness.length - 2) / 2} bytes vs ${(FACTORY_RUNTIME().length - 2) / 2}; see HARNESS-BUG in tools/RELEASE.md)`;
   for (const [label, u] of Object.entries(plan.units)) {
     const c = await code(u.address);
+    // --no-gateway: the gateway and its content server are not created; their planned addresses hold nothing
+    if (!gateway && (u.address === a.web3Gateway || u.address === a.web3Content)) { eq(`code ${label} absent (--no-gateway)`, c, "0x"); continue; }
     eq(`codehash ${label}`, keccak256(c), u.runtimeCodehash);
     if (u.runtime) eq(`runtime ${label}`, c, u.runtime);
   }
@@ -1211,6 +1215,10 @@ export async function verifyChain({
   // 9d. the web3:// gateway (ERC-5219 + ERC-7617): its immutables, then the seed read back through `request`
   const gw = a.web3Gateway;
   eq("gateway deployment", [dep.readers.web3Gateway?.address, dep.readers.web3Gateway?.rootDirectory], [gw, exp.root.directoryRecordId]);
+  // --no-gateway (tools/efs-deploy.mjs): nothing is created, and the manifest says so; a manifest that has the field says true otherwise
+  if (!gateway) eq("gateway not deployed (--no-gateway)", [dep.readers.web3Gateway?.deployed, dep.capabilities?.web3Gateway, seed], [false, false, false]);
+  else if (dep.readers.web3Gateway?.deployed !== undefined) eq("gateway deployed", dep.readers.web3Gateway.deployed, true);
+  if (gateway) {
   eq("gateway resolveMode", await read(pub, gw, "EfsWeb3Gateway", "resolveMode"), pad(toHex("5219"), { dir: "right", size: 32 }));
   // the entry point names its content server by address and codehash; both are the plan's and the deployment's
   const gwc = a.web3Content;
@@ -1304,6 +1312,7 @@ export async function verifyChain({
   }
   const homeDir = await web3Get(`/${dep.actors.fixturePrincipal}/`);
   eq("gateway home", [homeDir.status, homeDir.headers["x-efs-home"], homeDir.headers["x-efs-listing"]], [200, dep.actors.fixturePrincipal.toLowerCase(), "complete"]);
+  }
 
   // 10. cold pin (design §12.3): what an SDK with only release.json + efs-deployment.json does on first contact
   rpc.reset();
