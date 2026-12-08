@@ -3,16 +3,18 @@ pragma solidity 0.8.37;
 
 import {TopicReadersBase} from "./TopicReadersBase.sol";
 import {FilesPageReader} from "../../src/readers/FilesPageReader.sol";
+import {LensReader} from "../../src/readers/LensReader.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
-import {Action, Purpose} from "../../src/interfaces/Actions.sol";
-import {Qualified, Status} from "../../src/interfaces/Results.sol";
+import {Action, Coordinate, Purpose} from "../../src/interfaces/Actions.sol";
+import {BasisCommit, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {
     AuthorRow,
     IFilesPageReader,
     ITopicEveryoneReader,
     MineRow,
     PlaceRow,
+    Selection,
     TopicPageInfo
 } from "../../src/interfaces/Readers.sol";
 import {E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
@@ -52,6 +54,55 @@ contract SharedPathsTest is TopicReadersBase {
         _execAs(address(this), a, b);
         projects = id;
         humanode = EfsTopics.wordPageId(_topicTypes().word, "humanode");
+    }
+
+    /// A setting that walks up a shared path, and a block of it. The maintainer sets a value at `/humanode` and at
+    /// `/humanode/projects`; the user, who never stated anything there, says "none here, and not my parent's" at
+    /// `/humanode/projects` with a lone negative. One `resolveManyAt` call returns each level's state: MASKED by the
+    /// user at the deeper level (the walk stops with no value), PRESENT at the parent, ABSENT_PROVEN where nobody
+    /// spoke. A RELEASE takes the block back, and the level reads the maintainer's value again.
+    function test_a_setting_block_at_a_path_reads_back_as_MASKED() public {
+        LensReader lens = new LensReader(address(r.ledger), address(views), address(reads));
+        address user = makeAddr("user");
+        address maintainer = makeAddr("maintainer");
+        bytes32 key = EfsTopics.propertyKey("efs/logo");
+        bytes32 value = bytes32(uint256(uint160(maintainer)));
+        Action[] memory a = new Action[](2);
+        bytes[] memory b = new bytes[](2);
+        a[0] = EfsTopics.property(humanode, key, value, 0);
+        a[1] = EfsTopics.property(projects, key, value, 0);
+        _execAs(maintainer, a, b);
+        a = new Action[](1);
+        b = new bytes[](1);
+        a[0] = EfsFiles.loneNegative(Purpose.PROPERTY, projects, key, 0);
+        _execAs(user, a, b);
+
+        Coordinate[] memory levels = new Coordinate[](3);
+        levels[0] = Coordinate(Purpose.PROPERTY, projects, key);
+        levels[1] = Coordinate(Purpose.PROPERTY, humanode, key);
+        levels[2] = Coordinate(
+            Purpose.PROPERTY, EfsTopics.wordPageId(_topicTypes().word, "elsewhere"), key
+        );
+        BasisCommit memory unpinned;
+        (uint64 nowAt,,,) = r.hot.counts();
+        (Qualified memory q, Selection[] memory got) =
+            lens.resolveManyAt(_lens2(user, maintainer), levels, nowAt, unpinned);
+        assertEq(uint8(q.status), uint8(Status.PRESENT), "the call");
+        assertEq(uint8(got[0].status), uint8(Status.MASKED), "the block");
+        assertEq(got[0].principalId, _lens2(user, maintainer)[0], "who blocked it");
+        assertEq(got[0].target, bytes32(0));
+        assertEq(uint8(got[1].status), uint8(Status.PRESENT), "the parent's value");
+        assertEq(got[1].target, value);
+        assertEq(got[1].principalId, _lens2(user, maintainer)[1]);
+        assertEq(uint8(got[2].status), uint8(Status.ABSENT_PROVEN), "nobody spoke");
+
+        a[0] = EfsFiles.release(Purpose.PROPERTY, projects, key, 1);
+        _execAs(user, a, b);
+        (nowAt,,,) = r.hot.counts();
+        (q, got) = lens.resolveManyAt(_lens2(user, maintainer), levels, nowAt, unpinned);
+        assertEq(uint8(got[0].status), uint8(Status.PRESENT), "released: the level inherits again");
+        assertEq(got[0].target, value);
+        assertEq(got[0].principalId, _lens2(user, maintainer)[1]);
     }
 
     function execExternal(address who, Action[] calldata a, bytes[] calldata b) external {
