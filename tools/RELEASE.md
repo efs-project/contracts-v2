@@ -98,7 +98,10 @@ as one list:
   model under-predicts them by 4.6% to 8.8% on prague and 3.9% to 9.1% on amsterdam (execution gas 9.9% to 11.6%),
   inside its 15% bound; the same recipe in a folder is under-predicted by 4.4% to 5.7% and 3.8% to 6.6% (8.8% to
   10.5%). Every fitted constant of the file moved by at most 61 gas (the validator was recompiled, and every
-  publication's calldata names the execution set, which moved), so re-vendor it; the amsterdam maxima
+  publication's calldata names the execution set, which moved), so re-vendor it. Measured figures moved more where a
+  publication holds many FOLDER binds, each about 49 gas cheaper (the parent check reads the record header in the
+  validator itself): the largest is the 47-folder-restore composite, 2,327 gas lower on prague and 2,315 on
+  amsterdam. No measured figure went up; predictions moved by at most 2,891 down and 732 up. The amsterdam maxima
   `maxUnderErrorPercent` and `maxUnderExecutionErrorPercent` are now the new-path composite's, 9.14 and 11.58 (were
   6.62 and 10.52).
 - **`test/vectors/topics.json` has a thirteenth builder** (item 82): `builders[12]`, "a named entry at /cars/tesla:
