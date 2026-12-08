@@ -1,418 +1,585 @@
-# Shared paths: the chain side (design note, 2026-12-08)
+# Shared paths: the chain side (design note, revision 2, 2026-12-08)
 
-Status: a design note with options. Nothing is built. Written against `main` at 2a89a4d, for the integration owner to
-turn into an options paper for James. The SDK's side is sdk-v2 `docs/design/shared-paths.md` (f2ac892); section 13
-answers its seven chain points one by one.
+Status: a design note with options, plus one small spike. Written against `main` at 2a89a4d, for the integration owner
+to turn into an options paper for James. The SDK's side is sdk-v2 `docs/design/shared-paths.md` (f2ac892); section 6
+answers its seven chain points.
 
-Sources for James's direction, read in the planning vault: `Designs/efsv2/owner-rulings.md` at 3b2daca ("Folders
-belong to no one; one view model; build it right before Sepolia") and at fc29c6a ("Answers on the shared-paths
-model").
+Sources for James's direction, read in the planning vault, `Designs/efsv2/owner-rulings.md`: at 3b2daca ("Folders
+belong to no one; one view model; build it right before Sepolia"), at fc29c6a ("Answers on the shared-paths model")
+and at 7351a02 ("Layers, names per folder, folders as typed items, and settings that cascade").
+
+What revision 2 changes. The note now follows James's four layers ("Bottom is EFS v2 data model > tags > app concepts
+(files and folders) > complex app stuff"), so a reader sees what each layer adds. It adds the bottom layer's answer on
+bytes (section 1.2), which he cares most about. It records what he has since decided, says how his "typed item
+attached to a path" relates to the folder options, gives the read count for settings that cascade, and folds in the
+spike's result.
 
 Scope: `main` only. Nothing of v2 is deployed from `main`, so every change here is a change to the first release
-itself, not an upgrade. The Shanghai edition follows later (section 14).
+itself, not an upgrade. The Shanghai edition follows later (section 8).
 
 ## In plain words
 
-- **Most of this is already built.** The chain has two kinds of place today. Topics (`/cars/tesla`) are shared and
-  owned by nobody. Folders are records that one person creates. James's model is the first kind, for everything.
-- **A named file can sit directly under a shared path with one small change.** `/humanode/test.txt` is one position on
-  the chain: (the path `/humanode`, the name `test.txt`). Each person's file there is their own entry at that
-  position. The lists and the readers already work at any place. Only one rule of the validator stands in the way: it
-  accepts a named entry under a created folder or an address, and not under a path.
-- **A folder becomes a path.** Its id comes from its words, so nobody owns it and two people who write to
-  `/humanode/projects/` write to the same place. Created folders (the records with a creator) go away.
-- **A tag stays nameless** (ruled). A tag and a named file are two shapes of one act, "attach this to this place".
-  They are keyed differently, and each key answers one question in one read: "is this thing here?" and "what is at
-  this name here?".
-- **The name lives on the attachment.** That is the only option under which `/humanode/test.txt` is one lookup. A file
-  may also carry a name of its own, for views of a nameless tag.
-- **The lens decides everything a reader sees**, as today: which file is at a name, which sub-folders show, which view
-  config applies. "Everyone" is one more tier below the lens.
-- **No kernel change in any option.** The ledger, the Type registry, the stores, files, versions, tags and numbers
-  stay as they are. What moves: the validator, the list of Types, the index's walk up a path, the readers' rules, the
-  gateway and the seed.
-- **Three things a reader of this model should know.** A shared folder cannot be renamed or moved (ruled: it gets an
-  alias). A folder's name is a tag word, so lower case with no spaces; a pretty name is a label. And under an address,
-  sub-folders need one new record Type (section 6).
+- **The four layers are already separate on the chain, with one exception.** The data model and the tag layer know
+  nothing of files. The exception is bytes: they are stored as shared, deduplicated records, but there is no single id
+  that means "these bytes" whoever stored them and however. Section 1.2 proposes one.
+- **Tags are the general layer.** A tag attaches any thing to a path: a file, some bytes, an address, another path, a
+  record of any kind. `/clouds/` lists all of it. Nothing in this note narrows that.
+- **Files and folders are an app layer on top, made of one more kind of statement: a named entry.**
+  `/humanode/test.txt` is one position on the chain: (the path `/humanode`, the name `test.txt`). Each person's entry
+  there is their own, and the lens picks.
+- **Proved by a spike.** Named entries under a shared path work today with the lists and the readers as they are. One
+  rule of the validator refused them. With that rule widened, `/humanode/test.txt` is created, listed and looked up
+  through the existing readers (section 7).
+- **A name is per folder, and a thing may also have a global name** (ruled in direction). The per-folder name is the
+  named entry. The global name is a property on the thing.
+- **A folder is a typed item attached to a path, and may be empty** (direction). The note's recommended folder (a
+  named entry in the parent that points at the child path) is that, with the path record as the item. Section 3.3 says
+  what a separate folder Type would add.
+- **No kernel change in any option.** The ledger, the Type registry, the stores, versions, tags and numbers stay as
+  they are.
 
-Recommendations, one line each (the forks are sections 3 to 10):
+The forks, with the state of each:
 
-| Fork | Recommendation |
-|---|---|
-| A. What a folder is | A path. It shows in its parent through an entry someone made, read through the lens. |
-| B. Where a file's name lives | On the attachment. The file's own name is an optional extra, for nameless tags. |
-| C. One segment, two meanings | A trailing `/` means a folder. Otherwise the name is tried first, then the sub-folder. |
-| D. Addresses | An address is the top of its own tree. One new record Type makes `/0x…/notes/` a path. |
-| E. Created folders | Remove them and their alias Type. |
-| F. "This place and below" for files | Keep the two roll-up lists for named files too, from the start. |
-| G. The top of the tree | One fixed root place that holds only sub-folders. |
-| H. View config, poll, community | A property at the path, key `efs/view`. The community is a second property, `efs/community`. No chain change. |
-
-## 1. What is built today
-
-Two place models sit side by side in the Files profile.
-
-| | The owned one | The shared one |
+| Fork | Recommendation | State |
 |---|---|---|
-| The place | A folder record `files-directory/1` = (creator, salt). Only its creator can publish it. Or an address (a "home"). | A topic: a word page `topic-word/1`, or a path record `topic/1` = (parent, last word's page). Its id is a hash of the words. |
-| An attachment | A named entry: position (FOLDER, place, hash of the name), pointing at a file or at a folder record. | A tag: position (TAG, place, the thing), pointing at the thing, with a number. |
-| Keyed by | The name. One thing per name per author. | The thing. One statement per thing per author. |
-| Sub-places | A folder record entered under a name. | Child paths. Anyone can register one. |
-| Rules | `files-name/3`: byte-exact, case-sensitive. | Words: lower case, digits, `-` `_` `.`, folded. |
+| Bytes on their own (1.2) | One small record that stands for the bytes: (hash, length). Tags, names and files link to it. | New in this revision. James: "the file bytes should definitely live on their own". |
+| What a tag attaches to (1.2) | The chain allows anything. Default to the bytes; use the file when the thing is a document with versions. | Open with James. |
+| D. Addresses (2.3) | An address is the top of its own tree. One new record Type. | Open with James. |
+| G. The top of the tree (2.4) | One fixed root place. | Open with James. |
+| B. Where a name lives (3.2) | Per folder, on the entry. A global name as a property. | Decided in direction. The data model below is the proposal. |
+| A. What a folder is (3.3) | A named entry in the parent that points at the child path. | Direction given: "a typed item attached to a path". Folder names as lower-case tag words: open. |
+| C. One segment, two meanings (3.4) | A trailing `/` means a folder. Otherwise the name first, then the sub-folder. | The SDK's proposal, with two additions. |
+| E. Created folders (3.5) | Remove them and their alias Type. | Open with James. |
+| F. "This place and below" for files (3.6) | Keep the roll-up lists for named entries too. | Open with James. |
+| H. Views, settings, community (4) | Properties at the path. Settings walk up the path. | Saving and the cascade are ruled. A place naming its community is open. |
 
-What the lists already do for a named entry, at any place id: every author's own list at the place; one all-authors
-list of the place's entries; one all-authors list per (place, name) with an exact count of who says yes now; and a
-list per file of where it is entered. `FilesPageReader` pages the names at a place under a lens;
-`TopicEveryoneReader.everyone` reads the all-authors list for named entries; `TopicLookupReader.byName` lists
-everyone's entry at one name. None of them asks what Type the place is.
+## The four layers
 
-So the only thing that refuses `/humanode/test.txt` today is the validator's law 2 (`FilesFinalValidator`, refusal
-code 2): the parent of a named entry must be a folder record or an address.
-
-## 2. What does not change
-
-- The kernel: `LedgerCore`, `LedgerIngress`, `LedgerApply`, `LedgerControl`, the Type registry, the two stores, the
-  storage layout.
-- Files: a file's permanent id, its versions, HEAD, external locations, Swarm, content reads.
-- Tags: topics, word rules, numbers, "not this", the tag lists and roll-ups, labels, `same`, `broader`, `property`.
-- The lens law: an earlier lens author beats a later one, and an earlier author's "not this" stops the search.
-- The name rule `files-name/3` and the word rule.
-
-## 3. Fork A: what a folder is
-
-James: "Folders are just some kind of typed thing made from a tag or our type system... not sure, need info on this
-and options. But users can share folders too."
-
-| | A1. Just a path | A2. A path, plus an entry in its parent (recommended) | A3. A typed item with its own id, entered under a name |
+| Layer | What it holds | Built today | What this note changes |
 |---|---|---|---|
-| What it is | `/humanode/projects/` is the path record. Creating it is registering it. | The same path. "Create folder" also makes one entry at the parent, by the person who made it. | A record (creator, salt), as today, entered at a path under a name. |
-| Do two people's contents merge | Yes. One place. | Yes. One place. | No. Alice's `projects` and Bob's are two objects. The lens shows one of them, and sharing stops at the first such folder. |
-| Empty folders | Exist as soon as registered, for everybody, for ever. | Show for the readers whose lens holds the person who entered it, and in "everyone". | Exist as objects. |
-| Who decides which sub-folders show | Nobody. The raw list of children holds every path anyone ever registered. It cannot be filtered by the lens, and nothing in it can be hidden. | The lens, with the same rules as files: an earlier author wins, and "hide" works. | The lens. |
-| A folder's own config | A property at the path, per author, read through the lens. | The same. | A property at the object, or fields in its record. |
-| Filter by type | By what a row points at: a sub-folder or a file, known from the row itself. A file's media type from its version. | The same. | The same, and the folder's own Type could say "album" or "project". |
-| Rename, move | No (ruled). An alias. | No (ruled). An alias. | Yes, by its owner. |
-| Name | A tag word: lower case, no spaces. A label gives the pretty name. | The same. | Any file name, capitals and spaces included. |
-| Chain work | None beyond section 1. | One validator law. | Only the law of section 1: it is today's model, with a path as the parent. |
+| 1. The data model | Records (their id is a hash of their content), things someone creates, statements (one author says one thing at one position), the lists, the lens law. Bytes. | All of it. | One new record for "these bytes" (1.2). |
+| 2. Tags | Paths of words that nobody owns. A tag: "this thing is in this path, with this number". Labels, `same`, properties. | All of it. | Paths under an address (2.3). A root place (2.4). |
+| 3. Files and folders | A file with versions. A named entry: "at this place, this name is this thing". Folders. | Files, versions and named entries, but under created folders and addresses only. | Named entries under any path. Folders become paths. Created folders go. |
+| 4. Apps | A place's view, settings, a poll, a community. | Properties, which carry all of these. | Nothing on the chain. Two key names. |
 
-**Recommendation: A2.** A1 alone is not safe: anyone can register `/humanode/<anything>` a thousand times, and every
-reader would see a thousand sub-folders with no way to hide one. A3 is the model James set aside: a folder that
-belongs to its creator, where two people's contents never merge.
+Each layer uses only the ones below it. A tag never needs a file. A view never needs anything but properties and the
+lens.
 
-How A2 is stored. Two ways, and both work with the lists as built:
+## 1. Layer 1: the data model
 
-- **A2-name (recommended): the sub-folder is a named entry.** Position (FOLDER, the parent path, hash of the word),
-  pointing at the child path record. The validator checks that the record really is that child: its parent is this
-  place and its last word is this name, byte for byte. So a row called `projects` can only ever lead to
-  `/…/projects/`. One page then lists files and sub-folders together, `FilesPageReader` serves it unchanged, each row
-  already says whether it is a file or a sub-folder (its target kind), and hide, everyone and "who entered it" work
-  the same for both.
-- **A2-tag: the sub-folder is tagged into its parent.** This needs no chain change at all (the tag design already says
-  "curating a topic's children uses TAG itself"). The price: a folder view is always two lists merged, and telling a
-  sub-folder from any other tagged record costs one read per row.
+### 1.1 The parts, in one paragraph
 
-A typed folder ("this path is an album") is a property at the path, per author. It needs no chain change and can come
-when a view wants it.
+A **record** is a typed body whose id is a hash of its Type and its bytes: the same content has the same id for
+everyone, on every chain, and publishing it twice stores nothing again. A **subject** is a thing someone creates, with
+an id of (creator, salt); a file that has versions is one. A **statement** is one author's entry at one position
+(purpose, subject, role), pointing at a target: tags, named entries, versions and properties are all statements. The
+**lists** are written once, at an author's first statement at a position. The **lens** is an ordered list of authors:
+the first one with a statement at a position decides, and an earlier author's "not this" stops the search.
 
-## 4. Fork B: where a file's name lives
+### 1.2 Bytes
 
-Ruled: a normal tag has no name. "This image is tagged 'clouds'" is valid. Open: how file names work. James's
-instinct: "This file is tagged 'humanode' and also tagged via a name tag with value 'test.txt'".
+James: "The file bytes should definitely live on their own and be linked from elsewhere for deduplication and
+schelling point reasons. And that binary can be tagged with a name and other metadata without being put into a
+folder."
 
-The three options, and what the chain has to key on to open `/humanode/test.txt`:
+**(i) Are bytes content-addressed and shared across authors today?** Yes for the bytes, no for files and versions,
+with one exception.
 
-| | (a) The name is on the attachment | (b) The name is a statement on the file | (c) Both: the file has its own name, an attachment may carry another |
+| Thing | Its id | Shared across authors |
+|---|---|---|
+| A chunk of bytes, `files-bytes/1` = sha256 of the bytes, then the bytes | A hash of the content | Yes. The same bytes are the same record for everyone. A second upload stores nothing. |
+| A large file's tree of chunks, `files-span/1` | A hash of its chunks | Yes, for the same chunk size. Another chunk size gives another tree for the same bytes. |
+| A content descriptor, `files-content/1`: where the bytes are (on the chain, on Swarm, a tree), their length, their sha256, the cipher, the media type | A hash of all of that | Yes when everything matches. The same bytes with another media type or another carrier is another descriptor. |
+| A location elsewhere, `files-external/1` (a URI, length, sha256) | A hash of that | Yes when the same. |
+| A file | (creator, salt) | No. Each file is its own thing, so that it can have versions. |
+| A version, `files-root/1` or `files-child/1` | A hash that includes its file's id | No. The same bytes in two files are two version records. |
+
+- **What ties the same bytes together today is a list, keyed by the sha256.** Every descriptor and every outside
+  location of the same bytes sits in one list, `digest(sha256)`, whoever published it. That is the deduplication and
+  the meeting point, and it is built. What is missing is an id that a statement can point at.
+- **The exception: small inline files.** A version may carry its bytes inside itself (form 0). Those bytes have no id
+  of their own, no sha256 on the chain, and are stored again in every file that holds them.
+
+**(ii) What does a tag attach to?** Whatever id the tagger names. The chain accepts any record, any created thing, or
+an address. The SDK tags the file today, so a tag follows new versions. A tag on a version or on a content descriptor
+is admitted today as well, and then it is about fixed bytes. A named entry is narrower: it may point only at a file
+(or, today, a created folder).
+
+**(iii) Where does a global name live?** A property on the thing: position (PROPERTY, the thing, key `efs/name`) → a
+name record, one per author, read through the lens. The chain accepts a property on any id today. So a name can sit on
+the file, or on the bytes. Which of the two is James's "binary" is the next point.
+
+**(iv) What it takes for the bytes to stand alone.** One id that means "these bytes" and depends on nothing else: not
+on who uploaded them, where they are stored, the chunk size or the media type. Today there is none:
+
+- the descriptor's id changes with the media type and the carrier;
+- a bytes record exists only for bytes stored in one chunk on the chain;
+- the sha256 is the real shared key, but it is not a record, so nothing can be tagged with it (the kernel refuses a
+  target that is not a record, a created thing or an address).
+
+| | V1. The descriptor is "the binary" | V2. A record that stands for the bytes (recommended) |
+|---|---|---|
+| What | Tag and name the `files-content/1` record. | A new record, `blob/1` = (hash algorithm, sha256, length). Its id comes from the bytes alone. |
+| One meeting point per bytes | No. A JPEG stored on the chain and the same JPEG on Swarm, or with and without a media type, are different descriptors. Tags and names split between them. | Yes. Anyone computes the id from the bytes with no chain read. |
+| Who publishes it | Whoever stores the bytes. | Anyone, once ever. It is one small record. |
+| What it proves | Its bytes were hashed when they were stored on the chain. | Nothing by itself. It is the name of the bytes, as a word page is the name of a word. The descriptors behind it hold or locate the bytes, and each one says whether its hash was checked on the chain. |
+| From the bytes to where they are | It is the descriptor. | The `digest(sha256)` list, which exists: every descriptor and location with that hash. |
+| Chain work | A named entry may point at a descriptor. | One Type and its rule (three words, nothing read). A named entry may point at a blob. |
+
+With V2 the links run one way, up from the bytes:
+
+- **Tags, the global name and other metadata** attach to the blob. They survive a second upload by anybody, a move
+  from the chain to Swarm, and a new media type.
+- **A file** is the thing with versions. Each version names a descriptor, and a descriptor's (sha256, length) gives
+  its blob id by arithmetic. So "the current bytes of this file" already leads to the blob with no new statement.
+- **A named entry** points at a blob (this name is these exact bytes) or at a file (this name is this document,
+  whatever its current version).
+- **Small inline files.** For the bytes to stand alone, a file's bytes must be a bytes record with a descriptor, and
+  not live inside a version. Either form 0 goes, or it stays as a cheaper form for throwaway files that cannot be
+  tagged by their bytes. That is a cost question for deploy time: a small file pays for two more small records.
+
+Where this sits in the layers: `blob/1`, the bytes records and the descriptors are the data model's, whatever their
+Type names say today. A file with versions is an app concept.
+
+v1 had this shape: a DATA stood alone ("file identity, not file location"), MIRRORs said where its bytes were, and a
+PIN placed it at a path. Its content hash was a claim attached afterwards. With `blob/1` the id itself is the hash.
+
+**The open question it leaves for James: what does a tag attach to by default?** The chain allows both, per tag.
+
+| | A tag on the bytes | A tag on the file |
+|---|---|---|
+| "This image is tagged clouds" | True of the image wherever it is and whoever uploaded it. Two people who tag the same image meet. | True of one person's file. Another upload of the same image is another thing. |
+| The file gets a new version | The tag stays with the old bytes. | The tag follows the file. |
+| Fits | Pictures, music, PDFs, anything finished. | A document someone keeps editing. |
+
+Recommendation: the bytes by default, and the file when the user is tagging a document that has versions. The client
+decides per case; the chain needs nothing for it beyond V2.
+
+### 1.3 Who said what
+
+Three facts are permanent for every attachment, and each is a separate read. Nothing new is needed.
+
+| Who | Where it is |
+|---|---|
+| Who attached it (the author of the tag or entry) | The statement's own key: every binding is one author's. Every list row carries it. |
+| Who created the file | The file's id is a hash of (creator, salt), and the ledger keeps when it was created. |
+| Who first published a version's bytes | The version record's first admission. The SDK reads this today as `revisionPublisher`. |
+
+A page row gives the first for nothing. The other two are one read each per row today; a reader that returns them with
+the page is a small later addition.
+
+## 2. Layer 2: tags
+
+### 2.1 What is built, and stays
+
+- **A topic is a path of words**, `/cars/tesla`. Its id is a hash of the words. Nobody owns it. Anyone registers it;
+  registering is permanent.
+- **A tag has no name** (ruled). It is the statement (TAG, path, thing) → thing, with a number. "Not this" is a tag
+  below zero.
+- **`/clouds/` lists every thing tagged there, of any kind** (James: "more than just files and folders"). The tag
+  lists hold whatever was tagged: bytes, files, paths, addresses, records of any Type. A row's kind is the Type of its
+  thing, one read per row today.
+- **Lists:** per author and for all authors, at the path and at every path above it. Exact counts of who says yes.
+- **Labels, `same`, `broader` and properties** attach to a path or to any thing.
+
+### 2.2 A shared folder is aliased, never renamed (ruled)
+
+Built today: `same` between two path records joins those two places, per author, read through the lens. `same` between
+two word pages is a synonym for the word wherever it is used. A property with the key `moved-to` says "this place
+moved there". Readers bound the hops, since a loop cannot be refused when it is written. Not built: the chain's
+gateway does not follow an alias; that is the SDK's read for now.
+
+### 2.3 Fork D: addresses, and the SDK's point 4
+
+**Point 4, answered: no, not today.** A `topic/1` record's parent must be a record that exists, and the rule accepts
+only a path record or a word page. An address is not a record. So `/0x7099…/` works today as a place (tags and named
+entries sit directly at an address), and `/0x7099…/notes/` does not exist as a path.
+
+| | D1. An address is the top of its own tree (recommended) | D2. An address segment only picks the lens | D3. One level only |
 |---|---|---|---|
-| The statements | One: (FOLDER, `/humanode`, hash of `test.txt`) → the file. | Two: (TAG, `/humanode`, the file), and a name statement on the file. | (a)'s where an attachment has a name; (b)'s name statement as the file's own name. |
-| The key for `/humanode/test.txt` | That one position. One read over the whole lens. Exact and bounded. | There is none. The place is in one statement and the name in the other. | (a)'s key for a named attachment. No key for a file that is only tagged. |
-| How a lookup runs | Read the position for each lens author, in order. | A join: list what each lens author calls `test.txt` (their list of files with that name), then check each for a tag at `/humanode`. Short for a rare name. Without bound for `README.md` or `index.html`. | As (a), or as (b) for tag-only files. |
-| One name everywhere | No. Each attachment has its own name. A second place means a second entry. | Yes. | The own name is the default; an attachment may differ. |
-| Rename | One statement, at that place only. | One statement, everywhere at once. | Either. |
-| Everyone's versions at a name | A list that exists today (per place and name, with an exact yes-count). | Not available: it would be the same join, across all authors. | As (a). |
-| The gateway (`web3://…/humanode/test.txt`) | One bounded read on the chain. | Cannot promise an answer inside a gas limit. | As (a). |
-| Chain work | The one validator law of section 1. | A new purpose and its laws, and still no (place, name) key. | (a), plus a property key for the own name: no chain change. |
+| `/0xA/notes/todo.md` | The path `notes` under the address A. Its own place, apart from the shared `/notes`. | The shared `/notes/todo.md`, read with A first in the lens. | Not possible. Only `/0xA/todo.md`. |
+| Does anyone own it | No. Anyone may attach there. By default A's entries show first, since A joins the lens right after the reader (ruled). | No. | No. |
+| What goes wrong | Nothing found. | Bob opens Alice's home, and his own notes at the shared `/notes` show on top, because the reader comes first in the lens (ruled). And every personal folder name lands in a shared place. | People cannot have folders under their address. |
+| Chain work | One new record Type, `home-path/1` = (the address, the word's page), for the first level under an address. `topic/1` accepts it as a parent. The index's walk up a path ends at the address. | None. | None. |
 
-Why (b) cannot be given a (place, name) key. The index writes a list entry once, at an author's first statement at a
-position, and never rewrites it. A key over two separate statements would have to be rewritten whenever either one
-changes: a rename would touch every place the file is tagged. That is work without bound inside one transaction, so
-the index does not do it.
+**Recommendation: D1.** Deeper levels are ordinary `topic/1` records below the `home-path/1` record. The id of
+`/0xA/notes` is a hash of the address and the words, so anyone computes it with no chain read. The address itself
+stays the place for its top level, as today. Until D1 is built, the SDK's MISUSE for "an address path with words below
+it" is the right answer.
 
-**Recommendation: (a), with the own name of (c) as an optional extra.**
+### 2.4 Fork G: the top of the tree
 
-- A path with a name in it always resolves through a named attachment. That keeps every path one lookup.
-- James's sentence still describes it. "Tagged 'humanode', with the name 'test.txt'" is one statement here and not
-  two. A nameless tag is the same act with no name.
-- **The file's own name** is a property on the file: position (PROPERTY, the file, key `efs/name`) → a `files-name/3`
-  record, one per author. It exists for views of a nameless tag and for a download's file name. It costs one more
-  statement, so the writer adds it only when it is needed: when a file is uploaded with a tag and no named attachment
-  anywhere. For every other file the reader derives the name from the file's named attachments (the list "where this
-  file is entered" exists today), the tagger's own first, then the creator's.
+What does `/` list? The top has no place id to say anything at (the kernel refuses a zero subject).
 
-**A nameless tag as a folder.** The view of `/clouds` lists the things tagged there. Each row shows the file's own
-name, found as above, or no name. A row links to the file by its id (`~efs/o/<id>`), not by a path, because no name is
-attached at `/clouds`. Someone who wants `/clouds/sunset.jpg` to open makes a named attachment there. That is one
-statement, and anyone may make it.
+- **G1 (recommended): one fixed root place.** A constant id that is neither a record nor an address. Statements at it
+  are read through the lens like any others: which top-level places show, and the settings of last resort (section
+  4.2). A named entry there may point only at a word page with the same word: `humanode` → `/humanode/`. No files and
+  no tags at the root in a first release; a later release can allow more and cannot take a permission back.
+- **G2: no root on the chain.** The client's default config names the starting places. Then the top of the tree is the
+  one listing a community cannot shape with ordinary statements, and settings have no last level on the chain.
+
+## 3. Layer 3: files and folders
+
+This layer adds one kind of statement to the tag layer: the **named entry**. Position (FOLDER, place, hash of the
+name) → a thing. A tag is keyed by the thing ("is this thing here?" is one read). A named entry is keyed by the name
+("what is at this name here?" is one read).
+
+### 3.1 A named entry under a shared path
+
+Built today for created folders and addresses. Under a path it was refused by one law of the validator
+(`FilesFinalValidator`, code 2: the parent must be a folder record or an address).
+
+The lists and readers do not ask what kind of place they are given. For any place id there is: every author's own list
+of entries; one all-authors list of the place's entries; one all-authors list per (place, name), with an exact count
+of who says yes now; and a list per file of where it is entered. `FilesPageReader` pages the names at a place under a
+lens, `TopicEveryoneReader.everyone` reads everyone's, and `TopicLookupReader.byName` lists every author at one name.
+
+**The spike proved this** (section 7): with the law widened to "or a path registered strictly before the entry",
+`/humanode/test.txt` is created by two authors, listed, looked up and hidden through those readers, with no other
+change.
+
+### 3.2 Fork B: names
+
+Decided in direction. James: "Names are per 'folder'", and "It could have both a global name and a folder specific
+name. And we have a hierarchy to show the file name the same way we have a hierarchy to show the display name of
+addresses (ENS > EFS names > raw address)."
+
+**The data model proposed for it:**
+
+| Name | The statement | Read |
+|---|---|---|
+| The folder's name for a thing | The named entry itself: (FOLDER, `/humanode`, hash of `test.txt`) → the thing. | One read over the lens. This is what the path `/humanode/test.txt` resolves through. |
+| The thing's global name | A property: (PROPERTY, the thing, key `efs/name`) → a name record. One per author. The thing is the bytes (section 1.2) or a file. | One read over the lens. No path resolves through it. |
+
+**The display order**, the same shape as ENS > EFS name > address:
+
+1. in a folder's view, the name of the entry in that folder;
+2. the thing's global name, by the lens order;
+3. a name the thing has in some other folder, the viewer's own first (the list "where this thing is entered" exists);
+4. no name: its kind and the start of its id.
+
+In the plain view of a tag such as `/clouds/`, rows start at step 2, as James describes ("the image tagged with
+'cloud' won't really have a 'name' in the generic tag view").
+
+**Why the name on the entry is the only key for a path.** The alternative was a name statement on the thing alone,
+joined with a tag at lookup:
+
+| | The name is on the entry (proposed) | The name is only on the thing |
+|---|---|---|
+| The key for `/humanode/test.txt` | One position. Exact and bounded. | None. The place is in one statement and the name in another. |
+| How a lookup runs | Read that position for each lens author, in order. | A join: list what each lens author calls `test.txt`, then check each for a tag at `/humanode`. Short for a rare name, without bound for `README.md` or `index.html`. |
+| Everyone's versions at a name | A list that exists, with an exact yes-count. | The same join, across all authors. |
+| The gateway (`web3://…/humanode/test.txt`) | One bounded read on the chain. | Cannot promise an answer inside a gas limit. |
+
+The index cannot keep a (place, name) key over two separate statements: it writes a list entry once, at a first
+statement, and a key over two statements would have to be rewritten whenever either changes. A rename would touch
+every place the thing is tagged.
 
 **When two authors disagree.**
 
-- The same name, two files (Alice's and Bob's `test.txt` at `/humanode`): the lens decides. The first lens author with
-  an entry at that name wins, and an earlier author's "not this" hides the name. Everyone's versions come from the
-  list at that position, each with its author. With "everyone" on, a name no lens author has is filled from that list.
-- The same file, two names (Alice enters it as `test.txt`, Bob as `notes.txt`): they are two positions, so a reader
-  with both in the lens gets two rows. The chain sets no rule. A client may fold rows that lead to the same file and
-  show the first author's name.
-- Two own names for one file: one per author, and the lens order picks, with the person who tagged it first and the
-  file's creator after.
+- The same name, two things (Alice's and Bob's `test.txt` at `/humanode`): the lens decides. The first lens author
+  with an entry at that name wins, and an earlier author's "not this" hides the name. Everyone's versions come from
+  the list at that position, each with its author.
+- The same thing, two names (Alice enters it as `test.txt`, Bob as `notes.txt`): two positions, so a reader with both
+  in the lens gets two rows. The chain sets no rule. A client may fold rows that lead to the same thing.
+- Two global names for one thing: one per author, and the lens order picks.
 
-## 5. Fork C: one segment as both a sub-folder and a file name
+**What a named entry may point at.** Today: a file. Proposed: a file, the bytes (`blob/1`, section 1.2), or the child
+path of the place it is in (a folder, 3.3). Nothing else in a first release.
+
+### 3.3 Fork A: what a folder is
+
+James, 2026-12-08: "Folders are just some kind of typed thing made from a tag or our type system". Later the same
+night: "I feel like folder as a typed item attached to a path can have items and be empty both just fine. We ran into
+this problem in v1 and solved it. We just need a clever way that keeps the data model clear and simple."
+
+How v1 solved it, for comparison: a folder there is an anchor, a name under a parent with a field for the kind of
+thing it holds. It exists once someone creates it, empty or not, it belongs to nobody, and anyone attaches to it. A2
+below is that anchor on v2's records: the name under the parent is the named entry, and the kind is the Type of what
+it points at.
+
+| | A1. Just a path | A2. A named entry in the parent that points at the child path (recommended) | A3. A folder record of its own Type, for the path | A4. A created item with its own id |
+|---|---|---|---|---|
+| What it is | `/humanode/projects/` is the path record. Creating it is registering it. | The same path. "Create folder" also makes one entry at `/humanode`: the name `projects` → the path record `/humanode/projects`. | As A2, and the entry points at a `folder/1` record whose content is the path id. The same record for everyone. | A record (creator, salt), as today, entered under a name. |
+| Is it "a typed item attached to a path" | No item. | Yes. The item is the path record, its Type is the kind, and it is attached at the parent under its name. | Yes, with a Type that says "folder" and nothing else. | Yes, but it belongs to its creator. |
+| Empty folders | Exist for everybody, for ever, as soon as registered. | Exist for the readers whose lens holds whoever entered it, and in "everyone". | The same. | Exist as objects. |
+| Do two people's contents merge | Yes. | Yes. One place. | Yes. One place. | No. Alice's `projects` and Bob's are two objects, and sharing stops there. |
+| Who decides which sub-folders show | Nobody. The raw list of children holds every path anyone ever registered, and nothing in it can be hidden. | The lens, with the same rules as files. "Hide" works. | The lens. | The lens. |
+| Other kinds (album, project) | A property at the path. | A property at the path. | Another Type beside `folder/1`, entered the same way. | Fields in the record. |
+| Rename, move | No (ruled). An alias. | No (ruled). An alias. | No. | Yes, by its owner. |
+| Chain work | None beyond 3.1. | One validator law. | A Type, a rule and the validator law. | None beyond 3.1. |
+
+**Recommendation: A2.** It is James's typed item in its simplest form: the item is the path itself, and no second
+record stands beside it. The validator checks that an entry which points at a path really is that child: its parent is
+this place and its last word is this name, byte for byte. So a row called `projects` can only lead to `/…/projects/`.
+One page then lists files and sub-folders together, `FilesPageReader` serves it unchanged, and each row already says
+"file" or "folder" by its target kind.
+
+- **A1 alone is not safe.** Anyone can register `/humanode/<anything>` a thousand times, and every reader would see a
+  thousand sub-folders with no way to hide one.
+- **A3 is A2 plus a wrapper.** Take it if "folder" must be a Type of its own, told apart on the chain from an album or
+  a project. It costs one more small record per folder and a Type per kind. Without it, a kind is a property at the
+  path, per author, which needs no chain change.
+- **A4 is the model the ruling set aside.**
+
+**Still a question for James: folder names.** Under A1, A2 and A3 a folder's name is a tag word: lower case, digits,
+`-`, `_` and `.`, no spaces. `/humanode/Meeting Notes/` is not a path; it is `/humanode/meeting_notes/` with the label
+"Meeting Notes". That is what makes a folder a meeting point: `Projects` and `projects` cannot split it. The other
+choice is to let a folder segment be a byte-exact name, and then every capital and space makes another folder. v1's
+anchors were of that second kind: `Meeting Notes` was a name (stored as `Meeting%20Notes`), and `meeting notes`
+another.
+
+### 3.4 Fork C: one segment as both a sub-folder and a file name
 
 Path words fold (`Tesla` and `tesla` are one place). File names are byte-exact (`README.md` and `readme.md` are two
 names). Every valid word is also a valid name, so `projects` can be a sub-folder of `/humanode` and a file there at
-once. No rule on the chain can prevent that across authors.
-
-The chain's part is fixed by fork B: a path segment's id is a word page, and a file name's id is a name record. They
-never collide, because the two are different Types.
+once. No rule on the chain can prevent that across authors. A sub-folder segment's id is a word page and a file name's
+id is a name record, so the two never collide as ids.
 
 **Recommendation: the SDK's rule.** A trailing `/` means a folder. Without it, the last segment is looked up as a name
 at the parent first, and read as a sub-folder if no name is there. Every segment before the last is a folder. Two
 additions from the chain side:
 
 - **Only a lens author's name may win over a sub-folder.** A name that only the public tier holds must not: otherwise
-  a stranger enters a file called `projects` and takes over every link to the folder that lacks its `/`. Registering a
-  path is open to anyone as well, so looking for the folder first would be worse: a stranger registers the words
+  a stranger enters a file called `projects` and takes over every link to the folder that lacks its `/`. Looking for
+  the folder first would be worse, since registering a path is open to anyone: a stranger registers the words
   `test.txt` and shadows the file.
-- **A folder's canonical link ends in `/`.** Links the SDK writes are then never ambiguous.
+- **A folder's canonical link ends in `/`.**
 
-With A2-name, the folder row `projects` and a file `projects` are the same position, so one author cannot hold both.
-That removes the clash inside one author's entries and leaves the rule above for the rest.
+With A2, the folder row `projects` and a file `projects` are the same position, so one author cannot hold both.
 
-Not reopened here: whether file names should fold too, so that `Test.txt` and `test.txt` meet at one shared name.
-Names were ruled byte-exact. The chain cannot fold Unicode, so a change would be an SDK rule over a folded key, and a
-separate decision.
+Not reopened here: whether file names should fold too. Names were ruled byte-exact, and the chain cannot fold Unicode.
 
-## 6. Fork D: addresses, and the SDK's point 4
+### 3.5 Fork E: created folders and their records
 
-**Point 4, answered: no, not today.** A `topic/1` record's parent must be a record that exists, and the rule accepts
-only a path record or a word page. An address is not a record. So `/0x7099…/` works today as a place (named entries
-and tags sit directly at an address), and `/0x7099…/notes/` does not exist as a path. Today the level below an address
-can only be a created folder, and fork E removes those.
-
-| | D1. An address is the top of its own tree (recommended) | D2. An address segment only picks the lens | D3. One level only |
-|---|---|---|---|
-| `/0xA/notes/todo.md` | The path `notes` under the address A. Its own place, apart from the shared `/notes`. | The shared `/notes/todo.md`, read with A first in the lens. | Not possible. Only `/0xA/todo.md`. |
-| Does anyone own it | No. Anyone may attach there. By default A's entries show first, since A joins the lens right after the reader (ruled). | No. | No. |
-| What goes wrong | Nothing found. | Bob opens Alice's home, and his own notes at the shared `/notes` show on top, because the reader comes first in the lens (ruled). A home that shows the visitor's files is wrong. And every personal folder name lands in a shared place. | People cannot have folders under their address. |
-| Chain work | One new record Type, `home-path/1` = (the address, the word's page), for the first level under an address. `topic/1` accepts it as a parent. The index's walk up a path ends at the address. | None. | None. |
-
-**Recommendation: D1**, in the same release as the rest, because the Type ids of the path records move in this release
-anyway. Deeper levels are ordinary `topic/1` records below the `home-path/1` record. The id of `/0xA/notes` is a hash
-of the address and the words, so anyone computes it with no chain read, as for a shared path. The address itself stays
-the place for its top level, exactly as today.
-
-One difference from a shared path: an address has no raw list of children (an address is not a record, so the kernel
-keeps no reference list for it). Under A2 that list is not used for display in any case.
-
-Until D1 is built, the SDK's MISUSE for "an address path with words below it" is the right answer.
-
-## 7. Fork E: created folders and their records
-
-`files-directory/1` is a record of (creator, salt) that only its creator can publish. It is the owned folder.
+`files-directory/1` is a record of (creator, salt) that only its creator can publish. It is the owned folder (A4).
 
 **Recommendation: remove it, and `directory-alias/1` with it.**
 
-- A folder that belongs to its creator is what the ruling sets aside. If it stayed, there would be two kinds of folder
-  with two sets of rules, and the contents of one kind would never merge.
+- If it stayed, there would be two kinds of folder with two sets of rules, and the contents of one kind would never
+  merge.
 - What goes with it: "only the creator can publish a folder", moving and renaming a folder, a folder's object link
   (`~efs/o/<folder id>`), and the validator's "the parent is a folder record" and "a record target must be a folder
-  record". `~efs/o/<id>` then always means a file.
-- What a named entry may point at afterwards: a file, or (A2-name) the child path of the place it is in. Nothing else.
-- `directory-alias/1` aliases an object id, and no rule admits one as an entry's target today. With created folders
-  gone it has no use. An alias for a shared folder is section 12.
+  record".
+- `directory-alias/1` aliases an object id, and no rule admits one as an entry's target today.
 - The seed: its root folder `docs/` becomes the path `/docs/`, and its files are named entries there.
 
-Kept as a later option, not recommended now: an owned, movable bundle (an album, a project) as a Type of its own,
-entered under a name. It would bring back A3's column, so it should be a deliberate product decision. It can be added
-later: it is a new Type and one more validator law.
-
 What is lost, said plainly: a person cannot rename or move a folder in one step any more, under their own address
-either. They alias it, or they attach the files again at the new path (one statement per file).
+either. They alias it, or they attach the files again at the new path.
 
-## 8. Fork F: "this place and below" for named files
+Kept as a later option: an owned, movable bundle as a Type of its own. It would be a deliberate product decision, and
+it can be added later.
 
-Tags are listed at their topic and at every topic above it, per author and for all authors. That is what makes
-"everything under `/cars`" one read. Named entries have no such roll-up today, because a created folder has no parent
-to walk to. Under a path they can have it.
+### 3.6 Fork F: "this place and below" for named entries
 
-- **Recommendation: keep both roll-up lists for named entries from the start.** James wants one view model. A view of
-  `/humanode` "and below" that shows the tags from below and not the files from below would be two models.
+Tags are listed at their path and at every path above it. That makes "everything under `/cars`" one read. Named
+entries have no such roll-up today, because a created folder has no parent to walk to. Under a path they can have it.
+
+- **Recommendation: keep both roll-up lists for named entries from the start.** A view of `/humanode` "and below" that
+  shows the tags from below and not the files from below would be two models.
 - Cost, measured for tags and the same code path: per level above the place, about 35k gas for an author's first entry
-  there (23k when the list exists) and about 27k (15k) for the all-authors list. A file at depth 3 pays about 0.12M on
-  top of about 1.6M.
+  (23k when the list exists) and about 27k (15k) for the all-authors list. A file at depth 3 pays about 0.12M on top
+  of about 1.6M.
 - Adding the lists later is possible and dear: a later index generation builds them from history at about nine times
-  the cost of keeping them (INDEX-BUILD.md §6), and only while the Realm is not frozen.
-- The work: the index walks up for FOLDER as it does for TAG, the "registered strictly before" law applies to a named
-  entry's place as it does to a tag's, and the two tag readers take FOLDER in their "below" views.
+  the cost (INDEX-BUILD.md §6), and only while the Realm is not frozen.
+- The spike already uses the law this needs: the place is registered strictly before the entry, as for a tag.
 
 This fork is separable. Without it everything else works, and "below" covers tags only.
 
-## 9. Fork G: the top of the tree
+## 4. Layer 4: views, settings and communities
 
-What does `/` list? Under A2 a sub-folder shows where someone entered it, and the top has no place id to enter
-anything at (the kernel refuses a zero subject).
+Nothing in this layer needs a chain change. It is properties, read through the lens.
 
-- **G1 (recommended): one fixed root place.** A constant id that is neither a record nor an address. A named entry
-  there may point only at a word page with the same word: `humanode` → `/humanode/`. So `/` under a lens lists the
-  top-level places its authors entered, by the same rules as every other listing. No files and no tags at the root: a
-  file belongs in a place or under an address. That is the safe direction for a first release, since a later release
-  can allow more and cannot take a permission back.
-- **G2: no root on the chain.** The client's default config names the starting places. It is simpler, but then the top
-  of the tree is the one listing a community cannot shape with ordinary statements.
+### 4.1 The view of a place
 
-## 10. Fork H: the view config, the poll, and how a place finds its community
-
-James: "The vote is just data attested to the folder by the lens. So the /humanode/ folder would be a normal folder
-unless you view it via the '0x19289' lens which is the humanode community dao and then we load their config file and
-show the poll."
-
-**The view config. No chain change.**
-
-- One statement: (PROPERTY, the place, key `efs/view`) → a file. One value per author. `property` accepts any subject
-  and a file as its value today, and no validator judges it.
-- **The key: `efs/view`, as the SDK proposes. Confirmed.** The chain only ever sees the key's hash
+- One statement: (PROPERTY, the place, key `efs/view`) → a file. One value per author.
+- **The key: `efs/view`, as the SDK proposes. Confirmed.** The chain only sees the key's hash
   (`EfsTopics.propertyKey`). The three keys built so far (`label:<language>`, `definition`, `moved-to`) keep their
-  text. New system keys take the `efs/` prefix, which leaves bare words to apps. The key's hash goes into the test
-  vectors so the SDK and the contracts cannot drift.
-- The value is a file, so a config is edited like any file, with no new property statement. **The config's bytes must
-  be read through the HEAD of the author whose property it is**, and never through the reader's lens. Otherwise
-  another lens author's version of that file could stand in for the community's config.
-- The lens rule is the SDK's and matches the chain's: the first lens author with a value decides, and an earlier
-  author's "not this" stops the search.
+  text. New system keys take the `efs/` prefix, which leaves bare words to apps. The key hashes go into the test
+  vectors.
+- The value is a file, so a config is edited like any file. **The config's bytes must be read through the HEAD of the
+  author whose property it is**, never through the reader's lens. Otherwise another lens author's version of that file
+  could stand in for the community's config.
+- The first lens author with a value decides, and an earlier author's "not this" stops the search. That is the SDK's
+  rule and the chain's.
 
-**The poll. No chain change.** The community's config file says "show this poll" and names it. The poll and its votes
-are the community's own statements and contracts, read like anything else. The place holds nothing for it beyond the
-config.
+**The poll.** James: "The vote is just data attested to the folder by the lens." The community's config file says
+"show this poll" and names it. The poll and its votes are the community's own statements and contracts. The place
+holds nothing for it beyond the config.
 
-**How a place finds its community** (open; for the demo the DAO's address goes in the default lens list):
+### 4.2 Settings that cascade
+
+Ruled: a setting is saved on the device, and may also be saved to the chain as the user's default. Direction:
+`loadConfig(key)` looks on the device first, then on the chain; on the chain it starts at the deepest folder and walks
+up to the root; at each level it asks each lens author in order; the first setting found wins.
+
+**The chain part is one property position per level:** (PROPERTY, the place, the key's hash). The place ids come from
+the path's words with no chain read.
+
+| | Count |
+|---|---|
+| Levels for `/efs/foo/bar`, with the root | 4: `bar`, `foo`, `efs`, the root |
+| Lens authors | 3 |
+| Positions to resolve | 4 |
+| Head reads inside the chain | 12 (4 levels × 3 authors), all at one block. Each level reads every lens author's head and returns the first that has a value or a "not this". |
+| Calls from the client | **1.** `LensReader.resolveManyAt(lens, positions)` takes the four positions and the lens and returns one answer per level, in order. The client takes the first level with a value. |
+| Then, to read the setting | One more call when the value is a file (its bytes, through that author's HEAD). None when the value is a small record. |
+
+- A stored lens list (`efs/lenslist`, the name is for conversation) is one setting among the others. It has to be read
+  with a lens that does not depend on itself: the reader's own address, then the client's built-in list.
+- The root level needs the root place of section 2.4. A property may be written at any place id today, so no chain
+  change is needed for it beyond fixing the constant.
+- Under an address path the walk goes up through that address's tree and ends at the address (section 2.3).
+- "Not this" at a level: the natural rule is that it stops the walk, so a folder can refuse a setting it would
+  inherit. That is an SDK rule; the chain returns each level's state.
+- One call takes at most 64 positions and 64 lens authors. A deeper path is split by the SDK.
+
+### 4.3 How a place finds its community
+
+Open. For the demo, the DAO's address goes in the default lens list.
 
 | | H1. The lens only | H2. A property that names the community (recommended after the demo) | H3. The place belongs to a DAO on the chain |
 |---|---|---|---|
-| How | A reader sees a community's view when that community is in the reader's lens. | (PROPERTY, the place, key `efs/community`) → an address. Read through the lens: the first of the reader, `jamescarnley.eth` and the EFS defaults with a value decides. That address then joins the lens for this place, after the reader. | A registry that maps a path to an owner. |
-| Who decides | Whoever writes the lens list. For the demo, the client. | Whoever the reader already trusts. The demo's shortcut becomes one statement by the EFS defaults account, and anyone can read and replace it in their own lens. | The registry's rules. |
+| How | A reader sees a community's view when that community is in the reader's lens. | (PROPERTY, the place, key `efs/community`) → an address. It is a setting like any other, so it cascades as in 4.2: a sub-folder inherits its parent's community unless it names its own. That address then joins the lens for this place, after the reader. | A registry that maps a path to an owner. |
+| Who decides | Whoever writes the lens list. | Whoever the reader already trusts. The demo's shortcut becomes one statement by the EFS defaults account, which anyone can replace in their own lens. | The registry's rules. |
 | Chain work | None. | None: a property may point at an address today. | A new contract. |
 | Fits "folders belong to no one" | Yes. | Yes. It is one more opinion, read through the lens. | No. |
 
-Two smaller points for H2, both SDK rules and no chain work. A sub-folder may inherit its parent's community unless it
-names its own (the reader walks up the path). And a community can claim a place by tagging its own address there,
-which a client may show as "claims this place"; it is a public-tier signal that anyone can make, so it must never
-decide a view on its own.
+A community can also tag its own address at a place, which a client may show as "claims this place". Anyone can make
+that statement, so it must never decide a view on its own.
 
-## 11. How author and publisher are kept
+## 5. What does not change
 
-Nothing new is needed. Three facts are permanent on the chain for every attachment, and each is a separate read:
+- The kernel: `LedgerCore`, `LedgerIngress`, `LedgerApply`, `LedgerControl`, the Type registry, the two stores, the
+  storage layout.
+- Versions, HEAD, the content descriptors, external locations, Swarm, content reads.
+- Topics, word rules, tags, numbers, "not this", the tag lists and roll-ups, labels, `same`, `broader`, `property`.
+- The lens law. The name rule `files-name/3`.
 
-| Who | Where it is |
-|---|---|
-| Who attached it (the author of the entry or tag) | The statement's own key: every binding is one author's. Every list row carries it. |
-| Who created the file | The file's id is a hash of (creator, salt), and the ledger keeps when it was created. |
-| Who first published a version's bytes | The version record's first admission. The SDK reads this today as `revisionPublisher`. |
-
-So "Alice attached Bob's file, at a version Carol first published" is three answers, and a view can show all three. A
-row of a page gives the first for nothing; the other two are one read each per row today. A reader that returns them
-with the page is a small later addition, the same kind as point 7 in section 13.
-
-## 12. A shared folder is aliased, never renamed (ruled)
-
-Built today, with no chain change: `same` between two path records joins those two places, per author, read through
-the lens. `same` between two word pages is a synonym for the word wherever it is used. `property` with the key
-`moved-to` says "this place moved there". Readers bound the hops, since a loop cannot be refused when it is written.
-
-A file's second name is a second named entry.
-
-What is not built: the chain's gateway does not follow an alias. Following one is the SDK's read for now.
-
-## 13. The SDK's seven chain points
+## 6. The SDK's seven chain points
 
 1. **Where a named attachment lives.** Purpose FOLDER, unchanged: position (FOLDER, place id, keccak of the name's
-   bytes), pointing at the file. The place id is a path's topic id, an address, a `home-path/1` id, or the root place.
-   The validator's law 2 widens to accept them. On `main` this is the first generation's own validator, not a second
-   generation: nothing is deployed. The 12,000 HMND in the cost map applies only to a Realm that is already live.
+   bytes), pointing at the thing. The place id is a path's topic id, an address, a `home-path/1` id, or the root
+   place. On `main` this is the first generation's own validator, not a second generation: nothing is deployed. The
+   12,000 HMND in the cost map applies only to a Realm that is already live.
 2. **Is a tag a nameless attachment?** Yes, ruled. Two purposes stay, TAG keyed by the thing and FOLDER keyed by the
-   name, so `planTag` and `planAttach` are two planners. `tags/filenames.ts` stays, and gains the own-name property of
-   section 4.
+   name, so `planTag` and `planAttach` are two planners. `tags/filenames.ts` stays and follows the display order of
+   section 3.2.
 3. **Case.** A sub-folder segment's id is a word page (folded). A file name's id is a name record (byte-exact). The
-   link rule is section 5.
-4. **Address paths.** Not today. Recommended: `home-path/1` (section 6). MISUSE until it is built.
+   link rule is section 3.4.
+4. **Address paths.** Not today. Recommended: `home-path/1` (section 2.3). MISUSE until it is built.
 5. **Readers.** A page of names at a path under a lens: `FilesPageReader.listDirectory`, as it is. Everyone's entries
-   at a place: `TopicEveryoneReader.everyone` with FOLDER, as it is. Everyone's versions at one (place, name): the
-   `position-authors` list through `TopicLookupReader.byName`, as it is. The author is on every row. The publisher is
-   one read per row (section 11). New reads come only with fork F ("below" for named entries) and fork D.
+   at a place: `TopicEveryoneReader.everyone` with FOLDER, as it is. Everyone's versions at one (place, name):
+   `TopicLookupReader.byName`, as it is. All three are exercised at a path id by the spike. The author is on every
+   row; the publisher is one read per row (section 1.3). New reads come only with forks F and D.
 6. **The view config's key and the place's entry.** `efs/view`, confirmed. "The place's entry" is the address named by
-   `efs/community` at the place, read through the lens; for the demo it is the DAO's address in the default lens list
-   (section 10).
-7. **Per-row kind.** With A2-name a row's target kind says file or sub-folder with no further read: a record target
-   can only be the child path. A tagged thing's Type stays one read per row; a small reader can batch it later.
+   `efs/community`, read as a setting (section 4.3); for the demo it is the DAO's address in the default lens list.
+7. **Per-row kind.** With A2 a named row's target kind says file or sub-folder with no further read. A tagged thing's
+   Type stays one read per row; a small reader can batch it later.
 
-## 14. What changes, and the effort
+## 7. The spike: what proved true
+
+On this branch only, commit 3c40a14. It is not for `main`, and it moves no release file: the release snapshot, the
+artifacts and the gas model on this branch still describe `main`'s build.
+
+**The change.** `FilesFinalValidator`, the parent law: the place of a named entry may also be a `topic/1` or
+`topic-word/1` record registered strictly before the entry. Nothing else in `src/` changed: no index, reader, Type or
+kernel code.
+
+**The test** (`test/readers/SharedPaths.t.sol`, seven cases on the real kernel, registry, index and validator, with
+the readers as they are on `main`). All pass:
+
+- `/humanode/test.txt` created by two authors. `FilesPageReader.lookupName` returns the lens's pick, and the other
+  author's with the lens reversed. `listDirectory` pages the names at the path. `TopicEveryoneReader.everyone` lists
+  everyone's entries there with their counts. `TopicLookupReader.byName` lists both authors at the name.
+- A first "not this" by an earlier lens author hides the name.
+- `/humanode/projects/plan.md` is its own place and is not listed at `/humanode` (no roll-up for names, fork F).
+- A tag and a name at one place are two lists; the tag roll-up is unchanged.
+- A file at a brand-new path: the word page, the file and its entry in one publication.
+- Refused with code 2: a path never registered, a path registered later in the same publication, a file's id as the
+  place, a name record as the place.
+
+**The control.** The same test against `main`'s validator: every case that creates an entry fails with code 2 at the
+entry's own action, and with nothing else. So law 2 was the only thing in the way. Nothing besides it refused.
+
+**The rest of the suite on the spike:** `forge test` on the default profile: 1,660 tests passed, none failed, 1
+skipped, in 154 suites. No existing test expected a path to be refused as a place, so none had to change. The
+validator's runtime is 4,802 bytes. Not run, because they compare with `main`'s committed snapshot and cannot hold on
+a spike: `release:check`, `gas:model:check`, the tool tests, and the amsterdam profile.
+
+## 8. What changes, and the effort
 
 Sizes are estimates: S is a day of one session, M two to three, L more. Every step ends with the full test suite and a
 new release snapshot.
 
 | Step | What | Where | Size |
 |---|---|---|---|
-| 1 | A named entry's place may be a path registered strictly before it. | `FilesFinalValidator` (law 2 and its first-mask case), tests. | S |
-| 2 | A2-name and the root place: a record target must be the child path of the place; the root accepts word pages only. | Validator (the record-target law), `EfsFiles`, tests. | S |
-| 3 | Remove created folders and the alias Type. | `FilesTypes`, `FilesProfile`, two rules deleted, validator, `FilesPageReader`'s wording, the gateway's object links, `script/Genesis.s.sol`, the seed in `tools/deploy-plan.mjs` and `tools/efs-fixture.mjs`, the gas tools. Folder records appear in 22 files, 126 mentions. | M |
-| 4 | `home-path/1`. | A new rule, `TopicRule` (one more parent Type), `TopicTypes`, the index's walk, validator, the topic readers, `EfsTopics`, vectors. | M |
-| 5 | Roll-ups for named entries. | `RealmIndex` (the walk for FOLDER), `TopicMineReader` and `TopicEveryoneReader` ("below" for FOLDER), tests that compare a rebuild with the live lists. | M |
-| 6 | The gateway serves shared paths: `/humanode/test.txt`, `/humanode/`, `/0x…/notes/x`. | `EfsWeb3Gateway` (a topic path answers 501 today), with the rule of section 5 on the chain. | M to L |
-| 7 | Measure and document. | The gas model and its rows, `test/vectors` (topic ids for home paths, property keys, the root id), the deploy plan and its step count, `docs/TAG-DESIGN.md`, `docs/DESIGN.md` §12. | M |
+| 1 | A named entry's place may be a path registered strictly before it. | `FilesFinalValidator`, tests. **Spiked** (section 7); what remains is the release snapshot, the gas rows and the docs. | S |
+| 2 | Folders (A2) and the root place: an entry that points at a record must point at the child path of its place; the root accepts word pages only. | Validator, `EfsFiles`, tests. | S |
+| 3 | `blob/1`, and a named entry may point at one. | A Type and its rule, `FilesTypes`, validator, `EfsFiles`, vectors. | S to M |
+| 4 | Remove created folders and the alias Type. | `FilesTypes`, `FilesProfile`, two rules deleted, validator, `FilesPageReader`'s wording, the gateway's object links, `script/Genesis.s.sol`, the seed in `tools/deploy-plan.mjs` and `tools/efs-fixture.mjs`, the gas tools. Folder records appear in 22 files, 126 mentions. | M |
+| 5 | `home-path/1`. | A new rule, `TopicRule` (one more parent Type), `TopicTypes`, the index's walk, validator, the topic readers, `EfsTopics`, vectors. | M |
+| 6 | Roll-ups for named entries. | `RealmIndex` (the walk for FOLDER), `TopicMineReader` and `TopicEveryoneReader` ("below" for FOLDER), the rebuild-equals-live tests. | M |
+| 7 | The gateway serves shared paths: `/humanode/test.txt`, `/humanode/`, `/0x…/notes/x`. | `EfsWeb3Gateway` (a topic path answers 501 today), with the rule of section 3.4 on the chain. | M to L |
+| 8 | Measure and document. | The gas model, `test/vectors` (home path ids, the blob id, property keys, the root id), the deploy plan, `docs/TAG-DESIGN.md`, `docs/DESIGN.md` §12. | M |
 
 - **The release.** `release.json` moves at step 1 and at every later step: the validator's address and code hash are
-  part of the index manifest and of the execution set. Type ids move at steps 3 and 4 (the folder Types leave,
-  `home-path/1` arrives, `topic/1`'s rule changes). The SDK vendors again after each release it wants to build on.
+  part of the index manifest and of the execution set. Type ids move at steps 3, 4 and 5. The SDK vendors again after
+  each release it wants to build on.
 - **A sensible order.** Steps 1 and 2 first, as one small release: the SDK and the client can then build attach, list
-  and lookup at shared paths against real contracts. Then 3 and 4 together (both move Type ids), then 5, then 6, with
-  7 at each release.
-- **Tests.** Law by law in the validator's suite; the integration suites for files, topics and the gateway; the
-  rebuild-equals-live test for the new roll-ups; the deploy tool's tests for the new seed.
+  and lookup at shared paths against real contracts. Then 3, then 4 and 5 together (both move Type ids), then 6 and 7,
+  with 8 at each release.
 - **Not touched.** The kernel, the stores, the registry, the layout. The upgrade tool needs no change.
 - **The edition.** The Shanghai port and the poll follow `main` once this lands. If Testnet 5 is deployed before then,
   bringing this there is a new index generation and new Types on a live Realm, or a fresh deploy. The cost map prices
   both.
 - **One-way doors.** The purpose keeps its constant (`efs/purpose/folder/1`); only its documented meaning widens to "a
-  named entry at a place". The root place's id, `home-path/1`'s body and the two property key texts are permanent once
-  a Realm uses them.
+  named entry at a place". The root place's id, the bodies of `blob/1` and `home-path/1`, and the property key texts
+  are permanent once a Realm uses them.
 
-## 15. What James is asked to decide
+## 9. Where James stands, and what is still asked
 
-Each with a recommendation. The first three shape the product; the rest follow.
+**Decided or directed** (owner-rulings, 2026-12-08):
 
-1. **A folder is a path, shown in its parent through an entry someone made (A2).** Yes or no. It means: two people's
-   files in `/humanode/projects/` share one place; folder names are tag words (lower case, no spaces, a label for the
-   pretty name); no rename, an alias. Recommended: yes.
-2. **A file's name lives on its attachment (a), and a file may also carry its own name for nameless tags.** The other
-   choice, a name tag on the file alone (b), makes `/humanode/test.txt` a search and not a lookup. Recommended: (a)
-   with the optional own name.
-3. **Created folders go away entirely (E).** Nobody can then rename or move a folder in one step, under their own
-   address either. Recommended: yes. An owned, movable bundle can come back later as its own Type if it is wanted.
-4. **Under an address, sub-folders are that address's own tree (D1),** not the shared tree seen through that address.
-   Recommended: D1.
-5. **"This place and below" covers named files as well as tags (F).** About 0.06M gas more per folder level for each
-   new file. Recommended: yes.
-6. **The top of the tree is a place like any other, holding only sub-folders (G1).** Recommended: yes.
-7. **After the demo, a place names its community with a statement that is read through the lens (H2),** in place of a
-   list inside the client. Recommended: yes.
+- Folders belong to no one. A tag has no name. A shared folder is aliased, never renamed.
+- The layers are kept apart, and `/clouds/` lists every thing tagged there.
+- Names are per folder; a thing may also have a global name; the display follows a fixed order.
+- A folder is a typed item attached to a path, and may be empty.
+- The bytes live on their own and are linked from elsewhere.
+- A view and the lens list are saved on the device and may be saved to the chain. Settings cascade: device, then
+  chain, then up the path, each lens author in order.
 
-Not asked, because it follows from what is ruled or from the SDK's proposal: tags stay nameless; a trailing `/` means
-a folder; the view config's key is `efs/view`.
+**Still asked**, each with a recommendation:
 
-## 16. Checked, and not checked
+1. **One record that stands for the bytes (`blob/1`), with tags, names and files linking to it.** Recommended: yes. It
+   is the one addition to the bottom layer.
+2. **What a tag attaches to by default: the bytes, or the file that has versions.** Recommended: the bytes, and the
+   file when the user is tagging a document they keep editing.
+3. **The folder is the path itself, shown in its parent through a named entry (A2),** with no separate folder Type.
+   Recommended: yes. A separate Type (A3) only if "folder" must be told apart from "album" on the chain.
+4. **Folder names are tag words: lower case, no spaces, with a label for the pretty name.** Recommended: yes. It is
+   what keeps a shared folder one place.
+5. **Created folders go away entirely.** Nobody can then rename or move a folder in one step, under their own address
+   either. Recommended: yes.
+6. **Under an address, sub-folders are that address's own tree,** not the shared tree seen through that address.
+   Recommended: yes.
+7. **"This place and below" covers named files as well as tags.** About 0.06M gas more per folder level for each new
+   file. Recommended: yes.
+8. **The top of the tree is one fixed place,** for top-level folders and for the settings of last resort. Recommended:
+   yes.
+9. **After the demo, a place names its community with a setting read through the lens,** in place of a list inside the
+   client. Recommended: yes.
+
+## 10. Checked, and not checked
 
 - Checked against the code at 2a89a4d: the validator's laws and codes (`src/profiles/FilesFinalValidator.sol`); the
-  lists a named entry writes and their keys (`src/index/RealmIndex.sol`, `_firstStatementLists` and `_walk`); that the
-  readers take any place id (`FilesPageReader`, `TopicEveryoneReader`, `TopicLookupReader`); the path record's parent
-  rule (`TopicRule`); the property keys (`EfsTopics`).
+  lists a named entry writes and their keys (`src/index/RealmIndex.sol`, `_firstStatementLists` and `_walk`); the
+  readers named in section 3.1; the path record's parent rule (`TopicRule`); the property keys (`EfsTopics`); the
+  rules of the bytes, span, content and version records (`src/profiles/Files*Rule.sol`) and the digest list
+  (`docs/LARGE-FILES.md`); `ILensReader.resolveManyAt`.
+- Tested by the spike: section 7, and nothing more.
 - Gas figures are the measured ones in `docs/TAG-DESIGN.md`. The sums built from them here are estimates. Nothing was
   measured for this note.
-- Not built or run: any of the laws proposed here. The claim that a named entry under a path needs only the validator
-  law is from reading the code, not from a test.
+- Not built or run: folders as entries (A2), the root place, `blob/1`, `home-path/1`, roll-ups for names, the gateway
+  at a shared path. The settings walk in one call is from reading the reader's interface, not from a test.
+
