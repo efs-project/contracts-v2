@@ -3686,6 +3686,7 @@ reference, a big call sized from its measured split and a stale creation row fro
 | `tools/efs-fixture.mjs` | `up` / `verify` / `status` / `list` / `down` / `reset` / `gc` (above); also a library (`up`, `verify`, `down`, `reset`, `status`, `list`, `gc`). |
 | `tools/fixture-registry.mjs` | The machine-wide registry and lease library (above); Node built-ins only. |
 | `tools/efs-deploy.mjs` | The network deployer (above): the plan against a JSON-RPC endpoint, journaled and resumable; also a library (`deploy`). |
+| `tools/efs-upgrade.mjs` | Replaces core parts of a deployed Realm (LedgerIngress, LedgerApply, LedgerControl, LedgerCore, TypeRegistry) through one `RealmController.activate`, from its manifest, and writes the new manifest; on a network only Sepolia. `tools/README.md` "efs-upgrade.mjs". |
 | `tools/artifacts-snapshot.mjs` | A self-contained snapshot of the release units' artifacts and sources (above). |
 | `tools/test/*.test.mjs` | The tooling tests (`pnpm test:tools`). |
 | `tools/release.mjs` | Writes `release/release.json`, `release/errors.json` and `artifacts/`. |

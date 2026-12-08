@@ -172,7 +172,7 @@ export function shownRpc(url) {
 
 /** The signing key from `--key-file` or `EFS_DEPLOY_KEY`: 64 hex digits, with or without 0x. Never from argv, and
  *  no message of this tool contains it. */
-function readKey({ keyFile, env = process.env, optional = false }) {
+export function readKey({ keyFile, env = process.env, optional = false }) {
   const fromEnv = env.EFS_DEPLOY_KEY;
   if (keyFile && fromEnv) usage("BAD_KEY", "give the key one way: --key-file or EFS_DEPLOY_KEY, not both");
   if (!keyFile && !fromEnv && optional) return null;
@@ -342,7 +342,7 @@ export async function findFactory(rpc, choice, { known = null, log = () => {} } 
 /** The fee one transaction offers, from the chain as it is now. EIP-1559 when the latest block has a base fee:
  *  maxFeePerGas = base fee × multiplier + tip; with `fixedBaseFee` (a chain whose base fee never moves) maxFeePerGas
  *  is the base fee read at the start and the tip is 0. Legacy `gasPrice` (eth_gasPrice) when there is no base fee. */
-async function feeReader(rpc, o) {
+export async function feeReader(rpc, o) {
   const baseOf = async () => {
     const b = await rpc.call("eth_getBlockByNumber", ["latest", false]);
     return { number: Number(b.number), gasLimit: BigInt(b.gasLimit), baseFee: b.baseFeePerGas === undefined || b.baseFeePerGas === null ? null : BigInt(b.baseFeePerGas) };
@@ -482,7 +482,7 @@ function lowerBound(step, like) {
 
 /** Per-step gas from an earlier run of the same plan: this tool's gas-table.json, a fixture journal (fixture.json)
  *  or gas/report.json (its `fixtureReceipts.journal`: the fixture's receipts on the release's default plan). */
-function readReference(path, plan) {
+export function readReference(path, plan) {
   const j = JSON.parse(readFileSync(path, "utf8"));
   const rows = j.schema === GAS_TABLE_SCHEMA ? j.steps : j.fixtureReceipts?.journal ?? j.journal;
   assert.ok(Array.isArray(rows), `${path}: no per-step gas (expected a gas-table.json, a fixture.json or gas/report.json)`);
@@ -1355,7 +1355,7 @@ export async function deploy(options = {}) {
 const feeFacts = (fee) => (fee.mode === "legacy"
   ? { feeMode: fee.mode, gasPrice: fee.gasPrice.toString() }
   : { feeMode: fee.mode, baseFeePerGas: fee.baseFee.toString(), maxFeePerGas: fee.tx.maxFeePerGas.toString(), maxPriorityFeePerGas: fee.tx.maxPriorityFeePerGas.toString(), ...(fee.multiplier ? { multiplier: fee.multiplier } : {}), ...(fee.stated ? { statedBaseFeePerGas: fee.stated.toString() } : {}) });
-const feeLine = (fee) => (fee.mode === "legacy" ? `legacy gasPrice ${fee.gasPrice} wei (${gwei(fee.gasPrice)})`
+export const feeLine = (fee) => (fee.mode === "legacy" ? `legacy gasPrice ${fee.gasPrice} wei (${gwei(fee.gasPrice)})`
   : fee.mode === "fixed-base-fee" ? `fixed base fee ${fee.baseFee} wei (${gwei(fee.baseFee)}) as the chain reports it${fee.stated !== null ? `, ${gwei(fee.stated)} stated` : ""}; maxFeePerGas ${gwei(fee.tx.maxFeePerGas)} (the larger), tip 0`
   : `EIP-1559: base fee ${fee.baseFee} wei (${gwei(fee.baseFee)}) × ${fee.multiplier} + tip ${fee.tip} = maxFeePerGas ${fee.tx.maxFeePerGas}`);
 

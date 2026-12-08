@@ -209,3 +209,78 @@ early. With this build, Humanode Testnet 5 needs `--factory arachnid`; `auto` (S
 sent until the registry takes its factory as a constructor value, and Humanode mainnet cannot be deployed at all. It
 reuses the fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a
 local anvil before any network; nothing in this repository authorizes a deployment.
+
+## efs-upgrade.mjs
+
+Fixes the core of a Realm that is already deployed, without deploying it again. A Realm has two proxies, the ledger
+and the Type registry. What sits behind them can change only through one call, `RealmController.activate`, sent by
+the controller's owner (design §8.3). This command makes that call.
+
+**What it can replace.** `--swap` names one or more of `ingress` (LedgerIngress), `apply` (LedgerApply), `control`
+(LedgerControl), `ledger` (LedgerCore) and `registry` (TypeRegistry), or `none`. Some parts hold the address of
+others, so the command adds what must come along and says so: a new ingress or apply delegate needs a new
+LedgerControl, and any of those three needs a new LedgerCore. The registry stands alone. `none` sends only the
+activation: the same code, the next revision.
+
+**What it never touches.** The two proxies, the index, the Types, the readers and the `web3://` gateway keep their
+addresses. Everything already written stays readable.
+
+**How it works.** It reads the Realm's current manifest (`efs-deployment.json` from `efs-deploy.mjs`, or from the last
+upgrade) and checks the chain against it. It creates each new contract through the deployment's CREATE2 factory, from
+this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (46 checks,
+and one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
+`--out`. Every activation changes the Realm's execution set, so the SDK and the client need that new manifest: a
+publication built for the old execution set is refused afterwards.
+
+Gas limits and fees follow `efs-deploy.mjs`, under the fee schedule the manifest records (`amsterdam` for a Sepolia
+deployment). On amsterdam the 2^24 cap bounds execution gas only, so a new contract's gas limit is above it (most of a
+creation's gas is its code deposit, state gas). A step that cannot fit one transaction is refused before anything is
+sent. Off a local anvil, `--priority-fee WEI` is required (1 gwei suits Sepolia).
+
+**What it refuses, before it sends anything:**
+
+- an RPC that is not a local anvil or Hardhat node, unless the chain is Sepolia (11155111) and
+  `--i-understand-this-is-a-live-network` is given; off a local node only the committed `artifacts/` are used;
+- a manifest that is not the Realm's live state (an older manifest after an upgrade, or one that was edited), and a
+  chain whose live parts are not the ones the manifest names;
+- a key that is not the controller's owner, and on a network one of the public anvil/hardhat keys;
+- code that is already live ("nothing to swap": a fix changes the code, and with it the address);
+- a change of storage layout or of the hot ABI (those need more than this command);
+- a frozen Realm, a retired controller, a ledger that is busy (a build in progress), and a balance that cannot pay.
+
+A run that stops is run again with the same arguments: a contract that is already there is not created again, and an
+activation that is already live is only checked. `--out` keeps a journal (`upgrade-journal.json`), the record of the
+run (`efs-upgrade.json`) and the new manifest. Exit codes: 0 ok, 1 a check failed or the chain is not what the
+manifest says, 2 usage, 3 `--out` holds another upgrade's journal, 5 any other failure.
+
+**Rehearse first, on a local anvil.** Deploy there with `efs-deploy.mjs`, then swap the same code at another address
+with `--salt`, which is how a swap is rehearsed before any fix exists:
+
+```sh
+node tools/efs-upgrade.mjs --deployment deploy-out/local/efs-deployment.json --rpc http://127.0.0.1:PORT \
+  --chain-id N --swap ledger --salt 0x0000000000000000000000000000000000000000000000000000000000000001 \
+  --out upgrade-out/local
+```
+
+A fork of Sepolia (`anvil --fork-url <a Sepolia RPC> --hardfork amsterdam`) rehearses it at Sepolia's prices.
+
+**The dry run** reads Sepolia, prints every step with its gas, gas limit and cost, and sends nothing. It needs no
+key:
+
+```sh
+node tools/efs-upgrade.mjs --deployment deploy-out/sepolia/efs-deployment.json --rpc https://… \
+  --chain-id 11155111 --swap ledger --priority-fee 1000000000 --dry-run
+```
+
+**The real run** is the owner's alone, with his own key (`--key-file`, mode 600, outside this repository; or the
+`EFS_DEPLOY_KEY` variable, never the command line):
+
+```sh
+node tools/efs-upgrade.mjs --deployment deploy-out/sepolia/efs-deployment.json --rpc https://… \
+  --chain-id 11155111 --swap ledger --priority-fee 1000000000 --key-file ~/.config/efs/deploy.key \
+  --out deploy-out/sepolia-r3 --i-understand-this-is-a-live-network
+```
+
+Then give the new `deploy-out/sepolia-r3/efs-deployment.json` to the SDK and the client. Nothing in this repository
+authorizes an upgrade of a live Realm. `tools/test/efs-upgrade.test.mjs` covers the refusals, a swap of each kind, a
+run stopped before its activation and resumed, and a real publication under the new execution set.
