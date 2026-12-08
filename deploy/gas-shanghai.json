@@ -3,7 +3,7 @@
   "origin": {
     "what": "the gas table of the deployer's rehearsal on a local chain shaped like Humanode Testnet 5: anvil under --hardfork shanghai, chain id 14853, a fixed base fee of 715,000 gwei, 60,000,000-gas blocks, Arachnid's proxy, the whole plan with the sample files. efs-deploy reads it on --fee-schedule shanghai when --gas-reference is not given: for the estimate, the balance check and the whole-plan cap check",
     "client": "anvil 1.8.3 (--hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000)",
-    "planHash": "0x4ab221b990ae9f3aeab3f0e4beceec77b3374441d2eee235bcaca40cf14a1efb",
+    "planHash": "0xb74055faeb95dc5fc8669ba6b6a657c6afaf554356ca752d661dda8d9758f242",
     "chainId": 14853,
     "date": "2026-12-08",
     "contracts": "the Solidity of the Shanghai port (branch fable/2026-12-04-shanghai-port), default FOUNDRY_PROFILE (shanghai, via-IR): the committed artifacts/",
@@ -12,7 +12,7 @@
   },
   "releaseDigest": "0xe1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81",
   "chainId": 14853,
-  "planHash": "0x4ab221b990ae9f3aeab3f0e4beceec77b3374441d2eee235bcaca40cf14a1efb",
+  "planHash": "0xb74055faeb95dc5fc8669ba6b6a657c6afaf554356ca752d661dda8d9758f242",
   "factory": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
   "owner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "measuredAt": {
@@ -39,17 +39,17 @@
     "note": "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice"
   },
   "runs": 1,
-  "wallMs": 5320,
+  "wallMs": 5796,
   "totals": {
     "steps": 79,
     "done": 79,
     "transactions": 79,
-    "gasUsed": 114869074,
-    "costAtFeeWei": "82131387910000000000000",
-    "paidWei": "10999109922205261459310",
+    "gasUsed": 115216784,
+    "costAtFeeWei": "82380000560000000000000",
+    "paidWei": "10999131120920815955635",
     "largest": {
       "id": "G22.big.0",
-      "what": "seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
+      "what": "seed humanode/big.bin publication 1/2 (2 actions, 16384 body bytes)",
       "gasUsed": 12609327,
       "gasLimit": 16099752,
       "hash": "0x9f8a899bfe721874f3eac1f8c37664851356eedf677472a5787c268f9a13a296"
@@ -1119,35 +1119,35 @@
     },
     {
       "id": "G22.folder",
-      "what": "seed folder docs/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
+      "what": "seed folder humanode/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 1335918,
+      "gasUsed": 1336598,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 1723327,
-      "costAtFeeWei": "955181370000000000000",
-      "paidWei": "84686153240966916"
+      "gasLimit": 1724190,
+      "costAtFeeWei": "955667570000000000000",
+      "paidWei": "84729259617409076"
     },
     {
       "id": "G22.file",
-      "what": "seed file docs/readme.txt (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
+      "what": "seed file humanode/README.md (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
       "transactions": 1,
-      "gasUsed": 1737021,
+      "gasUsed": 2084051,
       "stateGas": null,
       "executionGas": null,
-      "gasLimit": 2351128,
-      "costAtFeeWei": "1241970015000000000000",
-      "paidWei": "96961593996727317"
+      "gasLimit": 2791579,
+      "costAtFeeWei": "1490096465000000000000",
+      "paidWei": "116333399033345686"
     },
     {
       "id": "G22.big.0",
-      "what": "seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
+      "what": "seed humanode/big.bin publication 1/2 (2 actions, 16384 body bytes)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
@@ -1157,11 +1157,11 @@
       "executionGas": null,
       "gasLimit": 16099752,
       "costAtFeeWei": "9015668805000000000000",
-      "paidWei": "620972177057212044"
+      "paidWei": "621991931310994968"
     },
     {
       "id": "G22.big.1",
-      "what": "seed docs/big.bin publication 2/2 (9 actions, 4351 body bytes)",
+      "what": "seed humanode/big.bin publication 2/2 (9 actions, 4351 body bytes)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
@@ -1171,11 +1171,11 @@
       "executionGas": null,
       "gasLimit": 7732734,
       "costAtFeeWei": "4226746810000000000000",
-      "paidWei": "270030326206408198"
+      "paidWei": "270473767290558506"
     },
     {
       "id": "G22.remote",
-      "what": "seed docs/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
+      "what": "seed humanode/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
@@ -1185,11 +1185,11 @@
       "executionGas": null,
       "gasLimit": 3721357,
       "costAtFeeWei": "1976616785000000000000",
-      "paidWei": "113603938420227718"
+      "paidWei": "113790497666170792"
     },
     {
       "id": "G22.swarm",
-      "what": "seed docs/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
+      "what": "seed humanode/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
       "kind": "EXECUTE",
       "contract": "LedgerCore",
       "state": "done",
@@ -1199,7 +1199,7 @@
       "executionGas": null,
       "gasLimit": 3040725,
       "costAtFeeWei": "1602076190000000000000",
-      "paidWei": "81628534238431756"
+      "paidWei": "81762583795991246"
     }
   ]
 }

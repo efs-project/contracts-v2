@@ -10,34 +10,34 @@
     "principalId": "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
   },
   "folder": {
-    "name": "docs",
+    "name": "humanode",
     "directoryRecordId": "0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443",
-    "nameRecordId": "0xa660acc2305771f2ee5178d6a6fc93da074b4103b54794317176196a60b9820e",
-    "bindingKey": "0xe4862101230a1818156ae6f9bedcf545bd95681a8e5813af50a04d6e639d455d",
+    "nameRecordId": "0x3285c73acb4ccb392b22b4ad66eac2869b38b01dba1caaceaff0b7d425c316d7",
+    "bindingKey": "0x409761e7525b7b103b363f975f91e15ff3fba121bbbbcd1b04f2839fe9f9c3d7",
     "scopeKey": "0xf7adfcbf10185cf9acd22bef43887d0e436a5d02ff89ee29d2707570f40dd71e"
   },
   "file": {
-    "name": "readme.txt",
+    "name": "README.md",
     "subjectId": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
-    "rootRecordId": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
-    "nameRecordId": "0x4409af041c2f0c11b3a5e9aaf1e6cc2f9283856afa697274509c8b619365cdc3",
+    "rootRecordId": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
+    "nameRecordId": "0xc6c5669c44cdf50bbedfbcd469708bba9f049aa94d47528a8ea13e627bd27022",
     "headKey": "0xb52733c80e5d7662a2020fca9b9fe53a541fbaf9c9eae0ff95aedc05937b5915",
-    "bindingKey": "0x7ddcd07e837fba815245e0de5486ad46ba7bf71619f893d876b244c6008a0a77",
+    "bindingKey": "0xc5e3d3b74610e352dfb0cc702dbdb2656a75b9ff6b983ad3deba28cee317cd3e",
     "scopeKey": "0x9178eb1fa51be0bdd37a4b797f46e70c8d2315ae1a407d19b1e557704c7b6583",
-    "body": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b9406500000000000000000000000000000000000000000000000000000000000000004d656574696e672061742031303a30302e0a"
+    "body": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b940650000000000000000000000000000000000000000000000000000000000000000232048756d616e6f646520636f6d6d756e697479206c6962726172790a0a5468697320666f6c646572206973207468652048756d616e6f646520636f6d6d756e697479206c696272617279206f6e204546532c2074686520457468657265756d2046696c652053797374656d2e0a0a54686520636f6c6c656374696f6e7320617265206b6570742062792074686569722063757261746f72733a0a0a2d2048756d616e6f64652070726f6a656374730a2d2047657474696e672073746172746564206f6e2048756d616e6f64650a0a4f70656e207468656d2066726f6d20746865206c696e6b73207468617420746865206c69627261727927732073656564207072696e74732e0a0a416c736f20696e207468697320666f6c6465722c2061732073616d706c6573206f6620686f7720454653206b6565707320612066696c653a0a0a2d206269672e62696e3a2032302c303030206279746573206b657074206f6e207468697320636861696e2c20696e206368756e6b732e0a2d2072656d6f74652e7478743a2072656164207468726f756768206120776562333a2f2f206c696e6b2066726f6d2074686973206e6574776f726b27732045465320676174657761792e0a2d206b6974652e7478743a206b657074206f6e20537761726d3b20612072656164657220636865636b7320697473207368613235362e0a"
   },
   "files": [
     {
-      "name": "readme.txt",
+      "name": "README.md",
       "subjectId": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
-      "headRecordId": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
+      "headRecordId": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
       "headRevision": 1,
       "form": 0,
-      "nameRecordId": "0x4409af041c2f0c11b3a5e9aaf1e6cc2f9283856afa697274509c8b619365cdc3",
+      "nameRecordId": "0xc6c5669c44cdf50bbedfbcd469708bba9f049aa94d47528a8ea13e627bd27022",
       "headKey": "0xb52733c80e5d7662a2020fca9b9fe53a541fbaf9c9eae0ff95aedc05937b5915",
-      "bindingKey": "0x7ddcd07e837fba815245e0de5486ad46ba7bf71619f893d876b244c6008a0a77",
-      "length": 18,
-      "sha256": "0x0e7b6c96dd4c55acd72317a3dddbab9ba81d61f49e784ce2f08076f002cc6df6"
+      "bindingKey": "0xc5e3d3b74610e352dfb0cc702dbdb2656a75b9ff6b983ad3deba28cee317cd3e",
+      "length": 508,
+      "sha256": "0xc37e3525b896c76f40d90e2ecdc3fa0976b3624e0a5a3f96c6dd3ad0d75d5ea2"
     },
     {
       "name": "big.bin",
@@ -118,25 +118,25 @@
   "catalogCount": 13,
   "heads": [
     {
-      "key": "0xe4862101230a1818156ae6f9bedcf545bd95681a8e5813af50a04d6e639d455d",
+      "key": "0x409761e7525b7b103b363f975f91e15ff3fba121bbbbcd1b04f2839fe9f9c3d7",
       "state": 1,
       "revision": 1,
       "target": "0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443",
-      "what": "FOLDER root/docs → docs directory"
+      "what": "FOLDER root/humanode → the folder's directory"
     },
     {
       "key": "0xb52733c80e5d7662a2020fca9b9fe53a541fbaf9c9eae0ff95aedc05937b5915",
       "state": 1,
       "revision": 1,
-      "target": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
-      "what": "HEAD readme.txt → files-root/1 record (form 0)"
+      "target": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
+      "what": "HEAD README.md → files-root/1 record (form 0)"
     },
     {
-      "key": "0x7ddcd07e837fba815245e0de5486ad46ba7bf71619f893d876b244c6008a0a77",
+      "key": "0xc5e3d3b74610e352dfb0cc702dbdb2656a75b9ff6b983ad3deba28cee317cd3e",
       "state": 1,
       "revision": 1,
       "target": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
-      "what": "FOLDER docs/readme.txt → file subject"
+      "what": "FOLDER humanode/README.md → file subject"
     },
     {
       "key": "0xf5dc624b68436f2b9b0c6e40cdfafb76dee54e5567171a2c08165d7ea49cf74c",
@@ -150,7 +150,7 @@
       "state": 1,
       "revision": 1,
       "target": "0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e",
-      "what": "FOLDER docs/big.bin → file subject"
+      "what": "FOLDER humanode/big.bin → file subject"
     },
     {
       "key": "0xc2985e61e824f8c05efcbabbe239665dacfdaaf0aae53f4d51f5e98cddac4ca8",
@@ -164,7 +164,7 @@
       "state": 1,
       "revision": 1,
       "target": "0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385",
-      "what": "FOLDER docs/remote.txt → file subject"
+      "what": "FOLDER humanode/remote.txt → file subject"
     },
     {
       "key": "0xfc96d16852cd9468dd29651fba11be26bc3d15e92c418525c55704e3d062e54b",
@@ -178,7 +178,7 @@
       "state": 1,
       "revision": 1,
       "target": "0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f",
-      "what": "FOLDER docs/kite.txt → file subject"
+      "what": "FOLDER humanode/kite.txt → file subject"
     }
   ],
   "records": [
@@ -191,15 +191,15 @@
       "typeId": "0xc1416234ef270e67d4ea6797f53f8f4e221bf6da1adb57f192220ae108dabcba"
     },
     {
-      "id": "0xa660acc2305771f2ee5178d6a6fc93da074b4103b54794317176196a60b9820e",
+      "id": "0x3285c73acb4ccb392b22b4ad66eac2869b38b01dba1caaceaff0b7d425c316d7",
       "typeId": "0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d"
     },
     {
-      "id": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
+      "id": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
       "typeId": "0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c"
     },
     {
-      "id": "0x4409af041c2f0c11b3a5e9aaf1e6cc2f9283856afa697274509c8b619365cdc3",
+      "id": "0xc6c5669c44cdf50bbedfbcd469708bba9f049aa94d47528a8ea13e627bd27022",
       "typeId": "0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d"
     },
     {

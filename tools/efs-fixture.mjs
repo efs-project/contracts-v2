@@ -2,7 +2,7 @@
 // The local fixture of design §13 / §12.3 row "deploy locally": named anvil instances, any number at once, each with
 // its own lease in the machine-wide registry (tools/fixture-registry.mjs), its own port and its own state directory.
 // `up` executes the genesis plan of §8.2 step by step (tools/deploy-plan.mjs computes every address and hash
-// offline first), registers the ten Files Types and writes the seed (the root, docs/, and four files: inline,
+// offline first), registers the ten Files Types and writes the seed (the root, the sample folder, and four files: inline,
 // chunked into a span tree, at a web3:// locator and at a Swarm bzz:// locator) as the fixture
 // principal, every transaction signed locally (eth_sendRawTransaction). `verify` recomputes everything from the
 // artifacts and compares it with the chain; `down` stops only the anvil its lease records, after checking that the
@@ -761,7 +761,7 @@ export function expectedDocument(plan, deployment) {
     { id: s.folder.directoryRecordId, typeId: t["files-directory/1"] },
     { id: s.folder.nameRecordId, typeId: t["files-name/3"] },
   ];
-  const heads = [{ key: s.folder.bindingKey, state: 1, revision: 1, target: s.folder.directoryRecordId, what: "FOLDER root/docs → docs directory" }];
+  const heads = [{ key: s.folder.bindingKey, state: 1, revision: 1, target: s.folder.directoryRecordId, what: `FOLDER root/${s.folder.name} → the folder's directory` }];
   for (const f of s.files) {
     records.push({ id: f.headRecordId, typeId: t["files-root/1"] }, { id: f.nameRecordId, typeId: t["files-name/3"] });
     if (f.contentRecordId) records.push({ id: f.contentRecordId, typeId: t["files-content/1"] }, { id: f.spanRootId, typeId: f.spanCount ? t["files-span/1"] : t["files-bytes/1"] });
@@ -772,7 +772,7 @@ export function expectedDocument(plan, deployment) {
     }
     heads.push(
       { key: f.headKey, state: 1, revision: f.headRevision, target: f.headRecordId, what: `HEAD ${f.name} → files-root/1 record (form ${f.form})` },
-      { key: f.bindingKey, state: 1, revision: 1, target: f.subjectId, what: `FOLDER docs/${f.name} → file subject` },
+      { key: f.bindingKey, state: 1, revision: 1, target: f.subjectId, what: `FOLDER ${s.folder.name}/${f.name} → file subject` },
     );
   }
   return {
@@ -1087,7 +1087,7 @@ export async function verifyChain({
       eq(`seed subject ${s.slice(0, 10)} created`, createdAt !== 0n, true);
     }
     // a folder is a files-directory/1 record abi.encode(creator, salt) published by its creator, never a subject
-    for (const [what, id] of [["root", exp.root.directoryRecordId], ["docs", exp.folder.directoryRecordId]]) {
+    for (const [what, id] of [["root", exp.root.directoryRecordId], [exp.folder.name, exp.folder.directoryRecordId]]) {
       eq(`seed folder ${what} is not a subject`, await read(pub, a.ledgerProxy, "LedgerCore", "subjectCreatedAt", [id]), 0n);
       const [st, hd, body] = await read(pub, a.ledgerReads, "LedgerReads", "record", [a.ledgerProxy, id]);
       eq(`seed folder ${what} creator`, [st, hd.typeId, size(body), hd.word0], [2, dep.typeIds["files-directory/1"], 64, exp.root.principalId]);
@@ -1233,10 +1233,12 @@ export async function verifyChain({
   if (seed) {
     const [gwReadme, gwBig, gwRemote, gwKite] = exp.files;
     // the seed's root by its folder id; its default lens is its creator, the fixture principal
-    const base = `/~efs/o/${exp.root.directoryRecordId}/docs`;
+    const base = `/~efs/o/${exp.root.directoryRecordId}/${exp.folder.name}`;
     const one = await web3Get(`${base}/${gwReadme.name}`);
-    // readme.txt is inline (no descriptor, no media type): Content-Type from the extension, no nosniff
-    eq("gateway readme", [one.status, sha256(one.body), size(one.body), one.headers["content-type"], one.headers["x-efs-record"], one.headers["x-content-type-options"] ?? null], [200, gwReadme.sha256, gwReadme.length, "text/plain; charset=utf-8", gwReadme.headRecordId, null]);
+    // the inline file has no descriptor and so no media type: Content-Type from the extension, no nosniff. The
+    // gateway's extension table has `txt` and no `md`, so a README.md is application/octet-stream there
+    const byExtension = /\.txt$/i.test(gwReadme.name) ? "text/plain; charset=utf-8" : "application/octet-stream";
+    eq("gateway readme", [one.status, sha256(one.body), size(one.body), one.headers["content-type"], one.headers["x-efs-record"], one.headers["x-content-type-options"] ?? null], [200, gwReadme.sha256, gwReadme.length, byExtension, gwReadme.headRecordId, null]);
     eq("gateway readme by lens", (await web3Get(`${base}/${gwReadme.name}?lens=${dep.actors.fixturePrincipal}`)).body, one.body);
     const parts = [];
     for (let url = `${base}/${gwBig.name}`; url; ) {
@@ -1270,13 +1272,13 @@ export async function verifyChain({
     const listed = await web3Get(base);
     eq("gateway listing", [listed.status, listed.headers["x-efs-listing"], JSON.parse(hexToString(listed.body))], [200, "complete", { entries: exp.files.map((f) => ({ name: f.name, kind: "file" })), complete: true }]);
     eq("gateway statuses", [(await web3Get(`${base}/missing.txt`)).status, (await web3Get(`${base}/${gwReadme.name}?offset=${gwReadme.length}`)).status], [404, 416]);
-    // the first segment decides the kind: a plain word is a topic (not served, so `docs` is never a folder there),
+    // the first segment decides the kind: a plain word is a topic (not served, so the seed's folder name is never a folder there),
     // `~` the system, `0x<40 hex>` a home (the fixture account's own, which holds nothing), any other `0x` segment a word
     // (the root principal id, 64 hex digits, is a topic path, as on the chain's rule 6); the id of an existing
     // object that is neither a folder nor a file (the sample file's revision record) is 501, never 404, and so is a
     // revision link to a record that is not a revision (the root folder); only an id that names nothing is 404
     const nothing = keccak256(toHex("efs/fixture/no such object"));
-    eq("gateway forms", [(await web3Get(`/docs/${gwReadme.name}`)).status, (await web3Get(`/~home/${dep.actors.fixturePrincipal}/docs`)).status, (await web3Get(`/${exp.root.principalId}/docs`)).status, (await web3Get(`/~efs/o/${exp.file.rootRecordId}/`)).status, (await web3Get(`/~efs/v/${exp.root.directoryRecordId}`)).status, (await web3Get(`/~efs/o/${nothing}/`)).status, (await web3Get(`/~efs/v/${nothing}`)).status, (await web3Get("/~efs/v")).status],
+    eq("gateway forms", [(await web3Get(`/${exp.folder.name}/${gwReadme.name}`)).status, (await web3Get(`/~home/${dep.actors.fixturePrincipal}/${exp.folder.name}`)).status, (await web3Get(`/${exp.root.principalId}/${exp.folder.name}`)).status, (await web3Get(`/~efs/o/${exp.file.rootRecordId}/`)).status, (await web3Get(`/~efs/v/${exp.root.directoryRecordId}`)).status, (await web3Get(`/~efs/o/${nothing}/`)).status, (await web3Get(`/~efs/v/${nothing}`)).status, (await web3Get("/~efs/v")).status],
       [501, 400, 501, 501, 501, 404, 404, 400]);
     // the sample file by its object link (its creator's HEAD) and by its revision link serve the sample bytes
     const byId = await web3Get(`/~efs/o/${exp.file.subjectId}`);

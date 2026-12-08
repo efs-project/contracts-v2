@@ -150,7 +150,7 @@ The kernel's behaviour changed in two places and nowhere else: the publication l
 
 ### The seed's remote file (2026-12-08)
 
-On main the seed's `docs/remote.txt` names `web3://0x0000000000000000000000000000000000000000:31337/remote.txt`, a
+On main the seed's `remote.txt` names `web3://0x0000000000000000000000000000000000000000:31337/remote.txt`, a
 constant: the zero address on anvil's chain id. On any other chain a reader has no endpoint for chain 31337, so the
 sample file could not be read (`UNSUPPORTED_LOCATOR`), and on chain 31337 there is no contract at the zero address.
 This edition's seed (`efs-fixture-seed/6`) builds the locator from the deployment:
@@ -163,7 +163,7 @@ The revision is a second `files-root/1` record of `remote.txt`'s own subject, fo
 text. `G22.remote` publishes it before the location record and never binds it as the HEAD; the HEAD stays the form-1
 revision naming the `files-external/1` record. A revision link is fixed bytes and has no folder name in it, so the
 sha256 in the location record holds whatever is renamed or republished later. The gateway cannot serve
-`/remote.txt` or `/docs/remote.txt`: a first segment that is a plain word is a topic path (501), and the file's own
+`/remote.txt` or `/humanode/remote.txt`: a first segment that is a plain word is a topic path (501), and the file's own
 path is the location itself (307).
 
 `tools/deploy-plan.mjs` (`remoteLocator`, `seedRootDirectory`, `seedPlan`), no contract and no artifact: the
@@ -173,6 +173,40 @@ action longer (34 admissions, 21 records): 2,764,499 gas, was 2,447,073; `G22.sw
 2,218,766; the whole plan 114,869,074, was 114,529,772 (`deploy/gas-shanghai.json`, measured again). Main still
 has the constant: the same change there waits on the SDK's fixtures, which pin the old file as their "no contract
 at a `web3://` address" case.
+
+### The seed's folder (2026-12-08)
+
+On main the seed's folder is `docs/` and its first file is `readme.txt`, 18 bytes. In this edition the folder is
+`humanode/` and the file is `README.md`, 508 bytes (James, 2026-12-08: on Testnet 5 the root sample folder is
+`humanode/` and it leads to the library). The folder holds four files:
+
+| File | What it is |
+|---|---|
+| `README.md` | Kept inline (form 0). It says the folder is the Humanode community library, names the two collections ("Humanode projects", "Getting started on Humanode"), says they are opened from the links the library's seed prints, and names the three samples below. |
+| `big.bin` | 20,000 bytes kept on the chain in chunks. Unchanged. |
+| `remote.txt` | Read through the deployment's own `web3://` gateway (the section above). |
+| `kite.txt` | Kept on Swarm. Unchanged. |
+
+The README holds no object id and no link: the collections' ids do not exist until the library is seeded, by the
+curators' accounts and after this deployment. `tools/deploy-plan.mjs` (`SEED_FOLDER`, `README_FILE`), still seed
+version `efs-fixture-seed/6`, which no deployment had used.
+
+What moved and what did not. The seed's salts are the same as main's, so the folder's `files-directory/1` record
+(`0xbc585abf…0443`), its scope key and the README's subject id (`0xb77c10b5…4065`) are main's. The folder's name
+record and binding key moved with the name, and the README's name record and HEAD record with its name and bytes.
+`big.bin`, `remote.txt` and `kite.txt` kept every id. No contract and no artifact changed: the release digest did
+not move. `test/vectors/locators.json` still labels one vector "the fixture seed's docs/kite.txt": it is a label in
+a file the release hashes, and the record it describes is the same.
+
+Gas (`deploy/gas-shanghai.json`, measured again): `G22.folder` 1,336,598, was 1,335,918; `G22.file` 2,084,051, was
+1,737,021 (the 490 more bytes of the README, about 248 HMND at 715,000 gwei); the whole plan 115,216,784, which is
+687,012 above the plan before both seed changes. Verify still has 741 checks on a network deployment and 744 on the
+default fixture.
+
+Two things a reader should know. The gateway's extension table has `txt` and no `md`, so the gateway serves
+`README.md` as `application/octet-stream`: the file is inline and has no descriptor to carry a media type. And
+`gas/report.json`'s fixture journal is the Prague reference run of main's seed; it was not measured again for this
+edition's seed.
 
 ### The lock: every path that sets it
 
@@ -557,10 +591,11 @@ tools/RELEASE.md "The identity table of the Shanghai port".
 | `TopicWordRule` (address, runtime codehash) | `0x131C5d9fEf6aa4477bFBDD3EdDf4B4D3F9F21450 / 0xee656292391d6fd99176abf04a8875989c323535087836c801e6a24d15c7edac` | no |
 | `TopicRule` (address, runtime codehash) | `0x7fb25Cdd0840Fcd5dB5b6eFE32cC80A99336aeda / 0x6c3de3abe7422d0f0150b084e5a14ea4918c75f7f681ba9da0424f2460b6d69a` | no |
 | `TextRule` (address, runtime codehash) | `0xD10088139D60Be3faB03FD3012F3706C3Ac69485 / 0xb839d97202882243312d2792eebda9be94bb272490e3d652c73f2a1a9a0661a5` | no |
-| seed version | `efs-fixture-seed/6` | yes (was `efs-fixture-seed/5`; the remote file, below) |
+| seed version | `efs-fixture-seed/6` | yes (was `efs-fixture-seed/5`; the remote file and the folder, "As built") |
+| seed folder `humanode` (directory record / name record) | `0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443 / 0x3285c73acb4ccb392b22b4ad66eac2869b38b01dba1caaceaff0b7d425c316d7` | yes (was `docs`, name record `0xa660acc2…820e`; the directory record did not move) |
 | seed root directory record / principal | `0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037 / 0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266` | no |
 | seed counts (admissions / records / bindings / publications) | `34 / 21 / 9 / 7` | yes (was `33 / 20 / 9 / 7`) |
-| seed file `readme.txt` (subject / HEAD record / location record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6` | no |
+| seed file `README.md` (subject / HEAD record / location record) | `0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065 / 0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22` | yes (was `readme.txt`, HEAD record `0x6ccd600c…1eb6`; the subject did not move) |
 | seed file `big.bin` (subject / HEAD record / location record) | `0xe160669d4003ff28eb89269245d4f43af8047579e0acf409c35130523007c12e / 0xebc3a9818efbd7ddc6404e9631df1e819575aa221e4ee32ee7d32b8ce1a70953` | no |
 | seed file `remote.txt` (subject / HEAD record / location record) | `0xf9ad02bbc5ce96d4893b1357b259e0321d7ae7b0418a38f43ec323106dc88385 / 0x89d4a683fc15ace98a12ab415a7441c418d98094fc1e442aa361d3281b0bec2a / 0xaa6723885fa446acd3d11011320f32fabcef3cd2a3ffad6c970d3107759b21c6` | yes (was `0x376647d8…49f3 / 0x92b89d01…3034`) |
 | seed file `kite.txt` (subject / HEAD record / location record) | `0x38faddda0dc4d3e0313816d152101fd3f5fa579c0b75aedf3a7d9580d00e881f / 0x08b32c083ba98e19d9f2cf312aa5a43ca5aebea422d80589e1386e4d30286d1a / 0x02f86b9cb69629877c1fe38471f5314e4610894149802efcc731f777c3773acf` | no |

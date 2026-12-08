@@ -4106,7 +4106,9 @@ Where §8.2/§13 and the code disagree. The code is followed in every case.
     `acceptanceProfileOf`) and recorded in `efs-deployment.json` `seed.transactions` and `expected.json`.
 13. **Placement of `release.json`.** `schemas/` named no path, so the manifest is `release/release.json`. The six
     schemas are new, unreviewed drafts.
-14. **Seed (`efs-fixture-seed/6` in this edition; `efs-fixture-seed/5` on main).** The root, `docs/`, and four files in `docs/`: `readme.txt` (form 0, the bytes
+14. **Seed (`efs-fixture-seed/6` in this edition; `efs-fixture-seed/5` on main).** The root, a folder, and four files in it. In this edition the folder is `humanode/` and its
+    first file `README.md`, 508 bytes; on main they are `docs/` and `readme.txt`, 18 bytes, and the rest of this
+    document says `docs/` and `readme.txt` for both (docs/SHANGHAI-PORT.md, "The seed's folder"). `readme.txt` (form 0, the bytes
     inline after `abi.encode(file, 0)`), `big.bin` (20,000 deterministic bytes, word i = keccak256(abi.encode(
     keccak256("efs-fixture/big.bin"), i)), chunked by `efs/chunking/1` into 8,160-byte chunks, chunks in order then
     spans in post-order, a `files-content/1` carrier-2 descriptor declaring `application/octet-stream`, a form-1
@@ -4122,7 +4124,8 @@ Where §8.2/§13 and the code disagree. The code is followed in every case.
     Swarm locator `bzz://b09360f92e680471745d7e399f514c590b07609d741203f78ac021f03b4cdc9a/`, the same media type and
     the length and sha256 of a 73-byte text really uploaded there, a form-1 revision; it references the sentinel
     `remote.txt`'s step published). `readme.txt` is inline and has no descriptor, so no
-    media type: the gateway's extension fallback. Version 3 (was 2) because the seed's descriptor bodies carry
+    media type: the gateway's extension fallback (`text/plain` for `.txt`; `application/octet-stream` for this
+    edition's `README.md`, since the table has no `md`). Version 3 (was 2) because the seed's descriptor bodies carry
     media types a consumer can observe (`Content-Type`, `X-Content-Type-Options`, `x-efs-media-type`); version 4
     because a folder is its creator's record, with no seed subject; version 5 because `docs/` has a fourth entry;
     version 6 because `remote.txt` reads. It

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { stringToHex } from "viem";
-import { LOCATOR_MAX, SEED_VERSION, SWARM_FILE, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal, remoteLocator, root } from "../deploy-plan.mjs";
+import { LOCATOR_MAX, README_FILE, SEED_FOLDER, SEED_VERSION, SWARM_FILE, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal, remoteLocator, root } from "../deploy-plan.mjs";
 import { carriesKey } from "../locator-key-shape.mjs";
 import { NEVER_PUBLISH_REASONS, cidV1, locatorSpelling, locatorVectors, sdkSupported } from "../locator-vectors.mjs";
 
@@ -191,7 +191,9 @@ test("the committed vectors: three classes, the bound in one place, and what the
 test("the seed has a Swarm file, directly after the web3:// one, and the sample deployment carries it", () => {
   const plan = json("deploy/plan.json");
   assert.equal(plan.seed.version, SEED_VERSION);
-  assert.deepEqual(plan.seed.files.map((f) => f.name), ["readme.txt", "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual(plan.seed.files.map((f) => f.name), [README_FILE.name, "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual([plan.seed.folder.name, README_FILE.name, plan.seed.files[0].length], [SEED_FOLDER, "README.md", Buffer.byteLength(README_FILE.text)], "the sample folder and its inline file");
+  assert.ok(!/0x[0-9a-fA-F]{8}/.test(README_FILE.text) && /^[\x0a\x20-\x7e]+$/.test(README_FILE.text), "plain ASCII words, and no object id: the library is seeded later");
   const seedSteps = plan.steps.filter((s) => s.id.startsWith("G22.")).map((s) => s.id);
   assert.deepEqual(seedSteps.slice(-2), ["G22.remote", "G22.swarm"]);
   assert.equal(plan.steps.at(-1).id, "G22.swarm", "the last step of the plan");
@@ -233,6 +235,6 @@ test("the seed has a Swarm file, directly after the web3:// one, and the sample 
   assert.equal(expected.records.filter((r) => r.id === kite.sentinelRecordId).length, 1, "the sentinel is listed once");
   assert.ok(expected.records.some((r) => r.id === kite.externalRecordId));
   const deployment = json("release/efs-deployment.json");
-  assert.deepEqual(deployment.capabilities.seedFiles, ["readme.txt", "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual(deployment.capabilities.seedFiles, [README_FILE.name, "big.bin", "remote.txt", "kite.txt"]);
   assert.equal(deployment.seed.files[3].externalRecordId, kite.externalRecordId);
 });

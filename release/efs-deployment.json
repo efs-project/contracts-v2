@@ -1,7 +1,7 @@
 {
   "schema": "efs-deployment/1",
   "releaseDigest": "0xe1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81",
-  "planHash": "0x50dcd90a022ac33cb9cce63761dd12c851d30a10fe4159911f05834c6dd31c54",
+  "planHash": "0x7a852b1bbab00c958bc739af5407b16722bee75b3eb16fce9ed2ac63ae5016c9",
   "chainId": 31337,
   "realmId": "0x2c3845775f6e693cc7ed1ec2b0a37a439258be026f3b7558affd5e78c059d6ad",
   "realmOrigin": "0x2b95b741d86cef794adcb64093aa806ad1b01d72c719b0fecec8b7e88ebebc66",
@@ -23,7 +23,7 @@
     },
     "txHash": "0x9c60ee3a69c09ba80928c15dc1527f32de1cbc2c0de4caa2b4d644f0ebf554c5",
     "blockNumber": 44,
-    "blockHash": "0xb933763a0ae6aa2f588b261fbb48da055d3015099e585092125807e080cf1934"
+    "blockHash": "0xfd4919c5d87f1ab78c42a073b9d5c8e3cba5e51f0714c109ea3775b95dc9b991"
   },
   "activation": {
     "revision": 2,
@@ -1152,24 +1152,24 @@
       "principalId": "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
     },
     "folder": {
-      "name": "docs",
+      "name": "humanode",
       "directoryRecordId": "0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443"
     },
     "file": {
-      "name": "readme.txt",
+      "name": "README.md",
       "subjectId": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
-      "headRecordId": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
+      "headRecordId": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
       "headRevision": 1
     },
     "files": [
       {
-        "name": "readme.txt",
+        "name": "README.md",
         "subjectId": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
-        "headRecordId": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
+        "headRecordId": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
         "headRevision": 1,
         "form": 0,
-        "length": 18,
-        "sha256": "0x0e7b6c96dd4c55acd72317a3dddbab9ba81d61f49e784ce2f08076f002cc6df6"
+        "length": 508,
+        "sha256": "0xc37e3525b896c76f40d90e2ecdc3fa0976b3624e0a5a3f96c6dd3ad0d75d5ea2"
       },
       {
         "name": "big.bin",
@@ -1239,8 +1239,8 @@
       },
       {
         "id": "G22.folder",
-        "label": "seed folder docs/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
-        "txHash": "0x67d8f655c3592e0a190f9e8343bb4df04aba25b0a57cc5ad516bb15884763189",
+        "label": "seed folder humanode/ (PUBLISH directory, PUBLISH name, BIND FOLDER)",
+        "txHash": "0x4cb6b1e62275d104272d3356fc6973898e88884174aa94d7725002e59f1a0710",
         "publication": 2,
         "actions": [
           {
@@ -1257,7 +1257,7 @@
           {
             "kind": 1,
             "typeId": "0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d",
-            "bodyHashOrRecordId": "0x6bf9054545420e9e9f4aa4f353a32c7d0d52c11dbcdda56c53be8375cafeebb1",
+            "bodyHashOrRecordId": "0x41ab3f5a3071df76257c9651310bc3cca97a234565aa96a39ace009f6bddeabf",
             "purpose": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "subject": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "role": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -1271,7 +1271,7 @@
             "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "purpose": "0x8316732a0c2362b6d10c2442783a1b6b974d8647b23379f9dee65b576fa4afcf",
             "subject": "0xf7547aa65ac7374a944085cc67bd05c48c17a2fef819390b06350f8d4a76c037",
-            "role": "0x6bf9054545420e9e9f4aa4f353a32c7d0d52c11dbcdda56c53be8375cafeebb1",
+            "role": "0x41ab3f5a3071df76257c9651310bc3cca97a234565aa96a39ace009f6bddeabf",
             "target": "0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443",
             "expectedRevision": "0",
             "saltOrStrength": "0x0000000000000000000000000000000000000000000000000000000000000000"
@@ -1279,14 +1279,14 @@
         ],
         "bodies": [
           "0x000000000000000000000000f39fd6e51aad88f6f4ce6ab8827279cfffb922666bf9054545420e9e9f4aa4f353a32c7d0d52c11dbcdda56c53be8375cafeebb1",
-          "0x646f6373",
+          "0x68756d616e6f6465",
           "0x"
         ]
       },
       {
         "id": "G22.file",
-        "label": "seed file docs/readme.txt (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0x435b9cdfc66a541957f6f397d901a47e03d04b6b208f3c71327bb68b5fc98c2f",
+        "label": "seed file humanode/README.md (CREATE, PUBLISH root form 0, PUBLISH name, BIND HEAD, BIND FOLDER)",
+        "txHash": "0x9c1174e7c533af75485346ad568766885d2b3a83cf014f7eba1a6869eff560f5",
         "publication": 3,
         "actions": [
           {
@@ -1303,7 +1303,7 @@
           {
             "kind": 1,
             "typeId": "0xc0cd1cb0ae8a822b60380bdc63e7359005c642c9c5b758f436e1bc8ef7bad41c",
-            "bodyHashOrRecordId": "0x36685f504c2f1ddcdcf612152d066bd0deaf46a264eeed76584af6a074bc1227",
+            "bodyHashOrRecordId": "0xb4e9252479fa409b1bfaa41b4c6c23aaa4469fd3ef6aec5af4705e9cb0264403",
             "purpose": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "subject": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "role": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -1314,7 +1314,7 @@
           {
             "kind": 1,
             "typeId": "0x20665824055a0b9a5221ba5bdb118fdb3b827a6399d1cc4afed4ac2398298c8d",
-            "bodyHashOrRecordId": "0x31f491635b16d6fb45a7d770fcbcc8cbb6eae32ac98ab622631f4bc4a8c7e9ce",
+            "bodyHashOrRecordId": "0x4ba6203370de23708d56bde0aa4a9007d3f6bf43bd3b843cbc2eb2e6cf8dc98e",
             "purpose": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "subject": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "role": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -1329,7 +1329,7 @@
             "purpose": "0x2aff50c30ebccff5d8992943840917312d756200f3a504ececd8a3265ed547ee",
             "subject": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
             "role": "0x0000000000000000000000000000000000000000000000000000000000000000",
-            "target": "0x6ccd600cf21585ebd6a965bdee5352727c39843c09ef410016e8cdc1a48e1eb6",
+            "target": "0x42864f4a2b67cfd83aae8e2a93d1e21ad8a595c7206d7c1183b224cf621b5d22",
             "expectedRevision": "0",
             "saltOrStrength": "0x0000000000000000000000000000000000000000000000000000000000000000"
           },
@@ -1339,7 +1339,7 @@
             "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
             "purpose": "0x8316732a0c2362b6d10c2442783a1b6b974d8647b23379f9dee65b576fa4afcf",
             "subject": "0xbc585abf66f2338a3ff8654e00874fac3ff3903adfdf0d9c198de470d8da0443",
-            "role": "0x31f491635b16d6fb45a7d770fcbcc8cbb6eae32ac98ab622631f4bc4a8c7e9ce",
+            "role": "0x4ba6203370de23708d56bde0aa4a9007d3f6bf43bd3b843cbc2eb2e6cf8dc98e",
             "target": "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b94065",
             "expectedRevision": "0",
             "saltOrStrength": "0x0000000000000000000000000000000000000000000000000000000000000000"
@@ -1347,16 +1347,16 @@
         ],
         "bodies": [
           "0x",
-          "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b9406500000000000000000000000000000000000000000000000000000000000000004d656574696e672061742031303a30302e0a",
-          "0x726561646d652e747874",
+          "0xb77c10b50e2745da91a49ed0e29b8d99d985c611eace13656fb442bde9b940650000000000000000000000000000000000000000000000000000000000000000232048756d616e6f646520636f6d6d756e697479206c6962726172790a0a5468697320666f6c646572206973207468652048756d616e6f646520636f6d6d756e697479206c696272617279206f6e204546532c2074686520457468657265756d2046696c652053797374656d2e0a0a54686520636f6c6c656374696f6e7320617265206b6570742062792074686569722063757261746f72733a0a0a2d2048756d616e6f64652070726f6a656374730a2d2047657474696e672073746172746564206f6e2048756d616e6f64650a0a4f70656e207468656d2066726f6d20746865206c696e6b73207468617420746865206c69627261727927732073656564207072696e74732e0a0a416c736f20696e207468697320666f6c6465722c2061732073616d706c6573206f6620686f7720454653206b6565707320612066696c653a0a0a2d206269672e62696e3a2032302c303030206279746573206b657074206f6e207468697320636861696e2c20696e206368756e6b732e0a2d2072656d6f74652e7478743a2072656164207468726f756768206120776562333a2f2f206c696e6b2066726f6d2074686973206e6574776f726b27732045465320676174657761792e0a2d206b6974652e7478743a206b657074206f6e20537761726d3b20612072656164657220636865636b7320697473207368613235362e0a",
+          "0x524541444d452e6d64",
           "0x",
           "0x"
         ]
       },
       {
         "id": "G22.big.0",
-        "label": "seed docs/big.bin publication 1/2 (2 actions, 16384 body bytes)",
-        "txHash": "0x2c67ed0bef3e71d1f35a71a0b5018ed65f03efd0d870e78e161dac5d66540823",
+        "label": "seed humanode/big.bin publication 1/2 (2 actions, 16384 body bytes)",
+        "txHash": "0x901d7ea46ada0333b35bf634ec70ac79e6aa469abb18b9dfd1b122b5bfcefb6f",
         "publication": 4,
         "actions": [
           {
@@ -1389,8 +1389,8 @@
       },
       {
         "id": "G22.big.1",
-        "label": "seed docs/big.bin publication 2/2 (9 actions, 4351 body bytes)",
-        "txHash": "0x2b6161bd899121093b9f811c984e86fff187341153465d90831fb355cfd2f216",
+        "label": "seed humanode/big.bin publication 2/2 (9 actions, 4351 body bytes)",
+        "txHash": "0xeef34ee82faca33fb579823d53fe9ab3a0fef4aa976e84c0d3d9c14f34de7098",
         "publication": 5,
         "actions": [
           {
@@ -1507,8 +1507,8 @@
       },
       {
         "id": "G22.remote",
-        "label": "seed docs/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0x29335e1b486a57917e72d92d65627572323196b6cd17503ef9040257e3f3becc",
+        "label": "seed humanode/remote.txt (PUBLISH sentinel bytes, CREATE, PUBLISH root form 0 (the bytes its locator serves), PUBLISH files-external/1, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
+        "txHash": "0x7695a96a3c8b43c201b4b13683188d1ca290141a238124006ea9fcf86729e73e",
         "publication": 6,
         "actions": [
           {
@@ -1613,8 +1613,8 @@
       },
       {
         "id": "G22.swarm",
-        "label": "seed docs/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
-        "txHash": "0xdce8d9e25aedfbafb436820769552fb2071906275e4985084dbc335255228a59",
+        "label": "seed humanode/kite.txt (PUBLISH files-external/1 with a bzz:// locator, CREATE, PUBLISH root form 1, PUBLISH name, BIND HEAD, BIND FOLDER)",
+        "txHash": "0xa3799ccf41ab53dffcbda55d414caca3d86f7a3f85cc0c6def03dc534710ceff",
         "publication": 7,
         "actions": [
           {
@@ -1731,7 +1731,7 @@
     "filesSeed": "efs-fixture-seed/6",
     "filesTypes": 13,
     "seedFiles": [
-      "readme.txt",
+      "README.md",
       "big.bin",
       "remote.txt",
       "kite.txt"
