@@ -173,7 +173,7 @@ export function shownRpc(url) {
 
 /** The signing key from `--key-file` or `EFS_DEPLOY_KEY`: 64 hex digits, with or without 0x. Never from argv, and
  *  no message of this tool contains it. */
-function readKey({ keyFile, env = process.env, optional = false }) {
+export function readKey({ keyFile, env = process.env, optional = false }) {
   const fromEnv = env.EFS_DEPLOY_KEY;
   if (keyFile && fromEnv) usage("BAD_KEY", "give the key one way: --key-file or EFS_DEPLOY_KEY, not both");
   if (!keyFile && !fromEnv && optional) return null;

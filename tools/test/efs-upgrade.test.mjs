@@ -1,0 +1,235 @@
+// tools/efs-upgrade.mjs against a local anvil: a Realm is deployed once by tools/efs-deploy.mjs, and the upgrade
+// command then replaces the code behind its two proxies, one activation at a time.
+//
+//   - what --swap asks for and what follows from it, as arithmetic;
+//   - a dry run sends nothing and needs no key; code that is already live is "nothing to swap";
+//   - an activation that replaces nothing; the same command again sends nothing; a manifest that is no longer the
+//     live state is refused;
+//   - a new ingress brings a new LedgerControl and a new LedgerCore; a run stopped before the activation goes on
+//     from what the chain has; afterwards a real publication under the new execution set is admitted and read back,
+//     and one built for the old execution set is refused;
+//   - a new TypeRegistry;
+//   - a key that is not the controller's owner is refused before anything is sent.
+//
+// The signing key is the public fixture key (tools/deploy-plan.mjs FIXTURE_KEY), handed over in the environment.
+// The swaps are of the same code at another address (`salt`), which is how a swap is rehearsed.
+//
+//   node --test tools/test/efs-upgrade.test.mjs
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { decodeFunctionResult, encodeFunctionData, keccak256, pad, stringToHex, toHex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { ACTION, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, validate } from "../deploy-plan.mjs";
+import { deploy } from "../efs-deploy.mjs";
+import { SWAPPABLE, swapClosure, upgrade } from "../efs-upgrade.mjs";
+import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
+
+const CHAIN_ID = 3133711;
+const ACCOUNT = privateKeyToAccount(FIXTURE_KEY);
+const OWNER = ACCOUNT.address;
+const ZERO = pad("0x", { size: 32 });
+const tmp = mkdtempSync(join(tmpdir(), "efs-upgrade-test-"));
+const env = { EFS_DEPLOY_KEY: FIXTURE_KEY };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const salt = (i) => toHex(i, { size: 32 });
+let anvil = null;
+let url = null;
+let planError = null;
+let manifest = null; // the path of the Realm's current manifest: the deployment's, then each upgrade's
+
+const rpc = async (method, params = []) => {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const j = await res.json();
+  if (j.error) throw Object.assign(new Error(`${method}: ${j.error.message}`), { rpc: j.error });
+  return j.result;
+};
+const nonce = async () => Number(await rpc("eth_getTransactionCount", [OWNER, "latest"]));
+const options = (more = {}) => ({ rpc: url, chainId: CHAIN_ID, env, deployment: manifest, pollMs: 20, ...more });
+const refused = async (promise, code) => {
+  const e = await promise.then(() => null, (x) => x);
+  assert.ok(e, `expected ${code}, but the call succeeded`);
+  assert.equal(e.code, code, e.message);
+  return e;
+};
+const call = async (to, name, functionName, args = []) => {
+  const abi = artifact(name).abi;
+  return decodeFunctionResult({ abi, functionName, data: await rpc("eth_call", [{ to, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
+};
+/** One PUBLISH of a files-directory/1 record by the owner, for the ledger as the manifest describes it. */
+async function publication(dep, label, expectedExecutionSet = dep.activation.executionSet) {
+  const principal = keys.principal(OWNER);
+  const typeId = dep.typeIds["files-directory/1"];
+  const body = filesDirectoryBody(principal, keccak256(stringToHex(label)));
+  const actions = [{ kind: ACTION.PUBLISH, typeId, bodyHashOrRecordId: keccak256(body), purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO }];
+  const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
+  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
+  return { recordId: keys.record(typeId, body), typeId, data: encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, [body], ctx, "0x"] }) };
+}
+
+before(async () => {
+  try { await buildPlan(); } catch (e) { planError = e.message.split("\n")[0]; return; }
+  const home = join(tmp, "registry");
+  for (let attempt = 0; attempt < 5 && !anvil; attempt++) {
+    const lease = await allocate({ kind: "chain", name: `efs-upgrade-test-${attempt}`, range: [8700, 8799], ttl: 900, home });
+    const fd = openSync(join(tmp, `anvil-${attempt}.log`), "w");
+    // perl execs anvil, so the pid is anvil's own and it ends after 900 s whatever happens to this test
+    const child = spawn("perl", ["-e", "alarm 900; exec @ARGV", "anvil", "--host", "127.0.0.1", "--port", String(lease.port), "--chain-id", String(CHAIN_ID), "--hardfork", "prague", "--gas-limit", "60000000", "--disable-default-create2-deployer"], { detached: true, stdio: ["ignore", fd, fd] });
+    closeSync(fd);
+    child.unref();
+    url = `http://127.0.0.1:${lease.port}`;
+    for (let i = 0; i < 200 && child.exitCode === null; i++) {
+      await sleep(50);
+      const p = procInfo(child.pid);
+      if (!p || !/^(\S*\/)?anvil\s/.test(p.command)) continue;
+      try { if (Number(await rpc("eth_chainId")) === CHAIN_ID) { anvil = p; break; } } catch { /* not listening yet */ }
+    }
+    release(lease.name, home);
+    if (!anvil) { try { process.kill(child.pid, "SIGKILL"); } catch { /* it never started: the port was taken */ } }
+  }
+  assert.ok(anvil, "anvil did not start on any port from 8700 to 8799");
+  await rpc("anvil_setCode", [FACTORIES.arachnid.address, FACTORY_RUNTIME()]);
+  const r = await deploy({ rpc: url, chainId: CHAIN_ID, owner: OWNER, realmSalt: DEFAULTS.realmSalt, env, out: join(tmp, "deploy") });
+  assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
+  manifest = r.manifest;
+});
+
+after(async () => {
+  // only the anvil this file started, and only while that pid is still that process
+  if (anvil && procMatches(anvil)) {
+    process.kill(anvil.pid, "SIGTERM");
+    for (let i = 0; i < 50 && procInfo(anvil.pid); i++) await sleep(100);
+    if (procInfo(anvil.pid)) process.kill(anvil.pid, "SIGKILL");
+  }
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+test("--swap: what is asked for and what follows from it", () => {
+  assert.deepEqual(swapClosure("none").units, []);
+  assert.deepEqual(swapClosure("ledger").units, ["ledger"]);
+  assert.deepEqual(swapClosure("registry").units, ["registry"]);
+  assert.deepEqual(swapClosure("control").units, ["control", "ledger"]);
+  assert.deepEqual(swapClosure("ingress").units, ["ingress", "control", "ledger"]);
+  assert.deepEqual(swapClosure("apply").units, ["apply", "control", "ledger"]);
+  assert.deepEqual(swapClosure("registry, ingress").units, ["ingress", "control", "ledger", "registry"]);
+  assert.deepEqual(swapClosure("ingress").added.map((a) => a.unit), ["control", "ledger"]);
+  assert.deepEqual(swapClosure("ledger,control,apply,ingress").added, []);
+  for (const bad of ["", "none,ledger", "index", "gateway"]) assert.throws(() => swapClosure(bad), (e) => e.code === "BAD_OPTION", bad);
+  assert.deepEqual(Object.values(SWAPPABLE), ["LedgerIngress", "LedgerApply", "LedgerControl", "LedgerCore", "TypeRegistry"]);
+});
+
+test("a dry run sends nothing and needs no key; live code is nothing to swap; a key that is not the owner's is refused", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const before = [await nonce(), Number(await rpc("eth_blockNumber"))];
+  const dry = await upgrade(options({ env: {}, swap: "ingress", salt: salt(1), dryRun: true }));
+  assert.deepEqual([dry.ok, dry.dryRun, dry.sent, dry.fromRevision, dry.toRevision], [true, true, 0, 2, 3]);
+  assert.deepEqual(dry.swap, { asked: ["ingress"], units: ["LedgerIngress", "LedgerControl", "LedgerCore"], added: ["LedgerControl", "LedgerCore"] });
+  // anvil takes a state override, so every step has the node's own estimate before any contract exists
+  assert.deepEqual(dry.estimate.steps.map((s) => [s.id, s.basis, s.gas > 0]), [["ingress", "eth_estimateGas", true], ["control", "eth_estimateGas", true], ["ledger", "eth_estimateGas", true], ["activate", "eth_estimateGas", true]]);
+  // without a salt the artifacts give the live address
+  for (const swap of ["ledger", "registry", "ingress"]) {
+    const e = await refused(upgrade(options({ swap, out: join(tmp, "nothing") })), "NOTHING_TO_SWAP");
+    assert.match(e.message, /Nothing was sent/);
+  }
+  const e = await refused(upgrade(options({ env: { EFS_DEPLOY_KEY: generatePrivateKey() }, swap: "none", out: join(tmp, "stranger") })), "OWNER");
+  assert.match(e.message, /only the owner can activate/);
+  await refused(upgrade(options({ swap: "none", out: join(tmp, "deploy") })), "BAD_OPTION"); // --out is the manifest's own directory
+  await refused(upgrade(options({ swap: "none", chainId: CHAIN_ID + 1, out: join(tmp, "chain") })), "BAD_OPTION");
+  assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], before, "none of this sent anything");
+});
+
+test("an activation that replaces nothing; the same command again sends nothing; an old manifest is refused", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const old = manifest;
+  const out = join(tmp, "r3");
+  const r = await upgrade(options({ swap: "none", out }));
+  assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
+  assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [1, 3, ["activate"]]);
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  const was = JSON.parse(readFileSync(old, "utf8"));
+  assert.deepEqual([dep.activation.revision, dep.activation.set.revision, dep.upgrades.length, dep.upgrades[0].swapped], [3, 3, 1, []]);
+  assert.notEqual(dep.activation.executionSet, was.activation.executionSet);
+  assert.deepEqual(dep.contracts, was.contracts);
+  assert.equal(await call(dep.ledger, "LedgerCore", "executionSet"), dep.activation.executionSet);
+  // again, with the manifest it started from: the activation is live, nothing is sent, the same manifest is written
+  const again = await upgrade(options({ swap: "none", out }));
+  assert.deepEqual([again.ok, again.sent, again.alreadyActivated], [true, 0, true]);
+  assert.deepEqual(JSON.parse(readFileSync(again.manifest, "utf8")), dep);
+  // the same with an empty --out (the journal is lost): the activation's block comes from the chain
+  const lost = await upgrade(options({ swap: "none", out: join(tmp, "r3-lost") }));
+  assert.deepEqual([lost.ok, lost.sent], [true, 0]);
+  assert.equal(JSON.parse(readFileSync(lost.manifest, "utf8")).activation.blockNumber, dep.activation.blockNumber);
+  // the old manifest with another request: it is no longer the Realm's live state
+  const before = await nonce();
+  const e = await refused(upgrade(options({ swap: "ledger", salt: salt(2), out: join(tmp, "stale") })), "STATE_MISMATCH");
+  assert.match(e.message, /revision 2 .* the chain is at revision 3/);
+  assert.equal(await nonce(), before);
+  manifest = r.manifest;
+});
+
+test("a new ingress brings a new LedgerControl and LedgerCore; a stopped run goes on; a publication under the new execution set is admitted, one under the old refused", { timeout: 180_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const was = JSON.parse(readFileSync(manifest, "utf8"));
+  const out = join(tmp, "r4");
+  // stopped between the creations and the activation: three contracts exist, the Realm is unchanged
+  await refused(upgrade(options({ swap: "ingress", salt: salt(4), out, testStopBeforeActivate: true })), "TEST_STOP");
+  assert.equal(Number(await call(was.ledger, "LedgerCore", "revision")), 3);
+  assert.ok(!existsSync(join(out, "efs-deployment.json")));
+  // the same command again: nothing is created twice, the activation is sent
+  const r = await upgrade(options({ swap: "ingress", salt: salt(4), out }));
+  assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
+  assert.deepEqual([r.sent, r.toRevision], [1, 4]);
+  assert.deepEqual(r.transactions.map((x) => [x.id, x.status]), [["ingress", "success"], ["control", "success"], ["ledger", "success"], ["activate", "success"]]);
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore"]) {
+    assert.notEqual(dep.contracts[name].address, was.contracts[name].address, name);
+    assert.deepEqual([dep.contracts[name].replaces, dep.contracts[name].step], [was.contracts[name].address, "upgrade-r4"]);
+    assert.notEqual(await rpc("eth_getCode", [dep.contracts[name].address, "latest"]), "0x");
+  }
+  assert.deepEqual([dep.contracts.LedgerApply, dep.contracts.TypeRegistry], [was.contracts.LedgerApply, was.contracts.TypeRegistry]);
+  assert.deepEqual([dep.proxies.ledger.implementation, dep.activation.set.components.ledgerImpl, dep.activation.set.components.ingress], [dep.contracts.LedgerCore.address, dep.contracts.LedgerCore.address, dep.contracts.LedgerIngress.address]);
+  assert.deepEqual([dep.ledger, dep.registry, dep.index, dep.readers], [was.ledger, was.registry, was.index, was.readers], "the proxies, the index and the readers do not move");
+  // the same command a third time, after the activation: it plans from the same manifest, finds the chain one
+  // revision on, sends nothing and writes the same manifest
+  const third = await upgrade(options({ swap: "ingress", salt: salt(4), out }));
+  assert.deepEqual([third.ok, third.sent, third.alreadyActivated], [true, 0, true]);
+  assert.deepEqual(JSON.parse(readFileSync(third.manifest, "utf8")), dep);
+  // a real publication built from the new manifest is admitted and read back
+  const fee = BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).baseFeePerGas) * 2n;
+  const sendPublication = async (p) => {
+    const raw = await ACCOUNT.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: dep.ledger, data: p.data, value: 0n, gas: 3_000_000n, nonce: await nonce(), maxFeePerGas: fee, maxPriorityFeePerGas: 0n });
+    const hash = await rpc("eth_sendRawTransaction", [raw]);
+    for (let i = 0; i < 100; i++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) return rc; await sleep(20); }
+    throw new Error("no receipt");
+  };
+  const fresh = await publication(dep, "efs-upgrade-test/after");
+  assert.equal(BigInt((await sendPublication(fresh)).status), 1n);
+  assert.equal((await call(dep.ledger, "LedgerCore", "recordHeader", [fresh.recordId]))[0], fresh.typeId);
+  // what the seed wrote before the upgrade is still read: the root folder's record
+  assert.equal((await call(dep.ledger, "LedgerCore", "recordHeader", [dep.root.directoryRecordId]))[0], dep.typeIds["files-directory/1"]);
+  // a publication that expects the old execution set is refused (simulated: nothing is sent)
+  const stale = await publication(dep, "efs-upgrade-test/stale", was.activation.executionSet);
+  await assert.rejects(rpc("eth_call", [{ from: OWNER, to: dep.ledger, data: stale.data }, "latest"]));
+  manifest = r.manifest;
+});
+
+test("a new TypeRegistry", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const was = JSON.parse(readFileSync(manifest, "utf8"));
+  const r = await upgrade(options({ swap: "registry", salt: salt(5), out: join(tmp, "r5") }));
+  assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
+  assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [2, 5, ["registry", "activate"]]);
+  const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.notEqual(dep.contracts.TypeRegistry.address, was.contracts.TypeRegistry.address);
+  assert.deepEqual([dep.proxies.registry.implementation, dep.contracts.LedgerCore, dep.upgrades.length], [dep.contracts.TypeRegistry.address, was.contracts.LedgerCore, 3]);
+  const again = await upgrade(options({ swap: "registry", salt: salt(5), out: join(tmp, "r5") }));
+  assert.deepEqual([again.ok, again.sent, again.alreadyActivated], [true, 0, true]);
+  // every Type registered before is still there
+  assert.equal(Number(await call(dep.registry, "TypeRegistry", "catalogCount")), dep.profile.length);
+});
