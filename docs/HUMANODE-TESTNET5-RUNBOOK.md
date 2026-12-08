@@ -237,6 +237,133 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   to 6 were run again after both changes: the dry run, the first transaction alone, the resume to the end and the
   read-back, which sent nothing.
 
+## Fixing the core after the deploy
+
+This is not part of the deploy. Use it only when the contracts dev says there is a fix for the ledger or the Type
+registry, and names what to swap.
+
+**What it does.** The ledger and the Type registry each sit behind a proxy, so the code behind them can be replaced.
+The command creates the new code, then sends one `activate` transaction that switches to it. Nothing that was written
+is lost, and no address the SDK or the client uses moves: the ledger, the registry, the index and the readers stay
+where they are.
+
+**What it cannot do.** It does not touch the index, the Types, the readers or the gateway. It refuses a fix that
+changes how the ledger stores its rows (`LAYOUT_CHANGED`). Those are bigger jobs; ask the contracts dev.
+
+**What it costs** (measured on a local Humanode-shaped chain, 715 HMND per million gas):
+
+| The fix is in | The command creates | Transactions | Gas | HMND |
+|---|---|---:|---:|---:|
+| nothing (only the next revision) | nothing | 1 | 674,971 | 483 |
+| `LedgerCore` (`--swap ledger`) | `LedgerCore` | 2 | 4,036,406 | 2,886 |
+| `LedgerIngress` (`--swap ingress`) | `LedgerIngress`, `LedgerControl`, `LedgerCore` | 4 | 12,260,961 | 8,767 |
+| all four ledger contracts (`--swap ingress,apply,control,ledger`) | all four | 5 | 13,528,018 | 9,673 |
+| `TypeRegistry` (`--swap registry`) | `TypeRegistry` | 2 | 4,125,890 | 2,950 |
+
+A fix in `LedgerIngress` or `LedgerApply` always brings a new `LedgerControl` and a new `LedgerCore`, because each
+of those holds the address of the one before it. The command adds them itself and says so.
+
+### A. Get the fix
+
+In the clone you deployed from:
+
+```bash
+git pull --ff-only
+```
+
+The contracts dev tells you the `--swap` list. In the commands below it is `ledger`; put theirs in its place.
+
+### B. Dry run: look before anything is sent
+
+This reads the chain and sends nothing. It needs no key.
+
+```bash
+node tools/efs-upgrade.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
+  --deployment deploy-out/testnet5/efs-deployment.json --swap ledger --fixed-base-fee --dry-run
+```
+
+| Line | It should say |
+|---|---|
+| `efs-upgrade: ledger 0x…, controller 0x…, owner 0x…` | your ledger's address, and **your** account as the owner |
+| `efs-upgrade: revision 2 → 3; swap: LedgerCore` | the next revision, and the contracts the contracts dev named. A line `… is added: …` under it names a contract the command adds itself. |
+| one indented row for each new contract, and one for `activate` | the address each will have, and its gas |
+| `efs-upgrade: about … gas, …` | the cost, and your balance |
+| last line | `efs-upgrade: dry run: nothing was sent` |
+
+If it prints `NOTHING_TO_SWAP`, the fix is not in this clone: the code here is the code already on the chain. Stop
+and tell the contracts dev.
+
+On Testnet 5 a row may say `the deployment's reference` where a local chain says `eth_estimateGas`. That is
+expected: a node cannot estimate a step that needs a contract which does not exist yet, and then the row shows what
+the same contract cost at the deploy. The real estimate is taken just before each transaction is sent.
+
+### C. Send it
+
+The same command with your key, a new output folder and the live-network flag, without `--dry-run`:
+
+```bash
+node tools/efs-upgrade.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
+  --deployment deploy-out/testnet5/efs-deployment.json --swap ledger --fixed-base-fee \
+  --key-file ~/.config/efs/deploy.key --out deploy-out/testnet5-r3 --i-understand-this-is-a-live-network
+```
+
+It prints one line for each transaction, checks the result against the chain by itself (46 checks, one of them a
+test save that is simulated and never sent), and ends with:
+
+```text
+efs-upgrade: OK: revision 3, execution set 0x…; 46 checks; … gas, … paid by this journal's transactions
+efs-upgrade: the new manifest is …/deploy-out/testnet5-r3/efs-deployment.json. The SDK and the client need it: …
+```
+
+The Realm changes only when the `activate` transaction is mined. Until then the new contracts sit unused and
+everything works as before.
+
+### D. Hand over the new file, at once
+
+Tell the PM session the upgrade is done and give it the new path:
+
+```text
+~/Code/EFS/contracts-v2-humanode/deploy-out/testnet5-r3/efs-deployment.json
+```
+
+**Every upgrade gives the Realm a new revision and a new execution set. A save built for the old one is refused.**
+So the SDK and the client must take the new file before anyone saves again. Reading what is already there is not
+affected on the chain.
+
+The next upgrade starts from this new file (`--deployment deploy-out/testnet5-r3/efs-deployment.json`) and writes to
+another new folder (`--out deploy-out/testnet5-r4`). Keep every folder.
+
+### If it stops
+
+Run the same command of step C again. A contract that is already there is not created twice, and a switch that is
+already live is only checked.
+
+| It printed | What it means | What to do |
+|---|---|---|
+| `NODE_UNREACHABLE`, `NOT_MINED`, `PENDING`, or the terminal closed | The run was cut off, or a transaction is still waiting. | Wait a few minutes and run step C again. |
+| `BALANCE` | The account holds less than the run needs. The line says how much. | Top the account up, run step C again. |
+| `STATE_MISMATCH` | The file given with `--deployment` is not the Realm's current one (an upgrade happened after it was written). | Use the file of the last upgrade. |
+| `WOULD_REVERT`, `TX_REVERTED`, `CODE_MISMATCH`, `FAILED: … checks`, or anything else | A real problem. | Do not retry. Send the output to the contracts dev. A reverted `activate` leaves the Realm unchanged. |
+
+### After an upgrade, the deploy command is finished
+
+`efs-deploy … --resume` describes the Realm as it was deployed. Run after an upgrade it stops with
+`G20b revision: the Realm is at revision 3, past this plan's 2`, sends nothing and changes no file. So anything the
+deploy command can still add (the sample files after a `--no-seed` run) has to be added before the first upgrade.
+
+### What was rehearsed, and what was not
+
+- 2026-12-08, on a local Humanode-shaped chain holding the whole deployment with its sample files: the five rows of
+  the table above, one after another (revisions 3 to 7), each verified, 46 checks each. After each one the root
+  folder's record was still read, the counts of records and bindings had not moved, and a simulated save under the
+  new execution set was accepted.
+- The same command again after each run sent nothing. An old manifest was refused. A run stopped between the new
+  contracts and the switch went on from there (in `tools/test/efs-upgrade.test.mjs`, which also sends a real save
+  after an upgrade, reads it back, and shows a save built for the old execution set refused).
+- No fix exists yet, so the rehearsal swapped in the same code at new addresses (`--salt`). The steps and the gas
+  are those of a real fix of the same size; the new code itself is what a real fix adds, and its own tests cover it.
+- Not rehearsed: anything on Testnet 5 itself. There is no deployment there yet.
+
 ## Notes for the agents
 
 - The realm salt above is `keccak256("efs/humanode-testnet5/preview/1")`. With the owner's address and the chain id
@@ -247,6 +374,11 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   `txGasCap: 30000000`, `baseFee: { "fixed": "<wei, as the chain reported it>" }`, and `evidenceGrade` is
   `network-deployment`. Sign from the latest block's base fee, not from the manifest's value: the fee moves with
   runtime upgrades.
+- After an upgrade (`tools/efs-upgrade.mjs`) the Realm's manifest is the one that run wrote, in its own `--out`.
+  It has the same shape. `activation` describes the new revision and execution set; each replaced contract's entry
+  under `contracts` has the new address with `step: "upgrade-r<revision>"` and `replaces`; `proxies.*.implementation`
+  follows; `upgrades` lists every upgrade so far. `LedgerIngress` may have moved, so read
+  `contracts.LedgerIngress.address` (or `describe()`) from the current manifest, never from an older one.
 - A local chain of the same shape, for work before the real deployment exists:
   `anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000 --balance 10000000`,
   then this tool with `--rpc http://127.0.0.1:<port>`, `--artifacts artifacts` and the other flags of step 5 without

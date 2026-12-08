@@ -7,16 +7,21 @@ Every figure is gas measured on a local chain shaped like Testnet 5 (`deploy/gas
 priced at 715,000 gwei: **1 million gas is 715 HMND**. A keyless dry run against the real Testnet 5 on 2026-12-08
 gave the same total. Figures marked *(estimate)* are sums of measured parts for a step nobody has run yet.
 
+Updated later on 2026-12-08: the upgrade command now exists (`tools/efs-upgrade.mjs`) and the swap costs in
+section 1 are measured. One earlier figure was wrong and is corrected: a new `LedgerIngress` also needs a new
+`LedgerControl`, so that swap is about 8,800 HMND, not 5,900.
+
 ## The short version
 
 - The whole deploy is 115.2M gas, **82,380 HMND**. Core is 39,663, the readers and gateway 22,971, the sample
   folder 19,746.
 - **Only two contracts sit behind a proxy:** the ledger and the Type registry. James's deploy account upgrades
-  them, in one transaction, with no delay. A typical swap costs about **2,900 to 5,900 HMND**.
+  them, in one transaction, with no delay. A swap of the ledger's main contract or of the registry costs about
+  **2,900 HMND**; one that reaches the ledger's helpers costs **8,800 to 9,700 HMND** (measured).
 - **Everything else is fixed code.** Readers, the gateway and the poll are replaced by deploying a new copy and
   pointing the client at it. The index is replaced through the same upgrade transaction as the ledger.
-- **The upgrade path is tested in the contract tests, but there is no command for it yet.** The deploy tool only
-  deploys. I should build and rehearse an upgrade command before the first real upgrade; it costs no HMND to do.
+- **There is a command for upgrades: `tools/efs-upgrade.mjs`.** It was rehearsed on a local chain on 2026-12-08
+  (five cases, each verified). The runbook's section "Fixing the core after the deploy" says what James runs.
 - **Recommended saving: deploy with `--no-seed`, and leave the gateway for later.** That is about 59,100 HMND in
   place of 82,380. `--no-seed` alone needs no tool change and gives 63,113.
 - **James's folder-tag-community model needs no change to the ledger or the registry.** One part of it could need a
@@ -50,19 +55,28 @@ always true between transactions.
 
 | Swap | Gas | HMND | |
 |---|---:|---:|---|
-| The `activate` call alone, same code (G20b) | 677,771 | 485 | measured |
-| New `LedgerCore` only | 4.04M | 2,890 | *(estimate)* |
-| New `LedgerCore` and a new `LedgerIngress` | 8.22M | 5,880 | *(estimate)* |
-| New `LedgerCore` and all three helpers | 13.53M | 9,675 | *(estimate)* |
-| New `TypeRegistry` | 4.13M | 2,950 | *(estimate)* |
+| The `activate` call alone, same code | 674,971 | 483 | measured, 1 transaction |
+| New `LedgerCore` only | 4,036,406 | 2,886 | measured, 2 transactions |
+| New `LedgerIngress` (brings a new `LedgerControl` and `LedgerCore`) | 12,260,961 | 8,767 | measured, 4 transactions |
+| New `LedgerCore` and all three helpers | 13,528,018 | 9,673 | measured, 5 transactions |
+| New `TypeRegistry` | 4,125,890 | 2,950 | measured, 2 transactions |
+
+The helpers hold each other's addresses as constants: `LedgerControl` holds the ingress and the apply delegate,
+and `LedgerCore` holds all three. So a new ingress or apply delegate always brings a new `LedgerControl` and a new
+`LedgerCore`, and a new `LedgerControl` brings a new `LedgerCore`. An earlier version of this table left
+`LedgerControl` out of the ingress row and said 5,880.
+
+**Every upgrade changes the execution set.** A save built for the old one is refused, so the SDK and the client
+need the new deployment file straight after each upgrade. The command writes it.
 
 **One swap is expensive: a change to the storage layout.** Every reader, the gateway and the index hold the layout's
 id as a constant. If an upgrade changes how the ledger stores its rows, all of them are deployed again: about
 31.8M gas, **22,750 HMND**, on top of the swap. An upgrade that leaves the layout alone does not touch them.
 
-**What does not exist yet.** A command that builds the activation, deploys the new code and sends it. The contract
-tests cover the path (`test/upgrade/PopulatedUpgrade.t.sol`); `efs-deploy` does not. Until that command exists and
-has been rehearsed locally, "upgradable" is true on the chain and untested by hand.
+**The command.** `tools/efs-upgrade.mjs` reads the deployment file and the chain, creates the new code, sends the
+`activate` call, checks the result (46 checks) and writes the new deployment file. It was rehearsed on a local
+Humanode-shaped chain for the five rows above. No fix exists yet, so the rehearsal swapped in the same code at
+new addresses; a real fix follows the same steps. It has not run on Testnet 5, where nothing is deployed yet.
 
 ### Group B: fixed code, replaced through the controller (the index)
 
@@ -160,7 +174,7 @@ The tool asks for 1.25 times the expected cost in the account before it starts.
 | Humanode replaces its Biomapper contract | C, separate | a new `BiomapperGate`, part of the 870 |
 | The word rule's non-ASCII table (waits on James's Unicode answer) | D | the three Topic Types get new ids: about 13,700 HMND and every tag written again *(estimate)*. **Recommend: do not do it on Testnet 5.** ASCII words behave the same before and after; only ids differ, and those matter for a lasting network, not for this one. |
 | Named entries directly under a topic, if the tag talk wants them | B | a new index generation, about 12,000 HMND *(estimate)* |
-| A session key, so that saves need no wallet prompt (a proposal, not built) | A | new ledger code and ingress, about 5,900 HMND *(estimate)* |
+| A session key, so that saves need no wallet prompt (a proposal, not built) | A | new ingress, with the `LedgerControl` and `LedgerCore` it brings: about 8,800 HMND (measured for code of today's size) |
 | Edition housekeeping: the tag, the branch rename, the guard script | none | no chain cost |
 
 ## 4. Ways to save
@@ -249,5 +263,4 @@ Three smaller limits, none of them core:
 1. **`--no-seed` for the Testnet 5 deploy?** Recommend yes.
 2. **Leave the gateway out for now?** Recommend yes, if the SDK dev confirms the deployment file reads without it.
    It needs a tool change and one more rehearsal from me.
-3. **Build and rehearse the upgrade command now?** Recommend yes. No HMND, and it turns the estimates in section 1
-   into measured figures.
+3. **Build and rehearse the upgrade command now?** Done on 2026-12-08: section 1 has the measured figures.
