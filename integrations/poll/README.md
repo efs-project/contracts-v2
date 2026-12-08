@@ -78,17 +78,25 @@ gate says about itself:
 | the TEST gate's | **TEST**, plainly: these votes are not people |
 | anything else | "custom gate", with its address |
 
-"Verified humans" needs three more things, because the poll file is written by its author and the id holds neither
-the chain nor the counter:
+"Verified humans" needs all of the following (the PM's ruling of 2026-12-08; the SDK enforces it and the client
+shows the SDK's label). They exist because a poll file is written by its author, and the id holds neither the chain
+nor the counter:
 
-1. **The counter is pinned too.** The poll file names the counter that holds its tally. A file can name any
-   contract, and a contract can answer `tally` with any numbers. The reader reads tallies only from a counter whose
-   chain, address and runtime code hash are on its list, and treats any other as a custom count.
-2. **The chain is the real one.** A local chain can be given chain id 14853, and these contracts then land at the
-   same addresses with the same code over a stand-in Biomapper (the rehearsal does exactly that). A node that
-   answers `web3_clientVersion` as anvil or Hardhat is a rehearsal, whatever its chain id.
-3. **The scope is a real generation.** The gate answers for any generation the poll names, old ones included. The
-   reader checks that `scope` is one of `BiomapperLog`'s generations, and says so when it is not the current one.
+1. **The chain is on the list.**
+2. **The counter is pinned.** The poll file names the counter that holds its tally. A file can name any contract,
+   and a contract can answer `tally` with any numbers. The counter's address and runtime code hash must match.
+3. **The gate is pinned**: its address and runtime code hash match.
+4. **`BiomapperLog` is Humanode's own.** The code at the address the gate asks must have the pinned hash,
+   `0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b` on Testnet 5. The local stand-in sits at
+   the same address with other code, so it can never earn the badge. This pins the proxy's own code; Humanode can
+   still change the implementation behind it (the one seen when the list was made is recorded beside the pin).
+5. **The node is not a development node.** A local chain can be given chain id 14853, and these contracts then
+   land at the same addresses with the same code. A node that answers `web3_clientVersion` as anvil or Hardhat is
+   a rehearsal, whatever its chain id.
+6. **The scope is a real generation** of that `BiomapperLog`. The gate answers for any generation the poll names,
+   ended ones included.
+
+If any of those reads fails, the result is unknown and carries no badge.
 
 The list is `pins` in `artifacts/poll-artifacts.json`.
 

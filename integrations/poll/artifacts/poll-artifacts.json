@@ -18,7 +18,7 @@
   "pollDomain": "0x7394dfd87266b670bbea713d82e39abb635aca47dea9d994711eb0bf57b4f1d5",
   "pollIdRule": "pollId = keccak256(abi.encode(pollDomain, bytes32 author, address gate, bytes32 scope, uint16 choices, bytes32 subject))",
   "pins": {
-    "rule": "match chain id, address and runtime code hash, all three; a gate's KIND() is a courtesy and proves nothing",
+    "rule": "\"verified-humans\" needs all of: the chain is listed here; the counter's address and runtime code hash match; the gate's address and runtime code hash match; the code at the gate's biomapperLog has biomapperLogRuntimeCodeHash (the local stand-in at that address does not); the node does not answer web3_clientVersion as anvil or Hardhat; the poll's scope is a generation of that BiomapperLog. A failed read is unknown, never a badge. A gate's KIND() is a courtesy and proves nothing.",
     "counters": [
       {
         "chainId": 14853,
@@ -33,7 +33,19 @@
         "runtimeCodeHash": "0xf97cb0177c5ed7c14b236eab632f27f0389d01f138ea6aef00fe8e58f5997b0c",
         "kind": "efs.gate.biomapper/1",
         "badge": "verified-humans",
-        "biomapperLog": "0x3f2B3E471b207475519989369d5E4F2cAbd0A39F"
+        "biomapperLog": "0x3f2B3E471b207475519989369d5E4F2cAbd0A39F",
+        "biomapperLogRuntimeCodeHash": "0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b",
+        "biomapperLogIs": {
+          "runtimeBytes": 2148,
+          "proxy": "EIP-1967",
+          "seen": {
+            "block": 17410219,
+            "implementation": "0xC952d69db3dD7926fE181B5012b444D86865016C",
+            "implementationRuntimeCodeHash": "0xdf9b5c559ac2f22f9f5188a2594901b54c9d88aa36675df37dfafde0b422780b",
+            "admin": "0x5eB55A8b564C2295b2E786F3A9bd9128950D2291"
+          },
+          "note": "the hash is of the proxy's own code; its admin can change the implementation, and the one seen at that block is recorded only so that a change can be noticed"
+        }
       },
       {
         "chainId": "any",
@@ -746,6 +758,7 @@
         "14853": {
           "chain": "Humanode Testnet 5",
           "biomapperLog": "0x3f2B3E471b207475519989369d5E4F2cAbd0A39F",
+          "biomapperLogRuntimeCodeHash": "0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b",
           "address": "0x4741486A36483d4DE6f42cd57F5FD9e712EA90E6",
           "runtime": "0x608060405234801561000f575f5ffd5b506004361061004a575f3560e01c806310f5e0141461004e57806362c754951461007657806385bf9f9b146100c2578063c872da3c146100d8575b5f5ffd5b61006161005c366004610287565b610121565b60405190151581526020015b60405180910390f35b61009d7f0000000000000000000000003f2b3e471b207475519989369d5e4f2cabd0a39f81565b60405173ffffffffffffffffffffffffffffffffffffffff909116815260200161006d565b6100ca6101f4565b60405190815260200161006d565b6101146040518060400160405280601481526020017f6566732e676174652e62696f6d61707065722f3100000000000000000000000081525081565b60405161006d91906102c9565b5f81808203610133575f9150506101ee565b6040517f35d12af500000000000000000000000000000000000000000000000000000000815273ffffffffffffffffffffffffffffffffffffffff8581166004830152602482018390527f0000000000000000000000003f2b3e471b207475519989369d5e4f2cabd0a39f16906335d12af590604401602060405180830381865afa1580156101c4573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906101e89190610332565b15159150505b92915050565b5f7f0000000000000000000000003f2b3e471b207475519989369d5e4f2cabd0a39f73ffffffffffffffffffffffffffffffffffffffff166314c78bba6040518163ffffffff1660e01b8152600401602060405180830381865afa15801561025e573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906102829190610332565b919050565b5f5f60408385031215610298575f5ffd5b823573ffffffffffffffffffffffffffffffffffffffff811681146102bb575f5ffd5b946020939093013593505050565b602081525f82518060208401525f5b818110156102f557602081860181015160408684010152016102d8565b505f6040828501015260407fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0601f83011684010191505092915050565b5f60208284031215610342575f5ffd5b505191905056",
           "runtimeCodeHash": "0xf97cb0177c5ed7c14b236eab632f27f0389d01f138ea6aef00fe8e58f5997b0c"

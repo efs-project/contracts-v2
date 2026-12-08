@@ -150,11 +150,13 @@ generation is the poll's `scope`, so the rule is fixed in the poll, not in the g
 when its chain, address and runtime code hash are on the list it ships; the labels are a courtesy. Addresses and
 code hashes are in the README and in `integrations/poll/artifacts/poll-artifacts.json` (`pins`).
 
-**Three rules for the reader that the contracts cannot enforce** (found in review; the README has the detail). The
-counter must be pinned by chain, address and code hash as well as the gate, because a poll file can name any
-contract as its counter. A node that says it is anvil or Hardhat is a rehearsal even with chain id 14853, because
-the same addresses and code then sit over a stand-in Biomapper. And the scope must be one of `BiomapperLog`'s real
-generations, with a note when it is not the current one.
+**Rules for the reader that the contracts cannot enforce** (found in review, then ruled by the PM on 2026-12-08;
+the SDK enforces them, the client shows the SDK's label; the README has the detail). "Verified humans" needs all
+of: the chain on the list; the counter pinned by address and code hash, because a poll file can name any contract
+as its counter; the gate pinned the same way; the code at `BiomapperLog` being Humanode's own proxy, by its code
+hash, so the stand-in at the same address never earns the badge; a node that does not say it is anvil or Hardhat;
+and a scope that is a real generation. The TEST gate always shows TEST, beside the result and on the vote button.
+Any other gate is a "custom gate": counts, and no claim about who voted. A failed read is unknown, with no badge.
 
 **What "unique humans" rests on.** One account, one vote is the counter's. One person, one account in a generation
 is Humanode's: the mock behaves so, the real contract's source is not public, and `BiomapperLog` is a proxy that

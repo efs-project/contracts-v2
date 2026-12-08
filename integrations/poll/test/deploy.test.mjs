@@ -17,13 +17,15 @@ const artifacts = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
 const T5 = artifacts.contracts.BiomapperGate.byChain[14853];
 const FACTORY = artifacts.factory.address.toLowerCase();
 const LOG = T5.biomapperLog.toLowerCase();
+// the real BiomapperLog's runtime, read from Testnet 5 with eth_getCode: public chain data
+const LOG_CODE = readFileSync(new URL("./fixtures/biomapperlog-14853.runtime.hex", import.meta.url), "utf8").trim();
 const NOBODY = `0x${"11".repeat(32)}`; // a constant, not a secret: the test's signer
 const LIVE = { live: true };
 const HUMANODE_FEE = 715_000n * 10n ** 9n;
 
 let server, url, node;
-const fresh = () => ({ chainId: 14853, client: "Frontier/v1.0", code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: "0x6000" }, latest: 0, pending: 0, balance: 10n ** 24n, baseFee: HUMANODE_FEE, raw: [], calls: [], receipt: null, onSend: null });
-const DEPLOYED = { [FACTORY]: FACTORY_RUNTIME(), [LOG]: "0x6000", [artifacts.contracts.GatedPoll.address.toLowerCase()]: artifacts.contracts.GatedPoll.runtime, [artifacts.contracts.TestGate.address.toLowerCase()]: artifacts.contracts.TestGate.runtime, [T5.address.toLowerCase()]: T5.runtime };
+const fresh = () => ({ chainId: 14853, client: "Frontier/v1.0", code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: LOG_CODE }, latest: 0, pending: 0, balance: 10n ** 24n, baseFee: HUMANODE_FEE, raw: [], calls: [], receipt: null, onSend: null });
+const DEPLOYED = { [FACTORY]: FACTORY_RUNTIME(), [LOG]: LOG_CODE, [artifacts.contracts.GatedPoll.address.toLowerCase()]: artifacts.contracts.GatedPoll.runtime, [artifacts.contracts.TestGate.address.toLowerCase()]: artifacts.contracts.TestGate.runtime, [T5.address.toLowerCase()]: T5.runtime };
 before(async () => {
   node = fresh();
   server = createServer((req, res) => {
@@ -194,10 +196,14 @@ test("refusals that read the chain: funds, pending transactions, factory, Biomap
   const go = { ...LIVE, fixedBaseFee: true };
   await refused("INSUFFICIENT_FUNDS", go, { env, set: { balance: 10n ** 18n } });
   await refused("PENDING", go, { env, set: { pending: 1 } });
-  await refused("NO_FACTORY", go, { env, set: { code: { [LOG]: "0x6000" } } });
-  await refused("BAD_FACTORY", go, { env, set: { code: { [FACTORY]: "0x6001", [LOG]: "0x6000" } } });
+  await refused("NO_FACTORY", go, { env, set: { code: { [LOG]: LOG_CODE } } });
+  await refused("BAD_FACTORY", go, { env, set: { code: { [FACTORY]: "0x6001", [LOG]: LOG_CODE } } });
   await refused("NO_BIOMAPPER", go, { env, set: { code: { [FACTORY]: FACTORY_RUNTIME() } } });
-  await refused("WRONG_CODE", go, { env, set: { code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: "0x6000", [artifacts.contracts.GatedPoll.address.toLowerCase()]: "0x6002" } } });
+  // code at BiomapperLog's address that is not Humanode's proxy (the local stand-in, say): refused on a network
+  const fake = await refused("BAD_BIOMAPPER", go, { env, set: { code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: "0x6000" } } });
+  assert.match(fake.error.message, /not 0x0ab98357/);
+  await refused("BAD_BIOMAPPER", { dryRun: true, owner: privateKeyToAccount(NOBODY).address, fixedBaseFee: true }, { set: { code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: "0x6000" } } });
+  await refused("WRONG_CODE", go, { env, set: { code: { [FACTORY]: FACTORY_RUNTIME(), [LOG]: LOG_CODE, [artifacts.contracts.GatedPoll.address.toLowerCase()]: "0x6002" } } });
   await refused("BAD_OPTION", { ...go, biomapperLog: "0x00000000000000000000000000000000000000AA" }, { env });
   await refused("NOT_DEPLOYED", { verifyOnly: true });
   await refused("BAD_OPTION", { dryRun: true, verifyOnly: true });
@@ -244,8 +250,18 @@ test("when the checks fail no deployment file is written", async () => {
     assert.equal(error?.code, "VERIFY_FAILED");
     assert.match(error.message, /was not written/);
     assert.ok(lines.some((l) => /already deployed, code hash matches/.test(l)));
-    assert.ok(lines.filter((l) => /^ {2}ok /.test(l)).length === 3, "the three code-hash checks should pass");
+    assert.equal(lines.filter((l) => /^ {2}ok /.test(l)).length, 4, "the three code-hash checks and the BiomapperLog pin should pass");
+    assert.ok(lines.some((l) => /^ {2}ok {3}BiomapperLog at .* is Humanode's proxy/.test(l)));
     assert.ok(!existsSync(join(out, MANIFEST)));
     assert.deepEqual(node.raw, []);
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test("the BiomapperLog pin is the hash of the code read from Testnet 5", () => {
+  assert.equal(keccak256(LOG_CODE), T5.biomapperLogRuntimeCodeHash);
+  const pin = artifacts.pins.gates.find((g) => g.chainId === 14853);
+  assert.equal(pin.biomapperLogRuntimeCodeHash, T5.biomapperLogRuntimeCodeHash);
+  assert.equal(pin.biomapperLogIs.runtimeBytes, (LOG_CODE.length - 2) / 2);
+  assert.equal(pin.address, T5.address);
+  assert.deepEqual(artifacts.pins.counters, [{ chainId: 14853, address: artifacts.contracts.GatedPoll.address, runtimeCodeHash: artifacts.contracts.GatedPoll.runtimeCodeHash }]);
 });

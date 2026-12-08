@@ -18,6 +18,16 @@ export const SALT = keccak256(stringToHex("efs.integrations.poll/1"));
 /** Humanode's BiomapperLog by chain id (https://docs.biomapper.hmnd.app/contract-addresses/), for the chains a gate
  *  is published for. Humanode mainnet (5234) is not one: nothing is planned there, and it has no Arachnid proxy. */
 export const BIOMAPPER_LOG = { 14853: "0x3f2B3E471b207475519989369d5E4F2cAbd0A39F" };
+/** What the real BiomapperLog is on the chain, read with eth_getCode and eth_getStorageAt (test/fixtures holds the
+ *  runtime). It is an EIP-1967 proxy: `runtimeCodeHash` is the proxy's own code, which is what tells it from the
+ *  local stand-in at the same address. The implementation behind it can be changed by the proxy's admin; the one
+ *  seen at `block` is recorded so that a reader can notice a change, not as something to require. */
+export const BIOMAPPER_LOG_PIN = {
+  14853: {
+    runtimeCodeHash: "0x0ab983579708e4fad917e40fe39d1bbb2d46f655090182bf2eff604aeba9642b", runtimeBytes: 2148, proxy: "EIP-1967",
+    seen: { block: 17410219, implementation: "0xC952d69db3dD7926fE181B5012b444D86865016C", implementationRuntimeCodeHash: "0xdf9b5c559ac2f22f9f5188a2594901b54c9d88aa36675df37dfafde0b422780b", admin: "0x5eB55A8b564C2295b2E786F3A9bd9128950D2291" },
+  },
+};
 export const CHAIN_NAMES = { 14853: "Humanode Testnet 5" };
 export const POLL_DOMAIN = keccak256(stringToHex("efs.integrations.GatedPoll.poll/1"));
 
@@ -74,7 +84,7 @@ export function build() {
   g.byChain = Object.fromEntries(Object.entries(BIOMAPPER_LOG).map(([chainId, log]) => {
     const initcode = concat([g.creation, encodeAbiParameters([{ type: "address" }], [log])]);
     const runtime = fillImmutables(g._runtime, g._refs, pad(log, { size: 32 }).toLowerCase());
-    return [chainId, { chain: CHAIN_NAMES[chainId], biomapperLog: log, address: create2(initcode), runtime, runtimeCodeHash: keccak256(runtime) }];
+    return [chainId, { chain: CHAIN_NAMES[chainId], biomapperLog: log, biomapperLogRuntimeCodeHash: BIOMAPPER_LOG_PIN[chainId].runtimeCodeHash, address: create2(initcode), runtime, runtimeCodeHash: keccak256(runtime) }];
   }));
   for (const c of Object.values(out)) { delete c._runtime; delete c._refs; }
 
@@ -97,10 +107,10 @@ export function build() {
     // all here with these runtime code hashes, and the node is that chain itself (a local chain can carry the same
     // chain id, addresses and code over a stand-in Biomapper). The TEST gate is the same code on every chain.
     pins: {
-      rule: "match chain id, address and runtime code hash, all three; a gate's KIND() is a courtesy and proves nothing",
+      rule: "\"verified-humans\" needs all of: the chain is listed here; the counter's address and runtime code hash match; the gate's address and runtime code hash match; the code at the gate's biomapperLog has biomapperLogRuntimeCodeHash (the local stand-in at that address does not); the node does not answer web3_clientVersion as anvil or Hardhat; the poll's scope is a generation of that BiomapperLog. A failed read is unknown, never a badge. A gate's KIND() is a courtesy and proves nothing.",
       counters: Object.keys(BIOMAPPER_LOG).map((chainId) => ({ chainId: Number(chainId), address: out.GatedPoll.address, runtimeCodeHash: out.GatedPoll.runtimeCodeHash })),
       gates: [
-        ...Object.entries(out.BiomapperGate.byChain).map(([chainId, g]) => ({ chainId: Number(chainId), address: g.address, runtimeCodeHash: g.runtimeCodeHash, kind: "efs.gate.biomapper/1", badge: "verified-humans", biomapperLog: g.biomapperLog })),
+        ...Object.entries(out.BiomapperGate.byChain).map(([chainId, g]) => ({ chainId: Number(chainId), address: g.address, runtimeCodeHash: g.runtimeCodeHash, kind: "efs.gate.biomapper/1", badge: "verified-humans", biomapperLog: g.biomapperLog, biomapperLogRuntimeCodeHash: BIOMAPPER_LOG_PIN[chainId].runtimeCodeHash, biomapperLogIs: { runtimeBytes: BIOMAPPER_LOG_PIN[chainId].runtimeBytes, proxy: BIOMAPPER_LOG_PIN[chainId].proxy, seen: BIOMAPPER_LOG_PIN[chainId].seen, note: "the hash is of the proxy's own code; its admin can change the implementation, and the one seen at that block is recorded only so that a change can be noticed" } })),
         { chainId: "any", address: out.TestGate.address, runtimeCodeHash: out.TestGate.runtimeCodeHash, kind: "efs.gate.TEST/1", badge: "test" },
       ],
     },

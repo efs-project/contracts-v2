@@ -240,7 +240,7 @@ const SEL = { generationsHead: "0x14c78bba" };
 
 /** Everything a reader relies on, read back from the chain. Returns the list of checks; throws VERIFY_FAILED with
  *  every failed one. */
-export async function verify({ rpc, artifacts, plan, biomapperLog, log = () => {} }) {
+export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null, log = () => {} }) {
   const checks = [];
   const check = (name, ok, got) => { checks.push({ name, ok: !!ok, ...(ok ? {} : { got: String(got).slice(0, 200) }) }); };
   const c = artifacts.contracts;
@@ -270,6 +270,11 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, log = () => {
   // the scope asked about is 32 fresh random bytes
   await attempt("TestGate.eligible", async () => { const v = await read(testGate.address, c.TestGate.abi, "eligible", [poll.address, `0x${randomBytes(32).toString("hex")}`]); check("TestGate.eligible is false in a scope nobody has used", v === false, v); });
 
+  // `logPin`: on a network, the hash of Humanode's own proxy; null on a rehearsal, where the stand-in is expected
+  const logCode = await rpc.call("eth_getCode", [biomapperLog, "latest"]);
+  const logHash = logCode === "0x" ? null : keccak256(logCode);
+  if (logPin) check(`BiomapperLog at ${biomapperLog} is Humanode's proxy: runtime code hash ${logPin}`, logHash === logPin, logHash ?? "no code");
+  else check(`BiomapperLog at ${biomapperLog} has code (a rehearsal: a stand-in is expected)`, logHash !== null, "no code");
   await attempt("BiomapperGate.KIND", async () => { const v = await read(bioGate.address, c.BiomapperGate.abi, "KIND"); check('BiomapperGate.KIND is "efs.gate.biomapper/1"', v === "efs.gate.biomapper/1", v); });
   await attempt("BiomapperGate.BIOMAPPER_LOG", async () => { const v = await read(bioGate.address, c.BiomapperGate.abi, "BIOMAPPER_LOG"); check(`BiomapperGate.BIOMAPPER_LOG is ${biomapperLog}`, getAddress(v) === biomapperLog, v); });
   let scope = null;
@@ -287,7 +292,7 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, log = () => {
   const failed = checks.filter((x) => !x.ok);
   for (const x of checks) log(`  ${x.ok ? "ok  " : "FAIL"} ${x.name}${x.ok ? "" : ` (got ${x.got})`}`);
   if (failed.length) fail("VERIFY_FAILED", `${failed.length} of ${checks.length} checks failed; ${MANIFEST} was not written:\n${failed.map((x) => `  ${x.name}: got ${x.got}`).join("\n")}`);
-  return { checks, scope };
+  return { checks, scope, logHash };
 }
 
 // ---- the run ----------------------------------------------------------------------------------------------------------
@@ -326,6 +331,9 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   if (keccak256(factoryCode) !== FACTORIES.arachnid.runtimeCodehash) fail("BAD_FACTORY", `the code at ${factory} is not Arachnid's deployment proxy (code hash ${keccak256(factoryCode)}). Nothing was sent.`);
   const logCode = await rpc.call("eth_getCode", [biomapperLog, "latest"]);
   if (logCode === "0x") fail("NO_BIOMAPPER", `BiomapperLog ${biomapperLog} has no code on chain ${chainId}${rehearsal ? ": install the stand-in first (node integrations/biomapper/standin/standin.mjs --rpc URL)" : ""}. Nothing was sent.`);
+  // on a network the code there must be Humanode's own proxy: a gate fixed to anything else is not a Biomapper gate
+  const logPin = pinned?.biomapperLogRuntimeCodeHash ?? null;
+  if (!rehearsal && keccak256(logCode) !== logPin) fail("BAD_BIOMAPPER", `the code at BiomapperLog ${biomapperLog} on chain ${chainId} has hash ${keccak256(logCode)}, not ${logPin}, the proxy this tool knows as Humanode's. Either this node is not ${NETWORKS[chainId].name} or Humanode replaced the contract. Nothing was sent: tell the contracts dev.`);
 
   // what is there already
   for (const s of plan) {
@@ -415,7 +423,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
 
   // verify what is on the chain, then write the manifest
   log("verify:");
-  const { checks, scope } = await verify({ rpc, artifacts, plan, biomapperLog, log });
+  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log });
   log(`verify: ${checks.length} checks passed`);
   result.checks = checks.length;
   if (o.dryRun) log("dry run: nothing was sent and no file was written");
@@ -439,7 +447,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
       contracts: {
         GatedPoll: entry(plan[0]),
         TestGate: entry(plan[1], { kind: "efs.gate.TEST/1", badge: "TEST: anyone can make any account eligible" }),
-        BiomapperGate: entry(plan[2], { kind: "efs.gate.biomapper/1", biomapperLog, badge: rehearsal ? "REHEARSAL: a local chain; the Biomapper behind this gate is a stand-in, whatever the chain id says" : "verified humans (Biomapper)" }),
+        BiomapperGate: entry(plan[2], { kind: "efs.gate.biomapper/1", biomapperLog, biomapperLogRuntimeCodeHash: logHash, biomapperLogIsHumanodes: !rehearsal && logHash === logPin, badge: rehearsal ? "REHEARSAL: a local chain; the Biomapper behind this gate is a stand-in, whatever the chain id says" : "verified humans (Biomapper)" }),
       },
       currentScope: { scope, readAtBlock: head, note: "BiomapperLog's current generation when this was verified; a poll file names the scope it counts in" },
       verified: { checks: checks.length, atBlock: head },

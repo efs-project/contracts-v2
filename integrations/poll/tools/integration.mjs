@@ -114,6 +114,10 @@ async function scenario(name, anvilArgs, deployArgs) {
     const still = await deploy({ ...base, verifyOnly: true }, { env: {}, log });
     assert.equal(still.checks, ran.checks, "someone could spoil the checks through the open TEST gate");
     assert.ok(existsSync(join(out, MANIFEST)));
+    // the stand-in sits at the real BiomapperLog's address, but its code is not Humanode's proxy: the pin tells them apart
+    assert.notEqual(manifest.contracts.BiomapperGate.biomapperLogRuntimeCodeHash, t5.biomapperLogRuntimeCodeHash, "the stand-in has the real proxy's code hash");
+    assert.equal(manifest.contracts.BiomapperGate.biomapperLogIsHumanodes, false);
+    assert.match(manifest.contracts.BiomapperGate.badge, /^REHEARSAL/);
     const deployGas = Object.fromEntries(["GatedPoll", "TestGate", "BiomapperGate"].map((k) => [k, manifest.contracts[k].transaction.gasUsed]));
 
     // a poll behind the Biomapper gate, in the current generation, with six choices (two storage words of counts)

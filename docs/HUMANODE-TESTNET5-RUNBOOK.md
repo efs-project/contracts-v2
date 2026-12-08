@@ -175,7 +175,7 @@ Check that you have the build this section was tested with:
 shasum -a 256 integrations/poll/artifacts/poll-artifacts.json release/release.json
 ```
 
-The first line must start with `471ea81c51bb756d8c6fca4b92590d1770e64e2e7002ae4c800ae4bf5cb31113` and the second with
+The first line must start with `c666977a1cae7b2da9000633305d732df1160560fc27ea94bfc1e54070fa527f` and the second with
 `e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81`. If either differs, stop and tell the contracts
 dev.
 
@@ -208,7 +208,7 @@ It prints the same lines, then one line for each contract ending in its gas, its
 transaction hash, then a list of checks. A good run ends with:
 
 ```text
-poll-deploy: verify: 18 checks passed
+poll-deploy: verify: 19 checks passed
 poll-deploy: wrote …/deploy-out/testnet5-poll/poll-deployment.json
 ```
 
@@ -222,6 +222,7 @@ command is safe to repeat as it is.
 | `PENDING` | A transaction of this account is still waiting. Wait, then run the same command again. |
 | `INSUFFICIENT_FUNDS` | Top the account up by the amount it names, run the same command again. |
 | `FEE_MOVED` | Humanode changed its fee during the run. Run the dry run again and read the new cost. |
+| `BAD_BIOMAPPER` | The contract at Biomapper's address is not the one this tool knows. Nothing was sent. Tell the contracts dev: Humanode may have replaced it. |
 | `REVERTED`, `WRONG_CODE`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | Do not retry. Send the output to the contracts dev. |
 
 What this deploys, why, and what a vote costs (about 65 HMND for the first vote in a poll) is in
