@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { stringToHex } from "viem";
-import { LOCATOR_MAX, SEED_VERSION, SWARM_FILE, filesExternalBody, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal, root } from "../deploy-plan.mjs";
+import { LOCATOR_MAX, README_FILE, SEED_FOLDER, SEED_VERSION, SWARM_FILE, filesExternalBody, keys, locatorRefusal, mediaTypeCanonical, mediaTypeRefusal, remoteLocator, root } from "../deploy-plan.mjs";
 import { carriesKey } from "../locator-key-shape.mjs";
 import { NEVER_PUBLISH_REASONS, cidV1, locatorSpelling, locatorVectors, sdkSupported } from "../locator-vectors.mjs";
 
@@ -191,7 +191,9 @@ test("the committed vectors: three classes, the bound in one place, and what the
 test("the seed has a Swarm file, directly after the web3:// one, and the sample deployment carries it", () => {
   const plan = json("deploy/plan.json");
   assert.equal(plan.seed.version, SEED_VERSION);
-  assert.deepEqual(plan.seed.files.map((f) => f.name), ["readme.txt", "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual(plan.seed.files.map((f) => f.name), [README_FILE.name, "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual([plan.seed.folder.name, README_FILE.name, plan.seed.files[0].length], [SEED_FOLDER, "README.md", Buffer.byteLength(README_FILE.text)], "the sample folder and its inline file");
+  assert.ok(!/0x[0-9a-fA-F]{8}/.test(README_FILE.text) && /^[\x0a\x20-\x7e]+$/.test(README_FILE.text), "plain ASCII words, and no object id: the library is seeded later");
   const seedSteps = plan.steps.filter((s) => s.id.startsWith("G22.")).map((s) => s.id);
   assert.deepEqual(seedSteps.slice(-2), ["G22.remote", "G22.swarm"]);
   assert.equal(plan.steps.at(-1).id, "G22.swarm", "the last step of the plan");
@@ -203,6 +205,24 @@ test("the seed has a Swarm file, directly after the web3:// one, and the sample 
   assert.deepEqual(locatorSpelling(stringToHex(kite.locator)), { class: "accepted", reason: null, canonical: kite.locator }, "the seed writes the canonical spelling");
   assert.equal(carriesKey(kite.locator), false);
   assert.equal(carriesKey(remote.locator), false);
+  // remote.txt names the deployment's own gateway on the plan's own chain, by a revision link, in the canonical
+  // spelling (the address in lowercase); the revision is published in remote.txt's step, before the location
+  assert.match(remote.locator, /^web3:\/\/0x[0-9a-f]{40}:[1-9][0-9]*\/~efs\/v\/0x[0-9a-f]{64}$/);
+  const revision = remote.locator.slice(-66);
+  assert.equal(remote.locator, remoteLocator({ gateway: plan.gateway.address, chainId: plan.chainId, revision }));
+  assert.equal(remote.locator, `${plan.gateway.urlBase.toLowerCase()}~efs/v/${revision}`, "under the gateway's own URL base");
+  assert.deepEqual(locatorSpelling(stringToHex(remote.locator)), { class: "accepted", reason: null, canonical: remote.locator }, "the seed writes the canonical spelling");
+  assert.equal(remoteLocator({ gateway: plan.gateway.address, chainId: 14853, revision }).split("/")[2], `${plan.gateway.address.toLowerCase()}:14853`, "the chain id is the deployment's, never a constant");
+  assert.throws(() => remoteLocator({ gateway: plan.gateway.address, chainId: 0, revision }));
+  const remoteStep = plan.steps.find((s) => s.id === "G22.remote");
+  const linked = remoteStep.bodies.findIndex((b, i) => Number(remoteStep.actions[i].kind) === 1 && keys.record(remoteStep.actions[i].typeId, b) === revision);
+  const location = remoteStep.bodies.findIndex((b) => b.includes(stringToHex(remote.locator).slice(2)));
+  assert.ok(linked > 0 && location > linked, "the revision the locator names is published in this step, before the location record");
+  assert.equal(remoteStep.actions[linked].typeId, remoteStep.actions.at(-4).typeId, "it is a files-root/1 record, as the HEAD revision is");
+  assert.equal(remoteStep.bodies[linked].slice(2, 66), remote.subjectId.slice(2), "of remote.txt's own subject");
+  assert.equal(BigInt(`0x${remoteStep.bodies[linked].slice(66, 130)}`), 0n, "form 0: the bytes inline");
+  assert.equal(Buffer.from(remoteStep.bodies[linked].slice(130), "hex").toString("utf8"), remote.text, "holding the text the location record claims");
+  assert.notEqual(revision, remote.headRecordId, "and it is not the HEAD: the HEAD is the location");
   // G22.swarm publishes the location and the file; the sentinel is referenced, not published again
   const swarm = plan.steps.at(-1);
   assert.deepEqual(swarm.actions.map((a) => a.kind), [1, 5, 1, 1, 3, 3]);
@@ -215,6 +235,6 @@ test("the seed has a Swarm file, directly after the web3:// one, and the sample 
   assert.equal(expected.records.filter((r) => r.id === kite.sentinelRecordId).length, 1, "the sentinel is listed once");
   assert.ok(expected.records.some((r) => r.id === kite.externalRecordId));
   const deployment = json("release/efs-deployment.json");
-  assert.deepEqual(deployment.capabilities.seedFiles, ["readme.txt", "big.bin", "remote.txt", "kite.txt"]);
+  assert.deepEqual(deployment.capabilities.seedFiles, [README_FILE.name, "big.bin", "remote.txt", "kite.txt"]);
   assert.equal(deployment.seed.files[3].externalRecordId, kite.externalRecordId);
 });

@@ -120,7 +120,7 @@ const READ_METHODS = [
 ];
 const SEND_METHODS = [...READ_METHODS, "eth_sendRawTransaction"];
 const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
-/** The steps of the sample seed (the folder docs/ and its four files): --no-seed leaves them out. The root folder
+/** The steps of the sample seed (the sample folder, humanode/ in this edition, and its four files): --no-seed leaves them out. The root folder
  *  (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
 export const isSampleFile = (id) => id.startsWith("G22.") && id !== "G22.root";
 
@@ -1627,7 +1627,7 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else out/ of this checkout. Any other RPC: only the
                              committed artifacts/ of this checkout (the default there), each unit checked against
                              release/release.json; another directory is refused before anything is fetched
-  --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
+  --seed | --no-seed         publish the sample folder and its files (default --seed); the root folder is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
   --replace                  with --resume: a transaction left pending (NOT_MINED) is not waited for; its step is

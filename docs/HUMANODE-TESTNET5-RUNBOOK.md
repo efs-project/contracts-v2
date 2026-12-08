@@ -2,8 +2,11 @@
 
 For James. You run this yourself, with your own key. No agent runs it and no agent sees the key.
 
-What you get at the end: EFS v2 (the Shanghai edition) on Humanode Testnet 5, with a root folder and a `docs/` folder
-of four sample files, checked against the chain, and one file to hand to the SDK and client sessions.
+What you get at the end: EFS v2 (the Shanghai edition) on Humanode Testnet 5, with a root folder and a
+`humanode/` folder in it, checked against the chain, and one file to hand to the SDK and client sessions.
+`humanode/` holds four files: `README.md`, which says the folder is the Humanode community library, and three
+samples of how EFS keeps a file (`big.bin` on this chain, `remote.txt` through a `web3://` link, `kite.txt` on
+Swarm).
 
 It takes about 20 minutes. Each command below is complete: copy it whole.
 
@@ -11,7 +14,7 @@ It takes about 20 minutes. Each command below is complete: copy it whole.
 
 | You need | Detail |
 |---|---|
-| Test HMND on the deploying account | The tool will not start with less than **102,361 HMND**. It expects to spend about **81,889 HMND**; the rest is its safety margin and stays in the account. |
+| Test HMND on the deploying account | The tool will not start with less than **102,976 HMND**. It expects to spend about **82,380 HMND**; the rest is its safety margin and stays in the account. |
 | The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
 | A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
 
@@ -21,8 +24,8 @@ Humanode's runtime and changed three times in autumn 2026. The dry run in step 3
 Amounts are in HMND; the tools print bare numbers or eHMND for the same unit.
 
 If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
-the four sample files. It needs 78,892 HMND and spends about 63,113. The sample files can be added later through the
-client, a file at a time.
+`humanode/` and its four files. It needs 78,892 HMND and spends about 63,113. The folder and its files can be added
+later through the client, a file at a time.
 
 The account that deploys becomes the owner of this EFS: it holds the upgrade controller and it signed the thirteen
 Type declarations. For a test network any account of yours will do. Do not use an account that holds anything you
@@ -36,6 +39,12 @@ git clone --branch fable/2026-12-04-shanghai-port https://github.com/efs-project
 
 ```bash
 cd ~/Code/EFS/contracts-v2-humanode
+```
+
+If that folder is already there from an earlier day, skip the clone and bring it up to date instead:
+
+```bash
+git pull --ff-only
 ```
 
 ```bash
@@ -98,9 +107,13 @@ Read these lines before going on:
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
 | `efs-deploy: plan 0x…` | `80 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 79 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
-| `efs-deploy: estimate 114,529,772 gas for 79 of 79 steps` | the expected cost and the balance required, in HMND |
+| `efs-deploy: estimate 115,216,784 gas for 79 of 79 steps` | the expected cost and the balance required, in HMND |
 | 80 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
+
+If the estimate line says 114,529,772 gas, or the last rows name `docs/` and not `humanode/`, your copy of the code
+is from before the sample folder changes of 2026-12-08: run `git pull --ff-only` in the folder and start again at
+step 1's check.
 
 If you see `NOT ENOUGH FUNDS`, the line says how much is missing. If you see `WOULD STOP`, do not go on: send the
 output to the contracts dev.
@@ -142,11 +155,11 @@ checks the whole deployment against the chain by itself. A good run ends with th
 
 ```text
 efs-deploy verify: OK — every address, runtime, describe() field, executionSet(), manifestHash(), Type id and seed row matches
-efs-deploy: 79 transactions, 114,5…,… gas, 81888.… at 715,000 gwei a gas …
+efs-deploy: 79 transactions, 115,2…,… gas, 82380.… at 715,000 gwei a gas …
 efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
 ```
 
-The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (739 checks). If that
+The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (741 checks). If that
 file exists, the deployment is complete and verified.
 
 ## 6. Read it back
@@ -267,7 +280,7 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
 - **Large transactions.** Humanode's own limit is 52 million gas per transaction by its runtime's rules, but the
   largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Three steps
   are larger: G19a (6.1 million, about 31,200 HMND into the run), and the two halves of the 20 KB sample file
-  (12.6 and 5.9 million, about 65,300 HMND in). If a large step is not taken into a block, the run stops with
+  (12.6 and 5.9 million, about 65,600 HMND in). If a large step is not taken into a block, the run stops with
   `NOT_MINED` and everything before it stays valid. With `--no-seed` only G19a is above 5.3 million.
 - **A new account sending at all.** Step 4 proves that for 2,991 HMND.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
@@ -277,15 +290,27 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
 
 ## What was rehearsed
 
-- The whole plan on a local Humanode-shaped chain, with this tool and these flags: 79 transactions, 114,529,772 gas,
-  739 checks passed.
+- The whole plan on a local Humanode-shaped chain, with this tool and these flags: 79 transactions, 115,216,784 gas,
+  741 checks passed (2026-12-08, with the sample folder changes below).
 - This runbook's own sequence there: the dry run, the first transaction alone, the resume to the end, the read-back
   (which sent nothing).
 - Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-06, and again 2026-12-08):
   the chain, the factory and the fee answered as the table in step 3 says.
 - On 2026-12-08 another agent, given only this runbook and fresh clones, ran it word for word on such a local
   chain: 79 transactions, 114,529,748 gas, 739 checks, and the read-back sent nothing. It also pressed Ctrl-C
-  part-way (after step G11.8) and ran step 5 again: the run went on from there and nothing was sent twice.
+  part-way (after step G11.8) and ran step 5 again: the run went on from there and nothing was sent twice. That
+  was before the sample folder changes below, which is why its figures are a little lower.
+- The sample folder was changed twice on 2026-12-08, after that run:
+  - `remote.txt` used to point at chain 31337 and the zero address, so no client could read it. It now points at
+    this deployment's own `web3://` gateway on this chain, and the check at the end of step 5 follows that link and
+    compares what comes back (two more checks, 741 in all).
+  - The folder is `humanode/`, where it was `docs/`, and its first file is `README.md`, where it was an 18-byte
+    `readme.txt`. The README says the folder is the Humanode community library and names the two collections. It
+    holds no link to them: their ids do not exist until the library is seeded, and that seed prints the links.
+
+  Three steps cost more for these: the whole run is 687,012 gas (about 491 HMND) above the earlier figure. Steps 3
+  to 6 were run again after both changes: the dry run, the first transaction alone, the resume to the end and the
+  read-back, which sent nothing.
 
 ## Notes for the agents
 
@@ -302,7 +327,7 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   then this tool with `--rpc http://127.0.0.1:<port>`, `--artifacts artifacts` and the other flags of step 5 without
   the long one. The tool details are in `tools/RELEASE.md`, "The network deployer". A local run differs from the
   steps above in three ways:
-  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 102,361 a full run asks for.
+  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 102,976 a full run asks for.
   - `--artifacts artifacts`: on a local chain the tool reads `out/` unless told, and stops with
     `ARTIFACTS: … out does not exist`, exit 5. On a network it reads the committed `artifacts/` by itself and
     refuses any other folder.
