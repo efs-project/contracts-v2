@@ -820,8 +820,11 @@ What the walk reads, one `Selection` per level from `LensReader.resolveManyAt`:
 - One call with the whole list resolves each level first and then walks up: the path decides before trust does. For
   the other order, trust before path, the SDK resolves each author's column separately. `Ideas.md` leaves that
   choice per kind of setting, and it is not ruled.
-- Checked: a lone negative PROPERTY at a topic is admitted and is a measured row of the gas model. Not tested here:
-  reading it back through `resolveManyAt` at a shared path. The statuses are from the reader's code and interface.
+- Checked: a lone negative PROPERTY at a topic is admitted and is a measured row of the gas model.
+- Tested: the whole table above, in one `resolveManyAt` call over `/humanode/projects`, `/humanode` and an untouched
+  place, and the RELEASE that takes the block back (`test/readers/SharedPaths.t.sol`,
+  `test_a_setting_block_at_a_path_reads_back_as_MASKED`, on branch `fable/2026-12-08-settings-block-test`; it goes to
+  `main` with the next batch of tests). `UNKNOWN` is from the reader's code, not from this test.
 
 ### 10.7 Three more corrections
 
