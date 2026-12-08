@@ -18,6 +18,8 @@ It takes about 20 minutes. Each command below is complete: copy it whole.
 The HMND figures are at Humanode's base fee of 715,000 gwei, read from the chain on 2026-12-06. That fee is set by
 Humanode's runtime and changed three times in autumn 2026. The dry run in step 3 prints the figure for the day.
 
+Amounts are in HMND; the tools print bare numbers or eHMND for the same unit.
+
 If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
 the four sample files. It needs 78,892 HMND and spends about 63,113. The sample files can be added later through the
 client, a file at a time.
@@ -35,6 +37,13 @@ git clone --branch fable/2026-12-04-shanghai-port https://github.com/efs-project
 ```bash
 cd ~/Code/EFS/contracts-v2-humanode
 ```
+
+```bash
+node --version
+```
+
+It must print `v24.21.0`. If it prints anything else, run `fnm use` in this folder and check again: this runbook
+was tested with that version.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -83,12 +92,14 @@ Read these lines before going on:
 
 | Line starts with | It should say |
 |---|---|
+| `efs-deploy: NOTE: Humanode Testnet 5: --factory arachnid.` | This comes first on every run and is expected. It says these addresses cannot be reproduced on Humanode mainnet, which does not matter for a Testnet 5 preview. |
 | `efs-deploy: chain 14853 (Humanode Testnet 5)` | block gas limit 60,000,000, tx gas cap 30,000,000 |
 | `efs-deploy: factory arachnid 0x4e59…956C` | `= pinned` at the end |
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
-| `efs-deploy: plan 0x…` | 80 steps, and the ledger address and realm id this deployment will have |
+| `efs-deploy: plan 0x…` | `80 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 79 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
 | `efs-deploy: estimate 114,529,772 gas for 79 of 79 steps` | the expected cost and the balance required, in HMND |
+| 80 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
 
 If you see `NOT ENOUGH FUNDS`, the line says how much is missing. If you see `WOULD STOP`, do not go on: send the
@@ -141,8 +152,10 @@ file exists, the deployment is complete and verified.
 ## 6. Read it back
 
 Run the command of step 5 again, exactly as it is. Everything is already on the chain, so it sends nothing. It
-reads the deployment back from the chain and checks it again. It should end with the same `verify: OK` line and
-exit without an error. You can run this at any later time as a health check; it costs nothing.
+reads the deployment back from the chain, checks it again and writes `efs-deployment.json` again. Every address and
+id in the file stays the same; only the block it was checked at (`chain.atBlock`) moves, and the base fee if
+Humanode changed it. It should end with the same `verify: OK` line and exit without an error. You can run this at
+any later time as a health check; it costs nothing.
 
 ## 7. Hand it over
 
@@ -222,6 +235,7 @@ command is safe to repeat as it is.
 | `PENDING` | A transaction of this account is still waiting. Wait, then run the same command again. |
 | `INSUFFICIENT_FUNDS` | Top the account up by the amount it names, run the same command again. |
 | `FEE_MOVED` | Humanode changed its fee during the run. Run the dry run again and read the new cost. |
+| `NO_BIOMAPPER` | The node shows no contract at Biomapper's address. Nothing was sent. Check that `--rpc` and `--chain-id` are as written above, wait a few minutes and run the dry run again. If it says the same, tell the contracts dev. |
 | `BAD_BIOMAPPER` | The contract at Biomapper's address is not the one this tool knows. Nothing was sent. Tell the contracts dev: Humanode may have replaced it. |
 | `REVERTED`, `WRONG_CODE`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | Do not retry. Send the output to the contracts dev. |
 
@@ -240,7 +254,7 @@ Never delete `deploy-out/testnet5/` and never drop `--resume` after step 4.
 
 | It printed | What it means | What to do |
 |---|---|---|
-| `NODE_UNREACHABLE`, or the terminal closed, or the Mac slept | The connection was lost. Nothing is known about the last transaction yet. | Run step 5 again. |
+| `NODE_UNREACHABLE`, or the terminal closed, or the Mac slept, or you pressed Ctrl-C (which prints nothing) | The run was cut off. Nothing is known about the last transaction yet. | Run step 5 again. |
 | `FUNDS` | The account holds less than the remaining steps need. The line says how much is missing. | Top the account up, run step 5 again. |
 | `NOT_MINED` | A transaction was accepted by the node but no block took it within 3 minutes. | Wait a few minutes and run step 5 again: it first looks for that transaction. If it stops the same way twice, send the output to the contracts dev. |
 | `BASE_FEE_MOVED` | Humanode changed its base fee during the run. | Run step 5 again: it reads the new fee and prints the new cost. Check the balance still covers it. |
@@ -257,8 +271,9 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   `NOT_MINED` and everything before it stays valid. With `--no-seed` only G19a is above 5.3 million.
 - **A new account sending at all.** Step 4 proves that for 2,991 HMND.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
-  14853, the same fixed fee and block size). The gas figures are the EVM's and should match closely; a limit that
-  only Humanode has can only show on Humanode.
+  14853, the same block size, the same fee at the start). The gas figures are the EVM's and should match closely; a
+  limit that only Humanode has can only show on Humanode. The local chain does not hold the fee, so the HMND figures
+  here are the measured gas at 715,000 gwei, not HMND that a rehearsal paid.
 
 ## What was rehearsed
 
@@ -266,8 +281,11 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   739 checks passed.
 - This runbook's own sequence there: the dry run, the first transaction alone, the resume to the end, the read-back
   (which sent nothing).
-- Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-06): the chain, the factory
-  and the fee answered as the table in step 3 says.
+- Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-06, and again 2026-12-08):
+  the chain, the factory and the fee answered as the table in step 3 says.
+- On 2026-12-08 another agent, given only this runbook and fresh clones, ran it word for word on such a local
+  chain: 79 transactions, 114,529,748 gas, 739 checks, and the read-back sent nothing. It also pressed Ctrl-C
+  part-way (after step G11.8) and ran step 5 again: the run went on from there and nothing was sent twice.
 
 ## Notes for the agents
 
@@ -280,6 +298,18 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   `network-deployment`. Sign from the latest block's base fee, not from the manifest's value: the fee moves with
   runtime upgrades.
 - A local chain of the same shape, for work before the real deployment exists:
-  `anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`, then this tool with
-  `--rpc http://127.0.0.1:<port>` and the same flags without the long one. The tool details are in
-  `tools/RELEASE.md`, "The network deployer".
+  `anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000 --balance 10000000`,
+  then this tool with `--rpc http://127.0.0.1:<port>`, `--artifacts artifacts` and the other flags of step 5 without
+  the long one. The tool details are in `tools/RELEASE.md`, "The network deployer". A local run differs from the
+  steps above in three ways:
+  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 102,361 a full run asks for.
+  - `--artifacts artifacts`: on a local chain the tool reads `out/` unless told, and stops with
+    `ARTIFACTS: … out does not exist`, exit 5. On a network it reads the committed `artifacts/` by itself and
+    refuses any other folder.
+  - `--key-file`: a file that holds one of anvil's public test keys. Never James's key file; an agent does not read
+    it.
+- anvil cannot hold a fixed base fee: `--base-fee` sets only the first block's, and it falls from there (to about
+  36 gwei by block 79 in the rehearsal of 2026-12-08). A local run carries over the gas figures only, not the HMND
+  paid.
+- Before a local run of section 8: `node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:<port>`.
+  It installs a stand-in BiomapperLog at Humanode's address; without it the poll tool stops with `NO_BIOMAPPER`.
