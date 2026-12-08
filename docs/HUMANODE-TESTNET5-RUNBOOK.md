@@ -343,6 +343,7 @@ already live is only checked.
 | `NODE_UNREACHABLE`, `NOT_MINED`, `PENDING`, or the terminal closed | The run was cut off, or a transaction is still waiting. | Wait a few minutes and run step C again. |
 | `BALANCE` | The account holds less than the run needs. The line says how much. | Top the account up, run step C again. |
 | `STATE_MISMATCH` | The file given with `--deployment` is not the Realm's current one (an upgrade happened after it was written). | Use the file of the last upgrade. |
+| `NOT_IDLE` | A large save or a build is half-way through on the ledger. Nothing was sent. | Wait until it has finished, then run step C again. |
 | `WOULD_REVERT`, `TX_REVERTED`, `CODE_MISMATCH`, `FAILED: … checks`, or anything else | A real problem. | Do not retry. Send the output to the contracts dev. A reverted `activate` leaves the Realm unchanged. |
 
 ### After an upgrade, the deploy command is finished
@@ -363,6 +364,9 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
 - No fix exists yet, so the rehearsal swapped in the same code at new addresses (`--salt`). The steps and the gas
   are those of a real fix of the same size; the new code itself is what a real fix adds, and its own tests cover it.
 - Not rehearsed: anything on Testnet 5 itself. There is no deployment there yet.
+- Not rehearsed: a real Humanode node (the rehearsal chain is a local one with Humanode's fee and rules), and an
+  upgrade while people are saving. A save signed before the switch and mined after it is refused, and the person
+  saves again with the new file. Pick a quiet moment and tell the people using the site first.
 
 ## Notes for the agents
 
