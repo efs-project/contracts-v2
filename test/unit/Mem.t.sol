@@ -3,12 +3,15 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {Mem} from "efs-target/Mem.sol";
+import {Target} from "efs-target/Target.sol";
 
-/// @notice `Mem.copy` against a byte-at-a-time reference (docs/SHANGHAI-PORT.md §2): every length from 0 to 96 and
+/// @notice The build target's `Mem.copy` (`efs-target/Mem.sol`: `compat/impl/MemMcopy.sol` on prague,
+///         `compat/impl/MemLoop.sol` on shanghai) against a byte-at-a-time reference: every length from 0 to 96 and
 ///         a 10,000-byte buffer, at several alignments of source and destination, with canaries on both sides of
 ///         the destination; a fuzz test over length, alignments and contents; and the two overlap cases, the one
 ///         it handles (the destination at or below the source) and the one it does not (the destination inside the
-///         source, which is why every call site says its regions do not overlap).
+///         source, which is why every call site says its regions do not overlap). The two implementations against
+///         each other: `test/compat/MemDifferential.t.sol` (default target only).
 contract MemTest is Test {
     uint256 internal constant PAD = 96; // canary bytes before and after the destination
 
@@ -164,9 +167,10 @@ contract MemTest is Test {
         }
     }
 
-    /// The case `Mem.copy` does NOT handle, shown so that nobody takes it for a memmove: with the destination
-    /// inside `(src, src + length)` the forward copy reads bytes it has already overwritten. `MCOPY` would move
-    /// the bytes correctly; no call site of this library has such a pair (each says why).
+    /// The case the loop does NOT handle, shown so that nobody takes `Mem.copy` for a memmove: with the destination
+    /// inside `(src, src + length)` the forward copy reads bytes it has already overwritten. `MCOPY` (the prague
+    /// target's implementation) moves the bytes correctly, so on that target this asserts the move; a caller may rely
+    /// on neither, and no call site of this library has such a pair (each says why).
     function test_overlap_with_the_destination_inside_the_source_is_not_a_move() public pure {
         bytes memory buf = _fill(260, "overlap/up");
         bytes memory memmove = bytes.concat(buf);
@@ -175,6 +179,10 @@ contract MemTest is Test {
             memmove[80 + i] = snapshot[40 + i];
         }
         _copy(buf, 80, buf, 40, 100);
+        if (Target.HAS_MCOPY) {
+            assertEq(keccak256(buf), keccak256(memmove), "MCOPY is a memmove");
+            return;
+        }
         assertTrue(keccak256(buf) != keccak256(memmove), "a forward copy is not a memmove");
         // what it does instead: the first 40 bytes repeat, word by word
         for (uint256 i; i < 100; ++i) {
@@ -191,7 +199,7 @@ contract MemTest is Test {
         Mem.copy(type(uint256).max - 31, type(uint256).max - 63, 0); // no read, no write, no memory growth
     }
 
-    /// The cost, logged for docs/SHANGHAI-PORT.md: gas per word of a long copy and of the kernel's 24-word Effect.
+    /// The cost on this target: gas per word of a long copy and of the kernel's 24-word Effect.
     function test_cost_per_word() public {
         bytes memory source = _fill(32 * 1_000, "cost/source");
         bytes memory arena = new bytes(32 * 1_000);

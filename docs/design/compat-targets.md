@@ -102,22 +102,49 @@ Two changes to the port's code, both small and both consensus-level:
 A useful property follows: the storage lock is zero between calls, so a chain that later gains
 the opcodes can move to the default target by an ordinary upgrade.
 
-## 4. Type ids
+## 4. Type ids, and the code that enters them
 
-- A Type id takes the rule's runtime code hash and nothing about its address
-  (`TypeRegistry.sol:194`), so it does not depend on the factory or the chain.
-- The 13 rules compile to the same bytes for Shanghai and Prague today (the port's finding; the
-  13 Type ids are equal on main, the port and their merge-base).
-- **Check:** the release tool compares every rule's runtime bytes across targets and refuses to
-  write a release if any differ.
-- If a future rule cannot hold this (solc picks `MCOPY` for a byte copy inside it), the remedy is
-  to build the rules once at the oldest target and use those bytes on every chain. I would not
-  build that until the check first fails.
+**Rule (a permanent choice, `docs/ONE-WAY-DOORS.md`).** Code whose hash enters a chain-free id is
+built once, at the oldest supported target, and is the same bytes on every chain. Everything else
+is built per target.
+
+What enters a Type id (`TypeRegistry.sol:193-194`: `Keys.typeId(Keys.shape(descriptor), refs,
+h.ruleCodehash)`, and the descriptor carries `ruleCodehash` and `auxHash`):
+
+| Grade | Hash in the id | Whose code | Held equal by |
+|---|---|---|---|
+| NATIVE | the rule's runtime code hash, and its creation code hash (`auxHash`) | the 13 rules | this repo: `compat/id-code.json` |
+| STRUCTURAL | the wrapper's runtime code hash (`w.codehash == h.ruleCodehash`, `TypeRegistry.sol:236`) | `DescribedTypeRule`, each wrapper version | this repo: `compat/id-code.json` |
+| CUSTOM | the wrapper's runtime code hash, and the custom rule's (`auxHash`) | the wrapper, and a third party's rule | the wrapper: this repo. The custom rule: its author (below) |
+
+A record id is `Keys.record(typeId, body)`, so it follows the Type id and nothing else.
+
+Not in any chain-free id, by design: the binding id of a CUSTOM Type (`TypeRegistry._bindingId`
+takes `block.chainid` and the registry's address, so a CUSTOM Type needs one binding signature per
+chain and keeps one Type id), the Realm id, the execution set, the descriptor blob's address, and
+every kernel and periphery unit.
+
+- **Measured (2026-12-09, the seam build):** the 13 rules and `DescribedTypeRule` have equal
+  runtime AND creation code on the two targets (`DescribedTypeRule`: 6,611 B, no `0x5e` byte at
+  all). So building the wrapper for the oldest target costs nothing on the default target today:
+  it is the same bytes.
+- No wrapper is deployed by today's release (`WRAPPER_V1` is the zero address in the plan), so no
+  STRUCTURAL or CUSTOM Type exists anywhere yet. The rule binds the day one is activated.
+- **Check:** `tools/checks.mjs` and the release tool compare runtime and creation code of every
+  unit in `compat/id-code.json` across targets and refuse if any differ. The released bytes of
+  these units are the oldest target's build.
+- **Test:** `test/compat/DescribedIds.t.sol` registers one STRUCTURAL and one CUSTOM Type from a
+  fixed signed declaration and asserts pinned Type ids and record ids; the same pinned values on
+  every target's run.
+- If a future change makes solc pick a newer opcode in one of these units under the default
+  profile, the check fails and the remedy is in the source (or a per-file compiler setting), never
+  a second id.
 - **Freeze-list item: equal Type ids down to Shanghai; a chain without `PUSH0` gets other ids.**
   This becomes permanent at the freeze.
-- A third party's rule that uses a newer opcode registers on a newer chain and reverts on an older
-  one. I propose to document this and not police it on chain, since a refusal would be a limit on
-  modern chains for the sake of old ones.
+- A third party's custom rule is its author's code: to keep one Type id on every chain they must
+  deploy the same runtime bytes everywhere, which means building for the oldest chain they want
+  to reach. A rule that uses a newer opcode registers on a newer chain and reverts on an older
+  one. This is documented and not policed on chain (the PM's condition 4).
 
 ## 5. Build and CI matrix
 

@@ -14,6 +14,7 @@ import {RealmInit, ComponentSet, ActivationSet} from "../../src/interfaces/ILedg
 import {ILedgerControl} from "../../src/interfaces/ILedgerControl.sol";
 import {ExecutionSets} from "./ExecutionSets.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {Target} from "efs-target/Target.sol";
 
 /// @notice Test-only deployer for the kernel vertical: the three delegates, the implementation, the
 ///         Transparent proxy (its ProxyAdmin owned by `controller`) and the genesis `initialize`, then a
@@ -74,13 +75,28 @@ library KernelDeploy {
     }
 
     /// The fee schedule the suites run under, a key of gas/model.json `profiles` and of test/vectors/floor-plan.json
-    /// and gas-schedules.json `schedules`: "amsterdam" under `FOUNDRY_PROFILE=amsterdam`; otherwise the EVM version's
-    /// own, "shanghai" (the default profile: the release bytes, docs/SHANGHAI-PORT.md) or "prague" (the same source
-    /// built with `FOUNDRY_EVM_VERSION=prague`). Shanghai's storage prices are Prague's, so `s1Limits()` is the same
-    /// on both.
+    /// and gas-schedules.json `schedules`, by build target (`efs-target/Target.sol`, docs/design/compat-targets.md
+    /// §2): the `shanghai` target runs under "shanghai"; the `prague` target under "prague", or "amsterdam" under
+    /// `FOUNDRY_PROFILE=amsterdam` (the default target's bytes at Glamsterdam prices, as on main). Only the three pairs
+    /// prague/prague, prague/amsterdam and shanghai/shanghai exist; anything else is refused. Shanghai's storage
+    /// prices are Prague's, so `s1Limits()` is the same on both.
     function schedule() internal view returns (string memory) {
+        bool shanghai = keccak256(bytes(Target.NAME)) == keccak256("shanghai");
+        string memory evm = VM.getEvmVersion();
+        if (shanghai) {
+            require(!_amsterdam(), "KernelDeploy: shanghai/amsterdam is not a target/schedule pair");
+            require(
+                keccak256(bytes(evm)) == keccak256("shanghai"),
+                "KernelDeploy: the shanghai target runs on shanghai"
+            );
+            return "shanghai";
+        }
         if (_amsterdam()) return "amsterdam";
-        return keccak256(bytes(VM.getEvmVersion())) == keccak256("shanghai") ? "shanghai" : "prague";
+        require(
+            keccak256(bytes(evm)) == keccak256("prague"),
+            "KernelDeploy: the prague target runs on prague"
+        );
+        return "prague";
     }
 
     /// Deploys everything and initializes the proxy; `controller` becomes the ProxyAdmin owner and the

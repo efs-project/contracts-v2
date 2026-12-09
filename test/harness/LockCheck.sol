@@ -5,9 +5,10 @@ import {Layout} from "../../src/core/layout/Layout.sol";
 import {Phase} from "../../src/interfaces/Results.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 
-/// @notice The invariant of the Shanghai port (docs/SHANGHAI-PORT.md): the publication lock is one word of
-///         ordinary storage, so after every call that returns, and after every refused call, the word is zero and
-///         the phase is IDLE. A word left set would lock the Realm for good. The shared execute helpers of the
+/// @notice The lock invariant on every build target (`efs-target/Lock.sol`, docs/design/compat-targets.md): after
+///         every call that returns, and after every refused call, the publication lock's word is zero and the phase
+///         is IDLE. Where the target keeps the word in ordinary storage a word left set would lock the Realm for good;
+///         where it keeps it in transient storage the kernel clears it all the same. The shared execute helpers of the
 ///         suites call `assertClear` after each `execute`, so every test that goes through them checks it;
 ///         `test/invariant/LockInvariant.t.sol` checks it over random call sequences.
 /// @dev Two view calls on the ledger. A helper that measures with `vm.lastFrameGas()` calls it after reading the

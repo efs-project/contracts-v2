@@ -152,7 +152,8 @@ contract DescribedTypeRuleTest is DescribedRealm {
         bytes32 t0 = _register(_structural(_bytesFields(), 1));
         bytes32 other = _register(_structural(_bytesFields(), 1));
         // The eight fields in two halves: one `bytes.concat` of all eight no longer fits the stack when the
-        // compiler targets Shanghai (it copies each part with a loop where it had MCOPY; docs/SHANGHAI-PORT.md).
+        // compiler targets Shanghai (it copies each part with a loop where it has no MCOPY; the shanghai target,
+        // docs/design/compat-targets.md).
         // The bytes are the same.
         bytes memory fields = bytes.concat(
             _f(1, DescribedCodec.KIND_REF32, 0, 32, 0, 0, t0),

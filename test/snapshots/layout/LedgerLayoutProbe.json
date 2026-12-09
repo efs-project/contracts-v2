@@ -5,63 +5,63 @@
       "label": "probe_realm",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(RealmStorage)61_storage"
+      "type": "t_struct(RealmStorage)101_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_counters",
       "offset": 0,
       "slot": "18",
-      "type": "t_struct(CountersStorage)82_storage"
+      "type": "t_struct(CountersStorage)122_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_records",
       "offset": 0,
       "slot": "19",
-      "type": "t_struct(RecordsStorage)118_storage"
+      "type": "t_struct(RecordsStorage)158_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_subjects",
       "offset": 0,
       "slot": "21",
-      "type": "t_struct(SubjectsStorage)142_storage"
+      "type": "t_struct(SubjectsStorage)182_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_admissions",
       "offset": 0,
       "slot": "22",
-      "type": "t_struct(AdmissionsStorage)184_storage"
+      "type": "t_struct(AdmissionsStorage)224_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_publications",
       "offset": 0,
       "slot": "23",
-      "type": "t_struct(PublicationsStorage)256_storage"
+      "type": "t_struct(PublicationsStorage)296_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_bindings",
       "offset": 0,
       "slot": "25",
-      "type": "t_struct(BindingsStorage)311_storage"
+      "type": "t_struct(BindingsStorage)351_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_principals",
       "offset": 0,
       "slot": "28",
-      "type": "t_struct(PrincipalsStorage)334_storage"
+      "type": "t_struct(PrincipalsStorage)374_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
       "label": "probe_revisions",
       "offset": 0,
       "slot": "29",
-      "type": "t_struct(RevisionsStorage)419_storage"
+      "type": "t_struct(RevisionsStorage)459_storage"
     }
   ],
   "types": {
@@ -89,40 +89,40 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint256,t_uint48)"
     },
-    "t_mapping(t_bytes32,t_struct(HeadRow)287_storage)": {
+    "t_mapping(t_bytes32,t_struct(HeadRow)327_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct LedgerStorage.HeadRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(HeadRow)287_storage"
+      "value": "t_struct(HeadRow)327_storage"
     },
-    "t_mapping(t_bytes32,t_struct(PositionCell)295_storage)": {
+    "t_mapping(t_bytes32,t_struct(PositionCell)335_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct LedgerStorage.PositionCell)",
       "numberOfBytes": "32",
-      "value": "t_struct(PositionCell)295_storage"
+      "value": "t_struct(PositionCell)335_storage"
     },
-    "t_mapping(t_bytes32,t_struct(PrincipalRow)327_storage)": {
+    "t_mapping(t_bytes32,t_struct(PrincipalRow)367_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct LedgerStorage.PrincipalRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(PrincipalRow)327_storage"
+      "value": "t_struct(PrincipalRow)367_storage"
     },
-    "t_mapping(t_bytes32,t_struct(RecordCell)105_storage)": {
+    "t_mapping(t_bytes32,t_struct(RecordCell)145_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct LedgerStorage.RecordCell)",
       "numberOfBytes": "32",
-      "value": "t_struct(RecordCell)105_storage"
+      "value": "t_struct(RecordCell)145_storage"
     },
-    "t_mapping(t_bytes32,t_struct(SubjectCell)135_storage)": {
+    "t_mapping(t_bytes32,t_struct(SubjectCell)175_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct LedgerStorage.SubjectCell)",
       "numberOfBytes": "32",
-      "value": "t_struct(SubjectCell)135_storage"
+      "value": "t_struct(SubjectCell)175_storage"
     },
     "t_mapping(t_uint256,t_bytes32)": {
       "encoding": "mapping",
@@ -131,26 +131,26 @@
       "numberOfBytes": "32",
       "value": "t_bytes32"
     },
-    "t_mapping(t_uint256,t_struct(AdmissionRow)177_storage)": {
+    "t_mapping(t_uint256,t_struct(AdmissionRow)217_storage)": {
       "encoding": "mapping",
       "key": "t_uint256",
       "label": "mapping(uint256 => struct LedgerStorage.AdmissionRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(AdmissionRow)177_storage"
+      "value": "t_struct(AdmissionRow)217_storage"
     },
-    "t_mapping(t_uint256,t_struct(EvidenceCell)243_storage)": {
+    "t_mapping(t_uint256,t_struct(EvidenceCell)283_storage)": {
       "encoding": "mapping",
       "key": "t_uint256",
       "label": "mapping(uint256 => struct LedgerStorage.EvidenceCell)",
       "numberOfBytes": "32",
-      "value": "t_struct(EvidenceCell)243_storage"
+      "value": "t_struct(EvidenceCell)283_storage"
     },
-    "t_mapping(t_uint256,t_struct(RevisionRow)412_storage)": {
+    "t_mapping(t_uint256,t_struct(RevisionRow)452_storage)": {
       "encoding": "mapping",
       "key": "t_uint256",
       "label": "mapping(uint256 => struct LedgerStorage.RevisionRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(RevisionRow)412_storage"
+      "value": "t_struct(RevisionRow)452_storage"
     },
     "t_mapping(t_uint256,t_uint48)": {
       "encoding": "mapping",
@@ -159,13 +159,13 @@
       "numberOfBytes": "32",
       "value": "t_uint48"
     },
-    "t_struct(AdmissionRow)177_storage": {
+    "t_struct(AdmissionRow)217_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.AdmissionRow",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 156,
+          "astId": 196,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "kind",
           "offset": 0,
@@ -173,7 +173,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 158,
+          "astId": 198,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "leaf",
           "offset": 1,
@@ -181,7 +181,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 160,
+          "astId": 200,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "publication",
           "offset": 2,
@@ -189,7 +189,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 162,
+          "astId": 202,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "bindingOrdinal",
           "offset": 8,
@@ -197,7 +197,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 164,
+          "astId": 204,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "expectedRevision",
           "offset": 14,
@@ -205,7 +205,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 166,
+          "astId": 206,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "prevAdmission",
           "offset": 20,
@@ -213,7 +213,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 168,
+          "astId": 208,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "withdrawn",
           "offset": 26,
@@ -221,7 +221,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 170,
+          "astId": 210,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "policyRowOrStrength",
           "offset": 27,
@@ -229,7 +229,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 172,
+          "astId": 212,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "roleRow",
           "offset": 29,
@@ -237,7 +237,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 174,
+          "astId": 214,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "targetKind",
           "offset": 31,
@@ -245,7 +245,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 176,
+          "astId": 216,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "a",
           "offset": 0,
@@ -254,36 +254,36 @@
         }
       ]
     },
-    "t_struct(AdmissionsStorage)184_storage": {
+    "t_struct(AdmissionsStorage)224_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.AdmissionsStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 183,
+          "astId": 223,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "rows",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint256,t_struct(AdmissionRow)177_storage)"
+          "type": "t_mapping(t_uint256,t_struct(AdmissionRow)217_storage)"
         }
       ]
     },
-    "t_struct(BindingsStorage)311_storage": {
+    "t_struct(BindingsStorage)351_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.BindingsStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 301,
+          "astId": 341,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "heads",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(HeadRow)287_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(HeadRow)327_storage)"
         },
         {
-          "astId": 305,
+          "astId": 345,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "bindingPosition",
           "offset": 0,
@@ -291,22 +291,22 @@
           "type": "t_mapping(t_uint256,t_bytes32)"
         },
         {
-          "astId": 310,
+          "astId": 350,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "positions",
           "offset": 0,
           "slot": "2",
-          "type": "t_mapping(t_bytes32,t_struct(PositionCell)295_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(PositionCell)335_storage)"
         }
       ]
     },
-    "t_struct(CountersStorage)82_storage": {
+    "t_struct(CountersStorage)122_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.CountersStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 75,
+          "astId": 115,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "admissions",
           "offset": 0,
@@ -314,7 +314,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 77,
+          "astId": 117,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "records",
           "offset": 6,
@@ -322,7 +322,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 79,
+          "astId": 119,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "bindings",
           "offset": 12,
@@ -330,7 +330,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 81,
+          "astId": 121,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "publications",
           "offset": 18,
@@ -339,13 +339,13 @@
         }
       ]
     },
-    "t_struct(EvidenceCell)243_storage": {
+    "t_struct(EvidenceCell)283_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.EvidenceCell",
       "numberOfBytes": "416",
       "members": [
         {
-          "astId": 198,
+          "astId": 238,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "author",
           "offset": 0,
@@ -353,7 +353,7 @@
           "type": "t_address"
         },
         {
-          "astId": 200,
+          "astId": 240,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "proofKind",
           "offset": 20,
@@ -361,7 +361,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 202,
+          "astId": 242,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "principalKind",
           "offset": 21,
@@ -369,7 +369,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 204,
+          "astId": 244,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "v",
           "offset": 22,
@@ -377,7 +377,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 206,
+          "astId": 246,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "leafCount",
           "offset": 23,
@@ -385,7 +385,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 208,
+          "astId": 248,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "firstAdmission",
           "offset": 24,
@@ -393,7 +393,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 210,
+          "astId": 250,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "flags",
           "offset": 30,
@@ -401,7 +401,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 212,
+          "astId": 252,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "nonce",
           "offset": 0,
@@ -409,7 +409,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 214,
+          "astId": 254,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "deadline",
           "offset": 6,
@@ -417,7 +417,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 216,
+          "astId": 256,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "basisBlock",
           "offset": 14,
@@ -425,7 +425,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 218,
+          "astId": 258,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "revision",
           "offset": 20,
@@ -433,7 +433,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 220,
+          "astId": 260,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "verifierProfile",
           "offset": 24,
@@ -441,7 +441,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 222,
+          "astId": 262,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "principalId",
           "offset": 0,
@@ -449,7 +449,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 224,
+          "astId": 264,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "intentDigest",
           "offset": 0,
@@ -457,7 +457,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 226,
+          "astId": 266,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "actionsHash",
           "offset": 0,
@@ -465,7 +465,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 228,
+          "astId": 268,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "acceptanceProfile",
           "offset": 0,
@@ -473,7 +473,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 230,
+          "astId": 270,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexObligations",
           "offset": 0,
@@ -481,7 +481,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 232,
+          "astId": 272,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "readSetHash",
           "offset": 0,
@@ -489,7 +489,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 234,
+          "astId": 274,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "witness0",
           "offset": 0,
@@ -497,7 +497,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 236,
+          "astId": 276,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "witness1",
           "offset": 0,
@@ -505,7 +505,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 238,
+          "astId": 278,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "submitter",
           "offset": 0,
@@ -513,7 +513,7 @@
           "type": "t_address"
         },
         {
-          "astId": 240,
+          "astId": 280,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "authorityId",
           "offset": 0,
@@ -521,7 +521,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 242,
+          "astId": 282,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "authEpoch",
           "offset": 0,
@@ -530,13 +530,13 @@
         }
       ]
     },
-    "t_struct(HeadRow)287_storage": {
+    "t_struct(HeadRow)327_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.HeadRow",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 270,
+          "astId": 310,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "state",
           "offset": 0,
@@ -544,7 +544,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 272,
+          "astId": 312,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "revision",
           "offset": 1,
@@ -552,7 +552,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 274,
+          "astId": 314,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "admission",
           "offset": 7,
@@ -560,7 +560,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 276,
+          "astId": 316,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "targetKind",
           "offset": 13,
@@ -568,7 +568,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 278,
+          "astId": 318,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "prevAdmission",
           "offset": 14,
@@ -576,7 +576,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 280,
+          "astId": 320,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "bindingOrdinal",
           "offset": 20,
@@ -584,7 +584,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 282,
+          "astId": 322,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "notAfter",
           "offset": 26,
@@ -592,7 +592,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 284,
+          "astId": 324,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "strength",
           "offset": 30,
@@ -600,7 +600,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 286,
+          "astId": 326,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "target",
           "offset": 0,
@@ -609,13 +609,13 @@
         }
       ]
     },
-    "t_struct(Limits)753_storage": {
+    "t_struct(Limits)805_storage": {
       "encoding": "inplace",
       "label": "struct Limits",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 720,
+          "astId": 772,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxActions",
           "offset": 0,
@@ -623,7 +623,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 722,
+          "astId": 774,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBody",
           "offset": 2,
@@ -631,7 +631,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 724,
+          "astId": 776,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxRefs",
           "offset": 6,
@@ -639,7 +639,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 726,
+          "astId": 778,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadSetPrincipals",
           "offset": 7,
@@ -647,7 +647,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 728,
+          "astId": 780,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadSetPositions",
           "offset": 9,
@@ -655,7 +655,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 730,
+          "astId": 782,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxWitness",
           "offset": 10,
@@ -663,7 +663,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 732,
+          "astId": 784,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxTransitionBlocks",
           "offset": 12,
@@ -671,7 +671,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 734,
+          "astId": 786,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "inlineWordMax",
           "offset": 16,
@@ -679,7 +679,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 736,
+          "astId": 788,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "witnessRetention",
           "offset": 18,
@@ -687,7 +687,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 738,
+          "astId": 790,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBindsPerPublication",
           "offset": 19,
@@ -695,7 +695,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 740,
+          "astId": 792,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBodyBytesPerPublication",
           "offset": 21,
@@ -703,7 +703,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 742,
+          "astId": 794,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxFreshSlotsPerPublication",
           "offset": 25,
@@ -711,7 +711,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 744,
+          "astId": 796,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadIds",
           "offset": 29,
@@ -719,7 +719,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 746,
+          "astId": 798,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadCount",
           "offset": 0,
@@ -727,7 +727,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 748,
+          "astId": 800,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "floorFreshGas",
           "offset": 2,
@@ -735,7 +735,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 750,
+          "astId": 802,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "floorRewriteGas",
           "offset": 6,
@@ -743,7 +743,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 752,
+          "astId": 804,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "kernelTail",
           "offset": 10,
@@ -752,13 +752,13 @@
         }
       ]
     },
-    "t_struct(PositionCell)295_storage": {
+    "t_struct(PositionCell)335_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.PositionCell",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 290,
+          "astId": 330,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "purpose",
           "offset": 0,
@@ -766,7 +766,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 292,
+          "astId": 332,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "subject",
           "offset": 0,
@@ -774,7 +774,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 294,
+          "astId": 334,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "role",
           "offset": 0,
@@ -783,13 +783,13 @@
         }
       ]
     },
-    "t_struct(PrincipalRow)327_storage": {
+    "t_struct(PrincipalRow)367_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.PrincipalRow",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 324,
+          "astId": 364,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "nonce",
           "offset": 0,
@@ -797,7 +797,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 326,
+          "astId": 366,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "viewMutationVersion",
           "offset": 6,
@@ -806,36 +806,36 @@
         }
       ]
     },
-    "t_struct(PrincipalsStorage)334_storage": {
+    "t_struct(PrincipalsStorage)374_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.PrincipalsStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 333,
+          "astId": 373,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "rows",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(PrincipalRow)327_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(PrincipalRow)367_storage)"
         }
       ]
     },
-    "t_struct(PublicationsStorage)256_storage": {
+    "t_struct(PublicationsStorage)296_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.PublicationsStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 249,
+          "astId": 289,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "evidence",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint256,t_struct(EvidenceCell)243_storage)"
+          "type": "t_mapping(t_uint256,t_struct(EvidenceCell)283_storage)"
         },
         {
-          "astId": 255,
+          "astId": 295,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "publicationAt",
           "offset": 0,
@@ -844,13 +844,13 @@
         }
       ]
     },
-    "t_struct(RealmStorage)61_storage": {
+    "t_struct(RealmStorage)101_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.RealmStorage",
       "numberOfBytes": "576",
       "members": [
         {
-          "astId": 7,
+          "astId": 47,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "realmId",
           "offset": 0,
@@ -858,7 +858,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 9,
+          "astId": 49,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "realmOrigin",
           "offset": 0,
@@ -866,7 +866,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 11,
+          "astId": 51,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "realmSalt",
           "offset": 0,
@@ -874,7 +874,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 13,
+          "astId": 53,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "genesisChainId",
           "offset": 0,
@@ -882,7 +882,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 15,
+          "astId": 55,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "acceptedChainId",
           "offset": 8,
@@ -890,7 +890,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 17,
+          "astId": 57,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "revision",
           "offset": 16,
@@ -898,7 +898,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 19,
+          "astId": 59,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "frozen",
           "offset": 20,
@@ -906,7 +906,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 21,
+          "astId": 61,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "controller",
           "offset": 0,
@@ -914,7 +914,7 @@
           "type": "t_address"
         },
         {
-          "astId": 23,
+          "astId": 63,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "executionProfileId",
           "offset": 20,
@@ -922,7 +922,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 25,
+          "astId": 65,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "capabilities",
           "offset": 22,
@@ -930,7 +930,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 27,
+          "astId": 67,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "genesisExecutionProfileId",
           "offset": 24,
@@ -938,7 +938,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 29,
+          "astId": 69,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "registry",
           "offset": 0,
@@ -946,7 +946,7 @@
           "type": "t_address"
         },
         {
-          "astId": 31,
+          "astId": 71,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "index",
           "offset": 0,
@@ -954,7 +954,7 @@
           "type": "t_address"
         },
         {
-          "astId": 33,
+          "astId": 73,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexGeneration",
           "offset": 20,
@@ -962,7 +962,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 35,
+          "astId": 75,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "executionSet",
           "offset": 0,
@@ -970,7 +970,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 37,
+          "astId": 77,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "layoutId",
           "offset": 0,
@@ -978,7 +978,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 39,
+          "astId": 79,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "domainSeparator",
           "offset": 0,
@@ -986,7 +986,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 41,
+          "astId": 81,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexObligations",
           "offset": 0,
@@ -994,7 +994,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 43,
+          "astId": 83,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "steward",
           "offset": 0,
@@ -1002,7 +1002,7 @@
           "type": "t_address"
         },
         {
-          "astId": 45,
+          "astId": 85,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "limitsProfileId",
           "offset": 0,
@@ -1010,15 +1010,15 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 48,
+          "astId": 88,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "limits",
           "offset": 0,
           "slot": "13",
-          "type": "t_struct(Limits)753_storage"
+          "type": "t_struct(Limits)805_storage"
         },
         {
-          "astId": 50,
+          "astId": 90,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "transitionTarget",
           "offset": 0,
@@ -1026,7 +1026,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 52,
+          "astId": 92,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "transitionDeadline",
           "offset": 4,
@@ -1034,7 +1034,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 54,
+          "astId": 94,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "transitionLastTarget",
           "offset": 10,
@@ -1042,7 +1042,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 56,
+          "astId": 96,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "transitionCooldownUntil",
           "offset": 14,
@@ -1050,7 +1050,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 58,
+          "astId": 98,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "readerDirectory",
           "offset": 0,
@@ -1058,7 +1058,7 @@
           "type": "t_address"
         },
         {
-          "astId": 60,
+          "astId": 100,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "noticePrincipal",
           "offset": 0,
@@ -1067,13 +1067,13 @@
         }
       ]
     },
-    "t_struct(RecordCell)105_storage": {
+    "t_struct(RecordCell)145_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.RecordCell",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 96,
+          "astId": 136,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "typeId",
           "offset": 0,
@@ -1081,7 +1081,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 98,
+          "astId": 138,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "firstAdmission",
           "offset": 0,
@@ -1089,7 +1089,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 100,
+          "astId": 140,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "length",
           "offset": 6,
@@ -1097,7 +1097,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 102,
+          "astId": 142,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "occurrences",
           "offset": 10,
@@ -1105,7 +1105,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 104,
+          "astId": 144,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "carrierKind",
           "offset": 16,
@@ -1114,21 +1114,21 @@
         }
       ]
     },
-    "t_struct(RecordsStorage)118_storage": {
+    "t_struct(RecordsStorage)158_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.RecordsStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 111,
+          "astId": 151,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "cells",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(RecordCell)105_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(RecordCell)145_storage)"
         },
         {
-          "astId": 117,
+          "astId": 157,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "bodyWords",
           "offset": 0,
@@ -1137,13 +1137,13 @@
         }
       ]
     },
-    "t_struct(RevisionRow)412_storage": {
+    "t_struct(RevisionRow)452_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.RevisionRow",
       "numberOfBytes": "800",
       "members": [
         {
-          "astId": 348,
+          "astId": 388,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "activationBlock",
           "offset": 0,
@@ -1151,7 +1151,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 350,
+          "astId": 390,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "admissionHigh",
           "offset": 6,
@@ -1159,7 +1159,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 352,
+          "astId": 392,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "publicationHigh",
           "offset": 12,
@@ -1167,7 +1167,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 354,
+          "astId": 394,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "activationTimestamp",
           "offset": 18,
@@ -1175,7 +1175,7 @@
           "type": "t_uint40"
         },
         {
-          "astId": 356,
+          "astId": 396,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "flags",
           "offset": 23,
@@ -1183,7 +1183,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 358,
+          "astId": 398,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "executionProfileId",
           "offset": 25,
@@ -1191,7 +1191,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 360,
+          "astId": 400,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "capabilities",
           "offset": 27,
@@ -1199,7 +1199,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 362,
+          "astId": 402,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "executionSet",
           "offset": 0,
@@ -1207,7 +1207,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 364,
+          "astId": 404,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "ledgerImpl",
           "offset": 0,
@@ -1215,7 +1215,7 @@
           "type": "t_address"
         },
         {
-          "astId": 366,
+          "astId": 406,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "acceptedChainId",
           "offset": 20,
@@ -1223,7 +1223,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 368,
+          "astId": 408,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "ledgerImplCodehash",
           "offset": 0,
@@ -1231,7 +1231,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 370,
+          "astId": 410,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "registryImpl",
           "offset": 0,
@@ -1239,7 +1239,7 @@
           "type": "t_address"
         },
         {
-          "astId": 372,
+          "astId": 412,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "registryImplCodehash",
           "offset": 0,
@@ -1247,7 +1247,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 374,
+          "astId": 414,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "index",
           "offset": 0,
@@ -1255,7 +1255,7 @@
           "type": "t_address"
         },
         {
-          "astId": 376,
+          "astId": 416,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexGeneration",
           "offset": 20,
@@ -1263,7 +1263,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 378,
+          "astId": 418,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexCodehash",
           "offset": 0,
@@ -1271,7 +1271,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 380,
+          "astId": 420,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "indexManifestHash",
           "offset": 0,
@@ -1279,7 +1279,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 382,
+          "astId": 422,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "ingress",
           "offset": 0,
@@ -1287,7 +1287,7 @@
           "type": "t_address"
         },
         {
-          "astId": 384,
+          "astId": 424,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "ingressCodehash",
           "offset": 0,
@@ -1295,7 +1295,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 386,
+          "astId": 426,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "applyDelegate",
           "offset": 0,
@@ -1303,7 +1303,7 @@
           "type": "t_address"
         },
         {
-          "astId": 388,
+          "astId": 428,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "applyCodehash",
           "offset": 0,
@@ -1311,7 +1311,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 390,
+          "astId": 430,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "controller",
           "offset": 0,
@@ -1319,7 +1319,7 @@
           "type": "t_address"
         },
         {
-          "astId": 392,
+          "astId": 432,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "controllerCodehash",
           "offset": 0,
@@ -1327,7 +1327,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 394,
+          "astId": 434,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "controllerOwner",
           "offset": 0,
@@ -1335,7 +1335,7 @@
           "type": "t_address"
         },
         {
-          "astId": 396,
+          "astId": 436,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "steward",
           "offset": 0,
@@ -1343,7 +1343,7 @@
           "type": "t_address"
         },
         {
-          "astId": 398,
+          "astId": 438,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "layoutId",
           "offset": 0,
@@ -1351,7 +1351,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 400,
+          "astId": 440,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "verifierProfilesRoot",
           "offset": 0,
@@ -1359,7 +1359,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 402,
+          "astId": 442,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "migrationHash",
           "offset": 0,
@@ -1367,7 +1367,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 404,
+          "astId": 444,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "dependencyRoot",
           "offset": 0,
@@ -1375,7 +1375,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 406,
+          "astId": 446,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "limitsProfileId",
           "offset": 0,
@@ -1383,15 +1383,15 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 409,
+          "astId": 449,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "limits",
           "offset": 0,
           "slot": "22",
-          "type": "t_struct(Limits)753_storage"
+          "type": "t_struct(Limits)805_storage"
         },
         {
-          "astId": 411,
+          "astId": 451,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "noticePrincipal",
           "offset": 0,
@@ -1400,28 +1400,28 @@
         }
       ]
     },
-    "t_struct(RevisionsStorage)419_storage": {
+    "t_struct(RevisionsStorage)459_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.RevisionsStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 418,
+          "astId": 458,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "rows",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint256,t_struct(RevisionRow)412_storage)"
+          "type": "t_mapping(t_uint256,t_struct(RevisionRow)452_storage)"
         }
       ]
     },
-    "t_struct(SubjectCell)135_storage": {
+    "t_struct(SubjectCell)175_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.SubjectCell",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 132,
+          "astId": 172,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "createAdmission",
           "offset": 0,
@@ -1429,7 +1429,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 134,
+          "astId": 174,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "creatorKind",
           "offset": 6,
@@ -1438,18 +1438,18 @@
         }
       ]
     },
-    "t_struct(SubjectsStorage)142_storage": {
+    "t_struct(SubjectsStorage)182_storage": {
       "encoding": "inplace",
       "label": "struct LedgerStorage.SubjectsStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 141,
+          "astId": 181,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "cells",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(SubjectCell)135_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(SubjectCell)175_storage)"
         }
       ]
     },

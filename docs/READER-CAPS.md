@@ -39,7 +39,7 @@ Kinds: "Realm limit" is a value in the Realm's `Limits` (`src/interfaces/Limits.
 | 10 | `headStates` | `src/readers/LedgerViews.sol:267` | `maxReadIds` | keys per call | revert `E_RESERVED(31, n)` | Realm limit | Same as #8. |
 | 11 | `headsAt` accounts | `src/readers/LedgerViews.sol:301` | `maxReadIds`, and 255 | lens width | `LIMIT_EXCEEDED`, no heads | Realm limit and ABI type | Lens width. See #36. |
 | 12 | `bindingCells`, `lensRule`, `authorHeads` | `src/readers/LedgerViews.sol:578` (used at `:387`, `:428`, `:534`) | `maxReadIds` | entries per call; in `lensRule` also lens width | `LIMIT_EXCEEDED` on every entry | Realm limit | Same as #8. |
-| 13 | `headSnapshots` | `src/readers/LedgerViews.sol:343-345` | 64 accounts, 4 positions, 256 heads | the shape of a write guard | revert `E_READSET_SHAPE(1, 2 or 5)` | Realm limits (write side) | Keep. It must mirror the write guard. |
+| 13 | `headSnapshots` | `src/readers/LedgerViews.sol:343-345` | 64 accounts, 128 positions, 256 heads | the shape of a write guard | revert `E_READSET_SHAPE(1, 2 or 5)` | Realm limits (write side) | Keep. It must mirror the write guard. |
 | 14 | `historyAt` `maxHops` | `src/readers/LedgerViews.sol:696`, `:721` | the caller's `uint16` | history rows walked | `History.UNKNOWN`, the same value a fault gets | caller argument | Already caller-chosen. Publish a default, name the stop, allow a resume. |
 | 15 | `LensReader.MAX_PRINCIPALS` | `src/readers/LensReader.sol:53`, `:613` | 64 | lens width | `LIMIT_EXCEEDED` | reader constant | Lens width. See #36. |
 | 16 | `MAX_COORDINATES` | `src/readers/LensReader.sol:55`, `:285` | 64 | coordinates per `resolveManyAt` | `LIMIT_EXCEEDED` on every selection | reader constant | Meets (split). Drop at the next redeploy. |
@@ -181,7 +181,7 @@ These enter validity and gas that a writer pays. They are inside the execution s
 
 | Limit | Where | Value | Note |
 |---|---|---|---|
-| read-set guard: accounts, positions, heads | `src/core/LedgerIngress.sol:268-271` | 64, 4, 256 | revert `E_READSET_SHAPE`. Worst case 256 × 2 × 2,100 = about 1.08M gas per guarded write (computed). Shares `maxReadCount` with #5 and #6. |
+| read-set guard: accounts, positions, heads | `src/core/LedgerIngress.sol:268-271` | 64, 128, 256 | revert `E_READSET_SHAPE`. Worst case 256 × 2 × 2,100 = about 1.08M gas per guarded write (computed). Shares `maxReadCount` with #5 and #6. |
 | actions per publication | `src/core/LedgerControl.sol:156-158` | at most 64, hard | replay depends on it |
 | record body | `src/core/LedgerIngress.sol:587` | `maxBody` 8,192 B | shares the value with #3 and #4; meant to be raised on cheaper chains (`src/profiles/FilesProfile.sol:34`) |
 | index replay and build budgets | `src/index/RealmIndex.sol:659-660`, `:769` | `maxFacts` at most 64; the caller's | state-changing; already caller-chosen where it can be |

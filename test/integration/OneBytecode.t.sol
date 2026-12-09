@@ -3,18 +3,17 @@ pragma solidity 0.8.37;
 
 import {Vm} from "forge-std/Vm.sol";
 import {KernelFixture} from "../harness/KernelFixture.sol";
-import {KernelDeploy} from "../harness/KernelDeploy.sol";
+import {Target} from "efs-target/Target.sol";
 import {LockCheck} from "../harness/LockCheck.sol";
 import {Action} from "../../src/interfaces/Actions.sol";
 
-/// @notice One bytecode on every chain (docs/SHANGHAI-PORT.md "The decision"): the release bytes are compiled for
-///         Shanghai, and the same bytes run under the rules of every later fork. This suite runs one publication of
-///         the Shanghai build under Shanghai's rules and again, from the same state, under Cancun's, Prague's and
-///         Osaka's (`vm.setEvmVersion`), and asserts the gas is the same to the unit: those forks price every opcode
-///         the bytes use as Shanghai does. So what gas/model.json's `shanghai` rows say is what the release bytes
-///         cost on a Prague chain too.
-/// @dev Runs only on the default profile (the Shanghai build). Under `FOUNDRY_EVM_VERSION=prague` and the amsterdam
-///      profile the bytes are another compile, and the suite skips.
+/// @notice The `shanghai` target's bytes cost the same under every later fork's rules (docs/design/compat-targets.md
+///         §2): this suite runs one publication of the Shanghai build under Shanghai's rules and again, from the same
+///         state, under Cancun's, Prague's and Osaka's (`vm.setEvmVersion`), and asserts the gas is the same to the
+///         unit: those forks price every opcode the bytes use as Shanghai does. So a `shanghai/shanghai` gas figure is
+///         what those bytes cost on a later chain too, should one run them.
+/// @dev Runs only on the `shanghai` target (`FOUNDRY_PROFILE=shanghai`). On the `prague` target the bytes use
+///      transient storage and MCOPY, which Shanghai's rules do not have, and the suite skips.
 contract OneBytecodeTest is KernelFixture {
     function _publication(bytes32 tag) internal pure returns (Action[] memory a, bytes[] memory b) {
         bytes memory body = abi.encode("one-bytecode/body", tag);
@@ -49,7 +48,7 @@ contract OneBytecodeTest is KernelFixture {
     }
 
     function test_the_shanghai_bytes_cost_the_same_under_every_later_forks_rules() public {
-        if (keccak256(bytes(KernelDeploy.schedule())) != keccak256("shanghai")) {
+        if (Target.HAS_MCOPY || Target.LOCK_IS_TRANSIENT) {
             vm.skip(true);
             return;
         }

@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
+import {Target} from "efs-target/Target.sol";
 import {GuardBase} from "../unit/ingress/GuardBase.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {BaseIndexDouble, IndexDoubleCore} from "../harness/doubles/IndexDoubles.sol";
@@ -48,7 +49,7 @@ contract LockObservingIndex is BaseIndexDouble {
     }
 }
 
-/// @notice The handler of the lock invariant (docs/SHANGHAI-PORT.md): the guard fixture (capabilities b0 and b1, so
+/// @notice The handler of the lock invariant (`efs-target/Lock.sol`, docs/design/compat-targets.md): the guard fixture (capabilities b0 and b1, so
 ///         guarded and signed publications are live) with one external function per kind of call. After every
 ///         inner call, admitted or refused, it reads the lock word; a nonzero word is counted in `violations`,
 ///         never reverted on, so a run that ignores handler reverts cannot hide it.
@@ -399,9 +400,10 @@ contract LockHandler is GuardBase {
     }
 }
 
-/// @notice The invariant of the publication lock in ordinary storage (docs/SHANGHAI-PORT.md): the lock word is zero
-///         and the phase IDLE after every call that returns. With transient storage a missed clear healed at the end
-///         of the transaction; with ordinary storage it would lock the Realm for good, so this is checked after
+/// @notice The invariant of the publication lock on every build target (`efs-target/Lock.sol`,
+///         docs/design/compat-targets.md): the lock word is zero and the phase IDLE after every call that returns.
+///         With transient storage (the prague target) a missed clear heals at the end of the transaction; with
+///         ordinary storage (`compat/impl/LockStorage.sol`) it would lock the Realm for good, so this is checked after
 ///         every call of a random sequence: publications of every action kind, guarded and unguarded, signed, by a
 ///         contract principal and by key principals; refused calls caught with `try`; publications that run out of
 ///         gas at a random point; control calls; re-entry from a rule, from the index's prefix callback and from
@@ -458,7 +460,9 @@ contract LockInvariantTest is Test {
 
     /// The same handler walked once in a fixed order, so the suite proves that every kind of call it names does
     /// land (an invariant run that only ever saw refusals would prove nothing), and that a publication holds the
-    /// lock while it runs: the word a callback reads through `exttload` is the stored word, nonzero, phase APPLYING.
+    /// lock while it runs: the word a callback reads through `exttload` is nonzero, phase APPLYING, and is the
+    /// stored word where the target keeps the lock in storage; where it keeps it in transient storage the storage
+    /// slot stays zero (reserved, never written).
     function test_every_kind_of_call_lands_and_leaves_the_lock_clear() public {
         handler.publish(1);
         handler.reuse(0);
@@ -491,13 +495,21 @@ contract LockInvariantTest is Test {
         assertGt(landed[13], 0, "the transition was begun and aborted");
         assertGe(handler.refused(), 5 + 3 + 2, "the refused calls were refused");
 
-        // the observing index: the lock is held, in storage, while a publication runs
+        // the observing index: the lock is held while a publication runs
         handler.useIndex(1);
         handler.batch(9 << 8);
         LockObservingIndex seen = handler.observer();
         assertEq(seen.prefixCallsSeen(), 3, "one prefix callback per action");
         assertTrue(seen.prefixWord() != 0, "a callback reads a nonzero lock word");
-        assertEq(seen.prefixWord(), seen.prefixWordBySload(), "exttload reads storage");
+        if (Target.LOCK_IS_TRANSIENT) {
+            assertEq(
+                seen.prefixWordBySload(),
+                0,
+                "the storage slot stays zero: the lock is not in storage on this target"
+            );
+        } else {
+            assertEq(seen.prefixWord(), seen.prefixWordBySload(), "exttload reads storage");
+        }
         assertEq(seen.prefixPhase(), Phase.APPLYING);
         assertEq(
             uint8(uint256(seen.prefixWord())), Phase.APPLYING, "the phase is the word's low byte"

@@ -48,9 +48,11 @@ const PROBES = {
   BitmapStoreLayoutProbe: { section: "index", fields: { probe_bitmap: "efs.index.store.bitmap" } },
   GenerationLayoutProbe: { section: "index", fields: { probe_gen: "efs.index.gen" } },
 };
-// Reserved ledger namespaces and the publication lock have no struct; they are part of the manifest. The lock is
-// one word of ordinary storage, packed by hand in LedgerStorage._packLock (docs/SHANGHAI-PORT.md: it was transient
-// storage, EIP-1153, until the Shanghai port; the manifest said `transient: true` then, so the layout id moved).
+// Reserved ledger namespaces and the publication lock have no struct; they are part of the manifest. The lock is one
+// word, packed by hand in LedgerStorage._packLock, at its ERC-7201 root in both spaces: transient storage where the
+// build target has EIP-1153, else ordinary storage (efs-target/Lock.sol, docs/design/compat-targets.md §3). Its
+// manifest entry is the same for every target, so one layout id serves them all (it said `transient: true` before the
+// targets existed, so the layout id moved once).
 const RESERVED = { "efs.ledger.source": "reserved (S4 SourceEvidence)", "efs.ledger.staging": "reserved (stage-then-commit)" };
 const LOCK = "efs.ledger.lock";
 
@@ -185,7 +187,7 @@ function emitStructUnpackers(prefix, flat) {
 }
 for (const [id, ns] of Object.entries(manifest.namespaces)) {
   const NS = C(id);
-  P(`    // ---- ${id}${ns.reserved ? " (" + ns.reserved + ")" : id === LOCK ? " (the publication lock: one word of ordinary storage, packed by LedgerStorage._packLock)" : ` — ${ns.struct}, ${ns.slots} slot(s)`}`);
+  P(`    // ---- ${id}${ns.reserved ? " (" + ns.reserved + ")" : id === LOCK ? " (the publication lock: one word, transient where the build target has EIP-1153, else storage at this root; packed by LedgerStorage._packLock)" : ` — ${ns.struct}, ${ns.slots} slot(s)`}`);
   P(`    bytes32 internal constant ${NS}_ROOT = ${ns.root};`);
   if (ns.reserved) { P(""); continue; }
   for (const f of ns.fields || []) {

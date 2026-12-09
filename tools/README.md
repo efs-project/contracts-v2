@@ -4,17 +4,42 @@ Run these from the repository root under the pinned Node runtime (`.node-version
 
 ## checks.mjs
 
-The contributor policy gate, run with `pnpm check`. It asserts the pinned Node and Foundry versions and
-the compiler identity policy (solc 0.8.37, EVM `prague`, via-IR, 200 optimizer runs,
-`bytecode_hash = "none"` with the CBOR trailer kept). It also checks the MIT SPDX header on every original
-`.sol` and `.mjs` source, the dependency pins in `soldeer.lock` and their retained licenses, and the import
-direction between `src/` layers. The script calls `forge --version` and `forge config --json` but never
-compiles. A failure is an `AssertionError` that names the file or setting; success prints two `checks:`
-lines with the versions and counts it verified.
+The contributor policy gate, run with `pnpm check`. It checks one build target (`compat/targets.json`,
+docs/design/compat-targets.md): `prague` under the default and `ci` profiles, `shanghai` under
+`FOUNDRY_PROFILE=shanghai`. It asserts the pinned Node and Foundry versions and the compiler identity policy
+(solc 0.8.37, the target's EVM version, via-IR, 200 optimizer runs, `bytecode_hash = "none"` with the CBOR
+trailer kept). It also checks the MIT SPDX header on every original `.sol` and `.mjs` source (`compat/`
+included), the dependency pins in `soldeer.lock` and their retained licenses, and the import direction between
+`src/` layers. The script calls `forge --version` and `forge config --json` (once per target, for the out/
+directories and the shanghai profile's `skip` list) but never compiles. A failure is an `AssertionError` that
+names the file or setting; success prints four `checks:` lines with the versions and counts it verified.
 
-Its artifact checks (the two opcode lints and the rule that profile rules carry no immutables) need a build. Before
-one they are only reported as pending, so the source checks can run first. `pnpm check --built` fails when any of
-them did not run; CI runs the plain form before the build and `--built` after it.
+The target seam's source checks:
+
+- with comments stripped, `tload(`, `tstore(`, `mcopy(`, `blobhash(`, `blobbasefee(` and the `transient` keyword
+  appear nowhere under `src/`, `test/`, `script/` or `compat/target/`: only in `compat/impl/`, and in `test/compat/`
+  files that `[profile.shanghai]` skips (the differential tests that import both implementations);
+- no chain name or chain id (`humanode`, `sepolia`, `mainnet`, `14853`, `5234`, `11155111`) under `src/` or
+  `compat/`, comments included: chains live in `chains/*.json`;
+- `src/interfaces/` and `src/lib/Keys.sol` (the consumer closure) import nothing from `efs-target/`, and no `src/`
+  file imports `efs-target/Target.sol`, which is for tests.
+
+Its artifact checks need a build, in the target's own out/ directory (`out/`, or `out/shanghai`): the two opcode
+lints, the rule that profile rules carry no immutables, and the bytes gate, which walks the runtime and creation
+code of every `src/` unit with CodeScan's reachability rule (`tools/opcodes.mjs`) and refuses a reachable opcode the
+target lacks (`missingOpcodes` in `compat/targets.json`; `tools/test/target-gate.test.mjs` proves it fires). Before
+a build they are only reported as pending, so the source checks can run first. `pnpm check --built` fails when any
+of them did not run; CI runs the plain form before the build and `--built` after it.
+
+The id-code check (`tools/id-code.mjs`) compares the runtime AND creation code of every unit in `compat/id-code.json`
+across every target's out/ directory, finding each by name: the 13 rules (runtime hash = the rule codehash, creation
+code hash = the descriptor's `auxHash`) and `DescribedTypeRule` (its runtime hash is in every STRUCTURAL and CUSTOM
+Type id), so Type ids are the same on every chain. `FilesFinalValidator` is held to the same rule though no id carries
+its hash, so one review of its bytes covers every chain. A difference names the unit, the two targets and whether the
+runtime or the creation code differs. It runs whenever every target has these units built and is otherwise reported
+as pending; `pnpm check --built --all-targets` fails when it is pending. CI's `shanghai` job builds the 15 units under
+the default profile for it. `forge fmt --check` with no paths covers `src/`, `test/` and `script/`; run
+`forge fmt --check compat` for the seam (the `shanghai` job does).
 
 ## vectors.mjs
 

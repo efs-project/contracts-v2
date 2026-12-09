@@ -96,9 +96,9 @@ contract ProbeDriver {
 
 /// @notice The floor's storage prices (design §10.4, `Limits.floorFreshGas` / `floorRewriteGas`) are the schedule
 ///         table's (tools/deploy-plan.mjs GAS_SCHEDULES, mirrored in test/vectors/gas-schedules.json; docs/GAS-SCHEDULES.md),
-///         and the table is what the EVM charges, measured here on whichever profile runs (shanghai by default, the
-///         release bytes; `FOUNDRY_EVM_VERSION=prague` for Prague; `FOUNDRY_PROFILE=amsterdam` for EIP-8037/8038).
-///         Shanghai's prices are Berlin's, which Prague kept: the same numbers on both.
+///         and the table is what the EVM charges, measured here on whichever profile runs (`KernelDeploy.schedule()`:
+///         prague by default, shanghai under `FOUNDRY_PROFILE=shanghai`, amsterdam under `FOUNDRY_PROFILE=amsterdam`
+///         for EIP-8037/8038). Shanghai's prices are Berlin's, which Prague kept: the same numbers on both.
 ///
 ///         What the floor's "rewrite" stands for: the first write in a transaction of a slot that already holds a
 ///         nonzero value (the index slots that were nonzero and changed, each counted once). It costs the same whether
@@ -205,13 +205,14 @@ contract FloorPricesTest is Test {
         _near(w, 100, "second write of the slot in the transaction");
     }
 
-    /// The publication lock is one storage slot read cold while zero, set, rewritten and cleared inside one
-    /// transaction (docs/SHANGHAI-PORT.md). What that costs on this profile, opcode by opcode. Shanghai and Prague:
+    /// The publication lock on a target without transient storage (`compat/impl/LockStorage.sol`) is one storage
+    /// slot read cold while zero, set, rewritten and cleared inside one transaction. What that pattern costs on this
+    /// profile, opcode by opcode, measured on a probe (so on every target). Shanghai and Prague:
     /// 2,100 (cold read) + 20,000 (set) + 100 (each later write) + 100 (the clear), and the clear earns the 19,900
     /// refund of a slot restored to its original zero (EIP-3529), so the net is about 2,400 for one update, and the
     /// transaction must be given about 22,300 up front. On amsterdam the figures are logged (the set draws a fresh
     /// slot's state gas, which Foundry's profile takes from the frame's own gas, so a difference of the GAS opcode
-    /// can be negative where a refill lands); docs/SHANGHAI-PORT.md "As built" quotes them.
+    /// can be negative where a refill lands).
     function test_the_lock_pattern_set_and_cleared_in_one_transaction() public {
         vm.cool(address(probe));
         (uint256 r, uint256 a, uint256 b, uint256 c) = driver.lockThenWork(2000);

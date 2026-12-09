@@ -1042,7 +1042,7 @@ library Layout {
     bytes32 internal constant LEDGER_STAGING_ROOT =
         0xc8f8104a8aeeb64ca2e69ce6149d38108a5874c5323ed475213f98156ae60100;
 
-    // ---- efs.ledger.lock (the publication lock: one word of ordinary storage, packed by LedgerStorage._packLock)
+    // ---- efs.ledger.lock (the publication lock: one word, transient where the build target has EIP-1153, else storage at this root; packed by LedgerStorage._packLock)
     bytes32 internal constant LEDGER_LOCK_ROOT =
         0x4c4f67d80a37938dcd47d00dc4f183f159d48fe29a94186c0984897509322c00;
 

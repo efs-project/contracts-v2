@@ -7,15 +7,16 @@ import {LockCheck} from "../harness/LockCheck.sol";
 import {Action, Native} from "../../src/interfaces/Actions.sol";
 import {IRealmIndex} from "../../src/interfaces/IRealmIndex.sol";
 
-/// @notice The kernel tail, measured (docs/SHANGHAI-PORT.md "As built"): the gas the kernel spends after the index's
+/// @notice The kernel tail, measured on the running build target: the gas the kernel spends after the index's
 ///         final callback returns, which is what `Limits.kernelTail` (20,000) keeps back for it. After the callback
 ///         the kernel re-checks the registry and its own implementation, writes the publication counter, clears the
 ///         publication lock and emits `Published` with the hash of every Effect.
 ///
-///         Since the Shanghai port the lock is one storage slot. Its clear is a write of a slot this transaction
-///         already wrote, back to its original zero: 100 gas, what `TSTORE` cost, plus a refund. So the port adds
-///         nothing to the tail. The lock's cost is at the head of the publication, where the slot is first read
-///         (2,100, cold) and set (20,000): it is in the kernel's own share K and in every row's `fixed`.
+///         On a target that keeps the lock in storage (`compat/impl/LockStorage.sol`) its clear is a write of a slot
+///         this transaction already wrote, back to its original zero: 100 gas, what `TSTORE` costs, plus a refund. So
+///         the storage lock adds nothing to the tail. Its cost is at the head of the publication, where the slot is
+///         first read (2,100, cold) and set (20,000): in the kernel's own share K and in every row's `fixed`. The tail
+///         still differs between targets, because the Effect copies and hashes cost more without MCOPY.
 ///
 ///         How it is measured: both callbacks answered by `vm.mockCall`, the publication run once to the end (K) and
 ///         once with `afterPublication` reverting (the gas up to the final callback, and the bubble of its revert);
