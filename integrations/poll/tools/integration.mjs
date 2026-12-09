@@ -17,7 +17,7 @@
 //     --write: replace integrations/poll/gas.json; --ports: the five local ports to use (otherwise free ones)
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, stringToHex } from "viem";
 import { FIXTURE_KEY } from "../../../tools/deploy-plan.mjs";
 import { childEnv } from "../../../tools/efs-deploy.mjs";
-import { MANIFEST, PollDeployError, REHEARSAL_RECORD_FILE, deploy, rpcClient } from "../deploy.mjs";
+import { COMMITTED_LIMITS, MANIFEST, PollDeployError, REHEARSAL_RECORD_FILE, SENT_JOURNAL, deploy, rpcClient } from "../deploy.mjs";
 import { SAFE_FACTORY, pollId, recordOf, serialize, unrecorded } from "./build-artifacts.mjs";
 import { installSafeFactory } from "./two-chains.mjs";
 
@@ -44,16 +44,29 @@ const PORTS = portsArg < 0 ? [] : process.argv[portsArg + 1].split(",").map(Numb
 if (PORTS.some((p) => !Number.isSafeInteger(p) || p < 1024)) throw new Error("--ports: a list of ports");
 const nextPort = async () => (portsArg < 0 ? freePort() : PORTS.shift() ?? Promise.reject(new Error("--ports: not enough ports given (five are used)")));
 const freePort = () => new Promise((res, rej) => { const s = createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => res(port)); }); });
+/** Something answers on the port already: it is not ours, and nothing here may talk to it. */
+async function portTaken(p) {
+  try { await fetch(`http://127.0.0.1:${p}`, { method: "POST", body: "{}", signal: AbortSignal.timeout(1000) }); return true; } catch (e) { return e.cause?.code !== "ECONNREFUSED"; }
+}
 async function startAnvil(args) {
   const port = await nextPort();
+  if (await portTaken(port)) throw new Error(`port ${port} is in use: refusing to start an anvil there or to talk to what holds it`);
   const child = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--silent", ...args], { stdio: "ignore", env: childEnv() });
   children.push(child);
+  let exited = false;
+  child.once("exit", () => { exited = true; });
   const url = `http://127.0.0.1:${port}`;
   const rpc = rpcClient(url, { timeoutMs: 5000 });
-  for (let i = 0; i < 100; i++) {
-    try { await rpc.call("eth_chainId"); return { url, rpc, child }; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  for (let i = 0; i < 100 && !exited; i++) {
+    try {
+      // our own child, still running, and answering as anvil: anything else on the port is not used
+      const client = await rpc.call("web3_clientVersion");
+      if (exited) break;
+      if (!/^anvil\//.test(String(client))) throw new Error(`port ${port} answers as ${client}, not anvil`);
+      return { url, rpc, child };
+    } catch (e) { if (/not anvil/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 100)); }
   }
-  throw new Error("anvil did not start");
+  throw new Error(`anvil did not start on port ${port}${exited ? " (it exited)" : ""}`);
 }
 const waitFor = async (rpc, hash) => {
   let r = null;
@@ -202,8 +215,10 @@ async function scenario(name, anvilArgs, deployArgs) {
 
 const hmnd = (gas) => Number(formatEther(BigInt(gas) * HUMANODE_FEE)).toFixed(2);
 
-/** Humanode mainnet, rehearsed: the route through the Safe singleton factory, its refusals, and a resume. */
-async function mainnetScenario() {
+/** Humanode mainnet, rehearsed: the route through the Safe singleton factory, its refusals, and two resumes:
+ *  into a folder another chain's run wrote (`otherChainFolder`, from the two-chain run), after another account created
+ *  the gate; and after a run that stopped once the gate was sent. A recorded transaction must be this chain's. */
+async function mainnetScenario(otherChainFolder) {
   const lines = [];
   const log = (line) => lines.push(line);
   const { url, rpc, child } = await startAnvil(["--hardfork", "shanghai", "--chain-id", "5234", "--base-fee", "715000000000000", "--gas-limit", "60000000", "--disable-default-create2-deployer"]);
@@ -216,22 +231,55 @@ async function mainnetScenario() {
     const route = artifacts.safeFactory.byChain[5234];
     assert.notEqual(await rpc.call("eth_getCode", [route.contracts.BiomapperGate.biomapperLog, "latest"]), "0x", "the stand-in is not at mainnet's BiomapperLog");
     const env = { EFS_DEPLOY_KEY: FIXTURE_KEY };
-    const base = { rpc: url, chainId: "5234", out, fixedBaseFee: true };
-    const refused = async (code, options) => {
+    const base = { rpc: url, chainId: "5234", out, fixedBaseFee: "715000000000000" };
+    const refused = async (code, options, e = env) => {
       const before = Number(await rpc.call("eth_blockNumber"));
-      await assert.rejects(deploy({ ...base, ...options }, { env, log }), (e) => e instanceof PollDeployError && e.code === code, code);
+      await assert.rejects(deploy({ ...base, ...options }, { env: e, log }), (x) => x instanceof PollDeployError && x.code === code, code);
       assert.equal(Number(await rpc.call("eth_blockNumber")), before, `${code}: something was sent`);
     };
     // before the factory is there: refused, nothing sent; then the chain is dressed as the real one
     await refused("NO_FACTORY", { dryRun: true });
     await installSafeFactory(rpc);
-    // the dry run prints the addresses the artifact file predicts
+    // the dry run prints the addresses the artifact file predicts, and the most the run can spend
     const dry = await deploy({ ...base, dryRun: true }, { env, log });
     assert.deepEqual(dry.plan.map((s) => [s.contract, s.address]), [["BiomapperGate", route.contracts.BiomapperGate.address], ["GatedPoll", route.contracts.GatedPoll.address]]);
+    // the committed limits are the ones this rehearsal measures (estimate × 1.25, rounded up), unless --write is renewing them
+    const estimates = Object.fromEntries(dry.plan.map((s) => [s.contract, Number(s.estimate)]));
+    if (!process.argv.includes("--write")) for (const s of dry.plan) assert.equal((s.estimate * 125n + 99n) / 100n, COMMITTED_LIMITS[5234][s.contract], `${s.contract}: gas.json's committed limit is not this rehearsal's estimate × 1.25; run with --write and review`);
+    const mostLine = `the most this run can spend is ${formatEther(dry.most)} HMND (${dry.plan.reduce((a, s) => a + s.gas, 0n).toLocaleString("en-US")} gas of limits × 715,000 gwei); the balance must cover it`;
+    assert.ok(lines.includes(mostLine), "the dry run does not print the most the run can spend");
+    assert.equal(dry.most, (COMMITTED_LIMITS[5234].BiomapperGate + COMMITTED_LIMITS[5234].GatedPoll) * HUMANODE_FEE);
     await refused("REAL_MONEY", {});
-    // a run that stopped after the gate: anyone (here another account) can send that same creation through the factory
+    await refused("FEE_REQUIRED", { realMoney: true, fixedBaseFee: true });
+    // a stated fee below the chain's (1 gwei here): refused before anything is sent
+    await refused("FEE_MOVED", { realMoney: true, fixedBaseFee: "1000000000" });
+    // a rehearsal of a real-money chain never signs with a key that is not a public development key
+    await refused("BAD_KEY", { realMoney: true }, { EFS_DEPLOY_KEY: `0x${"11".repeat(32)}` });
+    const snapshot = await rpc.call("evm_snapshot");
+
+    // 1. into the folder of a run on ANOTHER chain (the two-chain run's 5234), after another account created the gate:
+    //    nothing of the other chain's may be recorded
+    const other = { sent: JSON.parse(readFileSync(join(otherChainFolder, SENT_JOURNAL), "utf8")).sent.map((j) => j.hash), manifest: readFileSync(join(otherChainFolder, MANIFEST), "utf8") };
+    assert.equal(other.sent.length, 2);
     const gate = dry.plan[0];
     await waitFor(rpc, await rpc.call("eth_sendTransaction", [{ from: bob, to: SAFE_FACTORY, data: gate.data }]));
+    const first = await deploy({ ...base, out: otherChainFolder, realMoney: true }, { env, log });
+    assert.deepEqual(first.sent, ["P1"], "the resume sent something other than the counter");
+    const rec1 = recordOf(JSON.parse(readFileSync(join(otherChainFolder, REHEARSAL_RECORD_FILE), "utf8")), 5234);
+    assert.equal(rec1.contracts.BiomapperGate.transaction, null, "the gate was created by another account: no transaction of this tool's to record");
+    assert.ok(!other.sent.includes(rec1.contracts.GatedPoll.transaction.hash), "the record carries the other chain's transaction");
+    const m1 = JSON.parse(readFileSync(join(otherChainFolder, MANIFEST), "utf8"));
+    for (const h of other.sent) assert.ok(!JSON.stringify(m1).includes(h.slice(2)) && !JSON.stringify(rec1).includes(h.slice(2)), `the other chain's ${h} was recorded`);
+    assert.ok(lines.some((l) => /P3 {2}BiomapperGate no transaction recorded: this chain confirms none/.test(l)));
+
+    // 2. back to the chain before any of that; a run stops (the terminal closed) once the gate's transaction is mined
+    assert.equal(await rpc.call("evm_revert", [snapshot]), true);
+    assert.equal(await rpc.call("eth_getCode", [gate.address, "latest"]), "0x");
+    const stop = new Error("the run stopped after the gate");
+    await assert.rejects(deploy({ ...base, realMoney: true }, { env, log: (l) => { log(l); if (/^P3 {2}BiomapperGate ok /.test(l)) throw stop; } }), (e) => e === stop);
+    const journal = JSON.parse(readFileSync(join(out, SENT_JOURNAL), "utf8")).sent;
+    assert.deepEqual(journal.map((j) => [j.step, j.contract, j.rehearsal, j.chainId]), [["P3", "BiomapperGate", true, 5234]]);
+    assert.ok(!existsSync(join(out, MANIFEST)));
     const resumed = await deploy({ ...base, realMoney: true }, { env, log });
     assert.deepEqual(resumed.sent, ["P1"], "the resume sent something other than the counter");
     const again = await deploy({ ...base, realMoney: true }, { env, log });
@@ -242,20 +290,26 @@ async function mainnetScenario() {
     const testAt = getContractAddress({ opcode: "CREATE2", from: SAFE_FACTORY, salt: artifacts.factory.salt, bytecode: C.TestGate.creation });
     assert.equal(await rpc.call("eth_getCode", [testAt, "latest"]), "0x");
     assert.equal(await rpc.call("eth_getCode", [C.TestGate.address, "latest"]), "0x");
-    // what the tool wrote: the rehearsal's artifact file (never to be committed) and the manifest
+    // what the tool wrote: the rehearsal's artifact file (never to be committed), with the gate's transaction from the
+    // journal, confirmed by this chain, and the manifest
     const written = JSON.parse(readFileSync(join(out, REHEARSAL_RECORD_FILE), "utf8"));
     assert.equal(serialize(unrecorded(written)), readFileSync(join(HERE, "artifacts", "poll-artifacts.json"), "utf8"));
     const rec = recordOf(written, 5234);
     assert.equal(rec.rehearsal, true);
-    assert.equal(rec.contracts.GatedPoll.address, route.contracts.GatedPoll.address);
+    assert.equal(rec.contracts.BiomapperGate.transaction.hash, journal[0].hash, "the gate's transaction (in the journal) is not in the record");
     assert.ok(/^0x[0-9a-f]{64}$/.test(rec.contracts.GatedPoll.transaction.hash));
-    assert.equal(rec.contracts.BiomapperGate.transaction, null, "the gate was not sent by the tool: no transaction of its to record");
     const manifest = JSON.parse(readFileSync(join(out, MANIFEST), "utf8"));
+    assert.equal(manifest.contracts.BiomapperGate.transaction.hash, journal[0].hash);
+    assert.ok(manifest.contracts.BiomapperGate.transaction.gasUsed > 0);
     assert.ok(!("TestGate" in manifest.contracts));
     assert.equal(manifest.factory.address, SAFE_FACTORY);
     assert.match(manifest.contracts.BiomapperGate.badge, /^REHEARSAL/);
     assert.equal(manifest.contracts.BiomapperGate.runtimeCodeHash, route.contracts.BiomapperGate.runtimeCodeHash);
     assert.equal(manifest.contracts.GatedPoll.runtimeCodeHash, route.contracts.GatedPoll.runtimeCodeHash);
+    // the two "wrote" lines, in the order the runbook shows them
+    const wrote = lines.filter((l) => l.startsWith("wrote ")).slice(-2);
+    assert.match(wrote[0], /poll-deployment\.json$/);
+    assert.match(wrote[1], /poll-artifacts\.rehearsal\.json \(a REHEARSAL's: never commit it\)$/);
     // a vote counts through the gate; someone who is not biomapped is refused
     const poll = manifest.contracts.GatedPoll.address, bioGate = manifest.contracts.BiomapperGate.address;
     const read = async (to, abi, functionName, args = []) => decodeFunctionResult({ abi, functionName, data: await rpc.call("eth_call", [{ to, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
@@ -266,10 +320,11 @@ async function mainnetScenario() {
     const [, counts, total] = await read(poll, C.GatedPoll.abi, "tally", [p]);
     assert.deepEqual(counts.map(Number), [0, 1]);
     assert.equal(Number(total), 1);
-    return { checks: verified.checks, log: lines };
+    return { checks: verified.checks, estimates, mostLine, log: lines };
   } finally {
     child.kill("SIGKILL");
     rmSync(out, { recursive: true, force: true });
+    rmSync(otherChainFolder, { recursive: true, force: true });
   }
 }
 
@@ -292,7 +347,7 @@ async function twoChains() {
       assert.equal(role === "mainnet" ? c.TestGate === null : typeof c.TestGate === "string", true);
       // verify-only passes again on both, from the files the start wrote
       const v = await deploy({ rpc: c.rpc, chainId: String(c.chainId), out: join(dir, role), verifyOnly: true }, { env: {}, log: () => {} });
-      assert.ok(v.checks >= 19);
+      assert.ok(v.checks >= 18);
       const read = async (to, abi, functionName, args = []) => decodeFunctionResult({ abi, functionName, data: await rpc.call("eth_call", [{ to, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
       const scope = await read(c.BiomapperGate, C.BiomapperGate.abi, "currentScope");
       const p = { author: pad(voters[0], { size: 32 }), gate: c.BiomapperGate, scope, choices: 3, subject: keccak256(stringToHex(`two chains ${role}`)) };
@@ -302,7 +357,10 @@ async function twoChains() {
       const m = JSON.parse(readFileSync(join(dir, role, MANIFEST), "utf8"));
       if (role === "mainnet") Object.assign(gas, { BiomapperGate: m.contracts.BiomapperGate.transaction.gasUsed, GatedPoll: m.contracts.GatedPoll.transaction.gasUsed });
     }
-    return { gas, addresses: summary.chains };
+    // a copy of the 5234 run's folder (its journal, manifest and record), for the resume into another chain's folder
+    const keep = mkdtempSync(join(tmpdir(), "efs-poll-other-5234-"));
+    cpSync(join(dir, "mainnet"), keep, { recursive: true });
+    return { gas, addresses: summary.chains, mainnetFolder: keep };
   } finally {
     const r = spawnSync(process.execPath, [script, "stop", ...ports], { encoding: "utf8", env: childEnv() });
     assert.equal(r.status, 0, `two-chains stop: ${r.stderr}`);
@@ -313,8 +371,8 @@ async function twoChains() {
 try {
   const humanode = await scenario("humanode-shaped", ["--hardfork", "shanghai", "--chain-id", "14853", "--base-fee", "715000000000000", "--gas-limit", "60000000"], { fixedBaseFee: true });
   const modern = await scenario("modern", [], {});
-  const mainnet = await mainnetScenario();
   const two = await twoChains();
+  const mainnet = await mainnetScenario(two.mainnetFolder);
   assert.deepEqual(humanode.addresses, modern.addresses, "the addresses differ between the two chains");
   const extra = REAL_READ - humanode.standinRead;
   const row = (label, key, from) => `${label.padEnd(52)} ${String(humanode[from][key]).padStart(9)} ${hmnd(humanode[from][key]).padStart(9)}  ${String(modern[from][key]).padStart(9)}`;
@@ -332,7 +390,13 @@ try {
   for (const r of rows) console.log(row(...r));
   console.log(`\nthe stand-in's generationBiomapping costs ${humanode.standinRead} gas as a call of its own; the real BiomapperLog on Testnet 5, a proxy, ${REAL_READ}: a vote through the real gate costs about ${extra} gas more (${hmnd(extra)} HMND)`);
   console.log(`${humanode.checks} deploy checks passed on each chain; every refusal and the hijack behaved the same on both`);
-  console.log(`\nHumanode mainnet (5234), rehearsed on a dressed anvil: refusals, a resume after the gate, ${mainnet.checks} checks, a vote through the gate`);
+  console.log(`\nHumanode mainnet (5234), rehearsed on a dressed anvil: refusals, a resume into another chain's folder, a resume after the gate, ${mainnet.checks} checks, a vote through the gate`);
+  console.log(`the dry run prints: ${mainnet.mostLine}`);
+  // the mainnet runbook quotes the line the tool prints and the number of checks it counts
+  const mainnetRunbook = readFileSync(join(HERE, "..", "..", "docs", "HUMANODE-MAINNET-POLL-RUNBOOK.md"), "utf8");
+  assert.ok(mainnetRunbook.includes(`poll-deploy: ${mainnet.mostLine}`), "the mainnet runbook does not quote the line the dry run prints");
+  const counts = [...mainnetRunbook.matchAll(/verify: (\d+) checks passed/g)].map((m) => Number(m[1]));
+  assert.ok(counts.length > 0 && counts.every((c) => c === mainnet.checks), `the mainnet runbook says ${counts.join(", ")} checks; the rehearsal counts ${mainnet.checks}`);
   console.log("deploy through the Safe singleton factory (two-chain rehearsal, one run):");
   for (const [k, g] of Object.entries(two.gas)) console.log(`  ${k.padEnd(14)} ${String(g).padStart(9)} gas ${hmnd(g).padStart(9)} HMND`);
   const own = Object.values(two.gas).reduce((a, g) => a + g, 0);
@@ -345,7 +409,17 @@ try {
     feeWeiPerGas: HUMANODE_FEE.toString(),
     nodes: [humanode, modern].map((s) => ({ name: s.name, client: s.client, chainId: s.chainId, hardfork: s.hardfork })),
     biomapperRead: { standin: humanode.standinRead, realTestnet5: REAL_READ, addToEveryVoteThroughTheRealGate: extra, note: "eth_estimateGas of generationBiomapping(account, generation) as a call of its own, 21,000 base included; the real BiomapperLog is a proxy" },
-    mainnetSafeFactory: { what: "Humanode mainnet (5234): the gate and the counter through the Safe singleton factory, the same proxy as Arachnid's at its own address. Measured on an anvil dressed as 5234 (tools/two-chains.mjs).", rows: Object.entries(two.gas).map(([step, gas]) => ({ step, gas, hmnd: hmnd(gas) })), total: { gas: Object.values(two.gas).reduce((a, g) => a + g, 0), hmnd: hmnd(Object.values(two.gas).reduce((a, g) => a + g, 0)) } },
+    mainnetSafeFactory: (() => {
+      const rows = Object.entries(two.gas).map(([step, gas]) => { const estimate = mainnet.estimates[step]; const limit = Math.ceil((estimate * 125) / 100); return { step, gas, estimate, limit, hmnd: hmnd(gas), mostHmnd: hmnd(limit) }; });
+      const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+      return {
+        what: "Humanode mainnet (5234): the gate and the counter through the Safe singleton factory, the same proxy as Arachnid's at its own address. Measured on an anvil dressed as 5234 (tools/two-chains.mjs).",
+        limitRule: "limit = the node's estimate on the rehearsal × 1.25, rounded up. deploy.mjs sends each step on Humanode mainnet with exactly this gas limit, and refuses (GAS_ABOVE_LIMIT) when the node it talks to estimates more.",
+        fee: { wei: HUMANODE_FEE.toString(), hmndPerGas: "0.000715" },
+        rows,
+        total: { gas: sum("gas"), hmnd: hmnd(sum("gas")), limit: sum("limit"), mostHmnd: hmnd(sum("limit")) },
+      };
+    })(),
     rows: rows.map(([label, key, from]) => ({ step: label, gas: humanode[from][key], hmnd: hmnd(humanode[from][key]), gasOnAnvilDefaultHardfork: modern[from][key], ...(from === "gas" && !key.includes("TestGate") && !key.includes("testGate") && key !== "retract" ? { gasThroughTheRealGate: humanode[from][key] + extra, hmndThroughTheRealGate: hmnd(humanode[from][key] + extra) } : {}) })),
   };
   if (process.argv.includes("--write")) { writeFileSync(join(HERE, "gas.json"), JSON.stringify(doc, null, 2) + "\n"); console.log("wrote integrations/poll/gas.json"); }

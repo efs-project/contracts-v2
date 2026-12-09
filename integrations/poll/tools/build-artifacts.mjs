@@ -3,7 +3,8 @@
 // The file is what the deploy tool, the SDK and the client read: ABIs, bytecode, selectors, the CREATE2 addresses,
 // the runtime code hashes a reader pins a gate by, and poll-id vectors. Nothing here reads a chain.
 //   node integrations/poll/tools/build-artifacts.mjs [--check]     --check: fail if the committed file differs
-//   node integrations/poll/tools/build-artifacts.mjs --digest       the sha256 of the committed file without any deployment
+//   node integrations/poll/tools/build-artifacts.mjs --digest [PATH] the sha256 of the committed file (or PATH) without any
+//                                                                    deployment; refuses a file recording a rehearsal
 //                                                                   recorded in it: the build digest the runbooks quote (no forge needed)
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -237,7 +238,11 @@ export function carryRecords(doc, committed) {
 export const buildDigest = (artifacts) => createHash("sha256").update(serialize(unrecorded(artifacts))).digest("hex");
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes("--digest")) {
-  console.log(`poll build digest ${buildDigest(JSON.parse(readFileSync(OUT, "utf8")))}`);
+  // --digest PATH: the digest of another copy of the file (the one a deployment run wrote), which must record no rehearsal
+  const at = process.argv[process.argv.indexOf("--digest") + 1];
+  const doc = JSON.parse(readFileSync(at && !at.startsWith("--") ? at : OUT, "utf8"));
+  try { carryRecords(unrecorded(doc), doc); } catch (e) { console.error(`build-artifacts: ${e.message}`); process.exit(1); }
+  console.log(`poll build digest ${buildDigest(doc)}`);
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let text;
   try { text = serialize(build()); } catch (e) { console.error(`build-artifacts: ${e.message}`); process.exit(1); }

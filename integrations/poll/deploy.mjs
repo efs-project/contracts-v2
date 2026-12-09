@@ -10,17 +10,21 @@
 //   - a network needs --i-understand-this-is-a-live-network; without it only a local anvil or Hardhat node is written to;
 //   - the cost and the balance are shown before anything is sent;
 //   - what is already deployed is skipped, so the same command can be run again after any stop;
-//   - every address and code hash is checked on the chain before poll-deployment.json is written.
+//   - every address and code hash is checked on the chain before poll-deployment.json is written;
+//   - on a chain whose coin is real money the most a run can spend is fixed before it sends: the fee you state
+//     (--fixed-base-fee WEI) times the committed gas limit of each step (gas.json), and printed;
+//   - every transaction is written to poll-sent.json in --out as soon as the node takes it, and a transaction is
+//     recorded in a written file only when this chain confirms it.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, formatEther, getAddress, keccak256, pad } from "viem";
+import { concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { LIVE_FLAG, isDevNode, isLoopback, isPublicDevAccount, keyFileCommittable, shownRpc } from "../../tools/efs-deploy.mjs";
 import { FACTORIES } from "../../tools/deploy-plan.mjs";
 import { loadChain, loadChains } from "../../tools/chains.mjs";
-import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, create2, create2At, fillImmutables, recordDeployment, recordOf, serialize, unrecorded } from "./tools/build-artifacts.mjs";
+import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, SALT, create2, create2At, fillImmutables, recordDeployment, recordOf, serialize, unrecorded } from "./tools/build-artifacts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const ARTIFACTS = join(HERE, "artifacts", "poll-artifacts.json");
@@ -33,12 +37,26 @@ const COMMITTED = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
 const GATES = COMMITTED.contracts.BiomapperGate.byChain;
 /** The chains whose contracts go through the Safe singleton factory (artifacts safeFactory). */
 export const SAFE_ROUTE = COMMITTED.safeFactory?.byChain ?? {};
-/** The chains whose coin is real money: sending there needs REAL_MONEY_FLAG as well, on a rehearsal too. */
-export const REAL_MONEY = Object.fromEntries(Object.entries(SAFE_ROUTE).filter(([, e]) => e.realMoney === true).map(([id, e]) => [id, e.chain]));
+/** The chains whose coin is real money, fixed here and not read from any file: sending there needs REAL_MONEY_FLAG,
+ *  a stated fee and committed gas limits, on a rehearsal too. The artifact file must agree (checkRealMoneyRoute). */
+export const REAL_MONEY = Object.freeze({ 5234: "Humanode mainnet" });
+/** The gas limit of each step on a real-money chain: committed numbers (gas.json, measured on a rehearsal of that
+ *  chain: the node's estimate × 1.25, rounded up), never the estimate of the node the run talks to. */
+const GAS = JSON.parse(readFileSync(join(HERE, "gas.json"), "utf8"));
+export const COMMITTED_LIMITS = Object.freeze({ 5234: Object.fromEntries((GAS.mainnetSafeFactory?.rows ?? []).map((r) => [r.step, BigInt(r.limit)])) });
+/** In --out: every transaction the node took, written before its receipt is awaited. */
+export const SENT_JOURNAL = "poll-sent.json";
 export const REAL_MONEY_FLAG = "i-understand-this-spends-real-money";
 /** Written to --out on a Safe-factory chain after the checks pass: the artifact file with this deployment's
  *  transactions recorded (the one to commit), or, from a rehearsal, the same under a name never to be committed. */
 export const RECORD_FILE = "poll-artifacts.json";
+/** A real-money chain must have a Safe route marked as real money in the artifact file, and the file must mark no
+ *  other chain so. Pure. */
+export function checkRealMoneyRoute(artifacts) {
+  const byChain = artifacts?.safeFactory?.byChain ?? {};
+  for (const [id, name] of Object.entries(REAL_MONEY)) if (byChain[id]?.realMoney !== true) fail("BAD_ARTIFACTS", `chain ${id} (${name}) is a real-money chain, and ${ARTIFACTS} has no Safe-factory route for it marked as real money. Nothing was sent.`);
+  for (const [id, e] of Object.entries(byChain)) if (e.realMoney === true && !REAL_MONEY[id]) fail("BAD_ARTIFACTS", `${ARTIFACTS} marks chain ${id} as real money; this tool does not. Nothing was sent.`);
+}
 export const REHEARSAL_RECORD_FILE = "poll-artifacts.rehearsal.json";
 export const NETWORKS = Object.fromEntries(loadChains()
   .filter((c) => c.realNetwork && c.modules?.biomapper?.log && c.modules.biomapper.logRuntimeHash && GATES[c.chainId])
@@ -109,7 +127,9 @@ export const USAGE = `usage: node integrations/poll/deploy.mjs --chain-id N --ou
   --owner 0x…             with --dry-run: the sending address, when no key is given
   --${LIVE_FLAG}
                           required to send to anything but a local anvil or Hardhat node
-  --fixed-base-fee [WEI]  the chain's base fee is a constant (Humanode): no tip; WEI is the fee you believe it has
+  --fixed-base-fee [WEI]  the chain's base fee is a constant (Humanode): no tip; WEI is the fee you believe it has.
+                          On a real-money chain WEI is required: it is the highest fee the run pays, and a chain
+                          reporting more is refused
   --priority-fee WEI      the tip, on a chain whose base fee moves
   --gas-margin X          gas limit = estimate × X (default ${DEFAULTS.gasMargin})
   --fee-multiplier X      max fee = base fee × X + tip, on a chain whose base fee moves (default ${DEFAULTS.feeMultiplier})
@@ -200,6 +220,8 @@ function checkOptions(raw, env) {
     statedBaseFee = BigInt(o.fixedBaseFee);
   }
   if (given(o.priorityFee) && !/^[0-9]+$/.test(String(o.priorityFee))) usage("BAD_OPTION", `--priority-fee is a fee in wei (got ${JSON.stringify(o.priorityFee)})`);
+  // a real-money chain: the fee is the one you state, and nothing above it is paid
+  if (REAL_MONEY[chainId] && !o.verifyOnly && (statedBaseFee === null || statedBaseFee === 0n)) usage("FEE_REQUIRED", `chain ${chainId} is ${REAL_MONEY[chainId]}: give --fixed-base-fee WEI, the fee you will pay at most (715000000000000 on Humanode today). Nothing was fetched or sent.`);
   return {
     rpc: o.rpc, chainId, loopbackHost, sends, dryRun: !!o.dryRun, verifyOnly: !!o.verifyOnly, live: !!o.live, realMoney: !!o.realMoney, keyFile: o.keyFile ?? null,
     owner: given(o.owner) ? address(o.owner, "--owner") : null, out: o.out ? resolve(o.out) : null,
@@ -217,6 +239,8 @@ function checkOptions(raw, env) {
  *  code it must have there. Through Arachnid's proxy: the counter and both gates. Through the Safe singleton factory
  *  (`safe`): the Biomapper gate, then the counter, and never the TEST gate. Pure: nothing is read from a chain. */
 export function planOf(artifacts, biomapperLog, { safe = false } = {}) {
+  // the salt sent in each transaction must be the one every address is computed with
+  if (artifacts.factory.salt !== SALT) fail("BAD_ARTIFACTS", `${ARTIFACTS}: factory.salt ${artifacts.factory.salt} is not ${SALT}, the salt the addresses are computed with. Nothing was sent.`);
   const c = artifacts.contracts;
   const gateInit = concat([c.BiomapperGate.creation, encodeAbiParameters([{ type: "address" }], [biomapperLog])]);
   const gateRuntime = fillImmutables(c.BiomapperGate.runtimeTemplate, c.BiomapperGate.immutables.BIOMAPPER_LOG, pad(biomapperLog, { size: 32 }).toLowerCase());
@@ -238,9 +262,15 @@ export function refuseTestGate(artifacts, steps) {
   return steps;
 }
 
-async function feeOf(rpc, o, rehearsal) {
+async function feeOf(rpc, o, rehearsal, realMoney = false) {
   const b = await rpc.call("eth_getBlockByNumber", ["latest", false]);
   const block = { number: Number(b.number), gasLimit: BigInt(b.gasLimit), baseFee: b.baseFeePerGas === undefined || b.baseFeePerGas === null ? null : BigInt(b.baseFeePerGas) };
+  if (realMoney) {
+    // exactly the stated fee, no tip, never a legacy transaction; a chain asking more is refused
+    if (block.baseFee === null) fail("NO_BASE_FEE", `the blocks of chain ${o.chainId} carry no base fee: a real-money run sends only EIP-1559 transactions at the fee you stated. Nothing more was sent.`);
+    if (block.baseFee > o.statedBaseFee) fail("FEE_MOVED", `the chain reports a base fee of ${gwei(block.baseFee)}, above the ${gwei(o.statedBaseFee)} you stated with --fixed-base-fee. Nothing more was sent. Read the new cost with a dry run before deciding.`);
+    return { block, mode: "fixed-base-fee", expected: block.baseFee, ceiling: o.statedBaseFee, stated: o.statedBaseFee, tx: { type: "eip1559", maxFeePerGas: o.statedBaseFee, maxPriorityFeePerGas: 0n } };
+  }
   if (block.baseFee === null) {
     if (o.fixedBaseFee) usage("BAD_OPTION", "--fixed-base-fee: this chain's blocks carry no base fee");
     const gasPrice = BigInt(await rpc.call("eth_gasPrice"));
@@ -279,7 +309,7 @@ const SEL = { generationsHead: "0x14c78bba" };
 
 /** Everything a reader relies on, read back from the chain. Returns the list of checks; throws VERIFY_FAILED with
  *  every failed one. */
-export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null, log = () => {}, safe = false }) {
+export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null, log = () => {}, safe = false, route = null }) {
   const checks = [];
   const check = (name, ok, got) => { checks.push({ name, ok: !!ok, ...(ok ? {} : { got: String(got).slice(0, 200) }) }); };
   const c = artifacts.contracts;
@@ -289,8 +319,16 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null
   if (safe) {
     const fcode = await rpc.call("eth_getCode", [SAFE_FACTORY, "latest"]);
     check(`Safe singleton factory at ${SAFE_FACTORY}: runtime code hash ${PROXY_RUNTIME_CODEHASH}, the proxy's`, fcode !== "0x" && keccak256(fcode) === PROXY_RUNTIME_CODEHASH, fcode === "0x" ? "no code" : keccak256(fcode));
-    for (const s of plan) check(`${s.contract} address ${s.address} is CREATE2(Safe factory, salt, its published creation code${s.contract === "BiomapperGate" ? `, BiomapperLog ${biomapperLog}` : ""})`, create2At(SAFE_FACTORY, s.initcode) === s.address && s.initcode.startsWith(c[s.contract].creation), create2At(SAFE_FACTORY, s.initcode));
-    check("no TEST gate in this deployment", !testGate, "a TEST gate step");
+    // against the artifact file's committed values, worked out here from the file's own fields (not from the plan):
+    // its creation code (and constructor argument), its salt, and the predicted address and init code hash it states
+    if (route) {
+      for (const s of plan) {
+        const want = route.contracts[s.contract];
+        const init = s.contract === "BiomapperGate" ? concat([c.BiomapperGate.creation, encodeAbiParameters([{ type: "address" }], [getAddress(want.biomapperLog)])]) : c[s.contract].creation;
+        const at = getContractAddress({ opcode: "CREATE2", from: SAFE_FACTORY, salt: artifacts.factory.salt, bytecode: init });
+        check(`${s.contract} at ${want.address}, the committed address: CREATE2(Safe factory, the file's salt, the file's creation code${s.contract === "BiomapperGate" ? `, BiomapperLog ${want.biomapperLog}` : ""}), init code hash ${want.initcodeHash}`, at === want.address && keccak256(init) === want.initcodeHash && s.address === want.address, `${at}, ${keccak256(init)}, checked at ${s.address}`);
+      }
+    }
   }
   const read = async (address, abi, functionName, args = []) => decodeFunctionResult({ abi, functionName, data: await rpc.call("eth_call", [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
   const attempt = async (name, body) => { try { await body(); } catch (e) { if (e.transport) throw e; check(name, false, e.message); } };
@@ -350,6 +388,10 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   const o = checkOptions(raw, env);
   const artifacts = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
   if (artifacts.schema !== "efs-poll-artifacts/1") fail("BAD_ARTIFACTS", `${ARTIFACTS}: unknown schema ${JSON.stringify(artifacts.schema)}`);
+  checkRealMoneyRoute(artifacts);
+  const realMoney = !!REAL_MONEY[o.chainId];
+  const limits = realMoney ? COMMITTED_LIMITS[o.chainId] : null;
+  if (realMoney && !o.verifyOnly && !(limits.BiomapperGate > 0n && limits.GatedPoll > 0n)) fail("BAD_ARTIFACTS", `gas.json has no committed gas limits for chain ${o.chainId} (mainnetSafeFactory). Nothing was fetched or sent.`);
   const rpc = rpcClient(o.rpc);
 
   // the node: its chain, and whether it is a rehearsal (a loopback host AND a node that says it is anvil or Hardhat)
@@ -399,14 +441,27 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   if (!rehearsal && pinned?.biomapperLogRuntimeCodeHash !== logPin) fail("BAD_ARTIFACTS", `${ARTIFACTS} pins BiomapperLog code hash ${pinned?.biomapperLogRuntimeCodeHash ?? "(none)"} for chain ${chainId}; ${NETWORKS[chainId].profile} pins ${logPin}. Nothing was sent.`);
   if (!rehearsal && keccak256(logCode) !== logPin) fail("BAD_BIOMAPPER", `the code at BiomapperLog ${biomapperLog} on chain ${chainId} has hash ${keccak256(logCode)}, not ${logPin}, the proxy this tool knows as Humanode's. Either this node is not ${NETWORKS[chainId].name} or Humanode replaced the contract. Nothing was sent: tell the contracts dev.`);
 
-  // what is there already
-  for (const s of plan) {
+  // what is there already: the pinned runtime is skipped, anything else at the address is refused
+  const codeNow = async (s) => {
     const code = await rpc.call("eth_getCode", [s.address, "latest"]);
-    s.deployed = code !== "0x";
-    if (s.deployed && keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.contract}: ${s.address} holds code with hash ${keccak256(code)}, not ${s.runtimeCodeHash}. Nothing was sent.`);
-  }
-  const todo = plan.filter((s) => !s.deployed);
+    if (code !== "0x" && keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.contract}: ${s.address} holds code with hash ${keccak256(code)}, not ${s.runtimeCodeHash}. Nothing more was sent.`);
+    return code !== "0x";
+  };
+  for (const s of plan) s.deployed = await codeNow(s);
+  let todo = plan.filter((s) => !s.deployed);
   for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : route ? "to deploy (the address the artifact file predicts)" : "to deploy"}`);
+  const raceLine = (s) => `${s.id}  ${s.contract.padEnd(13)} created by someone else first: ${s.address} holds the pinned runtime; the contract is the pinned one`;
+
+  // the journal of what this run sent: every transaction the node took, before its receipt is awaited
+  const journalPath = o.out ? join(o.out, SENT_JOURNAL) : null;
+  const readJournal = () => {
+    if (!journalPath || !existsSync(journalPath)) return [];
+    try { const j = JSON.parse(readFileSync(journalPath, "utf8")); return Array.isArray(j.sent) ? j.sent : []; } catch { return []; }
+  };
+  const journal = (entry) => {
+    mkdirSync(o.out, { recursive: true });
+    writeFileSync(journalPath, JSON.stringify({ schema: "efs-poll-sent/1", note: "every transaction this tool's runs in this folder handed to a node, written before its receipt was awaited; a written file records one only when the chain confirms it", sent: [...readJournal(), entry] }, null, 2) + "\n");
+  };
 
   const result = { chainId, rehearsal, biomapperLog, plan, sent: [], dryRun: o.dryRun };
   if (o.verifyOnly) {
@@ -421,30 +476,39 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     if (account && o.owner && account.address !== o.owner) usage("BAD_OPTION", "--owner is not the address of the key");
     const sender = account ? account.address : o.owner;
     if (!rehearsal && isPublicDevAccount(sender)) usage("BAD_KEY", `${sender} is one of anvil's public accounts: anyone holds its key. It is refused on a network. Nothing was sent.`);
+    // a rehearsal of a real-money chain signs transactions valid on the real chain: only with a key everyone knows
+    if (rehearsal && realMoney && account && !isPublicDevAccount(account.address)) usage("BAD_KEY", `this is a rehearsal of ${REAL_MONEY[chainId]} (chain ${chainId}): what it signs is valid on the real chain, so it signs only with one of anvil's public development keys, never a real one. Nothing was sent.`);
     const nonce = BigInt(await rpc.call("eth_getTransactionCount", [sender, "latest"]));
     const pending = BigInt(await rpc.call("eth_getTransactionCount", [sender, "pending"]));
     if (pending !== nonce) fail("PENDING", `${sender} has ${pending - nonce} pending transaction(s) (nonce ${nonce} mined, ${pending} with the pool). Nothing was sent: wait for them to be mined, then run the same command again.`);
 
     // gas, fee, cost: shown before anything is sent
-    const fee = await feeOf(rpc, o, rehearsal);
+    const fee = await feeOf(rpc, o, rehearsal, realMoney);
     for (const s of todo) {
       let estimate;
       try { estimate = BigInt(await rpc.call("eth_estimateGas", [{ from: sender, to: factory, data: s.data }])); } catch (e) {
         if (e.transport) throw e;
+        // the creation fails when the contract is already there: someone created it since this run read the chain
+        if (await codeNow(s)) { s.deployed = true; log(raceLine(s)); continue; }
         fail("ESTIMATE", `${s.id} ${s.contract}: the node could not estimate the deployment (${e.message}). Nothing was sent.`);
       }
       s.estimate = estimate;
-      s.gas = (estimate * BigInt(Math.round(o.gasMargin * 1000)) + 999n) / 1000n;
+      if (realMoney) {
+        s.gas = limits[s.contract];
+        if (estimate > s.gas) fail("GAS_ABOVE_LIMIT", `${s.id} ${s.contract}: the node estimates ${n(estimate)} gas, above the committed limit of ${n(s.gas)} (gas.json). Nothing was sent: tell the contracts dev.`);
+      } else s.gas = (estimate * BigInt(Math.round(o.gasMargin * 1000)) + 999n) / 1000n;
       if (s.gas > fee.block.gasLimit) fail("GAS_CAP", `${s.id} ${s.contract}: the gas limit ${n(s.gas)} is above the block gas limit ${n(fee.block.gasLimit)}. Nothing was sent.`);
     }
+    todo = todo.filter((s) => !s.deployed);
     const expected = todo.reduce((a, s) => a + s.estimate * fee.expected, 0n);
     const required = todo.reduce((a, s) => a + s.gas * fee.ceiling, 0n);
     const balance = BigInt(await rpc.call("eth_getBalance", [sender, "latest"]));
     log(`sender ${sender}, nonce ${nonce}, balance ${amount(balance)}`);
     log(`fee: ${fee.mode}, ${gwei(fee.expected)} expected, at most ${gwei(fee.ceiling)} (block ${fee.block.number})${fee.mode === "fixed-base-fee" && fee.stated !== null && fee.stated !== fee.block.baseFee ? `; you stated ${gwei(fee.stated)}, the chain reports ${gwei(fee.block.baseFee)}` : ""}`);
-    for (const s of todo) log(`${s.id}  ${s.contract.padEnd(13)} estimate ${n(s.estimate)} gas, limit ${n(s.gas)}, expected ${amount(s.estimate * fee.expected)}`);
-    log(`cost: ${todo.length} transaction(s), ${n(todo.reduce((a, s) => a + s.estimate, 0n))} gas, expected ${amount(expected)}; the balance must cover ${amount(required)} (every limit at the highest fee)`);
-    Object.assign(result, { sender, fee: { mode: fee.mode, expected: fee.expected, ceiling: fee.ceiling }, expected, required, balance });
+    for (const s of todo) log(`${s.id}  ${s.contract.padEnd(13)} estimate ${n(s.estimate)} gas, limit ${n(s.gas)}${realMoney ? " (committed)" : ""}, expected ${amount(s.estimate * fee.expected)}`);
+    log(`cost: ${todo.length} transaction(s), ${n(todo.reduce((a, s) => a + s.estimate, 0n))} gas, expected ${amount(expected)}`);
+    log(`the most this run can spend is ${amount(required)} (${n(todo.reduce((a, s) => a + s.gas, 0n))} gas of limits × ${gwei(fee.ceiling)}); the balance must cover it`);
+    Object.assign(result, { sender, fee: { mode: fee.mode, expected: fee.expected, ceiling: fee.ceiling }, expected, required, most: required, balance });
     if (balance < required) {
       const short = `the balance ${amount(balance)} is ${amount(required - balance)} short of ${amount(required)}`;
       if (!o.dryRun) fail("INSUFFICIENT_FUNDS", `${short}. Nothing was sent.`);
@@ -456,30 +520,43 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     // send, one at a time, each checked before the next
     let next = nonce;
     for (const s of todo) {
-      const now = await feeOf(rpc, o, rehearsal);
+      const now = await feeOf(rpc, o, rehearsal, realMoney);
       if (now.expected > fee.ceiling) fail("FEE_MOVED", `${s.id} ${s.contract}: the fee is now ${gwei(now.expected)}, above the ${gwei(fee.ceiling)} this run offers. Nothing more was sent. Run the same command again to see the new cost.`);
       if (route) refuseTestGate(artifacts, [s]);
+      // created by someone else since the run began: nothing to send for it
+      if (await codeNow(s)) { s.deployed = true; log(raceLine(s)); continue; }
       const signed = await account.signTransaction({ chainId, nonce: Number(next), to: factory, data: s.data, gas: s.gas, value: 0n, ...fee.tx });
       // the transaction's hash is the hash of what was signed, whatever the node answers
       const hash = keccak256(signed);
-      try { await rpc.call("eth_sendRawTransaction", [signed]); } catch (e) {
-        fail("SEND", `${s.id} ${s.contract}: the node did not take the transaction ${hash} (${e.message}). It may or may not have been accepted: run the same command again, it skips what is deployed and refuses while a transaction is pending.`);
-      }
+      let taken = true, why = null;
+      try { await rpc.call("eth_sendRawTransaction", [signed]); } catch (e) { taken = false; why = e.message; }
+      // written whether or not the node said it took it: it may have; a written file records it only if the chain confirms it
+      journal({ chainId, rehearsal, step: s.id, contract: s.contract, address: s.address, hash, nonce: Number(next), factory, at: new Date().toISOString(), ...(taken ? {} : { nodeRefused: String(why).slice(0, 200) }) });
+      if (!taken) fail("SEND", `${s.id} ${s.contract}: the node did not take the transaction ${hash} (${why}). It may or may not have been accepted: run the same command again, it skips what is deployed and refuses while a transaction is pending.`);
       const r = await waitReceipt(rpc, hash, { timeoutMs: o.receiptTimeoutMs, pollMs: rehearsal ? 50 : 1000, step: s.id });
       if (typeof r.status !== "string" || typeof r.gasUsed !== "string") fail("ODD_RECEIPT", `${s.id} ${s.contract}: the receipt of ${hash} has no status or no gas used. Nothing more was sent. Run the same command again: it reads the chain and skips what is deployed.`);
-      if (BigInt(r.status) !== 1n) fail("REVERTED", `${s.id} ${s.contract}: ${hash} was mined in block ${Number(r.blockNumber)} and reverted (gas used ${n(r.gasUsed)} of ${n(s.gas)}). Nothing more was sent.`);
-      const code = await rpc.call("eth_getCode", [s.address, "latest"]);
-      if (code === "0x" || keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.id} ${s.contract}: ${hash} was mined, but ${s.address} holds ${code === "0x" ? "no code" : `code with hash ${keccak256(code)}`}. Nothing more was sent.`);
-      // a receipt without effectiveGasPrice: the cost is then the expected fee, and the manifest says it is not measured
+      next += 1n;
       const measured = typeof r.effectiveGasPrice === "string";
       const price = measured ? BigInt(r.effectiveGasPrice) : fee.expected;
-      s.tx = { hash, block: Number(r.blockNumber), gasUsed: BigInt(r.gasUsed), effectiveGasPrice: price, cost: BigInt(r.gasUsed) * price, priceMeasured: measured };
+      const cost = BigInt(r.gasUsed) * price;
+      if (BigInt(r.status) !== 1n) {
+        // losing the race: the same creation landed first; the contract is the pinned one, only this fee is lost
+        if (await codeNow(s)) {
+          s.deployed = true;
+          s.lost = { hash, cost };
+          log(`${raceLine(s)}; this transaction ${hash} reverted in block ${Number(r.blockNumber)} and its fee was spent (${amount(cost)})`);
+          continue;
+        }
+        fail("REVERTED", `${s.id} ${s.contract}: ${hash} was mined in block ${Number(r.blockNumber)} and reverted (gas used ${n(r.gasUsed)} of ${n(s.gas)}), and ${s.address} holds no code. Nothing more was sent.`);
+      }
+      const code = await rpc.call("eth_getCode", [s.address, "latest"]);
+      if (code === "0x" || keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.id} ${s.contract}: ${hash} was mined, but ${s.address} holds ${code === "0x" ? "no code" : `code with hash ${keccak256(code)}`}. Nothing more was sent.`);
+      s.tx = { hash, block: Number(r.blockNumber), gasUsed: BigInt(r.gasUsed), effectiveGasPrice: price, cost, priceMeasured: measured };
       result.sent.push(s.id);
       log(`${s.id}  ${s.contract.padEnd(13)} ok  ${n(s.tx.gasUsed)} gas  ${amount(s.tx.cost)}  block ${s.tx.block}  ${hash}`);
-      next += 1n;
     }
-    const spent = todo.reduce((a, s) => a + s.tx.cost, 0n);
-    log(`sent ${todo.length} transaction(s), ${n(todo.reduce((a, s) => a + s.tx.gasUsed, 0n))} gas, ${amount(spent)}`);
+    const spent = todo.reduce((a, s) => a + (s.tx?.cost ?? s.lost?.cost ?? 0n), 0n);
+    log(`sent ${result.sent.length + todo.filter((s) => s.lost).length} transaction(s), ${amount(spent)}`);
     result.spent = spent;
   } else if (o.dryRun) { log("dry run: everything is already deployed; nothing to send"); }
 
@@ -488,7 +565,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
 
   // verify what is on the chain, then write the manifest
   log("verify:");
-  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log, safe: route !== null });
+  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log, safe: route !== null, route: route && !o.biomapperLog ? route : null });
   log(`verify: ${checks.length} checks passed`);
   result.checks = checks.length;
   if (o.dryRun) log("dry run: nothing was sent and no file was written");
@@ -496,18 +573,34 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     const path = join(o.out, MANIFEST);
     let earlier = null;
     if (existsSync(path)) { try { earlier = JSON.parse(readFileSync(path, "utf8")); } catch { earlier = null; } }
-    if (earlier && (earlier.chainId !== chainId || earlier.schema !== "efs-poll-deployment/1")) earlier = null;
-    const head = Number(await rpc.call("eth_blockNumber"));
-    const entry = (s, extra = {}) => {
-      const before = earlier?.contracts?.[s.contract];
-      const tx = s.tx ? { hash: s.tx.hash, block: s.tx.block, gasUsed: Number(s.tx.gasUsed), effectiveGasPrice: s.tx.effectiveGasPrice.toString(), cost: s.tx.cost.toString(), ...(s.tx.priceMeasured ? {} : { priceNote: "the receipt gave no effectiveGasPrice: this is the fee the run expected, not a measured one" }) } : before && before.address === s.address ? before.transaction ?? null : null;
-      return { address: s.address, runtimeCodeHash: s.runtimeCodeHash, runtimeBytes: s.runtimeBytes, ...(route ? { initcodeHash: keccak256(s.initcode) } : {}), ...extra, transaction: tx };
+    // an earlier manifest of another chain, or of a rehearsal when this is not one (or the reverse), is ignored
+    if (earlier && (earlier.chainId !== chainId || earlier.schema !== "efs-poll-deployment/1" || earlier.rehearsal !== rehearsal)) earlier = null;
+    const committedRec = rehearsal ? null : recordOf(artifacts, chainId);
+    const sentBefore = readJournal().filter((j) => j.chainId === chainId && j.rehearsal === rehearsal);
+    // a transaction is written only when this chain confirms it: mined with status 1, sent to the factory, and its
+    // input the salt and init code of this step. This run's, then the journal's, then an earlier file's.
+    const confirmed = async (s, hash) => {
+      if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null;
+      const [r, t] = await Promise.all([rpc.call("eth_getTransactionReceipt", [hash]), rpc.call("eth_getTransactionByHash", [hash])]);
+      if (!r || !t || typeof r.status !== "string" || BigInt(r.status) !== 1n || !r.to || getAddress(r.to) !== factory || String(t.input ?? t.data ?? "").toLowerCase() !== s.data.toLowerCase()) return null;
+      const measured = typeof r.effectiveGasPrice === "string";
+      const price = measured ? BigInt(r.effectiveGasPrice) : BigInt(t.gasPrice ?? 0);
+      return { hash, block: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: price.toString(), cost: (BigInt(r.gasUsed) * price).toString(), ...(measured ? {} : { priceNote: "the receipt gave no effectiveGasPrice: the transaction's gasPrice is shown" }) };
     };
+    const txOf = {};
+    for (const s of plan) {
+      const candidates = [s.tx?.hash, ...sentBefore.filter((j) => j.contract === s.contract && j.address === s.address).map((j) => j.hash).reverse(), earlier?.contracts?.[s.contract]?.address === s.address ? earlier.contracts[s.contract].transaction?.hash : null, committedRec?.contracts?.[s.contract]?.transaction?.hash];
+      txOf[s.contract] = null;
+      for (const h of [...new Set(candidates.filter(Boolean))]) { txOf[s.contract] = await confirmed(s, h); if (txOf[s.contract]) break; }
+      if (!txOf[s.contract]) log(`${s.id}  ${s.contract.padEnd(13)} no transaction recorded: this chain confirms none that this folder knows of (created by another account, or sent by a run whose journal is not in this folder)`);
+    }
+    const head = Number(await rpc.call("eth_blockNumber"));
+    const entry = (s, extra = {}) => ({ address: s.address, runtimeCodeHash: s.runtimeCodeHash, runtimeBytes: s.runtimeBytes, ...(route ? { initcodeHash: keccak256(s.initcode) } : {}), ...extra, transaction: txOf[s.contract] });
     const testStep = plan.find((s) => s.contract === "TestGate");
     const manifest = {
       schema: "efs-poll-deployment/1",
       chainId, chain: rehearsal ? `rehearsal (${client})` : NETWORKS[chainId].name, rehearsal,
-      what: "GatedPoll and its gates. Outside the EFS release. A reader badges a gate \"verified humans\" only when its chain, address and runtime code hash are on the list it ships; the kind below is a courtesy.",
+      what: "GatedPoll and its gates. Outside the EFS release. A reader badges a gate \"verified humans\" only when its chain, address and runtime code hash are on the list it ships; the kind below is a courtesy. A transaction is shown only when this chain confirmed it.",
       factory: route ? { name: "safe-singleton-factory", address: factory, runtimeCodeHash: PROXY_RUNTIME_CODEHASH, salt: artifacts.factory.salt } : { name: "arachnid", address: factory, salt: artifacts.factory.salt },
       pollDomain: artifacts.pollDomain,
       contracts: {
@@ -524,13 +617,13 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     log(`wrote ${path}`);
     result.manifest = path;
     if (route && !o.biomapperLog) {
-      // the artifact file with this deployment's transactions recorded: the addresses are the predicted ones, so only
-      // the transactions (information) and `predicted: false` change. A rehearsal's goes under a name never committed.
-      const committed = recordOf(artifacts, chainId);
-      const doc = recordDeployment(unrecorded(artifacts), chainId, { rehearsal, contracts: Object.fromEntries(plan.map((s) => [s.contract, { address: s.address, transaction: manifest.contracts[s.contract].transaction ? { hash: manifest.contracts[s.contract].transaction.hash, block: manifest.contracts[s.contract].transaction.block } : committed?.contracts[s.contract]?.transaction ?? null }])) });
+      // the artifact file with this deployment's confirmed transactions recorded: the addresses are the predicted
+      // ones, so only the transactions (information) and `predicted: false` change. A rehearsal's goes under a name
+      // never committed. Nobody running this copies it anywhere: the contracts dev records it after checking it.
+      const doc = recordDeployment(unrecorded(artifacts), chainId, { rehearsal, contracts: Object.fromEntries(plan.map((s) => [s.contract, { address: s.address, transaction: txOf[s.contract] ? { hash: txOf[s.contract].hash, block: txOf[s.contract].block } : null }])) });
       const recordPath = join(o.out, rehearsal ? REHEARSAL_RECORD_FILE : RECORD_FILE);
       writeFileSync(recordPath, serialize(doc));
-      log(`wrote ${recordPath}${rehearsal ? " (a REHEARSAL's: never commit it)" : `: copy it over ${ARTIFACTS} and commit it`}`);
+      log(`wrote ${recordPath}${rehearsal ? " (a REHEARSAL's: never commit it)" : ": give this folder to the PM; the contracts dev checks it and records it (copy and commit nothing yourself)"}`);
       result.record = recordPath;
     }
   }

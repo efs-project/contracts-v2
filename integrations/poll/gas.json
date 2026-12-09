@@ -25,21 +25,34 @@
   },
   "mainnetSafeFactory": {
     "what": "Humanode mainnet (5234): the gate and the counter through the Safe singleton factory, the same proxy as Arachnid's at its own address. Measured on an anvil dressed as 5234 (tools/two-chains.mjs).",
+    "limitRule": "limit = the node's estimate on the rehearsal × 1.25, rounded up. deploy.mjs sends each step on Humanode mainnet with exactly this gas limit, and refuses (GAS_ABOVE_LIMIT) when the node it talks to estimates more.",
+    "fee": {
+      "wei": "715000000000000",
+      "hmndPerGas": "0.000715"
+    },
     "rows": [
       {
         "step": "BiomapperGate",
         "gas": 240545,
-        "hmnd": "171.99"
+        "estimate": 243220,
+        "limit": 304025,
+        "hmnd": "171.99",
+        "mostHmnd": "217.38"
       },
       {
         "step": "GatedPoll",
         "gas": 668652,
-        "hmnd": "478.09"
+        "estimate": 677671,
+        "limit": 847089,
+        "hmnd": "478.09",
+        "mostHmnd": "605.67"
       }
     ],
     "total": {
       "gas": 909197,
-      "hmnd": "650.08"
+      "hmnd": "650.08",
+      "limit": 1151114,
+      "mostHmnd": "823.05"
     }
   },
   "rows": [

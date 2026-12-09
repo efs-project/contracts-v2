@@ -49,6 +49,30 @@ test("the mainnet runbook: the digest, the commands with every flag, and the mea
     assert.equal((r.gas * 0.000715).toFixed(2), r.hmnd, "the HMND figure is not gas × 715,000 gwei");
   }
   for (const never of ["Never create the test gate on mainnet", "Never use a development key", "Never skip step 4"]) assert.ok(mainnet.includes(never), never);
+  // the owner checks the file itself, and the PM gives the commit
+  assert.ok(mainnet.includes(`shasum -a 256 integrations/poll/artifacts/poll-artifacts.json`) && mainnet.includes("git rev-parse HEAD"));
+  assert.ok(mainnet.includes(`--fixed-base-fee ${own.fee.wei}`), "the commands do not state the fee");
+});
+
+test("the mainnet runbook's ceiling is gas.json's committed limits times the fee", () => {
+  const n = (x) => x.toLocaleString("en-US");
+  const own = gas.mainnetSafeFactory;
+  const fee = BigInt(own.fee.wei);
+  const limits = own.rows.map((r) => BigInt(r.limit));
+  for (const r of own.rows) {
+    assert.equal(r.limit, Math.ceil((r.estimate * 125) / 100), `${r.step}: the limit is not the estimate × 1.25, rounded up`);
+    assert.ok(mainnet.includes(n(r.limit)), `the mainnet runbook does not state the ${r.step} limit ${n(r.limit)}`);
+  }
+  const total = limits.reduce((a, l) => a + l, 0n);
+  assert.equal(Number(total), own.total.limit);
+  const most = total * fee; // wei
+  const exact = `${most / 10n ** 18n}.${(most % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "")}`;
+  assert.equal(exact, "823.04651");
+  assert.equal((Number(total) * 0.000715).toFixed(2), own.total.mostHmnd);
+  assert.ok(mainnet.includes(`the most this run can spend is ${exact} HMND (${n(Number(total))} gas of limits × 715,000 gwei)`), "the runbook does not show the line the tool prints");
+  assert.ok(mainnet.includes(`**The most this run can spend is ${own.total.mostHmnd} HMND** (${n(Number(total))} × 0.000715)`));
+  assert.ok(mainnet.includes("**Hold 1,000 HMND in the account.**"));
+  assert.ok(mainnet.includes(`**Expected spend: about ${own.total.hmnd} HMND.**`));
 });
 
 test("the README quotes what mainnet's deployment is made of, and the identity rule", () => {

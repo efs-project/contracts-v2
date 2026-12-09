@@ -146,12 +146,25 @@ The factory is open to anyone. Anyone can create these same two contracts at the
 does; that changes nothing (the same code, and no constructor state but the gate's `BiomapperLog` address), and the
 tool then skips them. Anyone can also create the TEST gate through it: `deploy.mjs` never does (it refuses it by name
 and by its bytes), and a reader gives the TEST gate its "test" label wherever it is. Sending on 5234 needs
-`--i-understand-this-spends-real-money` as well as the live-network flag, on a rehearsal too.
+`--i-understand-this-spends-real-money` as well as the live-network flag, on a rehearsal too. 5234 is a real-money
+chain by a constant in `deploy.mjs`, not by the artifact file (which must agree), and a rehearsal of it signs only
+with a public development key.
+
+The most a run on 5234 can spend is fixed before it sends: it pays exactly the fee given with `--fixed-base-fee WEI`
+(no tip, never a legacy transaction; a chain asking more is refused, `FEE_MOVED`), with the gas limits committed in
+`gas.json` (`mainnetSafeFactory`: 304,025 and 847,089, the rehearsal's estimates × 1.25; a node estimating more is
+refused, `GAS_ABOVE_LIMIT`). It prints `the most this run can spend is 823.04651 HMND` and refuses a balance below it.
+Each transaction is written to `poll-sent.json` in `--out` when the node takes it, before its receipt is awaited. A
+written file records a transaction only when this chain confirms it (status 1, sent to the factory, its input the
+salt and init code of that step); a contract another account created is recorded with `transaction: null`. If
+another account's creation lands first and this run's transaction reverts, the tool finds the pinned code at the
+address, says the fee was spent, and goes on.
 
 The proof of each contract is state anyone can read with `eth_getCode` and arithmetic: the factory keeps and reads
 no state, so its code hash alone proves what it does; each contract's address is CREATE2(factory, salt, its
 published creation code with the real constructor argument); each runtime code hash matches. `--verify-only` checks
-all of that, plus what the constructor set (the gate's `BIOMAPPER_LOG`) and the counter's fixed values. The
+all of that (each address and init code hash against the values committed in the artifact file, worked out again
+from the file's creation code and salt), plus what the constructor set (the gate's `BIOMAPPER_LOG`) and the counter's fixed values. The
 transaction hashes are recorded as information, not as the proof.
 
 The "verified humans" claim rests on Humanode's own contract and on whoever administers it: `BiomapperLog` is an
@@ -159,9 +172,10 @@ upgradeable proxy, the pin is of the proxy's code, and the implementation addres
 recorded beside the pin as information, so that a change can be noticed.
 
 The artifact file has these addresses in `pins` and in `safeFactory.byChain["5234"]` now, with `predicted: true` and
-`transaction: null`. After the owner's run the tool writes the same file with the transactions and `predicted:
-false` to `--out`; the owner copies it over `artifacts/poll-artifacts.json`, checks it with `--verify-only` and
-commits it. No address can change. `tools/build-artifacts.mjs` keeps a recorded deployment, and refuses one marked
+`transaction: null`. After the owner's run the tool writes the same file with the confirmed transactions and
+`predicted: false` to `--out`. The owner's part ends at `--verify-only`: he hands the folder to the PM and copies or
+commits nothing. The contracts dev checks the chain again, checks that `--digest <that file>` gives the build digest,
+copies it over `artifacts/poll-artifacts.json` and commits it. No address can change. `tools/build-artifacts.mjs` keeps a recorded deployment, and refuses one marked
 as a rehearsal's.
 
 The steps for the owner are in [`docs/HUMANODE-MAINNET-POLL-RUNBOOK.md`](../../docs/HUMANODE-MAINNET-POLL-RUNBOOK.md).
@@ -273,8 +287,9 @@ The forge suite also runs every test against contracts deployed from the committ
 The fourth starts two local anvils, installs the Biomapper stand-in
 ([`../biomapper/standin`](../biomapper/standin/README.md)), deploys with `deploy.mjs`, votes, tries every refusal and
 the hijack, and prints the gas table (`--write` replaces `gas.json`); then it rehearses Humanode mainnet on a third
-anvil dressed as 5234 (refusals, a resume after the gate, a vote) and runs the two-chain command above from start to
-stop (`--ports` names the five local ports it may use).
+anvil dressed as 5234 (refusals, a resume into another chain's folder after another account created the gate, a
+resume after the gate, a vote) and runs the two-chain command above from start to stop (`--ports` names the five
+local ports it may use; each must be free, and the tool talks only to its own child answering as anvil).
 
 The two-chain command is for the SDK and client sessions: it leaves two local chains running on the ports you name,
 one dressed as Testnet 5 (14853, where EFS lives) and one as mainnet (5234, where votes are counted: no proxy at

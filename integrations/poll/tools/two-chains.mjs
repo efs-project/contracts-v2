@@ -139,7 +139,7 @@ export async function start(o) {
       Object.assign(chains.testnet5, { factory: t5.factory.address, GatedPoll: t5.contracts.GatedPoll.address, BiomapperGate: t5.contracts.BiomapperGate.address, TestGate: t5.contracts.TestGate.address, biomapperLog: t5.contracts.BiomapperGate.biomapperLog });
       // mainnet: the owner's commands, as a rehearsal: the dry run, then the send with every flag
       const mout = join(o.dir, "mainnet");
-      const base = { rpc: chains.mainnet.rpc, chainId: "5234", out: mout, fixedBaseFee: true };
+      const base = { rpc: chains.mainnet.rpc, chainId: "5234", out: mout, fixedBaseFee: "715000000000000" };
       await deploy({ ...base, dryRun: true }, { env, log: quiet });
       await deploy({ ...base, realMoney: true, live: true }, { env, log: quiet });
       await deploy({ rpc: chains.mainnet.rpc, chainId: "5234", out: mout, verifyOnly: true }, { env: {}, log: quiet });
