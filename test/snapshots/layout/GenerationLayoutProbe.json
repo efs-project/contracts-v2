@@ -5,7 +5,7 @@
       "label": "probe_gen",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(GenStorage)577_storage"
+      "type": "t_struct(GenStorage)641_storage"
     }
   ],
   "types": {
@@ -14,20 +14,20 @@
       "label": "bytes32",
       "numberOfBytes": "32"
     },
-    "t_mapping(t_bytes32,t_struct(BuildFrontier)567_storage)": {
+    "t_mapping(t_bytes32,t_struct(BuildFrontier)631_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct GenerationStorage.BuildFrontier)",
       "numberOfBytes": "32",
-      "value": "t_struct(BuildFrontier)567_storage"
+      "value": "t_struct(BuildFrontier)631_storage"
     },
-    "t_struct(BuildFrontier)567_storage": {
+    "t_struct(BuildFrontier)631_storage": {
       "encoding": "inplace",
       "label": "struct GenerationStorage.BuildFrontier",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 564,
+          "astId": 628,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "through",
           "offset": 0,
@@ -35,7 +35,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 566,
+          "astId": 630,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "state",
           "offset": 6,
@@ -44,36 +44,36 @@
         }
       ]
     },
-    "t_struct(GenStorage)577_storage": {
+    "t_struct(GenStorage)641_storage": {
       "encoding": "inplace",
       "label": "struct GenerationStorage.GenStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 571,
+          "astId": 635,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "progress",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(Progress)561_storage"
+          "type": "t_struct(Progress)625_storage"
         },
         {
-          "astId": 576,
+          "astId": 640,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "buildFrontier",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_bytes32,t_struct(BuildFrontier)567_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(BuildFrontier)631_storage)"
         }
       ]
     },
-    "t_struct(Progress)561_storage": {
+    "t_struct(Progress)625_storage": {
       "encoding": "inplace",
       "label": "struct GenerationStorage.Progress",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 552,
+          "astId": 616,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "lastProcessed",
           "offset": 0,
@@ -81,7 +81,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 554,
+          "astId": 618,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "lastPublication",
           "offset": 6,
@@ -89,7 +89,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 556,
+          "astId": 620,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "gapped",
           "offset": 12,
@@ -97,7 +97,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 558,
+          "astId": 622,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "liveStarted",
           "offset": 13,
@@ -105,7 +105,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 560,
+          "astId": 624,
           "contract": "test/harness/LayoutProbe.sol:GenerationLayoutProbe",
           "label": "replayStage",
           "offset": 14,
