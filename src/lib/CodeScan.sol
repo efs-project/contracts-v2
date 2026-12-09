@@ -2,6 +2,7 @@
 pragma solidity ^0.8.27;
 
 import {E_CODE_SHAPE} from "../interfaces/Errors.sol";
+import {Mem} from "efs-target/Mem.sol";
 
 /// @title CodeScan — the plain-runtime check at every EFS code pin
 /// @notice A plain runtime cannot hand its behaviour to other code or replace itself: no `DELEGATECALL`
@@ -76,9 +77,11 @@ library CodeScan {
     function scan(bytes memory runtime) internal pure returns (uint8 reason) {
         uint256 size = runtime.length;
         (uint256 table, uint256 code) = _reserve(size);
+        uint256 src;
         assembly ("memory-safe") {
-            mcopy(code, add(runtime, 0x20), size)
+            src := add(runtime, 0x20)
         }
+        Mem.copy(code, src, size); // no overlap: `code` is reserved at the free memory pointer, above `runtime`
         reason = _walk(table, code, size);
         _release(table);
     }

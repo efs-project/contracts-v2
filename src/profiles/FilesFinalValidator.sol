@@ -53,8 +53,8 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           and a minted subject id are keccak-256 outputs (`Keys.record*`, `Keys.subject`), so producing one that
 ///           is address-shaped (12 leading zero bytes) takes about 2^96 hash evaluations: a home cannot be confused
 ///           with a record. A SHARED PATH is a topic: a `topic/1` or `topic-word/1` record first admitted STRICTLY
-///           BEFORE the statement's own admission, the law a tag's topic obeys (code 9). `/humanode/test.txt` is
-///           the entry (FOLDER, the id of `/humanode`, keccak("test.txt")) → the file. An earlier action of the
+///           BEFORE the statement's own admission, the law a tag's topic obeys (code 9). `/library/test.txt` is
+///           the entry (FOLDER, the id of `/library`, keccak("test.txt")) → the file. An earlier action of the
 ///           same publication counts, so a file at a new path registers the path, then the entry, in one
 ///           publication. Strictly before (and not "by the terminal admission", as for a directory record): one
 ///           registration law for every statement placed at a topic, and the only one under which a list that walks
