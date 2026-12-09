@@ -101,7 +101,10 @@ test("a caller that skips the command line still gets nothing key-shaped back", 
 
 test("off loopback: an unknown chain and a missing live flag are refused before anything is fetched", async () => {
   await assert.rejects(deploy({ rpc: "https://rpc.example", chainId: "1", out: "x" }, { env: {} }), (e) => e.code === "BAD_OPTION" && /Nothing was fetched or sent/.test(e.message));
-  await assert.rejects(deploy({ rpc: "https://rpc.example", chainId: "5234", out: "x", live: true }, { env: {} }), (e) => e.code === "BAD_OPTION");
+  // the list of networks: Humanode mainnet (5234) is one since the owner's ruling of 2026-12-09, and sending there also
+  // needs the real-money flag (test/deploy-mainnet.test.mjs); an unlisted chain is still refused as above
+  await assert.rejects(deploy({ rpc: "https://rpc.example", chainId: "5234", out: "x", live: true }, { env: {} }), (e) => e.code === "REAL_MONEY" && /Nothing was fetched or sent/.test(e.message));
+  await assert.rejects(deploy({ rpc: "https://rpc.example", chainId: "1", out: "x", live: true }, { env: {} }), (e) => e.code === "BAD_OPTION");
   await assert.rejects(deploy({ rpc: "https://rpc.example/v2/SECRETSECRETSECRETSECRET", chainId: "14853", out: "x" }, { env: {} }), (e) => e.code === "LIVE_NETWORK" && !e.message.includes("SECRET"));
   await assert.rejects(deploy({ rpc: "http://127.evil.example", chainId: "14853", out: "x" }, { env: {} }), (e) => e.code === "LIVE_NETWORK");
   await assert.rejects(deploy({ rpc: "https://user:pass@rpc.example", chainId: "14853", out: "x" }, { env: {} }), (e) => e.code === "BAD_OPTION" && !e.message.includes("pass@"));
@@ -263,5 +266,6 @@ test("the BiomapperLog pin is the hash of the code read from Testnet 5", () => {
   assert.equal(pin.biomapperLogRuntimeCodeHash, T5.biomapperLogRuntimeCodeHash);
   assert.equal(pin.biomapperLogIs.runtimeBytes, (LOG_CODE.length - 2) / 2);
   assert.equal(pin.address, T5.address);
-  assert.deepEqual(artifacts.pins.counters, [{ chainId: 14853, address: artifacts.contracts.GatedPoll.address, runtimeCodeHash: artifacts.contracts.GatedPoll.runtimeCodeHash }]);
+  // Testnet 5's counter; Humanode mainnet's, through the Safe factory, is checked in test/deploy-mainnet.test.mjs
+  assert.deepEqual(artifacts.pins.counters.filter((x) => x.chainId !== 5234), [{ chainId: 14853, address: artifacts.contracts.GatedPoll.address, runtimeCodeHash: artifacts.contracts.GatedPoll.runtimeCodeHash }]);
 });

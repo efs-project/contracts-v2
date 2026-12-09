@@ -93,7 +93,9 @@ about each author, and counts those who were biomapped in the poll's generation.
   not move, and the core's checks do not depend on them.
 - **A generic seam, yes, and it belongs on `main`, but only as this outside folder and after the demo.** The seam
   is one interface, `eligible(account, scope) → bool`, and the counter that calls it. Neither knows about Humanode:
-  a gate could as well ask a token balance, an allow list or another proof of personhood. That is Ethereum-aligned
+  a gate could as well ask a fixed allow list or another proof of personhood. A gate must be per-scope and
+  non-transferable (the right to vote cannot pass from one account to another within a scope); a vote counts if the
+  account was eligible when it voted, and eligibility is never checked again. That is Ethereum-aligned
   and is not edition work. The Humanode-specific part is the Biomapper gate (and a second gate for the bridged
   copies), which is an integration, not an EVM edition: it sits beside the seam, not in the Shanghai branch's delta.
 - **For now everything is on a branch.** `main` is held and the port branch takes only docs until James's run. So
@@ -195,5 +197,13 @@ TEST); nobody on the team has enrolled a face on Testnet 5 yet; a voter needs te
 `proveUniqueness` (about 173 HMND); a poll counts in the generation it names, so a poll made just before Humanode
 starts a new generation keeps counting the old one's humans.
 
-**For James:** the deploy command is section 8 of
-[`HUMANODE-TESTNET5-RUNBOOK.md`](HUMANODE-TESTNET5-RUNBOOK.md).
+**Mainnet (ruled 2026-12-09).** The demo's votes are counted on Humanode mainnet (chain 5234) by the real Biomapper;
+everything else stays on Testnet 5. Arachnid's proxy cannot exist on mainnet; the Safe singleton factory, the same
+proxy, is there, so the deploy tool sends the Biomapper gate and the counter through it (two transactions, never the
+TEST gate), and both addresses are known before the deployment. A reader pins each contract by address and runtime
+code hash together, never by the hash alone. The
+detail is in `integrations/poll/README.md`, "Humanode mainnet (5234)".
+
+**For James:** the Testnet 5 deploy command is section 8 of
+[`HUMANODE-TESTNET5-RUNBOOK.md`](HUMANODE-TESTNET5-RUNBOOK.md); the mainnet one is
+[`HUMANODE-MAINNET-POLL-RUNBOOK.md`](HUMANODE-MAINNET-POLL-RUNBOOK.md).

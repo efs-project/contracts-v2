@@ -188,24 +188,31 @@ That one file is what the SDK and the client read: the chain, every contract add
 ledger was created in, the Type ids, the readers and the sample files. Nothing secret is in `deploy-out/`: no key,
 and of the RPC only its address. `gas-table.md` beside it says what each step cost.
 
-## 8. Optional: the one-person-one-vote poll
+## 8. The one-person-one-vote poll on Testnet 5
 
-Do this after step 7, on the same day or later. It deploys three small contracts for the HumanodeCon poll: a vote
-counter, the gate that asks Humanode's Biomapper who is a unique human, and a gate marked TEST for rehearsals. They
-are not part of EFS and EFS does not depend on them. They have no owner, so the account that deploys them gets no
-power over them: any account of yours with about **1,090 HMND** will do. It expects to spend about **870 HMND**.
+The demo's votes are counted on Humanode **mainnet** (the owner's ruling of 2026-12-09), with
+[`HUMANODE-MAINNET-POLL-RUNBOOK.md`](HUMANODE-MAINNET-POLL-RUNBOOK.md). Run this section once before that: it is the
+same tool on a chain where nothing costs real money, so you see every line before the mainnet run.
+
+This section stands alone. It does not need EFS deployed on Testnet 5 and does not read the EFS release: run it before
+or after steps 1 to 7, or without them. It needs only the checkout of step 1 and two contracts that are on Testnet 5
+already, Arachnid's deployment proxy and Humanode's BiomapperLog.
+
+It deploys three small contracts for the HumanodeCon poll: a vote counter, the gate that asks Humanode's Biomapper
+who is a unique human, and a gate marked TEST for rehearsals. They are not part of EFS and EFS does not depend on
+them. They have no owner, so the account that deploys them gets no power over them: any account of yours with about
+**1,090 HMND** will do. It expects to spend about **870 HMND**.
 
 The command is in the same checkout (`integrations/poll/`). It reads the chain profile's Biomapper module
 (`chains/humanode-testnet5.json` `modules.biomapper`: the BiomapperLog address and its code hash) and refuses a chain
 without one. Check that you have the build this section was tested with:
 
 ```bash
-shasum -a 256 integrations/poll/artifacts/poll-artifacts.json release/release.json
+shasum -a 256 integrations/poll/artifacts/poll-artifacts.json
 ```
 
-The first line must start with `c666977a1cae7b2da9000633305d732df1160560fc27ea94bfc1e54070fa527f` and the second with
-the release digest of step 1 (`e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81` *(port)*). If either differs, stop and tell the contracts
-dev.
+It must print `f4c5baa2a9212947b57cc9397344ef0241ee6ea1da51899d9eaf088a25d8a1f6` and the file name (the poll's
+contracts, before the mainnet deployment is recorded in the file). If it differs, stop and tell the contracts dev.
 
 Dry run. It reads the chain and sends nothing:
 
@@ -240,7 +247,7 @@ poll-deploy: verify: 19 checks passed
 poll-deploy: wrote …/deploy-out/testnet5-poll/poll-deployment.json
 ```
 
-Give that file's path to the PM session, as in step 7. Running the same command again later sends nothing: it finds
+Give that file's path to the PM session. Running the same command again later sends nothing: it finds
 the three contracts, checks them again and rewrites the file. There is no journal and no `--resume` here; the
 command is safe to repeat as it is.
 

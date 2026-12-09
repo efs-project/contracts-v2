@@ -17,6 +17,8 @@ remappings = [
   "@biomapper-sdk/=../biomapper/standin/vendor/biomapper-sdk/",
 ]
 allow_paths = ["../../dependencies", "../biomapper"]
+# test/Published.t.sol deploys the committed creation code from the artifact file
+fs_permissions = [{ access = "read", path = "./artifacts" }]
 
 [fuzz]
 runs = 512

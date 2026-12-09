@@ -90,8 +90,13 @@ contract GatedPollTest is Test {
     );
     event Retracted(bytes32 indexed pollId, address indexed voter, uint16 previous);
 
+    /// The counter under test. The published-bytes suite (test/Published.t.sol) deploys the committed creation code here.
+    function _newPoll() internal virtual returns (GatedPoll) {
+        return new GatedPoll();
+    }
+
     function setUp() public {
-        poll = new GatedPoll();
+        poll = _newPoll();
         gate = new TestGate();
         open = new OpenGate();
         gate.allow(SCOPE, ann);
@@ -435,7 +440,8 @@ contract GatedPollTest is Test {
     // ---- hostile gates ---------------------------------------------------------------------------------------
 
     function test_gate_withNoCodeIsRefused() public {
-        // the compiler checks that the gate has code before it calls: a revert with no data, and no vote
+        // the call to an address with no code succeeds with empty return data (the compiler skips its code-size check
+        // when it decodes a return value); decoding that empty answer as a bool is what refuses: no data, no vote
         GatedPoll.Poll memory p = _poll();
         p.gate = address(0xDEAD);
         vm.expectRevert(bytes(""));
