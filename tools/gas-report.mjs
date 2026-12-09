@@ -8,6 +8,12 @@
 // (<state dir>/fixture.json): --fixture <name>, else $EFS_FIXTURE_NAME, else the one chain instance this checkout
 // has leased (tools/fixture-registry.mjs); --fixture-state <path> names the journal file directly.
 //
+// It measures the prague target's two pairs (tools/targets.mjs PAIRS): prague/prague, the reference of that pair
+// (PAIRS["prague/prague"].reference is this file), and prague/amsterdam. The rows keep their schedule-named columns
+// `prague` and `amsterdam` (efs-gas-report/1); `method.pairs` names the pair each column measured. The shanghai/shanghai
+// pair's reference is a deployment rehearsal's gas table (deploy/gas-shanghai.json), not this report.
+// `EFS_GAS_ALARM` (seconds, default 900, at most 3300) is the watchdog of each forge run.
+//
 //   node tools/gas-report.mjs [--skip-amsterdam 1] [--fixture <name> | --fixture-state <path>]
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -15,15 +21,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, root, toJSON } from "./deploy-plan.mjs";
 import { list as leases, lookup } from "./fixture-registry.mjs";
+import { ALARM, PAIRS, runEnv } from "./targets.mjs";
+
+/** The column of the report each measured pair fills (the target is prague for both). */
+const COLUMNS = { prague: "prague/prague", amsterdam: "prague/amsterdam" };
 
 const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "fixture", "fixture-state"]);
 const SUITE = "test/integration/FilesRecipes.t.sol";
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
 
-function run(profile, suite = SUITE) {
-  const env = { ...process.env, FOUNDRY_PROFILE: profile };
-  if (profile !== "default") Object.assign(env, { FOUNDRY_OUT: `out/${profile}`, FOUNDRY_CACHE_PATH: `cache/${profile}` });
-  const r = spawnSync("perl", ["-e", "alarm 900; exec @ARGV", "forge", "test", "--match-path", suite, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: 900_000, maxBuffer: 256 << 20 });
+function run(column, suite = SUITE) {
+  const profile = COLUMNS[column];
+  const env = runEnv(profile);
+  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", suite, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: 256 << 20 });
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));
@@ -62,7 +72,7 @@ const ROWS = [
   { row: "WITHDRAW, native", test: "test_bind_before_its_parent_and_name_then_a_withdrawn_parent_stays_valid()", label: "recipe withdraw the directory occurrence", design: { prague: "≈ 0.40M", amsterdam: "≈ 1.1M" } },
 ];
 
-const prague = run("default");
+const prague = run("prague");
 const amsterdam = o["skip-amsterdam"] ? null : run("amsterdam");
 const pick = (m, r) => (m ? m[`${r.test}\u0000${r.label}`] ?? null : null);
 const rows = ROWS.map((r) => ({ row: r.row, source: { suite: SUITE, test: r.test, label: r.label }, conditions: r.conditions ?? "as the suite runs it", prague: pick(prague, r), amsterdam: pick(amsterdam, r), designEstimate: r.design }));
@@ -109,7 +119,7 @@ if (statePath && existsSync(statePath)) {
 
 // reads: the fixture's eth_estimateGas rows (prague) and the 1,000-entry traversal of test/readers/LargeDirectory.t.sol
 const LARGE = "test/readers/LargeDirectory.t.sol";
-const large = run("default", LARGE).raw;
+const large = run("prague", LARGE).raw;
 const largeRows = Object.entries(large).sort().map(([test, logs]) => {
   const nums = (re) => logs.map((l) => l.match(re)).find(Boolean)?.slice(1).map(Number) ?? null;
   const head = logs.map((l) => l.match(/^(.*) pages \(calls\), rows (\d+) (\d+)$/)).find(Boolean);
@@ -135,8 +145,9 @@ const report = {
   measurement: { commit: git("rev-parse", "HEAD"), dirtyFiles: (git("status", "--porcelain") || "").split("\n").filter(Boolean).length, date: new Date().toISOString(), foundry: execFileSync("forge", ["--version"]).toString().split("\n")[0].trim() },
   method: {
     suite: SUITE,
-    prague: "FOUNDRY_PROFILE=default (evm prague, the release bytes)",
-    amsterdam: amsterdam ? "FOUNDRY_PROFILE=amsterdam FOUNDRY_OUT=out/amsterdam FOUNDRY_CACHE_PATH=cache/amsterdam (solc experimental amsterdam target; never release bytes)" : "skipped",
+    prague: PAIRS[COLUMNS.prague].how,
+    amsterdam: amsterdam ? PAIRS[COLUMNS.amsterdam].how : "skipped",
+    pairs: { prague: COLUMNS.prague, amsterdam: amsterdam ? COLUMNS.amsterdam : null, note: "each column's (target, schedule) pair, \"<target>/<schedule>\" (tools/targets.mjs PAIRS)" },
     gas: "gasleft() delta around ILedger.execute inside the test (excludes the 21,000 intrinsic and calldata cost)",
     frameGas: "vm.lastFrameGas().gasTotalUsed of the execute call frame",
     frameStateGas: "vm.lastFrameGas().gasStateUsed (EIP-8037 state gas; absent when 0, i.e. always under prague)",

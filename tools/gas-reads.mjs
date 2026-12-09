@@ -3,9 +3,10 @@
 // gas cap (docs/TAG-NUMBERS.md "Reads"). Imported by tools/gas-model.mjs, which writes it beside the publication model
 // and, with `--check 1`, compares the measured rows exactly (gas is deterministic for identical bytecode).
 //
-// It runs test/integration/TopicReadMeasure.t.sol with `--json -vv` under the default profile (prague, out/) and, unless
-// skipped, the `amsterdam` profile (out/amsterdam, cache/amsterdam), reads every "tr <key>: <gas>" line (one cold
-// `view` call each: every account cooled first, the call frame's gas, no intrinsic, no calldata) and fits, per schedule:
+// It runs test/integration/TopicReadMeasure.t.sol with `--json -vv` once per measured (target, schedule) pair
+// (tools/targets.mjs PAIRS: each in its own out/ and cache/), reads every "tr <key>: <gas>" line (one cold `view` call
+// each: every account cooled first, the call frame's gas, no intrinsic, no calldata) and fits, per pair (keyed
+// "<target>/<schedule>" in `reads.schedules`):
 //
 //   mine (exact or below) = opening + openingPerLensAuthor·L + Σ over rows (perRow + perLensIndex·(j + 1))
 //     j the row's deciding lens index (a row of lens author j reads the heads of lens[0..j]); least squares over the
@@ -24,6 +25,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { root } from "./deploy-plan.mjs";
+import { PAIRS, alarmOf, runEnv } from "./targets.mjs";
 
 export const READS_SUITE = "test/integration/TopicReadMeasure.t.sol";
 const CALL_GAS_CAP = 10_000_000;
@@ -31,10 +33,12 @@ const MARGIN_PERCENT = 10;
 const LENSES = [1, 8, 16, 32, 64];
 const THINGS = 50; // TopicReadMeasure.THINGS
 
-function runReads(profile) {
-  const env = { ...process.env, FOUNDRY_PROFILE: profile, FOUNDRY_GAS_LIMIT: "100000000000" };
-  if (profile !== "default") Object.assign(env, { FOUNDRY_OUT: `out/${profile}`, FOUNDRY_CACHE_PATH: `cache/${profile}` });
-  const r = spawnSync("perl", ["-e", "alarm 5400; exec @ARGV", "forge", "test", "--match-path", READS_SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: 5_400_000, maxBuffer: 256 << 20 });
+/** The reads suite's watchdog: 3,300 s (the cap of tools/targets.mjs alarmOf), EFS_GAS_ALARM when set. */
+const READS_ALARM = alarmOf(3300);
+function runReads(pair) {
+  const profile = pair;
+  const env = { ...runEnv(pair), FOUNDRY_GAS_LIMIT: "100000000000" };
+  const r = spawnSync("perl", ["-e", `alarm ${READS_ALARM}; exec @ARGV`, "forge", "test", "--match-path", READS_SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: READS_ALARM * 1000, maxBuffer: 256 << 20 });
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}, reads) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));
@@ -139,12 +143,13 @@ function schedule(rows) {
   return { rows, terms, bounds, recommended };
 }
 
-/** The `reads` section: both schedules (amsterdam unless skipped). */
-export function measureReads({ amsterdam }) {
-  const schedules = { prague: schedule(runReads("default")) };
-  if (amsterdam) schedules.amsterdam = schedule(runReads("amsterdam"));
+/** The `reads` section: one entry per measured pair, keyed "<target>/<schedule>" (`pairs`: tools/targets.mjs
+ *  measuredPairs). */
+export function measureReads({ pairs }) {
+  for (const p of pairs) assert.ok(PAIRS[p], `reads: ${p} is not a measured pair`);
+  const schedules = Object.fromEntries(pairs.map((p) => [p, schedule(runReads(p))]));
   return {
-    note: "Planning only: what one cold topic-reader view call costs (no intrinsic, no calldata) and the bounds that keep one call under callGasCap. Per-row terms are the same on both schedules (reads are not repriced); amsterdam's openings carry about 4k more of cold accounts. The below views' viewed-place check reads only head states (one word per head) and skips what cannot be MASKED: a lens author whose exact scope list at the place is all live (mine) and, with at least 4 lens authors to ask, a viewed position nobody ever stated anything at (both views); mineBelow and everyoneBelow are fitted where those shortcuts never apply (the bounds), mineBelowQuiet and everyoneBelowQuiet where they always do. A skipped entry of `everyone` (nobody says yes) reads its cell and its author-list head and no lens, so its cost does not grow with the lens (it was 49k at a lens of 1, 357k at 64 exact and 1.56M at 64 below when the lens was read first).",
+    note: "Planning only: what one cold topic-reader view call costs (no intrinsic, no calldata) and the bounds that keep one call under callGasCap. Keyed by (target, schedule) pair, \"<target>/<schedule>\" (tools/targets.mjs). Per-row terms are about the same on every pair (reads are not repriced; the shanghai target's copy loops cost a little more); prague/amsterdam's openings carry about 4k more of cold accounts. The below views' viewed-place check reads only head states (one word per head) and skips what cannot be MASKED: a lens author whose exact scope list at the place is all live (mine) and, with at least 4 lens authors to ask, a viewed position nobody ever stated anything at (both views); mineBelow and everyoneBelow are fitted where those shortcuts never apply (the bounds), mineBelowQuiet and everyoneBelowQuiet where they always do. A skipped entry of `everyone` (nobody says yes) reads its cell and its author-list head and no lens, so its cost does not grow with the lens (it was 49k at a lens of 1, 357k at 64 exact and 1.56M at 64 below when the lens was read first).",
     suite: READS_SUITE,
     callGasCap: CALL_GAS_CAP,
     marginPercent: MARGIN_PERCENT,

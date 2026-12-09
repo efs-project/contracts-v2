@@ -204,7 +204,7 @@ test("an activation that replaces nothing; the same command again sends nothing;
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [1, 3, ["activate"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   const was = JSON.parse(readFileSync(old, "utf8"));
   assert.deepEqual([dep.activation.revision, dep.activation.set.revision, dep.upgrades.length, dep.upgrades[0].swapped], [3, 3, 1, []]);
   assert.notEqual(dep.activation.executionSet, was.activation.executionSet);
@@ -240,7 +240,7 @@ test("a new ingress brings a new LedgerControl and LedgerCore; a stopped run goe
   assert.deepEqual([r.sent, r.toRevision], [1, 4]);
   assert.deepEqual(r.transactions.map((x) => [x.id, x.status]), [["ingress", "success"], ["control", "success"], ["ledger", "success"], ["activate", "success"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore"]) {
     assert.notEqual(dep.contracts[name].address, was.contracts[name].address, name);
     assert.deepEqual([dep.contracts[name].replaces, dep.contracts[name].step], [was.contracts[name].address, "upgrade-r4"]);
@@ -280,7 +280,7 @@ test("a new TypeRegistry", { timeout: 120_000 }, async (t) => {
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [2, 5, ["registry", "activate"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   assert.notEqual(dep.contracts.TypeRegistry.address, was.contracts.TypeRegistry.address);
   assert.deepEqual([dep.proxies.registry.implementation, dep.contracts.LedgerCore, dep.upgrades.length], [dep.contracts.TypeRegistry.address, was.contracts.LedgerCore, 3]);
   const again = await upgrade(options({ swap: "registry", salt: salt(5), out: join(tmp, "r5") }));
