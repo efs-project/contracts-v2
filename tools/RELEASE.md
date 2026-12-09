@@ -6,16 +6,23 @@ public. Run everything from the repository root under Node 24.21.0 (`eval "$(fnm
 
 ## Commands
 
+Two build targets, `prague` (`out/`) and `shanghai` (`out/shanghai/`); the per-target layout, the release's
+`targets` block and the full ordered regeneration procedure are in [README.md](README.md) "Build targets and the
+release". Per target `t`: `artifacts/<t>/`, `deploy/<t>/plan.json`, `release/<t>/{efs-deployment,expected}.json`.
+
 ```sh
-# 1. the identity build (default profile: prague, via-IR, bytecode_hash = "none") and the double build with ASTs
+# 1. the identity build of each target (via-IR, bytecode_hash = "none") and the double build with ASTs
 perl -e 'alarm 600; exec @ARGV' forge build
 FOUNDRY_OUT=out/release-ast FOUNDRY_CACHE_PATH=cache/release-ast perl -e 'alarm 900; exec @ARGV' forge build --ast
+FOUNDRY_PROFILE=shanghai perl -e 'alarm 600; exec @ARGV' forge build
+FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast perl -e 'alarm 900; exec @ARGV' forge build --ast
 
-# 2. the release manifest, error catalog and artifacts/ (runs `forge script script/Genesis.s.sol` as a cross-check)
+# 2. the release manifest (efs-contracts-release/2, both targets), error catalog and artifacts/<t>/ (runs
+#    `forge script script/Genesis.s.sol` per target as a cross-check); refuses differing shared ids or id code
 node tools/release.mjs
 
 # 3. the offline genesis plan
-node tools/deploy-plan.mjs            # [--chain-id 31337] [--realm-salt 0x…] [--out deploy/plan.json] [--artifacts DIR]
+node tools/deploy-plan.mjs            # [--chain-id 31337] [--realm-salt 0x…] [--out deploy/<t>/plan.json] [--artifacts DIR]
 
 # 4. a fixture instance: an owned anvil, genesis, registration, seed, every verify check; then stop it
 node tools/efs-fixture.mjs up --json          # prints its name, port and rpcUrl; see "The fixture" below
@@ -23,15 +30,24 @@ node tools/efs-fixture.mjs verify --name <n>  # exit 1 on any mismatch
 node tools/gas-report.mjs --fixture <n>       # [--skip-amsterdam 1]; reads that instance's receipts
 node tools/efs-fixture.mjs down --name <n>
 
-# the committed sample release/efs-deployment.json + release/expected.json (default configuration only)
+# the committed sample release/<t>/efs-deployment.json + release/<t>/expected.json (default configuration only)
 node tools/efs-fixture.mjs up --name sample --write-release && node tools/efs-fixture.mjs down --name sample
 ```
 
-**The snapshot rule.** `release/`, `artifacts/` and `deploy/plan.json` are regenerated in the same push as any source
+**The order of regeneration.** The sample deployments and the two reference tables name the release digest, so they
+are written after the release, not before. The order is: build (both targets), AST builds, `pnpm layout` and
+`pnpm abi:snapshot`, `pnpm gas:model`, `pnpm release`, then the samples (`fixture:up -- --write-release` per target)
+and `pnpm gas:report`, then the rehearsals that write `deploy/gas-amsterdam.json` and `deploy/gas-shanghai.json`, then
+the checks (`pnpm release:check`, `pnpm gas:model:check`, `pnpm test:tools`). Run in the old order, the fixture fails
+its own verify against a stale `deploy/prague/plan.json`. The commands above are numbered by what they do, not by
+this order.
+
+**The snapshot rule.** `release/`, `artifacts/` and `deploy/<t>/plan.json` are regenerated in the same push as any source
 change (steps 1–3). `node tools/release.mjs --check 1` (`pnpm release:check`) writes nothing and fails when a committed
-document is not the one the current build produces: `release/errors.json`, `artifacts/*.json` and `deploy/plan.json`
-byte for byte, and `release/release.json` without the facts of the machine and the moment (`source`, `buildPlatform`,
-`reproducibility`, `toolchain.foundry`, `toolchain.node`, `profiles.crossCheck`). CI runs it after the suites. With
+document is not the one the current build produces: `release/errors.json`, `artifacts/<t>/*.json` and
+`deploy/<t>/plan.json` byte for byte, and `release/release.json` without the facts of the machine and the moment
+(`source`, `machine`, the toolchain's foundry and node versions) for every target that is built (`--target <t>`
+checks one). CI runs it after the suites. With
 an AST build (`out/release-ast`, locally) immutable names are read from that build; without one (CI) the names are
 the committed manifest's, their offsets are checked against the build, and the fixture tests that follow read every
 named immutable from a deployed instance.
@@ -49,6 +65,188 @@ pnpm scripts: `release`, `release:check`, `plan`, `fixture:up`, `fixture:verify`
 tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --json`).
 
 ## What changes for a consumer in this release
+
+**This release IS a full re-vendor point: the build-targets release** (items 90 to 100, against `615b511`, the
+first-use gas model release). One codebase now builds for two targets, `prague` (the default) and `shanghai`, and the
+gas model prices three (target, schedule) pairs: `prague/prague`, `prague/amsterdam` (Sepolia) and
+`shanghai/shanghai` (Humanode Testnet 5). Design: [../docs/design/compat-targets.md](../docs/design/compat-targets.md).
+Re-vendor `release/`, `artifacts/<t>/`, `deploy/<t>/plan.json`, `gas/model.json`, `test/vectors/floor-plan.json`,
+`chains/`, `compat/` and `schemas/` together. Four documents changed shape (`release.json`, `efs-deployment.json`,
+`gas/model.json`, `floor-plan.json`), so a reader written for the previous release fails on them until it is changed.
+The release digest and each target's digest are not written here, because they change whenever the release is
+regenerated: read them from `release/release.json` (`targets.<t>.digest`; the release digest is the sha256 of that
+file). What a consumer must change, as one list:
+
+- **Contract code moved on the default target** (item 90). Against `615b511`, six units on `prague` have other
+  runtime code: `LedgerCore`, `LedgerControl`, `LedgerReads`, `LedgerViews`, `IndexReads` and `LensReader`.
+  `IndexReplayDecoder`'s runtime is the same and its creation code moved, because the layout id is compiled into it
+  as an immutable. The other 35 of 41 units have the same runtime. Two source changes cause this: the publication
+  lock's slot is reserved on both targets (one layout id for both), and `extsload` and `extsloadBatch` read through
+  `Lock.sread` (next item). The layout id moved from `0xc59a1669…` to `0xb4f18ab4…`
+  (`shared.layoutId`). The plan hash of `prague` moved from `0xa542247b…` to `0x89f8e2b8…`
+  (`targets.prague.deployPlan.planHash`), and with it the planned addresses that depend on the moved code: the
+  ledger and its proxy, the controller, the registry proxy, the genesis contract, the control unit, `LedgerReads`,
+  `LedgerViews`, `IndexReplayDecoder` and the admins. A deployment made from `615b511` is not this release's.
+  Not moved: the 13 Type ids, `hotAbiId`, `statusVocabularyId`, `declarationKey`, the limits, and the 112 errors
+  (`release/errors.json`, same sha256). Sizes: `LedgerCore` is 15,029 bytes of runtime on `prague` and 15,212 on
+  `shanghai`, against its budget of 19,660; the largest unit on `shanghai` is `LedgerIngress`, 19,058 bytes.
+- **The lock root reads zero through `extsload` and `extsloadBatch`, on every target** (item 91; see
+  `src/interfaces/ILedgerHot.sol`). A raw read of the `efs.ledger.lock` slot during a publication would have shown
+  the lock word on the target that keeps the lock in storage and zero on the other. Now `extsload(root)` and each slot of
+  `extsloadBatch` answer zero for that root always, during a publication too. The lock is read through
+  `exttload(slot)` only: it answers the lock word for that root and zero for every other slot, on both targets. The
+  word is zero between publications. On `shanghai` the lock is one word of ordinary storage at the same root, so the
+  layout is one layout id for both targets. `test/compat/LockExt.t.sol`, `test/compat/LockDifferential.t.sol` and
+  `test/invariant/LockInvariant.t.sol` assert it. A reader that took the lock word from `extsload` must use
+  `exttload`.
+- **Files moved into per-target directories** (item 92). Per target `t` (`prague` or `shanghai`):
+
+  | Before (`615b511`) | Now |
+  |---|---|
+  | `artifacts/*.json`, `artifacts/index.json` (`efs-artifacts-index/1`) | `artifacts/<t>/*.json`, `artifacts/<t>/index.json` (`efs-artifacts-index/2`, adds `target` and `evmVersion`) |
+  | `deploy/plan.json` | `deploy/<t>/plan.json` |
+  | `release/efs-deployment.json`, `release/expected.json` | `release/<t>/efs-deployment.json`, `release/<t>/expected.json` |
+  | `deploy/gas-amsterdam.json` | the same path; new beside it: `deploy/gas-shanghai.json` (the table of `shanghai/shanghai`) |
+  | `schemas/efs-gas-model-2.schema.json` | `schemas/efs-gas-model-3.schema.json` (the `-2` file is gone) |
+
+  New schemas: `efs-contracts-release-2`, `efs-deployment-2`, `efs-fixture-expected-2` and `efs-fixture-lease-2`.
+  The `-1` files of the release, the deployment, `expected` and the lease are kept so that documents written before
+  this release still validate. `release/errors.json` and `gas/report.json` keep their paths; `gas/report.json` keeps
+  its column names (`prague`, `amsterdam`), each of which is now one pair.
+- **`release/release.json` is `efs-contracts-release/2`** (item 93): one document over every target. What was one
+  object is now split in three: ids that are equal on every target are in `shared`, what differs per target is in
+  `targets.<t>`, and the facts of the machine and the moment are in `machine`. The tool refuses to write the release
+  when a shared field, a shared document or any id-code unit differs between targets.
+
+  | Before (`615b511`) | Now |
+  |---|---|
+  | `profiles.declarationKey`, `hotAbiId`, `hotAbiIdName`, `layoutId`, `statusVocabularyId`, `storeAbiIds`, `abiIdRule`, `indexProfiles`, `limits`; `profiles.types` | `shared.<the same name>`; `profiles.types` is `shared.typeIds`; new `shared.limitsProfileId` |
+  | `privilegedRoles` | `shared.privilegedRoles` |
+  | `errors` | `shared.errors` (same value) |
+  | `profiles.acceptors`, `profiles.wrappers`, `profiles.index`, `profiles.readers` | `targets.<t>.profiles.{types,acceptors,wrappers,index,readers}` |
+  | `toolchain` (less `foundry`, `node`), `files`, `contracts`, `consumer` | `targets.<t>.toolchain` (adds `foundryProfile`), `.files`, `.contracts`, `.consumer` |
+  | `toolchain.foundry`, `toolchain.node`, `buildPlatform` | `machine.foundry`, `machine.node`, `machine.buildPlatform` |
+  | `reproducibility`, `profiles.crossCheck` | `machine.targets.<t>.reproducibility`, `machine.targets.<t>.crossCheck` |
+  | `deployPlan` (`path`, `genesis`, `factory`) | `targets.<t>.deployPlan` (`path` = `deploy/<t>/plan.json`, `planHash`, `chainId`, `genesis`, `factory`, `note`) |
+  | `gasModel.schedules` | `gasModel.pairs` |
+  | `gasModel.envelope.prague`, `gasModel.envelope.amsterdam` | `gasModel.envelope.pairs["<target>/<schedule>"]` |
+  | `gasModel.envelope.txGasCap` (one number), `.txGasCapRule` | `gasModel.envelope.txGasCap["<pair>"]`; `txGasCapRule` is gone (see `planning.txGasCapBySchedule`) |
+  | (none) | `targets.<t>.{evmVersion, artifacts, sizes, sample, digest}`, `targetsFile`, `chains`, `shared.idCode` |
+
+  `source`, `constants`, `abi`, `dependencyRoot` and `vectors` keep their place. `targets.<t>.digest` is the sha256 of that block's canonical JSON without the `digest` field.
+  `targets.<t>.sample` names `release/<t>/efs-deployment.json` and `expected.json`. `chains.<name>` is
+  `{path, sha256, chainId, target, schedule, pair}` for each file of `chains/`. `shared.idCode` lists the 14 units of
+  `compat/id-code.json` as `{runtimeCodehash, initcodeHash, runtimeBytes}`.
+- **A consumer picks its target and pair from the chain id** (item 94). Chain id, then `chains/<name>.json`, then
+  its `target`, `schedule` and `pair`, then `targets.<target>` for the bytes and `gas/model.json`
+  `profiles["<target>/<schedule>"]` for the prices. For a chain id with no file the caller must supply a profile. A
+  pair that is not one of the three has no key: `tools/efs-deploy.mjs` refuses it off loopback with
+  `UNMEASURED_PAIR`, and a deployment document records it with `chain.pair` null and a `chain.pairNote`.
+- **`gas/model.json` is `efs-gas-model/3` and `test/vectors/floor-plan.json` is `efs/vectors/floor-plan/2`**
+  (item 95). Every per-pair figure is keyed by the string `"<target>/<schedule>"`:
+
+  | Before (`615b511`) | Now |
+  |---|---|
+  | `profiles.prague`, `profiles.amsterdam` | `profiles["prague/prague"]`, `profiles["prague/amsterdam"]`, `profiles["shanghai/shanghai"]` |
+  | `planning.txGasCap`, `planning.txGasCapRule` | `planning.txGasCapBySchedule["<pair>"]` = `{cap, parameter, rule}`; for `shanghai/shanghai` `cap` is null, `parameter` is true and `plannedAt` is 16,777,216, 30,000,000 and 60,000,000 |
+  | (none) | `targetDelta`: what the shanghai bytes cost over the prague bytes, with `from`, `to`, `note` and `measured`, `frameGas`, `kernelFrameGas`, each `{rows, minGas, minRow, medianGas, maxGas, maxRow, worstPercent, worstPercentRow}` |
+  | `floor-plan.json` `schedules.{prague,amsterdam}`, `deepestPaths.{prague,amsterdam}` | the same maps keyed by the three pair strings; new `headroomPercent` (15), `txGasCap` and `caps` |
+
+  `tools/gas-model.mjs` refuses to write a partial model (all three pairs or none). Against `615b511`'s vectors no
+  planned batch size `k` moved on any of the 35 shapes, and E, K and V moved by at most about 1,500 gas.
+- **`efs-deployment.json` is `efs-deployment/2`** (item 96). The `chain` block gains `target` and `pair`, and
+  `pairNote` when `pair` is null; `chain.feeSchedule` stays. `chain.gasModelSchedule`, which `tools/efs-deploy.mjs`
+  wrote to name the schedule whose figures it used, is replaced by `chain.pair`. A client should refuse a chain profile
+  whose `target` or `schedule` differs from the deployment's (design note section 7). `seed.folder`, `expected.folder` and the
+  fixture lease's `seed.folder` are gone (next item); every seeded file and `seed.root` gained `scopeKey`.
+- **The seed is `efs-fixture-seed/6`** (item 97). There is no `/docs` folder: the four sample files `readme.txt`,
+  `big.bin`, `remote.txt` and `kite.txt` are bound at the Realm root with FOLDER statements. Removed:
+  `plan.seed.folder` and the step `G22.folder`. The plan has 79 steps (it had 80); a deploy sends 78, or 73 with
+  `--no-seed`. `remote.txt` had the locator `web3://0x0000…0000:31337/remote.txt`, which names no gateway and no
+  record. It is now `web3://<gateway>:<chainId>/~efs/v/<revision>`, where `<revision>` is the id of an inline form-0
+  revision of the same file that the seed publishes first (its id is `inlineRevisionId`), so the gateway serves what
+  the locator names. `seedUrl` in the gateway block is `…/~efs/o/<root>/readme.txt` (it ended at the root before).
+  `samplePack` in a chain file is a name only: no contracts tool reads it. Testnet 5 and the local dev chain
+  name `humanode-library`; Sepolia and Humanode mainnet name none.
+- **New files a consumer reads** (item 98).
+  - `chains/<name>.json`, one per chain, in `efs-chain/1` (`chains/efs-chain-1.schema.json`). There are four:
+    `sepolia` (prague/amsterdam), `humanode-testnet5` and `humanode` (shanghai/shanghai) and `local` (prague/prague).
+    Fields: chain id, names, `target`, `schedule`, `hardfork`, `blockGasLimit`, `feeModel`, `txGasCap`
+    (`cap`, `protocol`, and for a chain's own limit `chainLimit` and `toolCeiling`), `calldataFloor`, `factory`,
+    `coin`, `realNetwork`, `deployable`, `samplePack`, `modules` and `notes`. `realNetwork` is a label only.
+  - `compat/targets.json`: each target's `evmVersion`, its Foundry `profile` and the opcodes it lacks
+    (`missingOpcodes`: none for `prague`; `0x49`, `0x4a`, `0x5c`, `0x5d`, `0x5e` for `shanghai`).
+  - `compat/id-code.json` (`efs-id-code/1`): the 14 units whose code hash enters an id (the 13 rules and
+    `DescribedTypeRule`) and the rule that they are the oldest target's bytes. `release.mjs` and `tools/checks.mjs`
+    refuse a release where one differs between targets.
+- **The two targets differ in 18 of 41 units** (item 99). 23 of 41 units have the same runtime on `prague` and
+  `shanghai` (the 13 rules, `DescribedTypeRule` and 9 more); 20 of 41 planned addresses are equal. Per-target
+  addresses, code hashes and sizes are in `targets.<t>`.
+- **The poll module** (item 100). `integrations/poll/` and `integrations/biomapper/` are outside the EFS release.
+  `integrations/poll/deploy.mjs` now builds its `NETWORKS` from `chains/*.json`: a chain qualifies only if it is a
+  real network, has `modules.biomapper` with both `log` and `logRuntimeHash`, and has a gate in
+  `integrations/poll/artifacts/poll-artifacts.json`. Today that is chain 14853 (`humanode-testnet5`) only.
+- **Planned gas** (this release's measurement of `kernelTail`, and three known gaps in the model): the subsection
+  below. A client that plans with the model's figure as its gas limit is refused on some shapes; none should.
+
+What did not change: the planning rule `max(E, V) ≤ ⌊txGasCap × (100 − headroomPercent) / 100⌋`, `headroomPercent`
+(15), the limits (`shared.limits`), the 13 Type ids, `hotAbiId` and the 112 errors.
+
+### Planned gas: what this release measured
+
+A planner never sends the model's own figure. The rule (`gas/model.json` `planning.rule`) is: the gas limit comes
+from `eth_estimateGas` on the exact call, and the planner keeps `headroomPercent` (15) under the per-transaction cap
+for the model's error.
+
+`test/integration/FloorPlan.t.sol` now proves that for each of the 35 shapes at its largest planned size, on each of
+the three (target, schedule) pairs: the publication is admitted when its call gets max(E, V) × 100 / 85 gas, and
+never more than a transaction under the cap can give its call. On prague/amsterdam the call also gets the state gas
+the publication measured, because Foundry draws state gas from the call. All 105 cases pass.
+`test/vectors/floor-plan.json` carries `headroomPercent` for that test.
+
+The same test logs what happens with exactly max(E, V) (on prague/amsterdam plus the model's state gas):
+
+| Pair | Admitted at exactly the model's figure | Not admitted, and how much more gas each needs |
+|---|---|---|
+| prague/prague | 31 of 35 | `creates` 2.96%, `createsGuarded1x128` 1.43%, `createsGuarded2x128` 0.85%, `repeatPublishes` 0.65% (all at 64 actions) |
+| shanghai/shanghai | 32 of 35 | `creates` 2.88%, and the two guarded `creates` shapes (64 actions) |
+| prague/amsterdam | 26 of 35 | nine shapes; the worst is `nameRecords` at 64 records, 41.12%, all of it state gas |
+
+So a client that used the model's figure as its gas limit would be refused on those shapes (`E_INDEX_GAS` or out of
+gas; the whole transaction reverts and nothing is written). No client does: the SDK sends the larger of the node's
+estimate × 1.25 and the model's whole gas × 1.15. Every figure is within the 15% headroom except state gas on
+prague/amsterdam, which the cap does not count.
+
+`kernelTail` stays 20,000 on every pair. A tail that is too low cannot let a publication through with too little
+gas: the transaction reverts as a whole.
+
+#### Known gaps in the gas model (not new in this release, not fitted in it)
+
+1. **Memory growth in the kernel's own frame.** The kernel keeps about 200 words of memory per action for the whole
+   publication (105 + 200·k words at k actions), so its gas has a quadratic part the model's linear K and E do not
+   have: about 80·(k − 1)(k − 2) gas for `creates`, 311,495 at k = 64, the same on all three pairs.
+2. **The posting store's packed words.** A list opens a new storage word on every fifth entry, and a fresh record
+   appends to three lists. The model has no term for those slots, and its `files-name/3` constant is two fresh slots
+   low. Measured fresh slots for 1, 2, 8 and 64 new names: 13, 20, 53 and 367, against the model's 13, 16, 34 and 202.
+   Effects:
+   - prague/amsterdam: the model's state gas is low. 64 new names: 35,936,640 measured against 19,779,840. Also
+     `publishesAndTags` +5,875,200, `registrationChunk` +3,623,040, `repeatPublishes` +2,448,000, `createFiles`
+     +2,252,160, `editsLensOneGuarded` +195,840.
+   - prague/prague and shanghai/shanghai: the model's E for 64 new names is 20.5% and 19.7% low, which is more than
+     the headroom. That shape is still planned safely, because the floor's figure V is above E for it. This is not
+     proven for every mix of actions, and the model's stated error bound (taken over its validation composites) does
+     not include this shape.
+3. **The amsterdam schedule is measured in Foundry only.** Every prague/amsterdam figure assumes state gas is drawn
+   from the reservoir above the 2^24 cap, at 97,920 gas a fresh slot. Foundry draws it from the call's gas. Neither
+   has been checked against a chain in this release.
+
+What a consumer should do today: keep `eth_estimateGas` as the authority, as the planning rule says. On
+prague/amsterdam treat the model's whole-gas figure as low for batches of new names or records when showing a cost.
+
+The refit (a memory term, the posting-word terms, a corrected name constant, the 64-name shape among the validation
+composites) is the next gas release. It changes the planner's formula, so it is a new model schema.
+
+### The first-use release's consumer list (the SDK's earlier re-vendor, against `5dfdf58`)
 
 **This release IS a re-vendor point for the gas model only: the first-use release** (items 85 to 89, against
 `5dfdf58`, whose contracts are the shared-paths release's). No contract, Type, ABI, error, address, plan or

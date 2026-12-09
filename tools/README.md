@@ -293,13 +293,15 @@ For both targets, in this order. Each step reads what the one before wrote; none
    `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
    build --ast`.
 3. `pnpm layout`, `pnpm abi:snapshot` (unchanged unless the sources changed; the release refuses differing ABIs).
-4. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,
-   `--artifacts out/shanghai` for shanghai), then `pnpm fixture:down -- --name N`: rewrites
-   `release/<t>/efs-deployment.json` and `release/<t>/expected.json`.
-5. `pnpm gas:report -- --fixture N` on a prague instance: `gas/report.json` (prague/prague, prague/amsterdam).
-6. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/3`).
-7. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
+4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/3`).
+5. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
    `deploy/<t>/plan.json` and the vectors, among them `test/vectors/floor-plan.json` (`efs/vectors/floor-plan/2`).
+6. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,
+   `--artifacts out/shanghai` for shanghai), then `pnpm fixture:down -- --name N`: rewrites
+   `release/<t>/efs-deployment.json` and `release/<t>/expected.json`. After the release, not before: the samples
+   record the release's digest, and the fixture verifies itself against `deploy/<t>/plan.json`, which the release
+   has just written. Run before it, the fixture fails its own verify against the stale plan.
+7. `pnpm gas:report -- --fixture N` on a prague instance: `gas/report.json` (prague/prague, prague/amsterdam).
 8. The two reference tables, from a rehearsal of each pair on the release just written: `deploy/gas-amsterdam.json`
    (prague target on a forked anvil with `--hardfork amsterdam`) and `deploy/gas-shanghai.json` (shanghai target on
    `anvil --hardfork shanghai`). After the release, not before: a table names the release it measured

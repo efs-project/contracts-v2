@@ -29,7 +29,7 @@ adoption note 25), so no id equals the prototype's.
 | `efs/described-shape/1` | `keccak(DOM, descriptorBytes)` | |
 | `efs/role-key/1` | `keccak(DOM, purpose, role)` | registry role rows |
 | `efs/execution-set/1` | design §8.1 | includes the revision ordinal |
-| `efs/family/<name>/1` | thirteen names of design §10.2 | vectored under `families` |
+| `efs/family/<name>/1` | nineteen names: the seventeen the index derives (see "Family ids" below) and two reserved names with no writer, `scalar` and `roster` | vectored under `families` |
 
 Pending vectors (added with the unit that defines them): the EIP-712 `Intent` typehash and domain
 (`name = "EFS", version = "1"`, S2), the declaration domain (`"EFS Type Declaration"`, `"1"`), the
@@ -63,8 +63,9 @@ revision row; the transient lock word.
 | Hot ABI id | `HOT_ABI_ID` of the ledger implementation: the ABI id (design §5.3: `keccak(name ‖ per function by selector: selector ‖ keccak(output tuple))`, `tools/abi-id.mjs`) of `ILedgerHot` under `efs/ledger-hot/2` (release) or `efs/ledger-hot/2:test` (suites) | readiness tuple, units, the deploy plan; `pnpm abi:check` |
 | Store ABI ids | the same rule over `IPostingStore` under `efs/posting-store/2` (step 3b amended: `retain` and the UNCOUNTED append tag) and `IBitmapStore` under `efs/bitmap-store/2` (`openCoverage` also accepts the live generation while idle) | `storeAbiId()`; `pnpm abi:check` |
 | Index profiles | physical `keccak("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head")`, callback `keccak("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs")`, manifest header `keccak("efs/index-manifest/2")` (the manifest hash also folds the reads contract's address and codehash) | `RealmIndex` constants; inside `MANIFEST_HASH` |
-| Family ids | `keccak("efs/family/<name>/1")`, thirteen names | `Keys.familyId` |
-| Purposes | `keccak("efs/purpose/{head,folder,tag}/1")` | `Purpose` (Actions.sol) |
+| Id-bearing code | Code whose hash enters a chain-free id is built once, at the oldest supported target (Shanghai), and is the same bytes on every chain: the 13 rules (runtime and creation code) and every described-Type wrapper version (`DescribedTypeRule`). A chain without `PUSH0` gets other Type ids. A third party's custom rule is its author's to keep equal | `compat/id-code.json`; `tools/checks.mjs`; `test/compat/DescribedIds.t.sol`; `docs/design/compat-targets.md` §4 |
+| Family ids | `keccak("efs/family/<name>/1")`. Seventeen are derived by the index: `by-type`, `by-author`, `backlink`, `history`, `scope`, `reference-position`, `by-record`, `unique-by-type`, `digest`, `role-scope`, `live-scope`, `place`, `place-below`, `scope-below`, `position-authors`, `role-places`, `head-authors`. Two more are reserved and vectored but have no writer: `scalar`, `roster` | `Keys.familyId`; `RealmIndex` constructor; `test/vectors/ids.json` `families` |
+| Purposes | `keccak("efs/purpose/<name>/1")`, six names: `head`, `folder`, `tag`, `property`, `same`, `broader` | `Purpose` (Actions.sol) |
 | Notice kinds | `keccak("efs/notice/{frozen,successor,migration}/1")`; body `abi.encode(kind, uint256 revision, bytes note)` | `ClosureConstants`; the freeze canary |
 | Files revision form | word after the fixed words of `files-root/1`/`files-child/1`: 0 inline bytes, 1 a content descriptor id | `docs/LARGE-FILES.md` |
 | Span tree | `files-span/1` body `[left, right, length]`; canonical chunking `efs/chunking/1` (8,160-byte payloads; left subtree = largest power of two below n) is an SDK convention, not enforced | `FilesSpanRule`, `EfsFiles.chunk` |

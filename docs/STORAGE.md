@@ -10,7 +10,7 @@ implementation inherits, so `@openzeppelin/upgrades-core` validates it across up
 
 | Contract | Namespaces (`efs.<unit>.<table>`) |
 | --- | --- |
-| `src/core/storage/LedgerStorage.sol` | `ledger.realm`, `ledger.counters`, `ledger.records`, `ledger.subjects`, `ledger.admissions`, `ledger.publications`, `ledger.bindings`, `ledger.principals`, `ledger.revisions`; reserved `ledger.source` (S4) and `ledger.staging` (stage-then-commit); the transient `ledger.lock` |
+| `src/core/storage/LedgerStorage.sol` | `ledger.realm`, `ledger.counters`, `ledger.records`, `ledger.subjects`, `ledger.admissions`, `ledger.publications`, `ledger.bindings`, `ledger.principals`, `ledger.revisions`; reserved `ledger.source` (S4) and `ledger.staging` (stage-then-commit); the `ledger.lock` word (transient or storage, by target) |
 | `src/types/storage/RegistryStorage.sol` | `registry.types`, `registry.declarations`, `registry.policy`, `registry.roles`, `registry.bindings`, `registry.wrappers`, `registry.catalog`, `registry.control` |
 | `src/index/storage/StoreStorage.sol` | `index.store.posting` (`PostingStore`), `index.store.bitmap` (`BitmapStore`) |
 | `src/index/storage/GenerationStorage.sol` | `index.gen` (one per generation, in its own context) |
@@ -42,8 +42,14 @@ registry +5, index +6, executionSet +7, layoutId +8, domainSeparator +9, indexOb
 revision row is twenty-five words; an admission row is two; a head row two (meta, target); an
 evidence cell thirteen, written sparsely (five words for a native publication).
 
-The transient lock is one word at the `ledger.lock` root: `phase u8@0 | stagedPublication u48@8 |
-admissionFrontier u48@56 | mutationsSnapshot u48@104`, packed by `LedgerStorage._packLock`.
+The publication lock is one word at the `ledger.lock` root: `phase u8@0 | stagedPublication u48@8 |
+admissionFrontier u48@56 | mutationsSnapshot u48@104`, packed by `LedgerStorage._packLock`. Where the word lives is
+the build target's choice (`efs-target/Lock.sol`; [design/compat-targets.md](design/compat-targets.md)): transient
+storage on the default `prague` target, ordinary storage at the same slot on the `shanghai` target, which has no
+transient storage. `vectors/layout.json` lists the namespace with `slots: 1`, reserved in both spaces, so both
+targets share one `Layout.LAYOUT_ID`. The kernel is written for the stricter target: nothing is assumed to clear the
+word at the end of a transaction, `LedgerCore._final` clears it on the one returning path, and every other exit
+reverts. A reader may rely on the word being zero whenever no publication is running, on either target.
 
 ## The generated `Layout`
 

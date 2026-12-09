@@ -1,11 +1,31 @@
 # Gas schedules
 
-EFS contracts are priced on **two** schedules, because the chain is changing under the design:
+EFS contracts are priced on **three** schedules: two because the chain is changing under the design, and a third
+for chains that stop at Shanghai (Humanode is one), which the `shanghai` build target serves
+([design/compat-targets.md](design/compat-targets.md)):
 
 | Schedule | Status (verified 2026-10-13) | Fresh storage slot | Rewrite of an existing slot (cold) | Code deposit | New account |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Prague/Osaka (Fusaka) | mainnet and Sepolia | 22,100 | 5,000 | 200 / byte | 25,000 |
 | Glamsterdam (EIP-8037 + EIP-8038, with EIP-7954 and EIP-7997) | **live on Sepolia since 2026-10-06; no Hoodi or mainnet date; EIPs in Last Call** | ≈ 110,020 (97,920 state gas + 12,100) | 12,100 | 1,530 / byte state gas | 183,600 state gas |
+| Shanghai (a chain that stops there) | the schedule of the `shanghai` target's chains | 22,100 | 5,000 | 200 / byte | 25,000 |
+
+The Shanghai row has Prague's numbers: storage has been priced this way since Berlin, and neither Cancun nor Prague
+changed it. What differs is around the prices. There is no state-gas dimension, and there is **no EIP-7825**: nothing
+caps one transaction's gas but the block gas limit, so the planning cap on this schedule is a parameter, the chain's
+own per-transaction limit (the chain profile's `txGasCap`; `gas/model.json` `planning.txGasCapBySchedule
+["shanghai/shanghai"]` has `cap: null` and gives planned batch sizes at 16,777,216, 30,000,000 and 60,000,000).
+`tools/deploy-plan.mjs` `GAS_SCHEDULES` names each schedule's `hardforks` and its `txGasCap` (`null` on shanghai).
+
+**Target and schedule are two things.** A build target (`prague`, `shanghai`) is what the bytes are compiled for; a
+schedule is how the chain prices them. Gas is measured per pair `"<target>/<schedule>"`, and three pairs are measured:
+`prague/prague` (reference `gas/report.json`), `prague/amsterdam` (`deploy/gas-amsterdam.json`) and
+`shanghai/shanghai` (`deploy/gas-shanghai.json`). Every per-pair figure in `gas/model.json` (`efs-gas-model/3`),
+`test/vectors/floor-plan.json` and the release is keyed by one of these three. Any other combination (the prague
+bytes on a Shanghai-priced chain, say) has no key: a deployment document records it with `pair: null` and a
+`pairNote`, and `tools/efs-deploy.mjs` refuses it off loopback. `gas/model.json` `targetDelta` states what the
+shanghai bytes cost over the prague bytes: shanghai/shanghai minus prague/prague per measured row (min, median, max
+and the worst row), and the same for the frame gas.
 
 The table is the docs copy of one machine-readable table, `tools/deploy-plan.mjs` `GAS_SCHEDULES` (mirrored for the
 Solidity suites in `test/vectors/gas-schedules.json`). The Realm's floor prices are read from it (`floorFreshGas` = the
@@ -82,7 +102,9 @@ Facts from EIP-8037 that matter for the design (read from the EIP text):
   - The EIP text is not consistent on one point that does not touch EFS: it says account-creation costs are no
     longer part of intrinsic gas, and elsewhere that a value transfer to a new account adds to it.
 - A slot set and reset within one transaction, a reverted frame, or a failed `CREATE` produces a state-gas
-  **refill**; the publication lock would be refilled, but the kernel uses transient storage for it anyway.
+  **refill**. On the default target the kernel's publication lock is transient storage, so this does not touch it.
+  On the `shanghai` target the lock is ordinary storage, but Shanghai has no state gas, so no refill applies there
+  either; it pays Shanghai's own set-and-clear price, which `targetDelta` includes.
 - Code deposit is state gas at 1,530 gas per byte: a 24 KiB implementation costs ≈ 37.8M to deploy, and every
   "data as code" carrier (descriptor blobs, read-set preimages, signature bytes, per-binding rule instances) is
   repriced 7.65× per byte plus 183,600 per account. Per 32-byte word, code is cheaper than a fresh slot above
@@ -91,9 +113,33 @@ Facts from EIP-8037 that matter for the design (read from the EIP text):
   This repository still gates every unit at 24,576 / 49,152 so the same bytes deploy on chains without 7954
   and stay affordable under 8037.
 
+## Known gaps in the model
+
+Three things the model does not capture. None is new in the build-targets release and it fits none of them. The
+measurements are in [`tools/RELEASE.md`](../tools/RELEASE.md), "Planned gas: what this release measured".
+
+1. **Memory growth in the kernel's own frame.** The kernel keeps about 200 words of memory per action for the whole
+   publication (105 + 200·k words at k actions), so its gas has a quadratic part the model's linear K and E do not
+   have: about 80·(k − 1)(k − 2) gas for `creates`, 311,495 at k = 64, the same on all three pairs.
+2. **The posting store's packed words.** A list opens a new storage word on every fifth entry, and a fresh record
+   appends to three lists. The model has no term for those slots, and its `files-name/3` constant is two fresh slots
+   low. On prague/amsterdam the model's state gas is low (64 new names: 35,936,640 measured against 19,779,840). On
+   prague/prague and shanghai/shanghai the model's E for 64 new names is 20.5% and 19.7% low, more than the
+   headroom; that shape is still planned safely because the floor's figure V is above E for it, which is not
+   proven for every mix of actions.
+3. **The amsterdam schedule is measured in Foundry only.** Every prague/amsterdam figure assumes state gas is drawn
+   from the reservoir above the 2^24 cap, at 97,920 gas a fresh slot. Foundry draws it from the call's gas. Neither
+   has been checked against a chain in this release.
+
+Keep `eth_estimateGas` as the authority for a gas limit. On prague/amsterdam treat the model's whole-gas figure as
+low for batches of new names or records when showing a cost.
+
 ## How we measure
 
-- Release bytes, sizes and identities come from the `prague` build. `FOUNDRY_PROFILE=amsterdam` recompiles with
+- Release bytes, sizes and identities come from both target builds: `prague` (`out/`) and `shanghai`
+  (`FOUNDRY_PROFILE=shanghai`, `out/shanghai/`), each recorded under `targets.<t>` of `release/release.json`. The
+  prague bytes are measured on the prague and amsterdam schedules, the shanghai bytes on the shanghai schedule
+  (an anvil started with `--hardfork shanghai`). `FOUNDRY_PROFILE=amsterdam` recompiles with
   solc's experimental `amsterdam` target (`experimental = true`) and runs the same suites under the repriced
   schedule; forge-std 1.17.0 exposes `vm.lastFrameGas()` with `gasStateUsed` there (it is zero under prague).
   Those bytes are never shipped or size-gated.
