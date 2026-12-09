@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // The planning rule of tools/gas-plan.mjs (design §10.4, gas/model.json `planning` and `profiles.<schedule>.floor`): it
-// reads nothing but the model, its quote is the kernel's formula, `tagLists.priceAsNew` is read from the model, it
-// refuses past the Realm limits, and test/vectors/floor-plan.json is what it computes from the committed model.
+// reads nothing but the model, its quote is the kernel's formula, E and K are fixed + Σ cost(action) + first use +
+// laterProbe × probes (efs-gas-model/2), `tagLists.priceAsNew` is read from the model, it refuses past the Realm limits,
+// and test/vectors/floor-plan.json is what it computes from the committed model.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PURPOSE, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { PURPOSE, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
@@ -189,15 +190,22 @@ test("labels, SAME and BROADER statements are priced from the model alone, on ev
       for (const c of [p.constants, exec, p.floor.kernel]) assert.ok(Number.isInteger(c[cost]), `${s}: ${cost}`);
       // a later statement in a short list (the list tiers: these rows are measured at distinct subjects, so they are
       // their own new-place rows)
-      const one = pl.check([{ kind: "bind", cost, first, ...(first ? {} : { firstAtPlace: true, entries: 1 }) }]);
+      const act = { kind: "bind", cost, first, ...(first ? {} : { firstAtPlace: true, entries: 1 }) };
+      // priced by its own row (no <cost>NewPlace row), and a one-entry list takes no probe (floor(log2(1)) = 0)
+      assert.equal(laterKey((k) => k in exec, act, model.laterLists), cost, `${s}: ${cost} is its own row`);
+      const one = pl.check([act]);
       assert.ok(one.fits, `${s} ${cost}`);
-      assert.equal(one.E, exec.fixed + exec[cost]);
-      assert.equal(one.K, p.floor.kernel.fixed + p.floor.kernel[cost]);
+      // one statement alone: its row, its own first use, and the first use every indexed action and every bind shares
+      const alone = (c) => c.fixed + c[cost] + c.first[cost] + c.first.anyIndexed + c.first.anyBind;
+      assert.equal(one.E, alone(exec), `${s}: E of ${cost}`);
+      assert.equal(one.K, alone(p.floor.kernel), `${s}: K of ${cost}`);
     }
     // a label with its text (EfsTopics.label) composes the text/1 publish row and the first PROPERTY statement
     const label = [{ kind: "publish", shape: "text/1", bytes: 24, fresh: true }, { kind: "bind", cost: "bindPropertyFresh", first: true }];
     const c = pl.check(label);
-    assert.equal(c.E, Math.round(exec.fixed + exec.publishNew["text/1"] + exec.perWord + exec.perByte * 24 + exec.bindPropertyFresh));
+    const f = exec.first;
+    assert.equal(c.E, Math.round(exec.fixed + exec.publishNew["text/1"] + exec.perWord + exec.perByte * 24 + exec.bindPropertyFresh
+      + f.publishNew["text/1"] + f.bindPropertyFresh + f.anyIndexed + f.anyPublish + f.anyBind));
     const v = p.validation.find((x) => x.key === "validate label new text");
     assert.ok(v, `${s}: the label composite is validated`);
     assert.ok(Math.abs((s === "prague" ? v.predicted : v.predictedExecutionGas) - c.E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
@@ -318,9 +326,124 @@ test("every list-tier row of the model comes in pairs and the planner reads the 
       }
     }
     const pl = planner(model, s);
-    const one = (a) => pl.check([{ kind: "bind", cost: "unbindTag", first: false, ...a }]).E - exec.fixed;
-    assert.equal(one({ firstAtPlace: true, entries: 2 }), exec.unbindTagNewPlace);
-    assert.equal(one({ firstAtPlace: true }), exec.unbindTagLongNewPlace, "an unknown count is priced at the claim");
+    // one mask alone: E less fixed and the first use every indexed action and every bind shares
+    const one = (a) => pl.check([{ kind: "bind", cost: "unbindTag", first: false, ...a }]).E - exec.fixed - exec.first.anyIndexed - exec.first.anyBind;
+    // short tier: the new-place row and its first use, and one probe for a two-entry list (floor(log2(2)) = 1)
+    assert.equal(one({ firstAtPlace: true, entries: 2 }), exec.unbindTagNewPlace + exec.first.unbindTagNewPlace + exec.laterProbe);
+    assert.equal(one({ firstAtPlace: true }), exec.unbindTagLongNewPlace + exec.first.unbindTagLongNewPlace, "an unknown count is priced at the claim, with no probe term");
+  }
+});
+
+// ---- first use and the later probe (gas/model.json method.firstUse, laterLists.probeRule) ---------------------------
+
+/** A `first` object whose terms are distinct powers of ten, so every sum names the terms it counted. */
+const FIRST = {
+  anyIndexed: 1, anyPublish: 10, anyBind: 100,
+  publishNew: { "files-bytes/1": 1_000, "files-root/1 form 0": 10_000 },
+  publishExisting: 100_000, reuse: 1_000_000, bindHeadFresh: 10_000_000, unbindTag: 100_000_000, withdraw: 1_000_000_000,
+};
+
+test("firstClass: CREATE has none, WITHDRAW is indexed only, every PUBLISH and REUSE is publish, every statement is bind", () => {
+  assert.equal(firstClass("create"), null);
+  assert.equal(firstClass("withdraw"), "indexed");
+  for (const k of ["publishNew files-bytes/1", "publishNew files-child/1 form 0", "publishExisting", "reuse"]) assert.equal(firstClass(k), "publish", k);
+  for (const k of ["bindHeadFresh", "bindHeadRebind", "unbindTag", "releaseFolder", "restoreTagLongSamePlace", "unbindTagNewPlace"]) assert.equal(firstClass(k), "bind", k);
+});
+
+test("firstUse counts each distinct key once and each shared term once per publication", () => {
+  assert.equal(firstUse(FIRST, []), 0, "no actions: nothing");
+  assert.equal(firstUse(FIRST, ["create"]), 0, "CREATE alone adds nothing: fixed is its own");
+  assert.equal(firstUse(FIRST, ["create", "create", "create"]), 0);
+  // a repeated key is counted once, and so is its class's shared term
+  assert.equal(firstUse(FIRST, ["publishNew files-bytes/1", "publishNew files-bytes/1", "publishNew files-bytes/1"]), 1_000 + 1 + 10);
+  assert.equal(firstUse(FIRST, ["unbindTag", "unbindTag"]), 100_000_000 + 1 + 100);
+  // a PUBLISH and a bind: both own terms, and anyIndexed, anyPublish and anyBind once each
+  assert.equal(firstUse(FIRST, ["create", "publishNew files-root/1 form 0", "bindHeadFresh"]), 10_000 + 10_000_000 + 1 + 10 + 100);
+  // two PUBLISH kinds and two statement kinds still share each term once
+  assert.equal(firstUse(FIRST, ["publishNew files-bytes/1", "publishNew files-root/1 form 0", "bindHeadFresh", "unbindTag", "bindHeadFresh"]),
+    1_000 + 10_000 + 10_000_000 + 100_000_000 + 1 + 10 + 100);
+  // a repeat PUBLISH and a REUSE are publish-class kinds of their own
+  assert.equal(firstUse(FIRST, ["publishExisting", "reuse"]), 100_000 + 1_000_000 + 1 + 10);
+  // WITHDRAW alone: its own term and anyIndexed, no anyPublish and no anyBind
+  assert.equal(firstUse(FIRST, ["withdraw"]), 1_000_000_000 + 1);
+  assert.equal(firstUse(FIRST, ["withdraw", "withdraw", "create"]), 1_000_000_000 + 1);
+  // terms may be negative and are added as they are
+  assert.equal(firstUse({ ...FIRST, anyIndexed: -5, bindHeadFresh: -20 }, ["bindHeadFresh"]), -20 - 5 + 100);
+  // a key with no term is refused, never priced at zero
+  assert.throws(() => firstUse(FIRST, ["bindFolderRebind"]), /no first-use term for bindFolderRebind/);
+  assert.throws(() => firstUse(FIRST, ["publishNew topic/1"]), /no first-use term for publishNew topic\/1/);
+});
+
+test("every constants key a planner can price by has a first-use term, in every constants object of the committed model", () => {
+  const model = committed();
+  const NOT_ACTIONS = new Set(["fixed", "perWord", "perByte", "publishNew", "first", "laterProbe", "firstWriteSurcharge", "tagLevel", "historyWordOpen", "create"]);
+  for (const s of schedules(model)) {
+    const p = model.profiles[s];
+    const objs = { constants: p.constants, kernel: p.floor.kernel, ...(p.split ? { executionGas: p.split.executionGas, stateGas: p.split.stateGas } : {}) };
+    for (const [name, c] of Object.entries(objs)) {
+      for (const t of ["anyIndexed", "anyPublish", "anyBind"]) assert.ok(Number.isFinite(c.first[t]), `${s} ${name}: first.${t}`);
+      assert.ok(Number.isFinite(c.laterProbe), `${s} ${name}: laterProbe`);
+      for (const shape of Object.keys(c.publishNew)) assert.ok(Number.isFinite(c.first.publishNew[shape]), `${s} ${name}: first.publishNew[${shape}]`);
+      for (const k of Object.keys(c).filter((x) => !NOT_ACTIONS.has(x))) assert.ok(Number.isFinite(c.first[k]), `${s} ${name}: first.${k}`);
+    }
+  }
+});
+
+test("laterProbes: floor(log2(entries)) for a short-tier later statement of a row that searches the list, else 0", () => {
+  const model = committed();
+  const c = model.profiles.prague.constants;
+  const has = (k) => k in c;
+  const lists = model.laterLists;
+  assert.equal(lists.shortTierMaxEntries, 48);
+  const mask = (entries, extra = {}) => laterProbes(has, { kind: "bind", cost: "unbindTag", first: false, entries, ...extra }, lists);
+  // exact values
+  const exact = { 1: 0, 2: 1, 3: 1, 4: 2, 7: 2, 8: 3, 31: 4, 32: 5, 48: 5 };
+  for (const [n, want] of Object.entries(exact)) assert.equal(mask(Number(n)), want, `entries ${n}`);
+  // every short-tier count: 0, 1, 1, 2, ..., 5
+  for (let n = 1; n <= 48; n++) assert.equal(mask(n), Math.floor(Math.log2(n)), `entries ${n}`);
+  // the place does not matter: the search runs at the first statement at a place and at every later one
+  assert.equal(mask(8, { firstAtPlace: false }), 3);
+  // no term: a first statement, a re-bind (no list-tier rows), an unknown or out-of-range count, the long tier
+  assert.equal(laterProbes(has, { kind: "bind", cost: "unbindTag", first: true, entries: 8 }, lists), 0, "a first statement");
+  assert.ok(!has("bindTagNumberChangeLongNewPlace"), "a re-bind has no list-tier rows");
+  assert.equal(laterProbes(has, { kind: "bind", cost: "bindTagNumberChange", first: false, entries: 8 }, lists), 0, "a re-bind never searches");
+  for (const entries of [undefined, 0, -1, 2.5, 49, 64, 1024, 5000]) assert.equal(mask(entries), 0, `entries ${entries}`);
+  assert.equal(laterProbes(has, { kind: "bind", cost: "unbindTag", first: false, entries: 8 }, undefined), 0, "a model without laterLists");
+});
+
+test("end to end: E and K of a mixed publication are the hand-computed sums of the committed constants, on every schedule", () => {
+  const model = committed();
+  const acts = [
+    { kind: "create" },
+    { kind: "publish", shape: "files-root/1 form 0", bytes: 100, fresh: true },
+    { kind: "publish", shape: "files-root/1 form 0", bytes: 100, fresh: true }, // the same key again: no second first use
+    { kind: "publish", shape: "files-name/3", bytes: 12, fresh: true },
+    { kind: "publish", shape: "files-bytes/1", bytes: 64, fresh: false },
+    { kind: "bind", cost: "bindHeadFresh", first: true },
+    { kind: "bind", cost: "bindFolderFreshFile", first: true },
+    { kind: "bind", cost: "unbindTag", first: false, firstAtPlace: true, entries: 5 }, // unbindTagNewPlace, 2 probes
+    { kind: "bind", cost: "unbindTag", first: false, firstAtPlace: false, entries: 5 }, // unbindTag, 2 probes
+    { kind: "withdraw" },
+  ];
+  const sum = (c) => {
+    const f = c.first;
+    const rows = c.fixed + c.create + 2 * (c.publishNew["files-root/1 form 0"] + c.perWord * 4 + c.perByte * 100)
+      + c.publishNew["files-name/3"] + c.perWord * 1 + c.perByte * 12 + c.publishExisting
+      + c.bindHeadFresh + c.bindFolderFreshFile + c.unbindTagNewPlace + c.unbindTag + c.withdraw;
+    const first = f.publishNew["files-root/1 form 0"] + f.publishNew["files-name/3"] + f.publishExisting
+      + f.bindHeadFresh + f.bindFolderFreshFile + f.unbindTagNewPlace + f.unbindTag + f.withdraw
+      + f.anyIndexed + f.anyPublish + f.anyBind;
+    return { total: rows + first + c.laterProbe * (2 + 2), first };
+  };
+  for (const s of schedules(model)) {
+    const p = model.profiles[s];
+    const exec = s === "prague" ? p.constants : p.split.executionGas;
+    const got = planner(model, s).check(acts);
+    const [e, k] = [sum(exec), sum(p.floor.kernel)];
+    assert.notEqual(e.first, 0, `${s}: the first-use terms are not zero, so the test tells the formulas apart`);
+    assert.ok(exec.laterProbe > 0, `${s}: the probe term is not zero on E`);
+    assert.equal(got.E, Math.round(e.total), `${s}: E`);
+    assert.equal(got.K, Math.round(k.total), `${s}: K`);
   }
 });
 
@@ -402,7 +525,9 @@ test("a guarded plan is the unguarded plan of the same actions plus exactly the 
       const guarded = pl.check(acts, { guard });
       const ge = guardCost(exec, guard);
       const gk = guardCost(p.guard.kernel, guard);
-      const estimate = (c) => c.fixed + c.publishNew["files-child/1 form 0"] + c.perWord * 4 + c.perByte * 114 + c.bindHeadRebind;
+      // a new PUBLISH and a re-bind (no new-place row, no list search: no probe term), each with its first use
+      const estimate = (c) => c.fixed + c.publishNew["files-child/1 form 0"] + c.perWord * 4 + c.perByte * 114 + c.bindHeadRebind
+        + c.first.publishNew["files-child/1 form 0"] + c.first.bindHeadRebind + c.first.anyIndexed + c.first.anyPublish + c.first.anyBind;
       assert.equal(guarded.E, Math.round(estimate(s === "prague" ? p.constants : p.split.executionGas) + ge), `${s}: E carries the guard once`);
       assert.equal(guarded.K, Math.round(estimate(p.floor.kernel) + gk), `${s}: K carries the guard once`);
       assert.ok(Math.abs(guarded.E - plain.E - ge) <= 1 && Math.abs(guarded.K - plain.K - gk) <= 1, `${s}: the difference is the guard's terms (rounding)`);

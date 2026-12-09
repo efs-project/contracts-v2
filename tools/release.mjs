@@ -31,7 +31,7 @@ import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
-import { planVectors } from "./gas-plan.mjs";
+import { firstUse, planVectors } from "./gas-plan.mjs";
 import { ABI_IDS, idFromSnapshot } from "./abi-id.mjs";
 import { ARTIFACTS_MODE, AST_OUT, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
 
@@ -256,7 +256,7 @@ assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? 
 // smallest of the gas budget and the two Realm limits, for a few named shapes, per fee schedule.
 const MODEL = "gas/model.json";
 const model = JSON.parse(src(MODEL));
-assert.equal(model.schema, "efs-gas-model/1", `${MODEL}: run \`pnpm run gas:model\``);
+assert.equal(model.schema, "efs-gas-model/2", `${MODEL}: run \`pnpm run gas:model\``);
 // the cap and the headroom are the planning rule's (gas/model.json `planning`), so the envelope and the rule agree
 assert.equal(model.planning?.txGasCap, 16_777_216, `${MODEL}: planning.txGasCap (EIP-7825); run \`pnpm run gas:model\``);
 const TX_GAS_CAP = model.planning.txGasCap;
@@ -287,20 +287,31 @@ const shapeCost = (c) => ({
   chunk: publishCost(c, "files-bytes/1", 8192),
   spanNode: publishCost(c, "files-span/1", 96),
 });
+/** The constants each shape's actions are priced by: its first use is paid once a publication (gas-plan firstUse). */
+const SHAPE_KINDS = {
+  editSmall: ["publishNew files-child/1 form 0", "bindHeadRebind"],
+  edit1k: ["publishNew files-child/1 form 0", "bindHeadRebind"],
+  createSmall: ["create", "publishNew files-root/1 form 0", "publishNew files-name/3", "bindHeadFresh", "bindFolderFreshFile"],
+  create1k: ["create", "publishNew files-root/1 form 0", "publishNew files-name/3", "bindHeadFresh", "bindFolderFreshFile"],
+  chunk: ["publishNew files-bytes/1"],
+  spanNode: ["publishNew files-span/1"],
+};
 /** `capped`: the constants the cap applies to (all gas today; execution gas only under EIP-8037). */
 const envelopeOf = (capped, total) => {
-  const budget = Math.floor((TX_GAS_CAP * (100 - HEADROOM_PERCENT)) / 100) - capped.fixed;
   const [costCapped, costTotal] = [shapeCost(capped), shapeCost(total)];
   return Object.fromEntries(Object.entries(SHAPES).map(([k, s]) => {
+    // what one publication of this shape costs before its first unit: fixed and the first use of the shape's kinds
+    const once = (c) => c.fixed + firstUse(c.first, SHAPE_KINDS[k]);
+    const budget = Math.floor((TX_GAS_CAP * (100 - HEADROOM_PERCENT)) / 100) - once(capped);
     const by = { gas: Math.floor(budget / costCapped[k]), maxActions: Math.floor(plan.limits.maxActions / s.actions), maxBodyBytesPerPublication: Math.floor(plan.limits.maxBodyBytesPerPublication / s.bodyBytes) };
     const count = Math.max(0, Math.min(...Object.values(by)));
-    return [k, { count, boundBy: Object.keys(by).find((b) => by[b] === count), gasEach: Math.round(costTotal[k]), gasOfPublication: Math.round(total.fixed + count * costTotal[k]) }];
+    return [k, { count, boundBy: Object.keys(by).find((b) => by[b] === count), gasEach: Math.round(costTotal[k]), gasOfPublication: Math.round(once(total) + count * costTotal[k]) }];
   }));
 };
 const [mp, ma] = [model.profiles.prague, model.profiles.amsterdam];
 const gasModel = {
   schema: model.schema, path: MODEL, sha256: sha256(readFileSync(join(root, MODEL))),
-  note: "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running the other. gas(publication) = fixed + Σ actions; a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. Excludes the 21,000 intrinsic cost and calldata, which the caller adds from the encoded transaction. eth_estimateGas on the exact call stays the authority before sending.",
+  note: "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running the other. gas(publication) = fixed + Σ actions + first use (constants.first: once per distinct constant the actions are priced by, and once per class; gas/model.json method.firstUse) + laterProbe × the short-tier later statements' list-search probes (laterLists.probeRule); a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. The constants carry the 21,000 intrinsic cost once (in fixed) and each action's calldata (gas/model.json note), so a caller adds neither. eth_estimateGas on the exact call stays the authority before sending.",
   schedules: {
     prague: { status: "mainnet and Sepolia today (Fusaka); the cap counts all gas", hardforks: ["prague", "osaka"], constants: mp.constants, floor: mp.floor, maxAbsErrorPercent: mp.maxAbsErrorPercent },
     ...(ma ? { amsterdam: { status: "EIP-8037/8038 (Glamsterdam); the cap counts execution gas only, and the total must also fit the block", hardforks: ["amsterdam"], constants: ma.constants, executionGas: ma.split?.executionGas ?? null, floor: ma.floor, maxAbsErrorPercent: ma.maxAbsErrorPercent, maxAbsExecutionErrorPercent: ma.maxAbsExecutionErrorPercent } } : {}),
@@ -312,7 +323,7 @@ const gasModel = {
   envelope: {
     what: "how many of one shape fit one atomic publication: the smallest of the gas budget and the Realm limits maxActions and maxBodyBytesPerPublication. For user-facing messages; plan with the constants.",
     txGasCap: TX_GAS_CAP, txGasCapRule: "EIP-7825", headroomPercent: HEADROOM_PERCENT,
-    budgetRule: "floor(txGasCap × (100 − headroomPercent) / 100) − fixed, on the gas the cap counts",
+    budgetRule: "floor(txGasCap × (100 − headroomPercent) / 100) − fixed − the first use of the shape's kinds, on the gas the cap counts",
     limits: { maxActions: plan.limits.maxActions, maxBodyBytesPerPublication: plan.limits.maxBodyBytesPerPublication },
     shapes: SHAPES,
     prague: envelopeOf(mp.constants, mp.constants),

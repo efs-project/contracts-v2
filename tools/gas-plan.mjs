@@ -7,7 +7,14 @@
 //
 //   max(E, V) ≤ floor(txGasCap × (100 − headroomPercent) / 100)
 //
-// E = the model's execution estimate (prague: constants; amsterdam: split.executionGas), and V the visible execution
+// E = the model's execution estimate (prague: constants; amsterdam: split.executionGas; `estimate` below):
+//
+//   E = fixed + Σ cost(action) + firstUse + laterProbe × Σ probes        (+ firstWriteSurcharge, + the guard's terms)
+//
+// firstUse (constants.first; firstUse below) is what the FIRST action of each kind costs beyond every later one of its
+// kind, counted once per distinct constant the publication is priced by, with what the kinds share counted once;
+// probes (laterProbes below) are the list-search probes of a short-tier later statement beyond the row's one.
+// V is the visible execution
 // gas the kernel's floor checks need (floor.formula): V = max(K + prefixNeed(P), E) + ceil(F·64/63) + T, where K is the
 // kernel's own execution gas (floor.kernel, the same model fitted with the index's callbacks removed), P and F the
 // kernel's own quote (prefix floor and final reserve) from floor.workModel, floor.limits and floor.types, T the kernel
@@ -97,6 +104,44 @@ export function laterKey(has, a, laterLists) {
   return firstAtPlace && has(`${k}NewPlace`) ? `${k}NewPlace` : k;
 }
 
+/** The first-use class of a constants key (a new PUBLISH shape is written "publishNew <shape>"): "publish" for a new
+ *  PUBLISH shape, a repeat PUBLISH (publishExisting) and a REUSE; null for CREATE (it has no first use: `fixed` is its
+ *  own); "indexed" for WITHDRAW; "bind" for every BIND, UNBIND and RELEASE row. */
+export const firstClass = (key) => (key === "create" ? null : key === "withdraw" ? "indexed"
+  : key === "publishExisting" || key === "reuse" || key.startsWith("publishNew ") ? "publish" : "bind");
+
+/** The first-use cost of one publication (`first` = a constants object's `first`; gas/model.json method.firstUse):
+ *  `keys` are the constants its actions are priced by, a new PUBLISH as "publishNew <shape>", a later statement by
+ *  its laterKey; repeats are ignored. Each distinct key adds first[key] once; first.anyIndexed is added once when any
+ *  key but "create" is present, first.anyPublish once when any PUBLISH or REUSE is, first.anyBind once when any BIND,
+ *  UNBIND or RELEASE is. A term may be negative. */
+export function firstUse(first, keys) {
+  let g = 0;
+  const any = { indexed: false, publish: false, bind: false };
+  for (const k of new Set(keys)) {
+    const cls = firstClass(k);
+    if (!cls) continue;
+    any.indexed = true;
+    if (cls !== "indexed") any[cls] = true;
+    const v = k.startsWith("publishNew ") ? first.publishNew[k.slice("publishNew ".length)] : first[k];
+    assert.ok(Number.isFinite(v), `no first-use term for ${k}`);
+    g += v;
+  }
+  return g + (any.indexed ? first.anyIndexed : 0) + (any.publish ? first.anyPublish : 0) + (any.bind ? first.anyBind : 0);
+}
+
+/** The list-search probes `constants.laterProbe` is charged for on one LATER statement (gas/model.json
+ *  laterLists.probeRule): floor(log2(entries)) when it is priced in the short tier (its `entries` known, from 1 to
+ *  shortTierMaxEntries) by a row that searches the author's list (one with list-tier rows: `<cost>LongNewPlace`), else
+ *  0. The index bisects the list (RealmIndex._entryIndex), at most floor(log2(entries)) + 1 probes; every short-tier row
+ *  is measured with one. A long-tier row is measured at the claim's eleven and takes no term; a re-bind never
+ *  searches. */
+export function laterProbes(has, a, laterLists) {
+  if (a.first || !laterLists || !has(`${a.cost}LongNewPlace`)) return 0;
+  if (!Number.isInteger(a.entries) || a.entries < 1 || a.entries > laterLists.shortTierMaxEntries) return 0;
+  return 31 - Math.clz32(a.entries);
+}
+
 /** Whether a binding's history append opens a word at a statement whose head revision before it is `r`
  *  (`PostingStore._append` opens one when the list's count before the append, the revision before, is 1 or a positive
  *  multiple of 5). */
@@ -167,7 +212,12 @@ export function planner(model, schedule) {
       default: throw new Error(`unknown planner action ${a.kind}`);
     }
   };
-  const estimate = (c, actions, firstWrite) => c.fixed + (firstWrite ? c.firstWriteSurcharge : 0) + actions.reduce((s, a) => s + cost(c, a), 0);
+  /** The constants key a planner action is priced by, as firstUse reads it. */
+  const keyOf = (c, a) => (a.kind === "publish" ? (a.fresh ? `publishNew ${a.shape}` : "publishExisting")
+    : a.kind === "bind" ? laterKey((k) => k in c, a, model.laterLists) : a.kind);
+  const estimate = (c, actions, firstWrite) => c.fixed + (firstWrite ? c.firstWriteSurcharge : 0) + actions.reduce((s, a) => s + cost(c, a), 0)
+    + firstUse(c.first, actions.map((a) => keyOf(c, a)))
+    + c.laterProbe * actions.reduce((s, a) => s + (a.kind === "bind" ? laterProbes((k) => k in c, a, model.laterLists) : 0), 0);
 
   assert.equal(wm.formulaVersion, 3, "gas/model.json: the planner implements work-model formula 3");
   /** Adds one row of the work model (formula 3): First, Rebind or Later, and the surcharge's row of the same class. */

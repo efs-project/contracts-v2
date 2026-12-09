@@ -1443,6 +1443,150 @@ contract GasModelTest is FilesRecipesBase {
         _seedAs("model first write warm", warm, _salt("first", 1));
     }
 
+    // ---- 6b. first use: two kinds in one publication (fitted: constants.first of gas/model.json) -------------------
+    // A pair row prices the SECOND action of a kind in a publication (k2 - k1); what the first costs beyond it is that
+    // kind's first use (2*k1 - k2 against CREATE's, the cheapest). Two kinds in one publication share part of their
+    // first use. Each row here publishes the first action of two pair rows (their k1 publications) together, from the
+    // state both k1 rows are measured in, so k1(A) + k1(B) - cross(A, B) is the cost of a publication with no action
+    // plus what the two kinds share: two new PUBLISHes, two binds, or a PUBLISH and a bind.
+
+    uint8 internal constant X_ROOT = 0;
+    uint8 internal constant X_NAME = 1;
+    uint8 internal constant X_DIRECTORY = 2;
+    uint8 internal constant X_WORD = 3;
+    uint8 internal constant X_TEXT = 4;
+    uint8 internal constant X_TOPIC = 5;
+    uint8 internal constant X_HEAD = 6;
+    uint8 internal constant X_FOLDER = 7;
+    uint8 internal constant X_TAG = 8;
+
+    bytes internal crossTopicBody; // the first body of "pub topic" (test_model_publish_topic), set by its setup
+
+    /// The pair row a cross kind repeats the first action of.
+    function _crossName(uint8 k) internal pure returns (string memory) {
+        if (k == X_ROOT) return "pub root f0";
+        if (k == X_NAME) return "pub name 12";
+        if (k == X_DIRECTORY) return "pub directory";
+        if (k == X_WORD) return "pub topic word 12";
+        if (k == X_TEXT) return "pub text 24";
+        if (k == X_TOPIC) return "pub topic";
+        if (k == X_HEAD) return "bind head fresh";
+        if (k == X_FOLDER) return "bind folder fresh file";
+        return "bind tag fresh";
+    }
+
+    /// The unmeasured setup of a kind's pair row.
+    function _crossSetup(uint8 k) internal {
+        if (k == X_WORD || k == X_TEXT) _rememberTopics();
+        if (k == X_TAG) _tagged();
+        if (k == X_TOPIC) {
+            _rememberTopics();
+            EfsTopics.Types memory t = _topicTypes();
+            Action[] memory a = new Action[](4);
+            bytes[] memory b = new bytes[](4);
+            for (uint256 i; i < 4; ++i) {
+                b[i] = _nm(3000 + i, 12);
+                (Action[] memory ra,,) = EfsTopics.registerWord(t, b[i]);
+                a[i] = ra[0];
+            }
+            crossTopicBody = EfsTopics.pathBody(
+                EfsTopics.wordPageId(t.word, b[0]), EfsTopics.wordPageId(t.word, b[1])
+            );
+            _do(a, b);
+        }
+    }
+
+    /// The first action of a kind's pair row (its k1 publication).
+    function _crossAction(uint8 k) internal view returns (Action memory x, bytes memory y) {
+        if (k == X_ROOT) {
+            return _publish(T_ROOT, EfsFiles.rootBody(s[17], _payload(100, _salt("root0", 0))));
+        }
+        if (k == X_NAME) return _publish(T_NAME, _nm(1000, 12));
+        if (k == X_DIRECTORY) {
+            return _publish(T_DIRECTORY, EfsFiles.directoryBody(p, _salt("pub-d", 0)));
+        }
+        if (k == X_WORD) return _publish(T_TOPIC_WORD, _nm(2000, 12));
+        if (k == X_TEXT) return _publish(T_TEXT, abi.encodePacked("Label ", _nm(4000, 18)));
+        if (k == X_TOPIC) return _publish(T_TOPIC, crossTopicBody);
+        if (k == X_HEAD) return (_bind(Purpose.HEAD, s[5], 0, roots[5], 0), "");
+        if (k == X_FOLDER) {
+            return (_bind(Purpose.FOLDER, d1, keccak256(_bindName(0)), s[26], 0), "");
+        }
+        return (_bind(Purpose.TAG, TOPIC, s[30], s[30], 0), "");
+    }
+
+    function _cross(uint8 ka, uint8 kb) internal {
+        _crossSetup(ka);
+        _crossSetup(kb);
+        (Action memory xa, bytes memory ya) = _crossAction(ka);
+        (Action memory xb, bytes memory yb) = _crossAction(kb);
+        (Action[] memory a, bytes[] memory b) = _two(xa, ya, xb, yb);
+        _exec(string.concat("model cross ", _crossName(ka), " + ", _crossName(kb)), a, b);
+    }
+
+    // two new PUBLISHes of different shapes
+    function test_model_cross_root_name() public {
+        _cross(X_ROOT, X_NAME);
+    }
+
+    function test_model_cross_root_directory() public {
+        _cross(X_ROOT, X_DIRECTORY);
+    }
+
+    function test_model_cross_name_directory() public {
+        _cross(X_NAME, X_DIRECTORY);
+    }
+
+    function test_model_cross_word_root() public {
+        _cross(X_WORD, X_ROOT);
+    }
+
+    function test_model_cross_text_root() public {
+        _cross(X_TEXT, X_ROOT);
+    }
+
+    function test_model_cross_word_name() public {
+        _cross(X_WORD, X_NAME);
+    }
+
+    // two first binds of different purposes
+    function test_model_cross_head_folder() public {
+        _cross(X_HEAD, X_FOLDER);
+    }
+
+    function test_model_cross_tag_folder() public {
+        _cross(X_TAG, X_FOLDER);
+    }
+
+    function test_model_cross_tag_head() public {
+        _cross(X_TAG, X_HEAD);
+    }
+
+    // a new PUBLISH and a first bind
+    function test_model_cross_root_head() public {
+        _cross(X_ROOT, X_HEAD);
+    }
+
+    function test_model_cross_root_folder() public {
+        _cross(X_ROOT, X_FOLDER);
+    }
+
+    function test_model_cross_name_head() public {
+        _cross(X_NAME, X_HEAD);
+    }
+
+    function test_model_cross_name_folder() public {
+        _cross(X_NAME, X_FOLDER);
+    }
+
+    function test_model_cross_word_folder() public {
+        _cross(X_WORD, X_FOLDER);
+    }
+
+    function test_model_cross_topic_folder() public {
+        _cross(X_TOPIC, X_FOLDER);
+    }
+
     // ---- 7. validation composites (never fitted) --------------------------------------------------------------------
 
     function test_model_validate_recipes() public {
@@ -1659,6 +1803,10 @@ contract GasModelTest is FilesRecipesBase {
         }
     }
 
+    /// Set by the two tests whose masks row is fitted (constants.laterProbe: one probe of the index's search of the
+    /// author's list): its label is then "model later probe tag masks <what>".
+    bool internal probeRow;
+
     /// Measures, each from the current state: masks, releases, restores (after unmeasured masks) and, when
     /// `numbers`, number changes of the author's tags (tp[i], th[i]), as "model validate tag <kind> <what>".
     function _measureTagLater(
@@ -1670,7 +1818,11 @@ contract GasModelTest is FilesRecipesBase {
         uint256 n = tp.length;
         uint256 snap = vm.snapshotState();
         _exec(
-            string.concat("model validate tag masks ", what), _tagLater(tp, th, 0), new bytes[](n)
+            string.concat(
+                probeRow ? "model later probe tag masks " : "model validate tag masks ", what
+            ),
+            _tagLater(tp, th, 0),
+            new bytes[](n)
         );
         vm.revertToState(snap);
         _exec(
@@ -1700,6 +1852,7 @@ contract GasModelTest is FilesRecipesBase {
 
     /// 32 topics, the author's list at each holding one entry (the measured tag): the cross-place case alone.
     function test_model_validate_later_tags_across() public {
+        probeRow = true; // one probe a statement: the low row of constants.laterProbe
         (bytes32[] memory t, bytes32[] memory th) = _tagsAcross("lx-", ACROSS, 0);
         _measureTagLater("across topics", t, th, true);
     }
@@ -1924,8 +2077,9 @@ contract GasModelTest is FilesRecipesBase {
     }
 
     // ---- 9. the list tiers: rows for later statements by place and list length (design §10.4) -------------------
-    // Each row is its own k1/k2 pair (never an anchor: `fixed` stays on its forty anchor pairs). A place is the
-    // author's scope (purpose, subject); its list holds one entry per position the author ever stated there.
+    // Each row is its own k1/k2 pair and first-use term (`fixed` is CREATE's: a row never moves it).
+    // A place is the author's scope (purpose, subject); its list holds one entry per position the
+    // author ever stated there.
     //   `<row> new place`: k1 one statement at place 0, k2 one at each of places 1 and 2, each list holding one entry
     //     (TAG and FOLDER only: their single-place rows are measured at ONE topic or folder; the PROPERTY, SAME and
     //     BROADER rows are already measured at distinct subjects, so they are new-place rows as they stand).
@@ -2284,10 +2438,19 @@ contract GasModelTest is FilesRecipesBase {
     // ---- 9b. composites for the tiers' edges and the other purposes (never fitted) ------------------------------
 
     /// The top of the short tier: 32 topics, the author's list at each holding 48 entries, the measured tag entry 47
-    /// (its live bit still in the head word, six bisection probes).
+    /// (its live bit still in the head word; five bisection probes: entries 24, 36, 42, 45, 47; the tier's worst is
+    /// six). Its masks row is the high row of constants.laterProbe; its releases and restores validate the term.
     function test_model_validate_later_tags_entry47() public {
+        probeRow = true;
         (bytes32[] memory t, bytes32[] memory th) = _tagsAcross("l47-", ACROSS, 47);
         _measureTagLater("at entry 47 across topics", t, th, false);
+    }
+
+    /// Inside the short tier: 32 topics, the author's list at each holding 12 entries, the measured tag entry 11
+    /// (three probes: entries 6, 9, 11; the worst of a 12-entry list is four). Never fitted.
+    function test_model_validate_later_tags_entry11() public {
+        (bytes32[] memory t, bytes32[] memory th) = _tagsAcross("l11-", ACROSS, 11);
+        _measureTagLater("at entry 11 across topics", t, th, false);
     }
 
     /// `k` folders of the author, each list holding `fill` + 1 entries (fillers name s[39]; the measured entry, the

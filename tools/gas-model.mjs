@@ -5,7 +5,11 @@
 // out/) and the `amsterdam` profile (EIP-8037/8038, its own out/amsterdam + cache/amsterdam so the identity build in
 // out/ is never touched), reads the "model <key> frame gas" lines (and "frame state gas" under amsterdam), fits
 //
-//   gas(publication) = fixed + Σ cost(action)
+//   gas(publication) = fixed + Σ cost(action) + firstUse + laterProbe·Σ probes
+//   firstUse = Σ over the DISTINCT constants the actions are priced by: first[key]
+//     + first.anyIndexed (any action but CREATE) + first.anyPublish (any PUBLISH or REUSE)
+//     + first.anyBind (any BIND, UNBIND or RELEASE)                       (tools/gas-plan.mjs firstUse)
+//   probes(short-tier LATER statement that searches the author's list) = floor(log2(entries))  (gas-plan laterProbes)
 //   cost(PUBLISH new, shape S, body n bytes) = base[S] + perWord·ceil(n/32) + perByte·n
 //   cost(PUBLISH existing), cost(REUSE), cost(CREATE), cost(BIND fresh|rebind, purpose), cost(UNBIND|RELEASE, purpose),
 //   cost(BIND TAG number change) (a REBIND to the same target with a new strength), cost(UNBIND TAG lone) (a first mask),
@@ -48,8 +52,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
-import { FIXED_ANCHORS, allGasOverBoundPercent, fixedFrom, overBound as overBoundOf } from "./gas-fit.mjs";
-import { historyWordAdds, laterKey } from "./gas-plan.mjs";
+import { allGasOverBoundPercent, median, overBound as overBoundOf } from "./gas-fit.mjs";
+import { firstClass, firstUse, historyWordAdds, laterKey, laterProbes } from "./gas-plan.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "check"]);
 const CHECK = !!o.check && o.check !== "0";
@@ -187,6 +191,24 @@ const ACTIONS = {
  *  restore rows state their over-price (no planner can select them: the head view does not show the stored target). */
 const SAME_TARGET = { restoreFolder: "restore folder same target", restoreProperty: "restore property same target", restoreHead: "restore head same target" };
 
+/** First use (GasModel.t.sol section 6b). A pair row's marginal is the SECOND action of its kind; `2·k1 − k2` is what
+ *  a publication of that one kind costs before any action. CREATE's is the lowest and is `fixed`; a kind's excess over
+ *  it is its first use. Two kinds in one publication share part of theirs: each `cross <A> + <B>` row publishes the k1
+ *  action of pair rows A and B together, from the state both k1 rows are measured in, so
+ *  k1(A) + k1(B) − cross(A, B) − fixed is what the two share. One figure per class, the median of its rows. */
+const CROSS = {
+  // two new PUBLISHes of different shapes
+  publish: [["pub root f0", "pub name 12"], ["pub root f0", "pub directory"], ["pub name 12", "pub directory"], ["pub topic word 12", "pub root f0"], ["pub text 24", "pub root f0"], ["pub topic word 12", "pub name 12"]],
+  // two first binds of different purposes
+  bind: [["bind head fresh", "bind folder fresh file"], ["bind tag fresh", "bind folder fresh file"], ["bind tag fresh", "bind head fresh"]],
+  // a new PUBLISH and a first bind: what every indexed action shares
+  indexed: [["pub root f0", "bind head fresh"], ["pub root f0", "bind folder fresh file"], ["pub name 12", "bind head fresh"], ["pub name 12", "bind folder fresh file"], ["pub topic word 12", "bind folder fresh file"], ["pub topic", "bind folder fresh file"]],
+};
+/** One probe of the index's search of the author's list (RealmIndex._entryIndex, a bisection): 32 TAG masks across 32
+ *  topics, each on the last entry of the author's list there, with the lists holding one entry (one probe a statement)
+ *  and 48 entries (five: entries 24, 36, 42, 45, 47). */
+const LATER_PROBE = { low: "later probe tag masks across topics", high: "later probe tag masks at entry 47 across topics", statements: 32, probes: 4 };
+
 /** The measured statement position of every later row (design §10.4; GasModel.t.sol): the head's revision before the
  *  measured statement, whether the binding's history list opened a word for it, and for a BIND which target it named. */
 function laterRowOf(name) {
@@ -209,6 +231,7 @@ const LATER_ROWS = {
 const LATER_LISTS = {
   shortTierMaxEntries: 48,
   claimEntries: 1024,
+  probeRule: "A later statement priced in the short tier (its `entries` known, 1 to shortTierMaxEntries) by a row that searches the author's list (a row with list-tier rows, `<row>LongNewPlace`: masks, releases, restores and binds after a no; never a re-bind) adds constants.laterProbe × floor(log2(entries)). The index finds the entry by bisection (RealmIndex._entryIndex, one store call a probe), at most floor(log2(entries)) + 1 probes; every short-tier row is measured with one (lists of one or two entries), and the term prices the worst case of a list of `entries`. A planner cannot see the entry's index without a read, and the newest entries, the ones most often changed, sit at or one probe under the worst case. The long-tier rows are measured at the claim's eleven probes and take no term.",
   rule: "A LATER statement (a planner bind action with first false: a mask, release, restore or re-bind) is priced by its place and the author's entry count there. Its place is (purpose, subject): the author's scope list keyed by (author, purpose, subject), which holds one entry per position the author has ever stated at that subject (masked and released ones included); `entries` is that list's length (IBitmapStore.scopeHead(Keys.scope(author, purpose, subject)).count, as TopicLookupReader.entryCount(author, purpose, place, false, …) returns it). `firstAtPlace` is true when no earlier later statement of the same publication is at the same place, of any kind. Short tier (entries known and ≤ shortTierMaxEntries): the row, or <row>NewPlace for the first later statement at its place when the constants carry one. Long tier (entries > shortTierMaxEntries, or unknown): <row>LongNewPlace when first at its place, else <row>LongSamePlace, measured at entry 1,024 of a 1,025-entry list (claimEntries). A row with no <row>LongNewPlace (a re-bind: a BIND on a BOUND head, which never searches the list) has no tier: <row>NewPlace when first at its place and the constants carry one, else the row.",
   note: "Cost depends on the list's length (RealmIndex._entryIndex bisects it, one store call per probe) and on the changed entry's index (an entry from 48 up has its live bit in a word of its own); a list of at most 48 entries bounds both. A count lower than the truth (a stale read) puts a long list in the short tier and under-prices it, so treat a count older than what the planner trusts as unknown. Above claimEntries the long tier is still applied but is outside what the stated maxima cover (state beyondClaim), as the floor's documented exception is.",
 };
@@ -286,13 +309,15 @@ const VALIDATION = [
   // later statements across places and in long lists (GasModel.t.sol sections 8 and 9b)
   ...[
     ["across topics", "acrossPlaces", (c) => acrossK(c, 32, 1), true],
+    ["at entry 11 across topics", "acrossPlaces", (c) => acrossK(c, 32, 12), false],
     ["at entry 47 across topics", "acrossPlaces", (c) => acrossK(c, 32, 48), false],
     ["at entry 48 across topics", "acrossPlacesBitsWord", (c) => acrossK(c, 32, 49), false],
     ["at entry 1024 across topics", "longLists", (c) => acrossK(c, 16, 1025), false],
     ["at entry 4096 across topics", BEYOND_CLAIM, (c) => acrossK(c, 8, 4097), false],
     ["of 32 entries of 1025 at one topic", "longLists", (c) => oneK(c, 32, 1025), false],
   ].flatMap(([what, state, of, numbers]) => [
-    ["masks", "unbindTag"], ["releases", "releaseTag"], ["restores", "restoreTag"], ...(numbers ? [["number changes", "bindTagNumberChange"]] : []),
+    // the masks at one entry and at entry 47 are fitted (LATER_PROBE), so they are not composites
+    ...(LATER_PROBE.low.endsWith(` masks ${what}`) || LATER_PROBE.high.endsWith(` masks ${what}`) ? [] : [["masks", "unbindTag"]]), ["releases", "releaseTag"], ["restores", "restoreTag"], ...(numbers ? [["number changes", "bindTagNumberChange"]] : []),
   ].map(([kind, cost]) => ({ state, key: `validate tag ${kind} ${what}`, what: `tag ${kind} ${what}${state === BEYOND_CLAIM ? " (BEYOND THE CLAIM: reported, not in the stated maxima)" : ""}`, actions: of(cost) }))),
   { state: "longLists", key: "validate tag number changes of 32 entries of 1025 at one topic", what: "tag number changes (re-binds: no tier) of 32 spread entries of a 1,025-entry list at one topic", actions: oneK("bindTagNumberChange", 32, 1025) },
   ...[
@@ -464,30 +489,50 @@ function fit(rows, q) {
   // one history word: the same restore at a word-opening position against its row (LATER_ROWS.note)
   action.historyWordOpen = action.restoreTagAtHistoryWord - action.restoreTag;
   const sameTarget = Object.fromEntries(Object.entries(SAME_TARGET).map(([name, key]) => [name, marginal(key)]));
-  // the fixed cost: 2·k1 − k2 of every k1/k2 pair is kept (fit.impliedFixedByPair), and `fixed` is their median over
-  // the anchor pairs only (tools/gas-fit.mjs), so a row added later never changes the price of an existing action
+  // the fixed cost and the first use (CROSS): 2·k1 − k2 of every k1/k2 pair is kept (fit.impliedFixedByPair); `fixed`
+  // is CREATE's, the cost of a publication before any indexed action, so a row added later never changes it
   const pairs = [...bytesKeys, ...Object.values(SHAPES).flat().map(([k]) => k), ...Object.values(ACTIONS), ...Object.values(SAME_TARGET)];
   const fixedByPair = Object.fromEntries(pairs.map((k) => [k, impliedFixed(k)]));
-  const fixed = fixedFrom(fixedByPair);
+  const fixed = fixedByPair[ACTIONS.create];
+  const sharedByPair = Object.fromEntries(Object.entries(CROSS).map(([cls, rows]) => [cls,
+    Object.fromEntries(rows.map(([a, b]) => [`${a} + ${b}`, get(`${a} k1`) + get(`${b} k1`) - get(`cross ${a} + ${b}`) - fixed]))]));
+  const shared = Object.fromEntries(Object.entries(sharedByPair).map(([cls, m]) => [cls, median(Object.values(m))]));
+  // a kind's own first use: its implied fixed cost over CREATE's, less what its class shares
+  const firstOf = (name, keys) => keys.reduce((t, k) => t + fixedByPair[k], 0) / keys.length - fixed - shared[firstClass(name)];
+  const first = {
+    anyIndexed: shared.indexed,
+    anyPublish: shared.publish - shared.indexed,
+    anyBind: shared.bind - shared.indexed,
+    publishNew: Object.fromEntries([["files-bytes/1", bytesKeys], ...Object.entries(SHAPES).map(([shape, sizes]) => [shape, sizes.map(([k]) => k)])]
+      .map(([shape, keys]) => [shape, firstOf(`publishNew ${shape}`, keys)])),
+    ...Object.fromEntries(Object.entries(ACTIONS).filter(([name]) => firstClass(name)).map(([name, key]) => [name, firstOf(name, [key])])),
+  };
+  const laterProbe = (get(LATER_PROBE.high) - get(LATER_PROBE.low)) / LATER_PROBE.statements / LATER_PROBE.probes;
   const firstWriteSurcharge = get("first write fresh") - get("first write warm");
   const level = Object.fromEntries(Object.entries(LEVEL_ROWS).map(([k, key]) => [k, marginal(key) / LEVEL_SPAN]));
   const tagLevel = { mineNew: level.mineNew, mineExisting: level.mineExisting, sharedNew: level.allNew - level.mineNew, sharedExisting: level.allExisting - level.mineExisting };
-  return { fixed, perWord, perByte, publishBase, action, firstWriteSurcharge, tagLevel, publishBaseBySize, fixedByPair, sameTarget, guard: fitGuard(rows, q) };
+  return { fixed, perWord, perByte, publishBase, action, first, laterProbe, firstWriteSurcharge, tagLevel, publishBaseBySize, fixedByPair, sharedByPair, sameTarget, guard: fitGuard(rows, q) };
 }
 
 function predict(c, actions, guard) {
   let g = c.fixed + (guard ? guardCost(c.guard, guard) : 0);
+  const keys = []; // the constants the actions are priced by (first use)
+  let probes = 0;
+  const has = (k) => k in c.action;
   for (const a of actions) {
-    if (typeof a === "string") g += c.action[a];
+    if (typeof a === "string") { g += c.action[a]; keys.push(a); }
     else if (a.later) {
-      const key = laterKey((k) => k in c.action, { cost: a.later, first: false, firstAtPlace: a.firstAtPlace, entries: a.entries }, LATER_LISTS);
+      const planned = { cost: a.later, first: false, firstAtPlace: a.firstAtPlace, entries: a.entries };
+      const key = laterKey(has, planned, LATER_LISTS);
       assert.ok(key in c.action, `no constant ${key}`);
       g += c.action[key] + historyWordAdds(LATER_ROWS_DOC, key, a.revisionBefore) * c.action.historyWordOpen;
+      keys.push(key);
+      probes += laterProbes(has, planned, LATER_LISTS);
     }
     else if (a.level) g += c.tagLevel[a.level] * a.n;
-    else g += c.publishBase[a.publish] + c.perWord * words(a.n) + c.perByte * a.n;
+    else { g += c.publishBase[a.publish] + c.perWord * words(a.n) + c.perByte * a.n; keys.push(`publishNew ${a.publish}`); }
   }
-  return g;
+  return g + firstUse(c.first, keys) + c.laterProbe * probes;
 }
 
 const rounded = (c) => ({
@@ -496,6 +541,8 @@ const rounded = (c) => ({
   perByte: Number(c.perByte.toFixed(1)),
   publishNew: Object.fromEntries(Object.entries(c.publishBase).map(([k, v]) => [k, round(v)])),
   ...Object.fromEntries(Object.entries(c.action).map(([k, v]) => [k, round(v)])),
+  first: Object.fromEntries(Object.entries(c.first).map(([k, v]) => [k, typeof v === "number" ? round(v) : Object.fromEntries(Object.entries(v).map(([t, x]) => [t, round(x)]))])),
+  laterProbe: round(c.laterProbe),
   firstWriteSurcharge: round(c.firstWriteSurcharge),
   tagLevel: Object.fromEntries(Object.entries(c.tagLevel).map(([k, v]) => [k, round(v)])),
 });
@@ -552,7 +599,9 @@ function profile({ rows, types }, name) {
   }
   out._sameTarget = { all: sameTargetOf(c), ...(amsterdam ? { execution: sameTargetOf(ex) } : {}) };
   out.fit = {
-    fixedAnchors: [...FIXED_ANCHORS],
+    fixedFrom: ACTIONS.create,
+    sharedByPair: Object.fromEntries(Object.entries(c.sharedByPair).map(([cls, m]) => [cls, Object.fromEntries(Object.entries(m).map(([k, v]) => [k, round(v)]))])),
+    laterProbe: { ...LATER_PROBE },
     publishNewBaseBySize: Object.fromEntries(Object.entries(c.publishBaseBySize)),
     impliedFixedByPair: Object.fromEntries(Object.entries(c.fixedByPair).map(([k, v]) => [k, round(v)])),
     bytesResiduals: Object.fromEntries(BYTES_SIZES.map((n) => {
@@ -671,7 +720,7 @@ const laterRows = laterRowsOf({ prague, ...(amsterdam ? { amsterdam } : {}) });
 for (const p of [prague, amsterdam].filter(Boolean)) delete p._sameTarget;
 
 const model = {
-  schema: "efs-gas-model/1",
+  schema: "efs-gas-model/2",
   note: "Planning only: predicts the gas of one native-lane ILedger.execute publication from its actions, so the SDK can split a large write into publications without an eth_estimateGas round trip per guess. eth_estimateGas stays the authority before sending. INCLUDED, in every measured publication (corrected at the guard release; earlier releases of this note said excluded): the 21,000 intrinsic cost and the call's calldata at 16 / 4 gas per non-zero / zero byte. The suites run under Foundry's isolate mode (forge 1.8.3 reports `isolate = true` in `forge config`; nothing in this repository sets it), where each state-changing call a test makes is a transaction of its own, so `vm.lastFrameGas().gasTotalUsed` is that transaction's gas. Shown by a probe: one call measures 26,410 gas with isolation and 406 without, the difference being 21,000 + 204 (its 36 bytes of calldata) + 4,800 (the cold accesses a new transaction pays); and a 32-byte calldata word with no zero byte costs 372 gas (31 × 12) more than one with 31. So `fixed` carries the 21,000 once, every constant carries its action's calldata, and floor.<schedule>.kernel carries both too: E estimates the transaction's gas used before refunds, and K and V are high by 21,000 plus the calldata's gas against the visible execution gas they are compared with (conservative). A planner that also adds the intrinsic cost or the calldata from the encoded transaction counts them twice (conservative). One visible effect: turning b0 on or changing a Realm limit changes the execution-set and acceptance-profile words the call sends, and each byte of them that turns zero or non-zero moves a row by 12 gas. Excluded: any EIP-7623 floor excess (it applies only when execution gas is small against calldata, never here), refunds (EIP-3529; not applied, so the model errs high on clears), the signed lane and STAGE/COMMIT. A guarded publication adds profiles.<schedule>.guard (kernel gas only; its terms include the guard's calldata, as the action constants include the actions'). The measured Realm is the fixture's live set (b0 NATIVE_GUARD on).",
   method: {
     suite: SUITE,
@@ -680,7 +729,9 @@ const model = {
     measurement: "vm.lastFrameGas() of the execute call frame (gasTotalUsed, and gasStateUsed under amsterdam); every account the setUp touched is cooled (vm.cool) before each measured execute, so each publication pays the cold costs of a transaction of its own; the principal has written before except in the first-write pair",
     marginal: "cost of one action = gas(k = 2) − gas(k = 1) of two publications of the same shape with distinct bodies",
     slopes: `perWord and perByte: least squares of the files-bytes/1 marginal over body sizes ${BYTES_SIZES.join(", ")} (100 and 1,000 are not word multiples, which separates the two terms); publishNew[shape] = its marginal − perWord·ceil(n/32) − perByte·n, averaged over the measured sizes (fit.publishNewBaseBySize)`,
-    fixed: "median of 2·gas(k = 1) − gas(k = 2) over the anchor pairs only (fit.fixedAnchors: the pairs the model had at 899767e, frozen in tools/gas-fit.mjs), so a row added later never changes the price of an existing action; fit.impliedFixedByPair keeps the value of every pair, anchors or not (the first action of a kind in a publication pays some cold state that later ones find warm, which this single constant averages)",
+    fixed: "2·gas(k = 1) − gas(k = 2) of the CREATE pair (fit.fixedFrom): the cost of a publication before any indexed action, the lowest of every pair's (fit.impliedFixedByPair keeps them all). Until efs-gas-model/2 this was the median over a frozen list of pairs, one constant that averaged every kind's first use; it is now the base the first-use terms add to, so a planner written for efs-gas-model/1 (fixed + Σ cost(action)) under-predicts with these constants and must not read them.",
+    firstUse: "The first action of a kind in a publication pays cold state that later ones find warm, and a marginal (k2 − k1) is a later one. constants.first prices it once per kind: gas = fixed + Σ cost(action) + firstUse, firstUse = Σ over the DISTINCT constants the actions are priced by of first[key] (first.publishNew[shape] for a new PUBLISH; the constants key for every other action, a later statement's the key its tier selects; CREATE has none) + first.anyIndexed when the publication has any action but CREATE + first.anyPublish when it has any PUBLISH (new or repeat) or REUSE + first.anyBind when it has any BIND, UNBIND or RELEASE (tools/gas-plan.mjs firstUse is the planner's copy). A term may be negative. Fitted: the pair's implied fixed cost over `fixed` is the kind's whole first use; what two kinds share is measured by the `cross <A> + <B>` rows (GasModel.t.sol section 6b: the k1 actions of two pair rows in one publication, so k1(A) + k1(B) − cross − fixed is what they share; fit.sharedByPair), one figure per class, the median of its rows: two new PUBLISHes of different shapes (P), two first binds of different purposes (B), a PUBLISH and a bind (I). anyIndexed = I, anyPublish = P − I, anyBind = B − I, and first[key] is the kind's whole first use less P (a PUBLISH or REUSE), B (a BIND, UNBIND or RELEASE row) or I (WITHDRAW). Known and small: a repeat PUBLISH or a REUSE shares about 4,000 gas less with a new PUBLISH than P (under by that much when they mix); a repeat PUBLISH and a REUSE share nearly all of their first use and are priced as two kinds (over by about 33,000 on amsterdam's execution gas when one publication has both); a WITHDRAW shares about 12,000 more with a PUBLISH than I (over); several rows of one purpose (a mask and a restore, say) are priced as distinct kinds sharing B, and share more (over). The split and floor.<schedule>.kernel carry the same terms, fitted on their own quantity.",
+    laterProbe: "(gas of fit.laterProbe.high − gas of fit.laterProbe.low) / statements / probes: 32 TAG masks across 32 topics, each on the last entry of the author's list there, with lists of 48 entries (five bisection probes a statement) against lists of one (one probe). Charged by laterLists.probeRule. The same rows' releases and restores, and the composites at entry 11 of 12, validate it and are never fitted.",
     firstWriteSurcharge: "(CREATE + PUBLISH files-directory/1 as a principal's first publication ever) − (the same shape by a principal that has written once)",
     keys: "PUBLISH new: publishNew[shape] + perWord·ceil(n/32) + perByte·n, n = body bytes; FOLDER binds run FilesFinalValidator; rebind = CAS to a new target; UNBIND/RELEASE from BOUND; restore = BIND from MASKED to the kept target; PROPERTY binds are a label (labelKey(\"en\") on a word page → an existing text/1; a label with a new text is publishNew[\"text/1\"] + its body terms + bindPropertyFresh, validated by \"validate label new text\"); SAME and BROADER first statements run FilesFinalValidator's topic checks on subject and role (word page to word page; bindSameFreshPath 2-word path to path), their later statements are on word pages; WITHDRAW of one occurrence",
     tagLevels: TAG_LEVELS_METHOD,
@@ -697,7 +748,7 @@ const model = {
 // the topic readers' read terms and call bounds (tools/gas-reads.mjs; a section of its own beside the profiles)
 const { measureReads, checkReads } = await import("./gas-reads.mjs");
 model.reads = measureReads({ amsterdam: !o["skip-amsterdam"] });
-const errs = validate(JSON.parse(toJSON(model)), "efs-gas-model-1.schema.json");
+const errs = validate(JSON.parse(toJSON(model)), "efs-gas-model-2.schema.json");
 assert.deepEqual(errs, [], `gas/model.json does not match its schema:\n${errs.join("\n")}`);
 if (CHECK) {
   const committed = JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
