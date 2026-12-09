@@ -50,7 +50,104 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**This release IS a re-vendor point: the shared-paths release** (items 79 to 84, against `2a89a4d`). One law
+**This release IS a re-vendor point for the gas model only: the first-use release** (items 85 to 89, against
+`5dfdf58`, whose contracts are the shared-paths release's). No contract, Type, ABI, error, address, plan or
+execution set changed; nothing deployed from the shared-paths release needs anything. What changed is how a planner
+prices a publication, so **a planner must change its formula before it reads these constants**: `gas/model.json` is
+now `efs-gas-model/2`, and a planner written for `efs-gas-model/1` under-predicts with them. Re-vendor
+`gas/model.json`, `schemas/efs-gas-model-2.schema.json` (`efs-gas-model-1.schema.json` is gone), `release/` and
+`test/vectors/floor-plan.json` together. What a consumer must change, as one list:
+
+- **The formula** (item 85). Was `gas = fixed + Σ cost(action)`. Is
+
+  `gas = fixed + Σ cost(action) + firstUse + laterProbe × Σ probes`
+
+  (plus `firstWriteSurcharge` and the guard's terms, as before). The same formula gives E from `constants` (prague)
+  or `split.executionGas` (amsterdam) and K from `floor.kernel`; all three objects carry the new fields.
+  `tools/gas-plan.mjs` is the reference (`firstUse`, `laterProbes`, `estimate`).
+- **`fixed` means something else** (item 85): the cost of a publication before any indexed action (the CREATE pair's
+  `2·k1 − k2`), 264,835 on prague (was 311,768) and 224,435 of execution gas on amsterdam (was 289,885). It was a
+  median over every kind and stood for an average first use; the first use is now priced per kind.
+- **`firstUse`** (item 85; `constants.first`). Take the constants keys the publication's actions are priced by: for
+  a new PUBLISH its shape (read `first.publishNew[shape]`); for a repeat PUBLISH `publishExisting`; for a REUSE
+  `reuse`; for a WITHDRAW `withdraw`; for a BIND, UNBIND or RELEASE the key that prices it (for a later statement the
+  key its tier selects: `unbindTagNewPlace`, `releaseFolderLongSamePlace`, …). CREATE has none. Add `first[key]`
+  once for each DISTINCT key, however many actions use it. Then add `first.anyIndexed` once if the publication has
+  any action but CREATE, `first.anyPublish` once if it has any PUBLISH or REUSE, and `first.anyBind` once if it has
+  any BIND, UNBIND or RELEASE. A term may be negative. Nothing here needs a read: it is a function of the action list
+  the planner already has. Tag levels and `historyWordOpen` have no first use.
+- **`laterProbe`** (item 86; `constants.laterProbe`, `laterLists.probeRule`). A later statement priced in the short
+  tier (its `entries` known, 1 to 48) by a row that has list-tier rows (`<row>LongNewPlace` exists: masks, releases,
+  restores, binds after a no; never a re-bind or a number change) adds `laterProbe × floor(log2(entries))`: 0 for a
+  list of one entry, 1 for two or three, 5 for 32 to 48. It uses the `entries` count the planner already reads to
+  pick the tier. A long-tier row takes no term. `laterProbe` is 4,155 on prague and 4,154 on amsterdam (all of it
+  execution gas; 0 in `floor.kernel`).
+- **Worked example** (amsterdam execution gas, "create file": CREATE, PUBLISH root form 0 of 82 bytes, PUBLISH name of
+  10 bytes, BIND HEAD, BIND FOLDER). Keys: `create`, `publishNew["files-root/1 form 0"]`, `publishNew["files-name/3"]`,
+  `bindHeadFresh`, `bindFolderFreshFile`. `firstUse` = 60,814 + 60,805 + 18,263 + 44,211 (the four keys' own terms)
+  + 8,846 (`anyIndexed`) + 30,007 (`anyPublish`) + 10,364 (`anyBind`) = 233,310. With `fixed` 224,435 and the five
+  actions' own costs (68,749; 119,140 + 3 × 12,729 + 82 × 11.8; 146,968 + 12,729 + 10 × 11.8; 238,554; 263,629) the
+  prediction is 1,346,787 against 1,292,430 measured (+4.21%); the old formula gave 1,178,936 (−8.78%).
+- **Why** (item 85). Each constant is the cost of the second action of its kind in a publication. The first of a
+  kind pays cold state the later ones find warm: its Type's rule and lists, its purpose's lists, the index and its
+  stores. The old `fixed` carried one median first use, so a publication of several kinds was missing each further
+  kind's: 113,000 of execution gas on "create file", 185,000 on "create file at a new path" (six kinds). The whole
+  miss was on the index's side; the kernel's share was predicted within 5,000.
+- **The bounds moved** (item 87). Read them from the file as before. Worst UNDER-prediction: prague
+  `maxUnderErrorPercent` 3.15 (was 9.68); amsterdam `maxUnderExecutionErrorPercent` 3.43 (was 11.58) and
+  `maxUnderErrorPercent` 4.45 (was 9.14). Worst OVER-prediction: prague 10.01 (was 11.14); amsterdam execution 12.78
+  (was 13.89), all gas 18.03 (was 18.42). `planning.headroomPercent` stays 15.
+- **Planned batch sizes** (item 87; `test/vectors/floor-plan.json`). Of the 35 shapes on each schedule two grew by one
+  on prague (`tagReleases` 54 → 55, `tagNumberChanges` 62 → 63) and none changed on amsterdam; every E, K and V in
+  the file moved. Most shapes are bound by the kernel's floor (V), not by E.
+- **The deepest path, per operation** (item 89; `test/vectors/floor-plan.json` `deepestPaths`, new, additive;
+  `tools/gas-plan.mjs` `deepestPaths`). No contract has a depth constant. One action's gas grows with the depth of its
+  path: a first TAG statement, which files at every proper ancestor. One such statement is planned (85% of the cap)
+  to these depths, in words:
+
+  | a first TAG statement | prague | amsterdam |
+  |---|---|---|
+  | at a new position, every roll-up list empty (`firstTagNothingExists`) | 219 | 325 |
+  | at a new position, the lists in use (`firstTagListsExist`) | 353 | 204 |
+  | a first yes at another author's position, the author's lists empty (`firstYesPositionExists`) | 272 | 251 |
+  | a first yes at another author's position, every list in use (`firstYesEverythingExists`) | 355 | 204 |
+
+  So a first tag is planned at any path of up to 219 words on prague and 204 on amsterdam whatever exists, and one
+  word more is refused with `gas`. On amsterdam an existing list is the dearer case: appending to it rewrites a slot,
+  which is execution gas, and a new list's word is state gas, which the cap does not count. The terms are measured on
+  2-word and 6-word topics and validated to 64 words; past 64 the figure is the model's straight line. **Every other
+  operation has no depth term:** a later TAG statement (mask, release, restore, number change), a named entry at a
+  path, a HEAD or PROPERTY bind, a label, and every PUBLISH cost the same at any depth. **Registering a path** is one
+  `topic-word/1` page and one `topic/1` record per new word and splits across publications: 23 new 12-byte words in
+  one publication on prague, 28 on amsterdam (about 463,000 gas a word on prague), so a new 200-word path is nine
+  publications on prague and eight on amsterdam.
+- **Where the new terms over-price** (item 87), all inside the 15% bound: many later statements at ONE place whose
+  list they nearly fill (the probe term prices each at the list's worst case; 47 restores of a 47-entry folder are
+  over by 12.75% on amsterdam's execution gas, was 3.8%); a publication with both a repeat PUBLISH and a REUSE (about
+  33,000 over); a WITHDRAW with a PUBLISH (about 12,000 over); several rows of one purpose in one publication. Where
+  they under-price: a repeat PUBLISH or REUSE mixed with a new PUBLISH (about 4,000 under).
+- **Two composites became fitted rows, three were added** (item 86). `validate tag masks across topics` and
+  `validate tag masks at entry 47 across topics` are now `later probe tag masks …` rows (they fit `laterProbe`) and
+  left `validation`; `validate tag {masks, releases, restores} at entry 11 across topics` are new composites. A test
+  that pins the composite count or those two keys changes.
+- **Identities** (item 88). Moved: `gas/model.json` and its `sha256` in `release.json`; `release.json`'s `gasModel`
+  block; the release digest, now `0x415804b8ff805a75e1166c487666c6a2755df74dd755a5f46e36ca5dd95b507c` (it is
+  `sha256(release/release.json)`, which holds both and the source commit), and with it `release/efs-deployment.json`
+  and the `releaseDigest` stamp of `deploy/gas-amsterdam.json`; `test/vectors/floor-plan.json`. Not moved: the plan
+  hash, both execution sets, every address, codehash, Type id, ABI id and error; `artifacts/`, `deploy/plan.json`,
+  `release/expected.json` and `release/errors.json` are byte-identical.
+
+What did not change: every contract and test of behaviour; the kernel's floor, the work model and the planning rule
+`max(E, V) ≤ ⌊txGasCap × (100 − headroomPercent) / 100⌋`; the list tiers and which row prices which statement; the
+tag-level terms; the guard's terms; the read terms (`reads`).
+
+**Not in this release:** a term for the list word a packed list opens every fifth entry (on amsterdam it is state gas
+and no execution gas, so it does not move the execution bound; first use already took the all-gas worst
+under-prediction from 9.14% to 4.45%), and any change to `headroomPercent`.
+
+### The shared-paths release's consumer list (the SDK's earlier re-vendor, against `2a89a4d`)
+
+**The shared-paths release** (items 79 to 84, against `2a89a4d`). One law
 changed, in one contract: `FilesFinalValidator` accepts a registered topic as the place of a named entry. Re-vendor
 `release/`, `artifacts/` (one unit changed: `FilesFinalValidator.json`), `deploy/plan.json`, `gas/model.json` and
 `test/vectors/` (`topics.json` has one more builder; `floor-plan.json` moved in its gas figures only, by tens of
@@ -2930,7 +3027,83 @@ vocabulary id; every Type id, rule and descriptor; every ABI snapshot (`pnpm abi
 `vectors/layout.json`; `test/vectors/ids.json`, `media.json`, `names.json`, `numbers.json` and `locators.json`; the
 seed (version, counts, root and every file); the plan's 80 steps.
 
-### The identity table (this release against `2a89a4d`)
+### The first-use release (the gas model only; against `5dfdf58`)
+
+**85. First use** (`tools/gas-model.mjs` `fit`, `predict`, `CROSS`; `tools/gas-plan.mjs` `firstUse`, `firstClass`;
+`test/integration/GasModel.t.sol` section 6b; `schemas/efs-gas-model-2.schema.json`). **The cause it removes.** A
+constant is `k2 − k1` of two publications of one kind, so it is the second action's cost; `2·k1 − k2` is what a
+publication of that kind costs before any action, and it differs by kind: on amsterdam's execution gas 224,435 for
+CREATE, 261,908 for a first HEAD bind, 287,856 for a first FOLDER bind, 324,102 for a root record, 324,093 for a
+name. `fixed` was the median of forty of them (289,885). A publication of one kind was right to within its kind's
+distance from the median; a publication of several kinds was missing every further kind's first use. Measured by
+publishing two kinds together (fifteen `cross` rows, and thirty-odd more combinations of two to six kinds in a probe
+that is not committed): what two kinds share beyond `fixed` is one figure per class to within 40 gas: 38,853 for two
+new PUBLISHes, 19,210 for two first binds, 8,846 for a PUBLISH and a bind (prague: 24,028, 18,410, 8,466), and
+combinations of three to six kinds follow the same sums to within about 2,000. Cooling every account the in-test
+setup touched moved no row by more than 12 gas, so the rows are not warmed by their setup. **The fit.**
+`fixed` = CREATE's implied fixed cost. I, P, B = the medians of `fit.sharedByPair.indexed`, `.publish`, `.bind`.
+`first.anyIndexed` = I, `first.anyPublish` = P − I, `first.anyBind` = B − I. `first[key]` = the pair's implied fixed
+cost − `fixed` − (P for a PUBLISH or REUSE, B for a BIND, UNBIND or RELEASE row, I for WITHDRAW); a shape measured at
+several sizes takes their mean. **What it is not.** It is not a state term: the rows are measured at one fill state
+of the lists they append to, and a pair whose two runs differ in that state (a topic-word and a topic published
+together after four words were registered) differs from the sum by one or two list words (25,100 of execution gas
+on amsterdam). The composites carry that as error, 2.83% at most.
+
+**86. The probe term** (`LATER_PROBE`, `laterLists.probeRule`; `tools/gas-plan.mjs` `laterProbes`; GasModel.t.sol
+`test_model_validate_later_tags_across`, `_entry47`, `_entry11`). The index finds a later statement's entry by
+bisecting the author's list at the place (`RealmIndex._entryIndex`, one store call a probe). Every short-tier row is
+measured in lists of one or two entries, so a statement at the top of the tier was under-priced: 32 TAG masks, each
+on entry 47 of a 48-entry list, cost 16,617 gas a statement more than at entry 0 of 1, on both schedules. That is
+four more probes (entries 24, 36, 42, 45, 47 against one), so one probe is 4,154 gas; the tier's worst is five more.
+The term charges `floor(log2(entries))`, the worst case of a list of `entries`: a planner cannot see the entry's
+index without a read, and the newest entries are at or one probe under the worst. Validated, never fitted: releases
+and restores at entry 47 and yeses after 48 lone noes (were 7.3% to 9.4% under; now 0.65% to 0.83% over, the one probe
+between entry 47 and the worst case), and the three composites at entry 11 of 12 (three probes; 0.65% to 0.83% over).
+The test comment that said entry 47 takes six probes was wrong (five) and is corrected.
+
+**87. The bounds, before and after** (all from `gas/model.json`; "before" is the file at `5dfdf58`).
+
+| | before | after |
+|---|---|---|
+| prague, worst under-prediction | 9.68% (tag releases at entry 47 across topics) | 3.15% (63 guarded tag number changes) |
+| prague, worst over-prediction | 11.14% (property masks of 8 of 1,025) | 10.01% (tag releases of 32 of 1,025) |
+| amsterdam execution, worst under | 11.58% (create file at a new path) | 3.43% (63 guarded tag number changes) |
+| amsterdam execution, worst over | 13.89% (tag releases of 32 of 1,025) | 12.78% (the same) |
+| amsterdam all gas, worst under | 9.14% (create file at a new path) | 4.45% (a first tag on a fresh 6-word path) |
+| amsterdam all gas, worst over | 18.42% (tag restores at revision 5) | 18.03% (the same) |
+
+"Create file at a new path" on amsterdam's execution gas: predicted 1,555,727 against 1,601,056 measured (−2.83%; was
+1,415,568 against 1,601,044, −11.58%). The create-file family is now between −2.83% and +4.21%. The mid-list figures
+(`maxMidListOver*`) are reported in the file as before.
+
+**88. Identities of this release** (items 85 to 87 and 89 together, against `5dfdf58`). No source under `src/` changed, so
+`artifacts/` and `deploy/plan.json` are byte-identical and every value of the identity table below stands except the
+release digest, which is `0x415804b8ff805a75e1166c487666c6a2755df74dd755a5f46e36ca5dd95b507c` (was
+`0xd0781eb3dccc28194398776bcc307afd1a68cbf947b1127a16ea50beda581b2d`). Moved: `gas/model.json` (schema
+`efs-gas-model/2`), `schemas/efs-gas-model-2.schema.json` (renamed from `-1`), `release/release.json` (`gasModel`,
+`source`), the release digest, `release/efs-deployment.json` (it names the digest),
+`test/vectors/floor-plan.json`, and `deploy/gas-amsterdam.json` (measured again so that it names this release, on a
+fork of Sepolia at block 12,298,757 under `--hardfork amsterdam`: 79 transactions, 671,221,671 gas, every step's gas
+equal to the shared-paths release's, the bytecode being the same; verify OK). `gas/report.json` was not regenerated:
+it reads the fixture's receipts, and no contract or seed changed. Tools: `tools/gas-model.mjs`, `tools/gas-plan.mjs`, `tools/gas-fit.mjs` (the anchor list is gone),
+`tools/release.mjs` (the envelope subtracts a shape's first use from its budget). **Every measured row of the model
+moved by 0, 12, 24 or 36 gas** (a few by −12) with no contract changed: in `GasModel.t.sol` the test contract is the
+Realm's controller, the execution set pins the controller's codehash, and the new tests changed that code. Every
+measured publication names the execution set and its acceptance profile in its calldata, and a zero byte that
+became nonzero costs 12 gas more. The profile differs by publication, so a constant (`k2 − k1`) moved by at most
+36 gas from this cause.
+
+**89. The deepest path** (`tools/gas-plan.mjs` `deepestPaths`, `DEPTH_CASES`; `test/vectors/floor-plan.json`
+`deepestPaths`; `tools/test/gas-plan.test.mjs`). Per schedule and case: `depth`, the rule's `E`, `K`, `V` and `budget`
+there, and `next` (one word more: `refused: "gas"` and its figures). A case is one first TAG statement (the principal
+has written before) with the same state at every proper ancestor; a planner that knows each ancestor's lists prices
+them one by one with the same terms (`tagLevel`, `tagLists.priceAsNew`). The figures at the cap itself, without the
+15% headroom, are about 261 to 422 words on prague and 242 to 386 on amsterdam (E alone against 2^24); docs/TAG-DESIGN.md §5 quotes figures of
+that kind (254, 401, 366) from the model of its date. If the cap counted all gas on amsterdam, the worst case (every
+list new, 237,855 gas a level) would be 50 words planned and 61 at the cap. `FloorPlan.t.sol` proves the planned
+shapes to 64 words; no test builds a path at these depths.
+
+### The identity table (the shared-paths release against `2a89a4d`; the release digest is the first-use release's)
 
 Read from `release/release.json`, `deploy/plan.json` and the sample `release/expected.json` (default fixture
 configuration: chain 31337, salt `keccak256("efs/fixture/realm/1")`) of this release, against the same files at
@@ -2941,7 +3114,7 @@ release is listed, moved or not.
 
 | pin | this release | moved against `2a89a4d` |
 |---|---|---|
-| release digest (`sha256(release/release.json)`) | `0xd0781eb3dccc28194398776bcc307afd1a68cbf947b1127a16ea50beda581b2d` | yes (was `0xf4f74273…851f`) |
+| release digest (`sha256(release/release.json)`) | `0x415804b8ff805a75e1166c487666c6a2755df74dd755a5f46e36ca5dd95b507c` | yes (was `0xd0781eb3…1b2d` at the shared-paths release, `0xf4f74273…851f` at `2a89a4d`) |
 | plan hash | `0xa542247b72cfba876eddcd14a20ce6b03096b3fefa22fb515363fd5eab19423c` | yes (was `0x01266b40…981c`) |
 | execution set (the live set: revision 2, capability b0) | `0x2495e81e58aa832b8e001ab8aec5f87c2ba56c19f5f4cf8914c0571e691252a4` | yes (was `0xbc587f0e…3b75`) |
 | genesis execution set (revision 1, `genesisActivation`) | `0x25634354d38353ff681455ba61016dd88eb05494091166a024df9cdfe6335047` | yes (was `0x35a59781…9854`) |
@@ -3833,13 +4006,21 @@ external file, the model's predicted change is low by 0.9k-6.4k gas, at most 0.2
 amsterdam; the residual is the grammar's own validation, about 87 gas a byte against `perByte` 11.8).
 
 `pnpm gas:model` (`node tools/gas-model.mjs [--skip-amsterdam 1]`, forge under the same watchdog and `out/amsterdam`
-rule) runs `test/integration/GasModel.t.sol` on both profiles and fits `gas = fixed + Σ cost(action)`, with `PUBLISH` new `= publishNew[shape] + perWord·ceil(n/32)
+rule) runs `test/integration/GasModel.t.sol` on both profiles and fits
+`gas = fixed + Σ cost(action) + firstUse + laterProbe × Σ probes` (`efs-gas-model/2`, item 85), with `PUBLISH` new `= publishNew[shape] + perWord·ceil(n/32)
 + perByte·n` and one constant per other action kind and purpose, plus a once-per-principal first-write surcharge
 (amsterdam constants are also split into execution and state gas, since the EIP-7825 cap counts execution only).
-`fixed` is the median of `2·k1 − k2` over the **anchor pairs** only (`fit.fixedAnchors`: the forty pairs the model had
-at `899767e`, frozen in `tools/gas-fit.mjs`). A row added later is fitted as its own constant and keeps its implied
-fixed cost in `fit.impliedFixedByPair`, but it never changes `fixed`, so adding a row never re-prices an existing
-action (`tools/test/gas-fit.test.mjs`). It is for planning: the SDK splits a large write into publications from it without one `eth_estimateGas` round trip per
+A constant is a marginal: the SECOND action of its kind in a publication (`k2 − k1` of a pair of rows). `fixed` is
+what a publication costs before any indexed action: `2·k1 − k2` of the CREATE pair (`fit.fixedFrom`), the lowest of
+every pair's (`fit.impliedFixedByPair` keeps them all). **First use** (`constants.first`) is what the first action of
+a kind costs beyond the later ones, counted once per distinct constant the publication is priced by, with what the
+kinds share counted once: `first.anyIndexed` (any action but CREATE), `first.anyPublish` (any PUBLISH or REUSE),
+`first.anyBind` (any BIND, UNBIND or RELEASE). The shares are measured by the fifteen `cross <A> + <B>` rows
+(`fit.sharedByPair`; GasModel.t.sol section 6b), each class the median of its rows. **Probes**
+(`constants.laterProbe`, `laterLists.probeRule`): a later statement priced in the short tier by a row that searches
+the author's list adds one probe's cost `floor(log2(entries))` times. `tools/gas-plan.mjs` `firstUse` and
+`laterProbes` are the planner's copies. A row added later is fitted as its own constant with its own first use and
+never changes `fixed` or an existing row (`tools/test/gas-fit.test.mjs`). It is for planning: the SDK splits a large write into publications from it without one `eth_estimateGas` round trip per
 guess, and `eth_estimateGas` stays the authority before sending. It INCLUDES the 21,000 intrinsic cost and the measured call's calldata (item 66; said excluded before the guard release) and excludes refunds. The
 script predicts seven composites it never fits (create file, edit, rename + move, two chunks, the last publication of
 a 40 KB file, a first tag on a fresh 6-word path, a label with a new text) and exits 1 if a prague prediction is off by more than 15%.
@@ -3976,8 +4157,8 @@ pair uses the existing row's target pattern (old targets s[29..32), new s[32..35
 the target's backlink list, which takes a fresh word when the list holds one entry (a file named in one folder, a
 thing the author tagged once); every restore row (`restoreFolder` and the tier rows) is measured in that state, the
 dearer and ordinary one (a first measurement with targets named three times came out 17.9% low on amsterdam all gas
-for folder restores across folders). None is an anchor, so `fixed` and
-every existing row are unchanged (`tools/test/gas-fit.test.mjs`).
+for folder restores across folders). `fixed` and
+every existing row are unchanged by them (`tools/test/gas-fit.test.mjs`).
 
 **The floor and the planning rule (design §10.4).** Before each index callback the kernel requires a floor of
 execution gas to be visible (`gasleft()`), and on Glamsterdam only execution gas is visible and capped. So that a
@@ -4017,7 +4198,7 @@ of the under- and over-prediction of all gas) are stated, not bounded at 15%. A 
 when it holds a number of entries in `tagLists.priceAsNew.entries` (`[1]`) or a multiple of
 `tagLists.priceAsNew.entriesMultipleOf` (5, zero included); the prose rule above is that field. `tools/gas-plan.mjs` is
 the reference implementation (it imports nothing and reads only the model it is given; `tools/test/gas-plan.test.mjs`);
-`pnpm run release` writes its verdict for twenty-two shapes to `test/vectors/floor-plan.json` (the largest planned count per
+`pnpm run release` writes its verdict for thirty-five shapes, and since item 89 the deepest path a first tag is planned for (`deepestPaths`), to `test/vectors/floor-plan.json` (the largest planned count per
 schedule with E, K, V, P and F, and the refusal of one unit more), and `test/integration/FloorPlan.t.sol` builds each
 shape at that count, checks the kernel's own `prepare` quote equals the rule's P and F (read from the `E_INDEX_GAS` the
 first callback reverts with on just enough gas, or `indexFloor` for a publication with no BIND or UNBIND, whose quote
