@@ -103,6 +103,17 @@ export const CHAIN_RULES = {
   14853: { name: "Humanode Testnet 5", sibling: "Humanode mainnet (5234)", arachnid: "present", ...HUMANODE },
   5234: { name: "Humanode mainnet", sibling: "Humanode Testnet 5 (14853)", arachnid: "absent", ...HUMANODE },
 };
+/** Chain ids of real networks. A rehearsal node (anvil or Hardhat on loopback) that answers one of them is a fork of
+ *  that network, or a node given its id: a transaction signed for it is valid on the network too (the same chain id;
+ *  on a fork, the account's live nonce), and the local node keeps it. Such a rehearsal signs only with a public
+ *  development key (`realKeyOnFork`). */
+export const REAL_CHAINS = { 1: "Ethereum mainnet", 11155111: "Sepolia", 17000: "Holesky", 560048: "Hoodi", 14853: "Humanode Testnet 5", 5234: "Humanode mainnet", ...NETWORK_CHAINS };
+/** The words of the refusal for a signing key that is not a public development key, on a rehearsal that answers a
+ *  real network's chain id; null when the key may sign. Used by efs-deploy and efs-upgrade. */
+export function realKeyOnFork({ rehearsal, chainId, address, rpc }) {
+  if (!rehearsal || !address || !REAL_CHAINS[chainId] || isPublicDevAccount(address)) return null;
+  return `the node at ${shownRpc(rpc)} is a local anvil or Hardhat node that answers chain ${chainId} (${REAL_CHAINS[chainId]}): a fork of that network, or a node given its id. A transaction signed here is valid on ${REAL_CHAINS[chainId]} too (the same chain id and, on a fork, the account's live nonce), and the local node keeps it, so a rehearsal of this chain id signs only with a public development key (the 20 accounts of the anvil/hardhat mnemonic "${PUBLIC_DEV_MNEMONIC}", the fixture key among them). The signing key's address ${getAddress(address)} is not one of them. Nothing was sent. Rehearse with a public key, or give the node another --chain-id; a dry run needs no key.`;
+}
 /** EIP-7825's per-transaction cap, 2^24. */
 export const EIP7825_CAP = 16_777_216;
 /** EIP-8037's ceiling on a transaction's whole gas limit (2^32 − 1). */
@@ -851,6 +862,9 @@ export async function deploy(options = {}) {
     publicKeyRule();
     log(`efs-deploy: NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
   }
+  // a rehearsal that answers a real network's chain id (a fork): only a public key signs there
+  const forkKey = realKeyOnFork({ rehearsal: o.rehearsal, chainId: o.chainId, address: account?.address, rpc: o.rpc });
+  if (forkKey) usage("REAL_KEY_ON_FORK", forkKey);
 
   // 2. the factory, by its pinned runtime code hash
   const factory = await findFactory(rpc, o.factory, { known: o.known, log });

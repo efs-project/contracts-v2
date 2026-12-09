@@ -14,7 +14,8 @@
 //   - the gas limit rule: capped (prague, shanghai) and the EIP-8037 reservoir (amsterdam), as arithmetic;
 //   - the same deployment killed (SIGKILL) at seven points and resumed each time, ending in the same verified state;
 //   - the receipt wait: an unreachable node and an unmined transaction are two different failures;
-//   - what the tool knows about Humanode: the Safe factory by default, the gas ceiling, the fixed base fee.
+//   - what the tool knows about Humanode: the Safe factory by default, the gas ceiling, the fixed base fee;
+//   - a rehearsal that answers a real network's chain id (a fork) signs only with a public development key.
 //
 // The signing key is the public fixture key (tools/deploy-plan.mjs FIXTURE_KEY), handed over in the environment.
 //
@@ -26,9 +27,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, REAL_CHAINS, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -901,6 +902,34 @@ test("a loopback host is a rehearsal only when its node says it is anvil or Hard
     const r = await deploy(options({ dryRun: true }));
     assert.deepEqual([r.ok, r.loopback, r.rehearsal], [true, true, true]);
   } finally { p.restore(); }
+  await untouched();
+});
+
+test("a rehearsal that answers a real network's chain id (a fork) signs only with a public key: REAL_KEY_ON_FORK", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  for (const id of [1, 11155111, 14853, 5234]) assert.ok(REAL_CHAINS[id], id);
+  for (const chainId of [11155111, 1]) {
+    // the anvil (a rehearsal: it says it is anvil) answering a real network's chain id, as a fork of it does
+    const p = proxyFetch("https://unused.example.org", { answers: { eth_chainId: { result: `0x${chainId.toString(16)}` } } });
+    try {
+      const real = generatePrivateKey(); // a throwaway, never written or shown
+      for (const more of [{ out: join(tmp, `fork-key-${chainId}`) }, { dryRun: true }]) {
+        const e = await refused(deploy({ rpc: url, chainId, realmSalt: SALT, env: { EFS_DEPLOY_KEY: real }, ...more }), "REAL_KEY_ON_FORK");
+        assert.match(e.message, new RegExp(`answers chain ${chainId} \\(.*\\): a fork of that network.*is not one of them\\. Nothing was sent\\.`));
+        assert.ok(!e.message.includes(real.slice(2)), "the key is never in a message");
+        assert.equal(e.exitCode, 2);
+        assert.ok(!existsSync(join(tmp, `fork-key-${chainId}`, "journal.json")));
+      }
+      // the fixture key, a public one, rehearses there
+      const r = await deploy({ rpc: url, chainId, realmSalt: SALT, env, dryRun: true });
+      assert.deepEqual([r.ok, r.rehearsal], [true, true]);
+      assert.ok(!p.seen.includes("eth_sendRawTransaction"));
+    } finally { p.restore(); }
+  }
+  // the same key on a chain id of no real network: this rule does not apply
+  const r = await deploy({ rpc: url, chainId: CHAIN_ID, realmSalt: SALT, env: { EFS_DEPLOY_KEY: generatePrivateKey() }, dryRun: true });
+  assert.equal(r.ok, true);
   await untouched();
 });
 

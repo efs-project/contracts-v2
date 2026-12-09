@@ -3603,7 +3603,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   it lands in the shell history. On an RPC that is not loopback, a signer or `--owner` that is one of the 20
   accounts of the public anvil/hardhat mnemonic (`test test … junk`, m/44'/60'/0'/0/0 to 19, the fixture key among
   them) is refused before anything is fetched, on a dry run too (`PUBLIC_KEY`): anyone holds those keys, so anyone
-  could take over the Realm. An argument that looks like a key is not echoed in an error.
+  could take over the Realm. The other way round, a rehearsal (a loopback anvil or Hardhat node) that answers a real
+  network's chain id (`REAL_CHAINS`: Ethereum mainnet 1, Sepolia 11155111, Holesky 17000, Hoodi 560048, Humanode
+  Testnet 5 14853 and mainnet 5234), as a fork of that network does, signs only with one of those 20 public keys,
+  on a dry run too (`REAL_KEY_ON_FORK`, checked once the node has said what it is, before anything is sent): a
+  transaction signed there is valid on the network too (the same chain id and, on a fork, the account's live nonce),
+  and the local node keeps it. A fork rehearsal deploys with the fixture key. An argument that looks like a key is
+  not echoed in an error.
   `--owner` defaults to the key's address and, when given, must be it: the owner holds the controller, signs the
   thirteen declarations and publishes the seed, so for now the owner is the signer. A dry run with `--owner` needs
   no key: every address that follows from the owner is computed, but the declaration signatures are placeholders,
@@ -3739,7 +3745,9 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   each recognised from the ledger's own state. A resumed run with another chain, salt, owner, factory, fee schedule
   or plan is refused.
 - **Receipts** are waited for with a bounded poll. The node not answering for 30 seconds is `NODE_UNREACHABLE`
-  (nothing is known; resume later). The node answering with no receipt until `--receipt-timeout` is `NOT_MINED`,
+  (nothing is known; resume later). Not answering is a connection error, a timeout, or a reply that is not a
+  JSON-RPC answer (not JSON, or JSON with neither `result` nor `error`, as a gateway's own "429 Too Many Requests"
+  page is). The node answering with no receipt until `--receipt-timeout` is `NOT_MINED`,
   with what the node knows about the transaction, the head and the signer's nonces.
 - **A stuck transaction.** A run that stops with `NOT_MINED` (`step G…: the node answers, but 0x… has no receipt
   after 180 s`) left a transaction that the node holds but no block takes, usually because its fee is now below what
@@ -3793,7 +3801,7 @@ Files in `--out`: `journal.json`, `plan.json`, `efs-deployment.json`, `expected.
 `efs-deployment.unverified.json` and `expected.unverified.json` with `--no-verify` on loopback), `gas-table.json`,
 `gas-table.md`, `verify.json` (and `dry-run.json` for a dry run). Exit codes are the fixture's: 0 ok, 1 a verify
 check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--json` a failure prints
-`{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
+`{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `REAL_KEY_ON_FORK`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
 `GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `CALL_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
 `PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.

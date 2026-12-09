@@ -203,7 +203,8 @@ after checking its runtime code hash, sizes each gas limit for the fee schedule 
 shanghai; on amsterdam the cap bounds execution gas only, and state gas comes from `debug_traceCall` or the measured
 split in `deploy/gas-amsterdam.json`), sends the first transaction above 2^24 as a proof step, checks the signer's
 balance first, journals every transaction before sending it, resumes with `--resume`, verifies with the fixture's
-checks and writes the `efs-deployment.json` manifest and a per-step gas table. Off loopback it also refuses, before anything is sent, a public anvil/hardhat account as signer or owner,
+checks and writes the `efs-deployment.json` manifest and a per-step gas table. On a rehearsal that answers a real network's chain id (a fork) it signs only with a public anvil/hardhat key
+(`REAL_KEY_ON_FORK`). Off loopback it also refuses, before anything is sent, a public anvil/hardhat account as signer or owner,
 a missing `--priority-fee`, `--no-verify`, a weak estimate (unless `--accept-weak-estimate`), and any step the
 reference shows over the cap; the manifest is renamed to `efs-deployment.json` only once verify passes, and
 `--resume --replace` sends a stuck transaction again at its nonce with a higher fee. `--dry-run` reads the chain and
@@ -247,14 +248,47 @@ sent. Off a local anvil, `--priority-fee WEI` is required (1 gwei suits Sepolia)
 - a manifest that is not the Realm's live state (an older manifest after an upgrade, or one that was edited), and a
   chain whose live parts are not the ones the manifest names;
 - a key that is not the controller's owner, and on a network one of the public anvil/hardhat keys;
+- on a local anvil or Hardhat node that answers a real network's chain id (a fork of Sepolia, say), any key that is
+  not one of the public anvil/hardhat keys (`REAL_KEY_ON_FORK`): a transaction signed there is valid on the real
+  network too, and the local node keeps it;
 - code that is already live ("nothing to swap": a fix changes the code, and with it the address);
 - a change of storage layout or of the hot ABI (those need more than this command);
-- a frozen Realm, a retired controller, a ledger that is busy (a build in progress), and a balance that cannot pay.
+- a frozen Realm, a retired controller, a ledger that is busy (a build in progress), and a balance that cannot pay;
+- a transaction of the owner that is waiting to be mined and that the journal does not hold (`PENDING`).
 
-A run that stops is run again with the same arguments: a contract that is already there is not created again, and an
-activation that is already live is only checked. `--out` keeps a journal (`upgrade-journal.json`), the record of the
-run (`efs-upgrade.json`) and the new manifest. Exit codes: 0 ok, 1 a check failed or the chain is not what the
-manifest says, 2 usage, 3 `--out` holds another upgrade's journal, 5 any other failure.
+**When a run stops after a send.** Every message says whether this run sent anything. Before the first send it ends
+with "Nothing was sent by this run." After it, it names the last transaction that went out, with its hash, says it
+may be mined, and says to run the same command again; the journal holds every hash. This holds when the node stops
+answering (`NODE_UNREACHABLE`), keeps answering with its rate limit (`RATE_LIMITED`, after five tries), cannot yet
+serve the block a transaction was mined in (`NODE_LAGS`), or the run meets an error it does not handle (`FAILURE`). A
+reply that is not a JSON-RPC answer (a gateway's own "429 Too Many Requests" page, say) counts as no answer. While it
+waits for a receipt, the command asks again through a rate limit and through up to 30 s without an answer.
+
+A send the node refuses is said in the node's words. "already known" means the node holds the transaction, so the
+command waits for its receipt. "nonce too low" or "replacement transaction underpriced" means another transaction of
+the owner holds that nonce (an earlier run's, still pending or just mined, or one sent from elsewhere); the message
+says so, and to run again.
+
+**Running it again.** A run that stops is run again with the same arguments. It first looks up each transaction the
+journal left as sent, and records what became of it: mined (with its block, gas and status), still waiting (it waits
+up to `--receipt-timeout`, then stops with `NOT_MINED` and sends nothing), or unknown to the node (marked `unknown`,
+with whether its nonce is used yet). The next transaction takes the first unused nonce, so a dropped transaction and
+the one sent in its place can never both be mined. Then a contract that is already there is not created again, and an
+activation that is already live is only checked. The new manifest carries the hash of every transaction the journal
+saw mined, those of earlier runs included; it has `txHash: null` only for a step no journal in `--out` saw (a run
+with a new, empty `--out` after the activation was live).
+
+**Reads after a send.** The code of a new contract is read at the block of its creation's receipt, and every check
+after the activation at the block of the activation's receipt (at the latest block when the activation was live
+before the run). A node behind a load balancer can answer from a
+backend that has not reached that block yet: such a read is asked again for up to 30 s (or `--receipt-timeout`, if
+shorter), and then the run stops with `NODE_LAGS`, saying what was mined. If the checks fail, the log says at which
+block they were read and that a lagging backend can show the state before the activation; run the same command
+again: once the activation is live it sends nothing and checks again.
+
+`--out` keeps a journal (`upgrade-journal.json`), the record of the run (`efs-upgrade.json`) and the new manifest.
+Exit codes: 0 ok, 1 a check failed or the chain is not what the manifest says, 2 usage, 3 `--out` holds another
+upgrade's journal, 5 any other failure.
 
 **Rehearse first, on a local anvil.** Deploy there with `efs-deploy.mjs`, then swap the same code at another address
 with `--salt`, which is how a swap is rehearsed before any fix exists:
@@ -265,7 +299,10 @@ node tools/efs-upgrade.mjs --deployment deploy-out/local/efs-deployment.json --r
   --out upgrade-out/local
 ```
 
-A fork of Sepolia (`anvil --fork-url <a Sepolia RPC> --hardfork amsterdam`) rehearses it at Sepolia's prices.
+A fork of Sepolia (`anvil --fork-url <a Sepolia RPC> --hardfork amsterdam`) rehearses it at Sepolia's prices. The
+fork answers chain id 11155111, so a transaction signed there is valid on Sepolia too, and only a public
+anvil/hardhat key signs there: deploy a Realm on the fork with the fixture key (`efs-deploy.mjs`, which has the same
+rule) and upgrade that one. The live Realm's owner key is refused on a fork.
 
 **The dry run** reads Sepolia, prints every step with its gas, gas limit and cost, and sends nothing. It needs no
 key:
@@ -286,4 +323,6 @@ node tools/efs-upgrade.mjs --deployment deploy-out/sepolia/efs-deployment.json -
 
 Then give the new `deploy-out/sepolia-r3/efs-deployment.json` to the SDK and the client. Nothing in this repository
 authorizes an upgrade of a live Realm. `tools/test/efs-upgrade.test.mjs` covers the refusals, a swap of each kind, a
-run stopped before its activation and resumed, and a real publication under the new execution set.
+run stopped before its activation and resumed, a real publication under the new execution set, and, through a
+stand-in node in front of the anvil, a node that drops out, rate-limits, lags or refuses a send after a transaction
+went out, and an earlier run's transaction that was mined later, is still pending or was dropped.

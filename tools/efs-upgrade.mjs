@@ -26,9 +26,13 @@
 // Every activation gives the Realm a new revision and a new execution set. A publication built for the old
 // execution set is refused afterwards, so the SDK and the client need the manifest this command writes.
 //
-// Sends nothing with --dry-run (and needs no key). A run that stopped is run again with the same arguments: a
-// contract that is already there is not created again, and an activation that is already live is only checked.
-// The key: EFS_DEPLOY_KEY or --key-file, never the command line (the deploy tool's rule and its reader).
+// Sends nothing with --dry-run (and needs no key). A run that stopped is run again with the same arguments: it first
+// looks up each transaction the journal left as sent (mined, reverted, still pending, or unknown to the node) and
+// records it, then a contract that is already there is not created again, and an activation that is already live is
+// only checked. Once a transaction has gone out, every message that ends the run says so, with its hash. The reads
+// that follow a mined transaction are made at the block of its receipt.
+// The key: EFS_DEPLOY_KEY or --key-file, never the command line (the deploy tool's rule and its reader). On a
+// rehearsal whose node answers a real network's chain id (a fork), only a public development key signs.
 //
 // Fees and gas limits are the deploy tool's (tools/efs-deploy.mjs feeReader and gasLimitFor), under the fee schedule
 // the manifest records (`chain.feeSchedule`) unless --fee-schedule names another. On amsterdam (EIP-8037) a gas limit
@@ -41,7 +45,7 @@ import { fileURLToPath } from "node:url";
 import { concat, createPublicClient, custom, decodeErrorResult, decodeFunctionResult, defineChain, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, size, stringToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ACTION, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, UNITS, artifact, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
-import { COMMITTED_ARTIFACTS, DEFAULT_TX_GAS_CAP, EIP7825_CAP, LIVE_FLAG, REFERENCE_BY_SCHEDULE, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
+import { COMMITTED_ARTIFACTS, DEFAULT_TX_GAS_CAP, EIP7825_CAP, LIVE_FLAG, REFERENCE_BY_SCHEDULE, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, isThrottled, readKey, readReference, realKeyOnFork, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
 import { EXIT, FixtureError, rpcClient } from "./efs-fixture.mjs";
 
 const ZERO = pad("0x", { size: 32 });
@@ -63,9 +67,33 @@ export const UPGRADE_NETWORKS = { 11155111: "Sepolia" };
 const REFERENCE_STEP = { ingress: "G1", apply: "G2", control: "G2c", ledger: "G13", registry: "G14" };
 const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call", "eth_estimateGas", "eth_gasPrice",
-  "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction",
+  "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "eth_getTransactionByHash", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction",
 ];
 const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
+/** How often a request the node refuses with its rate limit is asked again (after 2, 4, 6 and 8 polls' pause). */
+const THROTTLE_RETRIES = 4;
+/** A request's time limit (tools/efs-fixture.mjs rpcClient), in seconds. */
+const REQUEST_TIMEOUT_S = 60;
+
+/** The error, or one it wraps (viem wraps), that rpcClient marked as "the node did not answer". */
+const unreachableIn = (e) => { for (let x = e; x; x = x.cause) if (x.transport) return x; return null; };
+/** The error, or one it wraps, that is the node's rate limit (tools/efs-deploy.mjs isThrottled). */
+const throttledIn = (e) => { for (let x = e; x; x = x.cause) if (isThrottled(x)) return x; return null; };
+/** A node's failure in a few words: a timeout, a connection error's code, else the node's own message (under viem's
+ *  wrappers), else the error's. */
+const whyNot = (e) => {
+  let answered = null;
+  for (let x = e; x && !answered; x = x.cause) if (x.rpc) answered = x;
+  const t = unreachableIn(e) ?? answered ?? e;
+  if (t.name === "TimeoutError") return `no answer within ${REQUEST_TIMEOUT_S} s`;
+  return String(t.cause?.code ?? t.rpc?.message ?? t.shortMessage ?? t.message).slice(0, 300);
+};
+/** What a run has sent so far, for every message that ends it: "nothing" is said only when it is true. */
+function sentWords(ctx) {
+  if (!ctx.sent.length) return "Nothing was sent by this run.";
+  const last = ctx.sent.at(-1);
+  return `This run sent ${ctx.sent.length} transaction(s); the last, ${last.what}, is ${last.hash}, and it may be mined. ${ctx.journalPath} has every one. Run the same command again: it first looks up each transaction the journal holds, then goes on from what the chain has.`;
+}
 
 /** What `--swap` asks for, and what follows from it. */
 export function swapClosure(list) {
@@ -102,7 +130,20 @@ function revertName(data) {
   return `an error this tool cannot name (${data.slice(0, 10)})`;
 }
 
+/** Run an upgrade (the CLI's options in camelCase). Throws FixtureError {code, message, exitCode}; every failure after
+ *  a transaction went out says so, with its hash. */
 export async function upgrade(opts) {
+  const ctx = { sent: [], journalPath: null };
+  try { return await run(opts, ctx); } catch (e) {
+    if (e instanceof FixtureError) throw e;
+    // an error this tool does not handle at that point (a node's answer it cannot use, or a fault of its own): its
+    // words, and what was sent
+    const words = whyNot(e).split(String(opts.rpc)).join(shownRpc(opts.rpc));
+    fail("FAILURE", `the run stopped on an error this command does not handle (${words}). ${sentWords(ctx)}`, EXIT.FAILURE, { stack: e.stack });
+  }
+}
+
+async function run(opts, ctx) {
   const o = { ...opts };
   const log = o.log ?? (() => {});
   // ---- options, before anything is fetched ---------------------------------------------------------------------------
@@ -163,9 +204,21 @@ export async function upgrade(opts) {
     if (!UPGRADE_NETWORKS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}, which ${whyNetwork}: this command sends to a network only on ${Object.entries(UPGRADE_NETWORKS).map(([id, name]) => `${name} (${id})`).join(", ")}. ${untouched}`);
   };
   if (!loopbackHost) networkRules("is not a loopback address", "Nothing was fetched or sent.");
-  const rpc = rpcClient(o.rpc, { allow: new Set(o.dryRun ? READ_METHODS : [...READ_METHODS, "eth_sendRawTransaction"]), timeoutMs: 60_000 });
-  const reach = async (f) => { try { return await f(); } catch (e) { if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer (${e.cause?.code ?? e.message}). Nothing was sent by this call.`); throw e; } };
-  const client = await reach(() => rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; }));
+  const rpc = rpcClient(o.rpc, { allow: new Set(o.dryRun ? READ_METHODS : [...READ_METHODS, "eth_sendRawTransaction"]), timeoutMs: REQUEST_TIMEOUT_S * 1000 });
+  // one request: a node that does not answer ends the run, saying what this run has sent; a rate limit is asked again
+  // a few times; any other error is the caller's
+  const reach = async (f) => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await f(); } catch (e) {
+        if (e instanceof FixtureError) throw e;
+        if (unreachableIn(e)) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer (${whyNot(e)}). ${sentWords(ctx)}`);
+        if (!throttledIn(e)) throw e;
+        if (attempt >= THROTTLE_RETRIES) fail("RATE_LIMITED", `the node at ${shownRpc(o.rpc)} answered ${attempt + 1} times in a row with its rate limit (${whyNot(e)}). ${sentWords(ctx)}`);
+        await sleep(pollMs * 2 * (attempt + 1));
+      }
+    }
+  };
+  const client = await reach(() => rpc.call("web3_clientVersion").catch((e) => { if (e.transport || isThrottled(e)) throw e; return null; }));
   const rehearsal = loopbackHost && isDevNode(client);
   const whyNetwork = rehearsal ? null : !loopbackHost ? "is not a loopback address"
     : `is a loopback address, but its node ${client ? `answers web3_clientVersion with ${JSON.stringify(String(client).slice(0, 80))}` : "does not answer web3_clientVersion"}, not as anvil or Hardhat, so it is treated as a network`;
@@ -188,10 +241,74 @@ export async function upgrade(opts) {
   const releaseDigest = existsSync(releasePath) ? `0x${createHash("sha256").update(readFileSync(releasePath)).digest("hex")}` : null;
 
   const chain = defineChain({ id: chainId, name: `efs-upgrade-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [o.rpc] } } });
-  const pub = createPublicClient({ chain, transport: custom({ request: ({ method, params }) => rpc.call(method, params) }), pollingInterval: pollMs });
-  const read = (address, name, functionName, args = []) => reach(() => pub.readContract({ address, abi: art(name).abi, functionName, args }));
-  const codeAt = async (address) => (await reach(() => pub.getCode({ address }))) ?? "0x";
-  const slot = async (address, s) => getAddress(`0x${(await reach(() => pub.getStorageAt({ address, slot: s }))).slice(26)}`);
+  const pub = createPublicClient({ chain, transport: custom({ request: ({ method, params }) => rpc.call(method, params) }, { retryCount: 0 }), pollingInterval: pollMs });
+  // `at`: a block number (a bigint) to read at; else the latest block
+  const atBlock = (at) => (at === undefined || at === null ? {} : { blockNumber: BigInt(at) });
+  const read = (address, name, functionName, args = [], at = null) => reach(() => pub.readContract({ address, abi: art(name).abi, functionName, args, ...atBlock(at) }));
+  const codeAt = async (address, at = null) => (await reach(() => pub.getCode({ address, ...atBlock(at) }))) ?? "0x";
+  const slot = async (address, s, at = null) => getAddress(`0x${(await reach(() => pub.getStorageAt({ address, slot: s, ...atBlock(at) }))).slice(26)}`);
+  // a read straight after a mined transaction, at the block of its receipt: a node behind a load balancer can answer
+  // from a backend that has not reached that block yet, with an error ("header not found") or with what it has. Such
+  // a read is asked again for up to `lagMs`; then the run stops, saying what is known.
+  const lagMs = Math.min(30_000, receiptTimeout);
+  const settled = async (what, block, f, { done = () => true } = {}) => {
+    let last = null;
+    let lastError = null;
+    for (const t0 = Date.now(); ;) {
+      try { last = await f(); lastError = null; if (done(last)) return last; } catch (e) {
+        if (e instanceof FixtureError) throw e;
+        lastError = e;
+      }
+      if (Date.now() - t0 >= lagMs) {
+        if (lastError) fail("NODE_LAGS", `${what}: the node does not serve ${block === null ? "the latest block" : `block ${block}, the block of the receipt,`} after ${Math.round(lagMs / 1000)} s (${whyNot(lastError)}). A node behind a load balancer can answer from a backend that is behind. ${sentWords(ctx)}`);
+        return last;
+      }
+      await sleep(pollMs);
+    }
+  };
+
+  // ---- an earlier run's journal: what became of each transaction it left as sent ----------------------------------------
+  // looked up before the chain is read, so that the plan starts from what the chain has after them
+  const mined = (t, r) => Object.assign(t, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : null });
+  ctx.journalPath = o.out ? join(o.out, "upgrade-journal.json") : null;
+  if (!o.dryRun && ctx.journalPath && existsSync(ctx.journalPath)) {
+    let old;
+    try { old = JSON.parse(readFileSync(ctx.journalPath, "utf8")); } catch (e) { fail("OUT_IN_USE", `${ctx.journalPath} is not a journal this command can read (${e.message}). Give an empty --out. Nothing was sent.`, EXIT.CONFLICT); }
+    if (old.chainId === chainId && same(old.ledger, dep.ledger)) {
+      // every transaction of a journal is the controller owner's (the run refuses any other signer)
+      let signer = null;
+      for (const t of (old.transactions ?? []).filter((x) => x.status === "sent" || x.status === "unknown")) {
+        for (const t0 = Date.now(); ;) {
+          const r = await reach(() => rpc.call("eth_getTransactionReceipt", [t.hash]));
+          if (r && r.blockNumber) {
+            mined(t, r);
+            delete t.note;
+            log(`efs-upgrade: an earlier run's ${t.what} (${t.hash}) was mined in block ${t.blockNumber}: ${t.status}`);
+            break;
+          }
+          const inPool = await reach(() => rpc.call("eth_getTransactionByHash", [t.hash]));
+          if (!inPool) {
+            // not known to this node: dropped, or never arrived. The next transaction of this run takes the first
+            // unused nonce, so if that is still this one's, at most one of the two can ever be mined.
+            signer ??= getAddress(await read(getAddress(dep.controller.address), "RealmController", "owner"));
+            const used = Number(await reach(() => rpc.call("eth_getTransactionCount", [signer, "latest"])));
+            t.status = "unknown";
+            t.note = used > t.nonce
+              ? `not known to the node, and nonce ${t.nonce} is used: by another transaction, or by this one on a node that does not serve its receipt`
+              : `not known to the node (dropped, or it never arrived), and nonce ${t.nonce} is not used yet: a transaction of a later run takes that nonce, so at most one of them can be mined`;
+            log(`efs-upgrade: an earlier run's ${t.what} (${t.hash}) is ${t.note}`);
+            break;
+          }
+          if (Date.now() - t0 > receiptTimeout) {
+            writeFileSync(ctx.journalPath, toJSON(old));
+            fail("NOT_MINED", `an earlier run's ${t.what}, ${t.hash}, is still waiting to be mined after ${receiptTimeout / 1000} s (the node knows it${inPool.blockNumber ? `, in block ${Number(inPool.blockNumber)}, but serves no receipt for it yet` : ""}). Nothing was sent by this run. Run the same command again: it waits for that transaction first.`);
+          }
+          await sleep(pollMs);
+        }
+      }
+      writeFileSync(ctx.journalPath, toJSON(old));
+    }
+  }
 
   // ---- the Realm as the manifest describes it, and as the chain has it --------------------------------------------------
   const ledger = getAddress(dep.ledger);
@@ -205,7 +322,7 @@ export async function upgrade(opts) {
   const setParam = art("RealmController").abi.find((x) => x.type === "function" && x.name === "activate").inputs[0];
   const liveSet = revive(setParam, dep.activation.set);
   if (!same(executionSet(liveSet, ledger), dep.activation.executionSet)) fail("STATE_MISMATCH", `the manifest's activation set does not give its own execution set (${dep.activation.executionSet}): the manifest was edited, or it was written by another release line. Nothing was sent.`, EXIT.MISMATCH);
-  const describe = () => read(reads, "LedgerReads", "describe", [ledger]);
+  const describe = (at = null) => read(reads, "LedgerReads", "describe", [ledger], at);
   const before = await describe();
   const layoutId = JSON.parse(readFileSync(repoFile("vectors/layout.json"), "utf8")).layoutId;
   if (!same(layoutId, before.layoutId)) fail("LAYOUT_CHANGED", `the artifacts are built for storage layout ${layoutId}, and the Realm has ${before.layoutId}. A layout change replaces every contract that reads the ledger's storage (readers, facets, the index decoder) and is outside this command. Nothing was sent.`);
@@ -230,6 +347,9 @@ export async function upgrade(opts) {
   // ---- the signer -------------------------------------------------------------------------------------------------------
   const key = o.dryRun ? readKey({ keyFile: o.keyFile, env: o.env ?? process.env, optional: true }) : readKey({ keyFile: o.keyFile, env: o.env ?? process.env });
   const account = key === null ? null : privateKeyToAccount(key);
+  // a rehearsal that answers a real network's chain id (a fork): only a public key signs there
+  const forkKey = realKeyOnFork({ rehearsal, chainId, address: account?.address, rpc: o.rpc });
+  if (forkKey) fail("REAL_KEY_ON_FORK", forkKey, EXIT.USAGE);
   if (account && !same(account.address, owner)) fail("OWNER", `the signing key's address ${account.address} is not the controller's owner (${owner}): only the owner can activate. Nothing was sent.`, EXIT.MISMATCH);
   if (account && !rehearsal && isPublicDevAccount(account.address)) fail("PUBLIC_KEY", `the signing key is one of the public anvil/hardhat accounts (${account.address}); it is refused on a network. Nothing was sent.`, EXIT.USAGE);
   const sender = owner;
@@ -315,9 +435,10 @@ export async function upgrade(opts) {
   let reference = {};
   try { if (existsSync(referencePath)) reference = Object.fromEntries(readReference(referencePath, null).steps); } catch { /* no per-step figures: estimates only */ }
   const referenceName = referencePath.split("/").slice(-2).join("/");
+  // a rate limit is asked again (reach), and is never taken for a revert or a cap
   const estimate = async (call, overrides) => {
-    try { return { gas: Number(BigInt(await rpc.call("eth_estimateGas", overrides ? [call, "latest", overrides] : [call, "latest"]))), error: null, cap: null }; } catch (e) {
-      if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer eth_estimateGas (${e.cause?.code ?? e.message}).`);
+    try { return { gas: Number(BigInt(await reach(() => rpc.call("eth_estimateGas", overrides ? [call, "latest", overrides] : [call, "latest"])))), error: null, cap: null }; } catch (e) {
+      if (e instanceof FixtureError) throw e;
       return { gas: null, error: e.rpc?.data ? revertName(typeof e.rpc.data === "string" ? e.rpc.data : e.rpc.data?.data) : e.rpc?.message ?? e.message, cap: estimateCapOf(e) };
     }
   };
@@ -405,7 +526,7 @@ export async function upgrade(opts) {
 
   // ---- the journal: one per --out, for one upgrade ------------------------------------------------------------------------
   mkdirSync(o.out, { recursive: true });
-  const journalPath = join(o.out, "upgrade-journal.json");
+  const journalPath = ctx.journalPath;
   let journal = { schema: "efs-upgrade-journal/1", chainId, ledger, toRevision: newRevision, toExecutionSet: set.expectedExecutionSet, transactions: [] };
   if (existsSync(journalPath)) {
     const old = JSON.parse(readFileSync(journalPath, "utf8"));
@@ -422,11 +543,25 @@ export async function upgrade(opts) {
     if (Date.now() - t0 > receiptTimeout) fail("PENDING", `the owner ${owner} has ${pending - latest} transaction(s) waiting to be mined. Nothing was sent by this run. Run the same command again when they are mined.`);
     await sleep(pollMs);
   }
+  // the receipt of a transaction this run sent. A node that drops out and comes back, or answers with its rate limit,
+  // is asked again; one that does not answer for `lagMs` in a row ends the run (NODE_UNREACHABLE), and one that answers
+  // with no receipt until --receipt-timeout ends it as NOT_MINED. Both say the transaction went out.
   const receiptOf = async (hash, what) => {
+    let downSince = null;
+    let lastError = null;
     for (const t0 = Date.now(); ;) {
-      const r = await reach(() => rpc.call("eth_getTransactionReceipt", [hash]));
-      if (r && r.blockNumber) return r;
-      if (Date.now() - t0 > receiptTimeout) fail("NOT_MINED", `${what}: ${hash} was sent and has no receipt after ${receiptTimeout / 1000} s. It is in ${journalPath}. Run the same command again: it waits for a transaction that is still pending, and goes on from what the chain has.`);
+      try {
+        const r = await rpc.call("eth_getTransactionReceipt", [hash]);
+        downSince = null;
+        if (r && r.blockNumber) return r;
+      } catch (e) {
+        lastError = whyNot(e);
+        if (e.transport) {
+          downSince ??= Date.now();
+          if (Date.now() - downSince >= lagMs) fail("NODE_UNREACHABLE", `${what}: the node at ${shownRpc(o.rpc)} has not answered for ${Math.round((Date.now() - downSince) / 1000)} s (${lastError}) while this run waited for the receipt of ${hash}. ${sentWords(ctx)}`);
+        }
+      }
+      if (Date.now() - t0 > receiptTimeout) fail("NOT_MINED", `${what}: ${hash} was sent and has no receipt after ${receiptTimeout / 1000} s${lastError ? ` (the node's last error: ${lastError})` : ""}. It is in ${journalPath}. Run the same command again: it waits for a transaction that is still pending, and goes on from what the chain has.`);
       await sleep(pollMs);
     }
   };
@@ -450,15 +585,25 @@ export async function upgrade(opts) {
     journal.transactions.push(entry);
     save();
     try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
-      if (e.transport) fail("NODE_UNREACHABLE", `${what}: the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}); ${hash} may or may not have reached it. It is in ${journalPath}. Run the same command again.`);
-      entry.status = "refused";
-      entry.error = e.rpc?.message ?? e.message;
-      save();
-      fail("SEND_REFUSED", `${what}: the node refused the transaction (${entry.error}). Nothing of it is on the chain.`);
+      if (e.transport) fail("NODE_UNREACHABLE", `${what}: the node did not answer eth_sendRawTransaction (${whyNot(e)}); ${hash} may or may not have reached it. It is in ${journalPath}. Run the same command again: it looks that transaction up first.`);
+      const words = e.rpc?.message ?? e.message;
+      // the node holds it already (an answer to the same bytes sent twice): it is out, and is waited for like any other
+      if (/already known|already imported|known transaction/i.test(words)) log(`efs-upgrade: ${what}: the node already holds ${hash} (${words}); waiting for its receipt`);
+      else {
+        entry.status = "refused";
+        entry.error = words;
+        save();
+        // the node refused these bytes. Another transaction of the owner may hold the nonce ("nonce too low", "replacement
+        // transaction underpriced"): an earlier run's, still pending or just mined, or one sent from elsewhere
+        const nonceTaken = /nonce too low|replacement|already used|nonce.*(used|taken)/i.test(words);
+        fail("SEND_REFUSED", `${what}: the node refused ${hash} (${words}), so this transaction is not in its pool.${nonceTaken ? ` The node says nonce ${nonce} of ${owner} is held by another transaction: an earlier run's, still pending or just mined, or one sent from elsewhere.` : ""} ${sentWords(ctx)}${ctx.sent.length ? "" : " Run the same command again: it reads the chain and the journal first, and goes on from what the chain has."}`);
+      }
     }
     sent++;
+    ctx.sent.push({ what, hash });
     const r = await receiptOf(hash, what);
-    Object.assign(entry, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : fee.expected.toString() });
+    mined(entry, r);
+    entry.effectiveGasPrice ??= fee.expected.toString();
     // on a reservoir schedule: the state gas it drew, from the node's state diff where it serves one (best effort)
     if (reservoir) {
       const drawn = await reach(() => stateGasOf(rpc, hash, schedule));
@@ -473,24 +618,31 @@ export async function upgrade(opts) {
   // ---- create, then activate ----------------------------------------------------------------------------------------------
   for (const u of units) {
     if ((await codeAt(u.address)) === "0x") {
-      await send(u.unit, `create ${u.contract}`, factory, u.data, u);
-      const made = await codeAt(u.address);
-      if (!same(made, u.runtime)) fail("CODE_MISMATCH", `${u.contract}: the code created at ${u.address} is not the code these artifacts give (${keccak256(made)} against ${u.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
+      const created = await send(u.unit, `create ${u.contract}`, factory, u.data, u);
+      // read at the block of the receipt; empty there is asked again (a backend that is behind), other code is final
+      const made = await settled(`${u.contract} at ${u.address}`, created.blockNumber, () => codeAt(u.address, created.blockNumber), { done: (code) => code !== "0x" });
+      if (made === "0x") fail("NODE_LAGS", `${u.contract}: ${created.hash} was mined with success in block ${created.blockNumber}, but the node shows no code at ${u.address} in that block after ${Math.round(lagMs / 1000)} s. A node behind a load balancer can answer from a backend that has not reached the block. The activation was not sent; the Realm is unchanged. ${sentWords(ctx)}`);
+      if (!same(made, u.runtime)) fail("CODE_MISMATCH", `${u.contract}: the code created at ${u.address} (read at block ${created.blockNumber}, the block of ${created.hash}) is not the code these artifacts give (${keccak256(made)} against ${u.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
     } else log(`efs-upgrade: ${u.contract} is already at ${u.address}`);
   }
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
   if (o.testStopBeforeActivate && rehearsal && !activated) fail("TEST_STOP", "stopped before the activation (the tests' switch)");
-  if (!activated) await send("activate", `activate revision ${newRevision}`, controller, activateData);
-  else log(`efs-upgrade: revision ${newRevision} is already live`);
+  const activation = activated ? null : await send("activate", `activate revision ${newRevision}`, controller, activateData);
+  if (activated) log(`efs-upgrade: revision ${newRevision} is already live`);
 
   // ---- check what the chain has now ---------------------------------------------------------------------------------------
-  const after = await describe();
+  // at the block of this run's activation (a node behind a load balancer may still answer "latest" from a backend
+  // that has not seen it); at the latest block when the activation was live before this run
+  const at = activation ? activation.blockNumber : null;
+  const where = at === null ? "the latest block" : `block ${at}, the block of the activation ${activation.hash}`;
+  const rd = (address, name, functionName, args = []) => settled(`${name}.${functionName}`, at, () => read(address, name, functionName, args, at));
+  const after = await settled("LedgerReads.describe", at, () => describe(at));
   const failures = [];
   let checks = 0;
   const eq = (what, got, want) => { checks++; if (!same(typeof got === "bigint" ? got.toString() : got, typeof want === "bigint" ? want.toString() : want)) failures.push(`${what}: chain ${got} != expected ${want}`); };
   eq("revision", Number(after.revision), newRevision);
   eq("executionSet", after.executionSet, set.expectedExecutionSet);
-  eq("ledger executionSet()", await read(ledger, "LedgerCore", "executionSet"), set.expectedExecutionSet);
+  eq("ledger executionSet()", await rd(ledger, "LedgerCore", "executionSet"), set.expectedExecutionSet);
   eq("ledgerImpl", after.ledgerImpl, next.ledger);
   eq("ledgerImplCodehash", after.ledgerImplCodehash, nextHash.ledger);
   eq("ingress", after.ingress, next.ingress);
@@ -499,23 +651,23 @@ export async function upgrade(opts) {
   eq("applyCodehash", after.applyCodehash, nextHash.apply);
   eq("registryImpl", after.registryImpl, next.registry);
   eq("registryImplCodehash", after.registryImplCodehash, nextHash.registry);
-  eq("ledger proxy implementation slot", await slot(ledger, IMPLEMENTATION_SLOT), next.ledger);
-  eq("registry proxy implementation slot", await slot(registry, IMPLEMENTATION_SLOT), next.registry);
-  eq("LedgerCore.CONTROL", await read(ledger, "LedgerCore", "CONTROL"), next.control);
-  eq("LedgerCore.CONTROL_CODEHASH", await read(ledger, "LedgerCore", "CONTROL_CODEHASH"), nextHash.control);
-  eq("LedgerCore.INGRESS", await read(ledger, "LedgerCore", "INGRESS"), next.ingress);
-  eq("LedgerCore.APPLY", await read(ledger, "LedgerCore", "APPLY"), next.apply);
-  eq("registry activeRevision", Number(await read(registry, "TypeRegistry", "activeRevision")), newRevision);
-  eq("registry implementation()", await read(registry, "TypeRegistry", "implementation"), next.registry);
-  eq("registry ledger()", await read(registry, "TypeRegistry", "ledger"), ledger);
+  eq("ledger proxy implementation slot", await settled("the ledger proxy's implementation slot", at, () => slot(ledger, IMPLEMENTATION_SLOT, at)), next.ledger);
+  eq("registry proxy implementation slot", await settled("the registry proxy's implementation slot", at, () => slot(registry, IMPLEMENTATION_SLOT, at)), next.registry);
+  eq("LedgerCore.CONTROL", await rd(ledger, "LedgerCore", "CONTROL"), next.control);
+  eq("LedgerCore.CONTROL_CODEHASH", await rd(ledger, "LedgerCore", "CONTROL_CODEHASH"), nextHash.control);
+  eq("LedgerCore.INGRESS", await rd(ledger, "LedgerCore", "INGRESS"), next.ingress);
+  eq("LedgerCore.APPLY", await rd(ledger, "LedgerCore", "APPLY"), next.apply);
+  eq("registry activeRevision", Number(await rd(registry, "TypeRegistry", "activeRevision")), newRevision);
+  eq("registry implementation()", await rd(registry, "TypeRegistry", "implementation"), next.registry);
+  eq("registry ledger()", await rd(registry, "TypeRegistry", "ledger"), ledger);
   // what an activation must not move
   for (const k of ["realmId", "layoutId", "hotAbiId", "index", "indexCodehash", "indexGeneration", "indexManifestHash", "controller", "controllerCodehash", "controllerOwner", "steward", "registry", "capabilities", "acceptedChainId", "limitsProfileId", "domainSeparator", "catalogCount", "admissions", "records", "bindings", "publications"]) eq(`unchanged ${k}`, after[k], before[k]);
   eq("not frozen", after.frozen, false);
   eq("idle", Number(after.phase), 0);
-  eq("controller owner", await read(controller, "RealmController", "owner"), owner);
+  eq("controller owner", await rd(controller, "RealmController", "owner"), owner);
   // what was written before is still there: the root folder's record
   const directoryType = dep.typeIds?.["files-directory/1"];
-  if (dep.root?.directoryRecordId && directoryType) eq("the root folder's record", (await read(ledger, "LedgerCore", "recordHeader", [dep.root.directoryRecordId]))[0], directoryType);
+  if (dep.root?.directoryRecordId && directoryType) eq("the root folder's record", (await rd(ledger, "LedgerCore", "recordHeader", [dep.root.directoryRecordId]))[0], directoryType);
   // the write path under the new execution set: one small publication by the owner, simulated (eth_call), never sent
   let simulated = null;
   if (directoryType) {
@@ -523,13 +675,14 @@ export async function upgrade(opts) {
     const body = filesDirectoryBody(principal, keccak256(stringToHex(`efs-upgrade/check/${newRevision}`)));
     const actions = [{ kind: ACTION.PUBLISH, typeId: directoryType, bodyHashOrRecordId: keccak256(body), purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO }];
     try {
-      const [nonce] = await read(ledger, "LedgerCore", "nonceOf", [principal]);
-      const ctx = { nonce, deadline: 0n, expectedExecutionSet: set.expectedExecutionSet, expectedAcceptanceProfile: await read(next.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]) };
-      const data = encodeFunctionData({ abi: art("LedgerCore").abi, functionName: "execute", args: [actions, [body], ctx, "0x"] });
-      const sim = await pub.call({ account: owner, to: ledger, data });
+      const [nonce] = await rd(ledger, "LedgerCore", "nonceOf", [principal]);
+      const context = { nonce, deadline: 0n, expectedExecutionSet: set.expectedExecutionSet, expectedAcceptanceProfile: await rd(next.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]) };
+      const data = encodeFunctionData({ abi: art("LedgerCore").abi, functionName: "execute", args: [actions, [body], context, "0x"] });
+      const sim = await reach(() => pub.call({ account: owner, to: ledger, data, ...atBlock(at) }));
       [simulated] = decodeFunctionResult({ abi: art("LedgerCore").abi, functionName: "execute", data: sim.data });
       eq("a simulated publication under the new execution set", Number(simulated), Number(after.publications) + 1);
     } catch (e) {
+      if (e instanceof FixtureError) throw e;
       checks++;
       failures.push(`a simulated publication under the new execution set: ${e.shortMessage ?? e.message}`);
     }
@@ -539,15 +692,16 @@ export async function upgrade(opts) {
   const tx = Object.fromEntries(journal.transactions.filter((t) => t.status === "success").map((t) => [t.id, t]));
   const record = {
     schema: "efs-upgrade/1", ...summary,
-    transactions: journal.transactions.map(({ what, ...t }) => ({ ...t, what, feeWei: t.gasUsed === undefined ? null : (BigInt(t.gasUsed) * BigInt(t.effectiveGasPrice)).toString() })),
+    transactions: journal.transactions.map(({ what, ...t }) => ({ ...t, what, feeWei: t.gasUsed === undefined || t.effectiveGasPrice === undefined || t.effectiveGasPrice === null ? null : (BigInt(t.gasUsed) * BigInt(t.effectiveGasPrice)).toString() })),
     gasUsed: journal.transactions.reduce((s, t) => s + (t.status === "success" ? t.gasUsed : 0), 0),
-    verified: { ok: failures.length === 0, checks, failures },
+    verified: { ok: failures.length === 0, checks, failures, at: at === null ? "latest" : at },
   };
-  record.feeWei = record.transactions.reduce((s, t) => s + BigInt(t.status === "success" ? t.feeWei : 0), 0n).toString();
+  record.feeWei = record.transactions.reduce((s, t) => s + BigInt(t.status === "success" && t.feeWei !== null ? t.feeWei : 0), 0n).toString();
   writeFileSync(join(o.out, "efs-upgrade.json"), toJSON(record));
   const paths = { record: join(o.out, "efs-upgrade.json"), journal: journalPath, manifest: null };
   if (failures.length) {
-    log(`efs-upgrade: FAILED: ${failures.length} of ${checks} checks:\n  ${failures.join("\n  ")}`);
+    log(`efs-upgrade: FAILED: ${failures.length} of ${checks} checks, read at ${where}:\n  ${failures.join("\n  ")}`);
+    log(`efs-upgrade: a node behind a load balancer can answer a read from a backend that is behind, and so show the state before the activation. ${activation ? `The activation ${activation.hash} is mined (block ${at}). ` : ""}Run the same command again: once the activation is live it sends nothing and checks again. Failures that stay are real; ${join(o.out, "efs-upgrade.json")} has what was done.`);
     return { ok: false, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, ...paths };
   }
   const manifest = structuredClone(dep);

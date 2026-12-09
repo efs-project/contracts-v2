@@ -65,19 +65,27 @@ const STATE_FILES = ["anvil.pid", "anvil.log", "fixture.json", "efs-deployment.j
 // ---- JSON-RPC with call counting -----------------------------------------------------------------------------------
 
 /** `forbid`: methods refused before anything is sent. `allow`: when given, the only methods that may be sent (the
- *  network deployer's list). A failure to reach the node, or a reply that is not JSON, is thrown with
- *  `transport: true`, so a caller can tell "the node is unreachable" from "the node answered with an error". */
+ *  network deployer's list). A failure to reach the node, a timeout, a reply that is not JSON, or JSON that is not a
+ *  JSON-RPC answer (neither `result` nor `error`: a gateway's own "429 Too Many Requests" body, say) is thrown with
+ *  `transport: true`, so a caller can tell "the node did not answer" from "the node answered with an error". Nothing
+ *  is retried here. */
 function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 } = {}) {
   let id = 0;
   const counts = {};
   let envelopes = 0;
   const post = async (body) => {
     envelopes++;
+    let status = null;
     try {
       const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-      return await res.json();
+      status = res.status;
+      const j = await res.json();
+      const answers = Array.isArray(body) ? Array.isArray(j) && j.every(isAnswer) : isAnswer(j);
+      if (!answers) throw new Error(`the reply (HTTP ${status}) is not a JSON-RPC answer: ${JSON.stringify(j).slice(0, 120)}`);
+      return j;
     } catch (e) {
       e.transport = true;
+      if (status !== null) e.httpStatus = status;
       throw e;
     }
   };
@@ -109,6 +117,9 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
   const reset = () => { for (const k of Object.keys(counts)) delete counts[k]; envelopes = 0; };
   return { call, batch, counts, reset, get envelopes() { return envelopes; } };
 }
+
+/** A JSON-RPC answer: an object with a `result` (null included) or an `error`. */
+const isAnswer = (j) => j !== null && typeof j === "object" && ("result" in j || !!j.error);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
