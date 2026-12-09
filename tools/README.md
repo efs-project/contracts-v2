@@ -91,7 +91,8 @@ The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "
 reference implementation for the SDK's planner that reads only the model it is given (`planner(model, schedule)`:
 `quote`, `check`, `largest`), the first-use terms of a publication (`firstUse`, `firstClass`) and the list-search
 probes of a short-tier later statement (`laterProbes`), the history-word correction of a later statement that carries
-`revisionBefore` (`historyWordAdds`, symmetric, from `laterRows`), and the twenty-two shapes
+`revisionBefore` (`historyWordAdds`, symmetric, from `laterRows`), the deepest path one first TAG statement is
+planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the thirty-five shapes
 `test/integration/FloorPlan.t.sol` proves. `pnpm release` writes `test/vectors/floor-plan.json` from it
 (`planVectors`), `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.
 

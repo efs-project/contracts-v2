@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PURPOSE, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
@@ -445,6 +445,35 @@ test("end to end: E and K of a mixed publication are the hand-computed sums of t
     assert.equal(got.E, Math.round(e.total), `${s}: E`);
     assert.equal(got.K, Math.round(k.total), `${s}: K`);
   }
+});
+
+test("deepestPaths: per schedule and case the deepest one-statement path the rule plans, one word more refused for gas", () => {
+  const model = committed();
+  const deep = deepestPaths(model);
+  assert.deepEqual(Object.keys(deep), schedules(model));
+  for (const s of schedules(model)) {
+    const pl = planner(model, s);
+    const c = s === "prague" ? model.profiles[s].constants : model.profiles[s].split.executionGas;
+    assert.deepEqual(Object.keys(deep[s]), Object.keys(DEPTH_CASES));
+    for (const [name, row] of Object.entries(deep[s])) {
+      const d = DEPTH_CASES[name];
+      const one = (depth) => [{ kind: "bind", cost: d.cost, first: true, levels: Object.fromEntries(d.levels.map((k) => [k, depth - 1])) }];
+      const at = pl.check(one(row.depth));
+      assert.ok(at.fits, `${s} ${name}: depth ${row.depth} is planned`);
+      assert.deepEqual({ E: row.E, K: row.K, V: row.V, budget: row.budget }, { E: at.E, K: at.K, V: at.V, budget: at.budget });
+      // E by hand: the statement's row, its first use, and one tagLevel term of each kind per proper ancestor
+      const perLevel = d.levels.reduce((x, k) => x + c.tagLevel[k], 0);
+      assert.equal(row.E, Math.round(c.fixed + c[d.cost] + firstUse(c.first, [d.cost]) + perLevel * (row.depth - 1)), `${s} ${name}: E`);
+      assert.ok(row.depth > 64 && row.depth < DEPTH_SEARCH_LIMIT, `${s} ${name}: past the measured 64 words and inside the search`);
+      assert.equal(row.reachedSearchLimit, undefined);
+      const next = pl.check(one(row.depth + 1));
+      assert.equal(next.fits, false);
+      assert.deepEqual(row.next, { depth: row.depth + 1, refused: "gas", E: next.E, K: next.K, V: next.V });
+      // every statement of a path this deep is one action: no Realm limit is in the way, only gas
+      assert.equal(next.refused, "gas");
+    }
+  }
+  assert.deepEqual(planVectors(model).deepestPaths, deep, "the vectors carry it");
 });
 
 test("the history-word correction is symmetric and reads the row's measured position (laterRows)", () => {

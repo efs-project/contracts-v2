@@ -467,6 +467,44 @@ export function shapes(model) {
   };
 }
 
+/** One statement on the deepest topic of a `depth`-word path, by what exists (a planner picks per ancestor; these are
+ *  the uniform cases). The depth enters the model only here: a first TAG statement files at every proper ancestor
+ *  (`tagLevel`). No other action has a depth term: a later TAG statement, a named entry, a HEAD or PROPERTY bind, a
+ *  label and every PUBLISH cost the same at any depth. */
+export const DEPTH_CASES = {
+  firstTagNothingExists: { what: "a first tag at a position no author has stated, every roll-up list at every ancestor empty", cost: "bindTagFresh", levels: ["mineNew", "sharedNew"] },
+  firstTagListsExist: { what: "a first tag at a position no author has stated, the author's and the shared roll-up lists at every ancestor in use (no fresh word)", cost: "bindTagFresh", levels: ["mineExisting", "sharedExisting"] },
+  firstYesPositionExists: { what: "a first yes at a position another author has stated, the author's roll-up lists empty, the shared ones in use", cost: "bindTagSecondAuthor", levels: ["mineNew", "sharedExisting"] },
+  firstYesEverythingExists: { what: "a first yes at a position another author has stated, every roll-up list in use", cost: "bindTagSecondAuthor", levels: ["mineExisting", "sharedExisting"] },
+};
+/** The search stops here; a case that still fits is reported with `reachedSearchLimit`. */
+export const DEPTH_SEARCH_LIMIT = 4096;
+
+/** Per schedule and case, the deepest path one publication of ONE such statement is planned for by the rule (the
+ *  principal has written before), with the rule's figures there and at one word more. The tagLevel terms are measured
+ *  on 2-word and 6-word topics and validated to 64 words; past that the figure is the model's straight line. */
+export function deepestPaths(model) {
+  const out = {};
+  for (const schedule of Object.keys(model.profiles)) {
+    const pl = planner(model, schedule);
+    const rows = {};
+    for (const [name, c] of Object.entries(DEPTH_CASES)) {
+      const at = (depth) => pl.check([{ kind: "bind", cost: c.cost, first: true, levels: depth > 1 ? Object.fromEntries(c.levels.map((k) => [k, depth - 1])) : {} }]);
+      assert.ok(at(1).fits, `${schedule} ${name}: the rule plans no such statement at a one-word path`);
+      let depth = 1;
+      while (depth < DEPTH_SEARCH_LIMIT && at(depth + 1).fits) depth++;
+      const pick = (v) => ({ E: v.E, K: v.K, V: v.V });
+      const next = at(depth + 1);
+      rows[name] = {
+        what: c.what, cost: c.cost, levels: c.levels, depth, budget: at(depth).budget, ...pick(at(depth)),
+        ...(next.fits ? { reachedSearchLimit: true } : { next: { depth: depth + 1, refused: next.refused, ...pick(next) } }),
+      };
+    }
+    out[schedule] = rows;
+  }
+  return out;
+}
+
 /** test/vectors/floor-plan.json: per schedule and shape, the largest planned count and the rule's figures for it and for
  *  one unit more (which the rule must refuse, or which exceeds the action limit). */
 export function planVectors(model) {
@@ -493,5 +531,6 @@ export function planVectors(model) {
     }
     out.schedules[schedule] = rows;
   }
+  out.deepestPaths = deepestPaths(model);
   return out;
 }
