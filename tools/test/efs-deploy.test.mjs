@@ -21,14 +21,15 @@
 //   node --test tools/test/efs-deploy.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
-import { CHAIN_RULES, COMMITTED_ARTIFACTS, EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
+import { loadChain } from "../chains.mjs";
+import { EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, networkRefusal, probeOpcodes, probeTarget, opcodeProbe, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const TOOL = resolve(fileURLToPath(import.meta.url), "../../efs-deploy.mjs");
@@ -293,7 +294,7 @@ test("a dry run reads the chain and sends nothing", { timeout: 60_000 }, async (
   assert.equal(r.command, "dry-run");
   assert.equal(r.sent, 0);
   assert.equal(r.factoryKind, "arachnid", "auto prefers Arachnid's proxy when both factories are there");
-  assert.equal(r.steps.length, 79);
+  assert.equal(r.steps.length, 78);
   assert.equal(r.estimate.gas, r.steps.reduce((x, s) => x + s.gas, 0));
   assert.equal(BigInt(r.estimate.costWei), BigInt(r.estimate.gas) * (BigInt(r.fee.baseFeePerGas) + BigInt(r.fee.maxPriorityFeePerGas)));
   assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], [0, 0]);
@@ -320,13 +321,14 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   assert.equal(r.ok, true);
   assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
   assert.ok(r.verified.checks > 600);
-  assert.equal(r.sent, 79);
-  assert.equal(await nonce(), 79);
+  assert.equal(r.sent, 78);
+  assert.equal(await nonce(), 78);
 
-  // the manifest: the efs-deployment/1 shape, with the chain's rules and the factory
+  // the manifest: the efs-deployment/2 shape, with the chain's rules, the target and pair, and the factory
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
-  assert.deepEqual(validate(JSON.parse(readFileSync(r.expected, "utf8")), "efs-fixture-expected-1.schema.json"), []);
+  assert.deepEqual(validate(dep, "efs-deployment-2.schema.json"), []);
+  assert.deepEqual(validate(JSON.parse(readFileSync(r.expected, "utf8")), "efs-fixture-expected-2.schema.json"), []);
+  assert.deepEqual([dep.chain.target, dep.chain.pair], ["prague", "prague/prague"]);
   assert.deepEqual(dep.factory, { address: FACTORIES.arachnid.address, method: "preexisting", kind: "arachnid", selection: "auto", runtimeCodehash: FACTORY_RUNTIME_CODEHASH });
   assert.deepEqual([dep.chain.feeSchedule, dep.chain.hardfork, dep.chain.txGasCap, dep.chain.blockGasLimit, dep.chain.baseFee], ["prague", "prague", 16_777_216, 60_000_000, { fixed: baseFee.toString() }]);
   assert.equal(dep.evidenceGrade, "local-rehearsal");
@@ -340,17 +342,17 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   // the journal and the gas table: one mined transaction per step, each offering the fixed base fee and no tip
   const journal = JSON.parse(readFileSync(r.journal, "utf8"));
   const txs = Object.values(journal.steps).flatMap((s) => s.transactions);
-  assert.equal(txs.length, 79);
+  assert.equal(txs.length, 78);
   assert.ok(Object.values(journal.steps).every((s) => s.state === "done" && s.transactions.length === 1 && s.transactions[0].status === "success"));
   assert.ok(txs.every((x) => x.maxFeePerGas === baseFee.toString() && x.maxPriorityFeePerGas === "0" && BigInt(x.gasLimit) <= 16_777_216n));
   const gas = JSON.parse(readFileSync(r.gasTable, "utf8"));
   assert.equal(gas.totals.gasUsed, txs.reduce((x, y) => x + y.gasUsed, 0));
-  assert.equal(gas.totals.transactions, 79);
+  assert.equal(gas.totals.transactions, 78);
   assert.equal(BigInt(gas.totals.costAtFeeWei), BigInt(gas.totals.gasUsed) * baseFee);
   assert.equal(gas.totals.largest.gasUsed, Math.max(...txs.map((x) => x.gasUsed)));
   const md = readFileSync(r.gasTableMarkdown, "utf8");
-  assert.equal(md.split("\n").filter((l) => /^\| (G|R)\d/.test(l)).length, 79);
-  assert.match(md, /\| \*\*Total\*\* \| 79 of 79 steps done \| 79 \|/);
+  assert.equal(md.split("\n").filter((l) => /^\| (G|R)\d/.test(l)).length, 78);
+  assert.match(md, /\| \*\*Total\*\* \| 78 of 78 steps done \| 78 \|/);
   whole = stable(dep);
 
   // the directory holds a run: starting over needs --resume or another directory
@@ -359,11 +361,11 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   await refused(deploy(options({ out, txGasCap: 16_777_216, fixedBaseFee: true, resume: true, realmSalt: `0x${"11".repeat(32)}` })), "JOURNAL_MISMATCH");
   // resumed as it is: every step is found on the chain, nothing is sent, and it verifies again
   const again = await deploy(options({ out, txGasCap: 16_777_216, fixedBaseFee: true, resume: true }));
-  assert.deepEqual([again.ok, again.sent, again.verified.ok, await nonce()], [true, 0, true, 79]);
+  assert.deepEqual([again.ok, again.sent, again.verified.ok, await nonce()], [true, 0, true, 78]);
   assert.deepEqual(stable(JSON.parse(readFileSync(again.manifest, "utf8"))), whole);
   // a new directory on the same chain: the journal is empty, the chain is not; still nothing is sent
   const elsewhere = await deploy(options({ out: join(tmp, "whole-2"), txGasCap: 16_777_216, fixedBaseFee: true }));
-  assert.deepEqual([elsewhere.ok, elsewhere.sent, elsewhere.verified.ok, elsewhere.totals.transactions, await nonce()], [true, 0, true, 0, 79]);
+  assert.deepEqual([elsewhere.ok, elsewhere.sent, elsewhere.verified.ok, elsewhere.totals.transactions, await nonce()], [true, 0, true, 0, 78]);
   // its journal has no genesis call: the manifest dates it from the chain (the first block the ledger proxy has code)
   const fromChain = JSON.parse(readFileSync(elsewhere.manifest, "utf8"));
   assert.deepEqual([fromChain.genesis.blockNumber, fromChain.genesis.blockHash, fromChain.genesis.txHash], [dep.genesis.blockNumber, dep.genesis.blockHash, null]);
@@ -439,10 +441,10 @@ test("killed at seven points and resumed each time, the deployment ends in the s
   // nothing was sent twice: one mined, successful transaction per step, and the signer's nonce says the same
   const journal = JSON.parse(readFileSync(r.journal, "utf8"));
   const txs = Object.values(journal.steps).flatMap((s) => s.transactions);
-  assert.equal(txs.length, 79);
+  assert.equal(txs.length, 78);
   assert.ok(txs.every((x) => x.state === "mined" && x.status === "success"));
-  assert.equal(await nonce(), 79);
-  assert.equal(r.totals.transactions, 79);
+  assert.equal(await nonce(), 78);
+  assert.equal(r.totals.transactions, 78);
   assert.deepEqual(stable(JSON.parse(readFileSync(r.manifest, "utf8"))), whole);
   assert.ok(!(last.stdout + last.stderr + JSON.stringify(journal)).includes(FIXTURE_KEY.slice(2)), "the key is in no output and not in the journal");
 });
@@ -467,43 +469,50 @@ test("waiting for a receipt: an unreachable node and an unmined transaction are 
   assert.equal((await waitReceipt({ rpc: flaky, pub, hash, step: "G1", sender: OWNER, timeoutMs: 5000, pollMs: 10, unreachableMs: 1000 })).blockNumber, "0x1");
 });
 
-test("Humanode: auto names the Safe factory (refused by this build's registry later), a 48M ceiling on the cap, 30M by default under shanghai", async () => {
+test("Humanode: the profile names the factory, a 48M ceiling on the cap, Testnet 5's cap 30M; mainnet needs --tx-gas-cap", async () => {
   const both = { call: async (method, [address]) => { assert.equal(method, "eth_getCode"); return [FACTORIES.arachnid.address, FACTORIES.safe.address].includes(address) ? FACTORY_RUNTIME() : "0x"; } };
   const lines = [];
   const log = (l) => lines.push(l);
-  // Testnet 5 has both factories; auto names Safe's, the one both chains have. This build's registry refuses it
-  // (FACTORY_REGISTRY, before anything is sent): the log says Testnet 5 needs --factory arachnid
-  for (const id of [14853, 5234]) {
-    const f = await findFactory(both, "auto", { known: CHAIN_RULES[id], log });
-    assert.deepEqual([f.kind, f.address], ["safe", FACTORIES.safe.address]);
-  }
-  assert.match(lines[0], /Humanode Testnet 5: --factory auto names the safe factory here.*refused before anything is sent.*Testnet 5 needs --factory arachnid.*mainnet cannot be deployed/);
-  // given explicitly, Arachnid's is accepted there, with a note; on any other chain auto prefers it
-  lines.length = 0;
-  assert.equal((await findFactory(both, "arachnid", { known: CHAIN_RULES[14853], log })).kind, "arachnid");
-  assert.match(lines[0], /NOTE: Humanode Testnet 5: --factory arachnid\./);
+  // the profile's factory is chosen without a note; another one given explicitly is accepted with one
+  const t5 = loadChain("humanode-testnet5");
+  const f = await findFactory(both, t5.factory.name, { profile: t5, log });
+  assert.deepEqual([f.kind, f.selection, lines.length], ["arachnid", "chains/humanode-testnet5.json", 0]);
+  assert.equal((await findFactory(both, "safe", { profile: t5, log })).kind, "safe");
+  assert.match(lines[0], /NOTE: Humanode Testnet 5: --factory safe, not the arachnid factory chains\/humanode-testnet5\.json names/);
   assert.equal((await findFactory(both, "auto")).kind, "arachnid");
 
   // the cap: checked before anything touches the network (no node listens on this port)
-  const dead = { rpc: "http://127.0.0.1:1", owner: OWNER, realmSalt: SALT, out: join(tmp, "humanode"), env, feeSchedule: "shanghai" };
-  for (const chainId of [14853, 5234]) {
-    assert.match((await refused(deploy({ ...dead, chainId, txGasCap: 48_000_001 }), "BAD_OPTION")).message, /above the ceiling 48,000,000 .*the chain refuses above 52,000,000/);
-    assert.match((await refused(deploy({ ...dead, chainId, txGasCap: 52_000_001, txGasCeiling: 52_000_000 }), "BAD_OPTION")).message, /above the ceiling 52,000,000 \(--tx-gas-ceiling\)/);
+  const dead = { rpc: "http://127.0.0.1:1", owner: OWNER, realmSalt: SALT, out: join(tmp, "humanode"), env, artifacts: "out/shanghai" };
+  for (const chain of ["humanode-testnet5", "humanode"]) {
+    assert.match((await refused(deploy({ ...dead, chain, txGasCap: 48_000_001 }), "BAD_OPTION")).message, /above the ceiling 48,000,000 .*toolCeiling\): the chain refuses above 52,000,000/);
+    assert.match((await refused(deploy({ ...dead, chain, txGasCap: 52_000_001, txGasCeiling: 52_000_000 }), "BAD_OPTION")).message, /above the ceiling 52,000,000 \(--tx-gas-ceiling\)/);
     // at or under the ceiling the options pass, and the run goes on to the node, which is not there
-    for (const more of [{ txGasCap: 48_000_000 }, { txGasCap: 52_000_000, txGasCeiling: 52_000_000 }, {}]) await refused(deploy({ ...dead, chainId, ...more }), "NODE_UNREACHABLE");
-    // prague brings EIP-7825's 2^24 as its default cap
-    await refused(deploy({ ...dead, chainId, feeSchedule: "prague" }), "NODE_UNREACHABLE");
+    for (const more of [{ txGasCap: 48_000_000 }, { txGasCap: 52_000_000, txGasCeiling: 52_000_000 }]) await refused(deploy({ ...dead, chain, ...more }), "NODE_UNREACHABLE");
+    // on a rehearsal prague may be asked for: it brings EIP-7825's 2^24 as its default cap
+    await refused(deploy({ ...dead, chain, feeSchedule: "prague" }), "NODE_UNREACHABLE");
   }
-  // elsewhere a ceiling is only what --tx-gas-ceiling says
-  await refused(deploy({ ...dead, chainId: 1, txGasCap: 60_000_000 }), "NODE_UNREACHABLE");
-  await refused(deploy({ ...dead, chainId: 1, txGasCap: 60_000_000, txGasCeiling: 50_000_000 }), "BAD_OPTION");
+  // Testnet 5's profile names its cap; mainnet's names none, so it must be given
+  await refused(deploy({ ...dead, chain: "humanode-testnet5" }), "NODE_UNREACHABLE");
+  assert.match((await refused(deploy({ ...dead, chain: "humanode" }), "BAD_OPTION")).message, /Humanode mainnet: --tx-gas-cap is required: the shanghai schedule has no protocol cap and chains\/humanode\.json names none \(at most 48,000,000\)/);
+  // --chain and --chain-id must agree
+  assert.match((await refused(deploy({ ...dead, chain: "humanode", chainId: 14853, txGasCap: 30_000_000 }), "BAD_OPTION")).message, /--chain humanode is chain 5234 .*not --chain-id 14853/);
+  // the artifact-target refusal: prague bytes for a shanghai chain, before anything is fetched
+  const e = await refused(deploy({ ...dead, chain: "humanode-testnet5", artifacts: "out" }), "ARTIFACT_TARGET");
+  assert.match(e.message, /out was built for the prague target, and chains\/humanode-testnet5\.json runs the shanghai target: its bytes use opcodes the chain does not have\. Nothing was fetched or sent\./);
+  // a shanghai chain with no --artifacts gets the shanghai build by default on a rehearsal
+  await refused(deploy({ ...dead, artifacts: undefined, chain: "humanode-testnet5" }), "NODE_UNREACHABLE");
+  // elsewhere a ceiling is only what --tx-gas-ceiling says, and shanghai without a profile needs a cap
+  const none = { ...dead, artifacts: undefined, chainId: 1 };
+  await refused(deploy({ ...none, txGasCap: 60_000_000 }), "NODE_UNREACHABLE");
+  await refused(deploy({ ...none, txGasCap: 60_000_000, txGasCeiling: 50_000_000 }), "BAD_OPTION");
+  assert.match((await refused(deploy({ ...none, feeSchedule: "shanghai" }), "BAD_OPTION")).message, /--tx-gas-cap is required: the shanghai schedule has no protocol cap/);
 });
 
 test("a fixed base fee is read from the chain: the offer is the larger of it and the stated fee", { timeout: 60_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   await chain({ arachnid: true });
   const onChain = BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).baseFeePerGas).toString();
-  const fee = async (fixedBaseFee) => (await deploy(options({ dryRun: true, fixedBaseFee, feeSchedule: "shanghai" })));
+  const fee = async (fixedBaseFee) => (await deploy(options({ dryRun: true, fixedBaseFee, feeSchedule: "shanghai", txGasCap: 30_000_000 })));
   const alone = await fee(true);
   assert.deepEqual([alone.fee.feeMode, alone.fee.baseFeePerGas, alone.fee.maxFeePerGas, alone.fee.maxPriorityFeePerGas], ["fixed-base-fee", onChain, onChain, "0"]);
   // stated lower than the chain's (the fee rose at an upgrade): the chain's is offered, never the stated one alone
@@ -512,8 +521,12 @@ test("a fixed base fee is read from the chain: the offer is the larger of it and
   const higher = await fee((BigInt(onChain) * 5n).toString());
   assert.deepEqual([higher.fee.baseFeePerGas, higher.fee.maxFeePerGas, higher.fee.statedBaseFeePerGas], [onChain, (BigInt(onChain) * 5n).toString(), (BigInt(onChain) * 5n).toString()]);
   assert.equal(BigInt(higher.estimate.costWei), BigInt(higher.estimate.gas) * BigInt(onChain));
-  // --fee-schedule shanghai brings its own cap; the fee schedule is priced like prague in this release
-  assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.gasModelSchedule], [30_000_000, "the default for --fee-schedule shanghai", "prague"]);
+  // --fee-schedule shanghai has no protocol cap: the test gives one; the gas-model profile is the pair of the
+  // artifacts' target (prague: out/) and the schedule
+  // prague bytes on the shanghai schedule is not a measured pair: target and schedule are written apart, the pair is
+  // null with a note (a loopback rehearsal only; off loopback it is refused, UNMEASURED_PAIR)
+  assert.deepEqual([alone.txGasCap, alone.txGasCapSource, alone.target, alone.feeSchedule, alone.pair], [30_000_000, "--tx-gas-cap", "prague", "shanghai", null]);
+  assert.match(alone.pairNote, /prague on the shanghai schedule is not a measured pair/);
   await refused(deploy(options({ dryRun: true, fixedBaseFee: "1 gwei" })), "BAD_OPTION");
   await untouched();
 });
@@ -521,7 +534,7 @@ test("a fixed base fee is read from the chain: the offer is the larger of it and
 test("the factory is a parameter of the plan; the default is the committed plan", async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const [byDefault, byName, safe] = [await buildPlan(), await buildPlan({ factory: "arachnid" }), await buildPlan({ factory: "safe" })];
-  const committed = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/plan.json"), "utf8"));
+  const committed = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../../deploy/prague/plan.json"), "utf8"));
   assert.equal(planDocument(byDefault).planHash, committed.planHash);
   assert.equal(planDocument(byName).planHash, committed.planHash);
   assert.equal(safe.factory, FACTORIES.safe.address);
@@ -609,9 +622,9 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
   await chain({ arachnid: true });
   const r = await deploy(options({ out: join(tmp, "no-seed"), seed: false }));
   assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
-  assert.equal(r.sent, 79 - 6);
+  assert.equal(r.sent, 78 - 5);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, "efs-deployment-2.schema.json"), []);
   assert.equal(dep.seed.sampleFiles, false);
   assert.ok(dep.seed.transactions.find((x) => x.id === "G22.root").txHash);
   assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
@@ -860,7 +873,7 @@ test("a loopback host is a rehearsal only when its node says it is anvil or Hard
     // with the flag: only the two networks, and the message no longer says "nothing was fetched"
     for (const more of [{ live: true }, { dryRun: true }]) {
       const b = await refused(deploy(options({ out, ...more })), "BAD_OPTION");
-      assert.match(b.message, new RegExp(`--chain-id ${CHAIN_ID} is refused on http://127\\.0\\.0\\.1:\\d+, which is a loopback address, but its node answers web3_clientVersion with "Geth/.*Sepolia \\(11155111\\) and Humanode Testnet 5 \\(14853\\)\\. Nothing was sent\\.$`));
+      assert.match(b.message, new RegExp(`--chain-id ${CHAIN_ID} is refused on http://127\\.0\\.0\\.1:\\d+, which is a loopback address, but its node answers web3_clientVersion with "Geth/.*no profile names chain ${CHAIN_ID} \\(the profiles: humanode \\(5234\\), humanode-testnet5 \\(14853\\), local \\(31337\\), sepolia \\(11155111\\)\\)\\. Nothing was sent\\.$`));
       assert.ok(!/fetched or sent/.test(b.message));
     }
     assert.deepEqual(p.seen.filter((m) => m !== "web3_clientVersion"), []);
@@ -868,7 +881,7 @@ test("a loopback host is a rehearsal only when its node says it is anvil or Hard
   // (ii) the same, answering as Sepolia: every other rule for a network
   p = proxyFetch("https://unused.example.org", { answers: { web3_clientVersion: { result: GETH }, eth_chainId: { result: "0xaa36a7" } } });
   try {
-    const net = { rpc: url, chainId: 11155111, realmSalt: SALT, artifacts: "artifacts" };
+    const net = { rpc: url, chainId: 11155111, realmSalt: SALT, artifacts: "artifacts/prague" };
     // the fixture key is a public one: refused as signer, and as the owner of a dry run
     const k = await refused(deploy({ ...net, env, out: join(tmp, "loopback-geth-key"), live: true, priorityFee: "1000000000" }), "PUBLIC_KEY");
     assert.match(k.message, why);
@@ -880,7 +893,7 @@ test("a loopback host is a rehearsal only when its node says it is anvil or Hard
     // no --no-verify, no test switch, no other artifacts
     assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", verify: false }), "BAD_OPTION")).message, /--no-verify is refused on .*: it is a loopback address, but its node/);
     assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", testNoDebug: true }), "BAD_OPTION")).message, /switches for the tests, on a rehearsal only .*is a loopback address, but its node .*Nothing was sent\.$/);
-    assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", artifacts: "out" }), "BAD_OPTION")).message, /--artifacts out is refused on .*: it is a loopback address, but its node .*committed artifacts\/ directory/);
+    assert.match((await refused(deploy({ ...dry, priorityFee: "1000000000", artifacts: "out" }), "BAD_OPTION")).message, /--artifacts out is refused on .*: it is a loopback address, but its node .*committed artifacts\/prague\/ directory \(the prague target of chains\/sepolia\.json\)/);
     // within the rules a dry run goes through, and says what it took the node for
     const lines = [];
     const r = await deploy({ ...dry, priorityFee: "1000000000", log: (l) => lines.push(l) });
@@ -1031,6 +1044,8 @@ test("on a network the cap probes stop a run: an estimate error they cannot clas
       const lines = [];
       const r = await deploy({ ...dry, ...more, log: (l) => lines.push(l) });
       assert.ok(r.wouldStop.includes("CALL_CAP") && !r.wouldStop.includes("ESTIMATE_CAP") && !r.wouldStop.includes("ESTIMATE_PROBE"), JSON.stringify(r.wouldStop));
+      // the same node will not simulate the opcode probes either (its "out of gas" is no opcode rejection): reported
+      assert.ok(r.wouldStop.includes("TARGET_PROBE") && lines.some((l) => /WOULD STOP: .* did not run the prague target's opcode probe for 0x5f/.test(l)), JSON.stringify(r.wouldStop));
       assert.deepEqual([r.callCapProbe.tries, r.callCapProbe.failures, r.callCapProbe.cap, r.callCapProbe.error], [8, 8, null, "out of gas"]);
       assert.equal(r.estimateCapProbe.cap, null, "the estimates answered");
       assert.ok(lines.some((l) => /WOULD STOP: .*refuses to simulate \(eth_call\) a transaction of about [\d,]+ gas: 8 of 8 tries failed with "out of gas"\. .*so G22\.big\.0 \([\d,]+ gas\), and any smaller publication above the node's cap, would be stopped .*--size-from-reference does not change that.*--no-seed/.test(l)), lines.join("\n"));
@@ -1092,7 +1107,7 @@ test("a network gets the committed artifacts/ set, checked against release/relea
   const saved = process.env.EFS_ARTIFACTS_DIR;
   try {
     const e = await refused(deploy({ ...live, artifacts: "out" }), "BAD_OPTION");
-    assert.match(e.message, /--artifacts out is refused .*committed artifacts\/ directory/);
+    assert.match(e.message, /--artifacts out is refused .*committed artifacts\/prague\/ directory/);
     process.env.EFS_ARTIFACTS_DIR = "out";
     assert.match((await refused(deploy(live), "BAD_OPTION")).message, /\$EFS_ARTIFACTS_DIR \(out\) is refused/);
     assert.equal(fetched, 0);
@@ -1105,8 +1120,9 @@ test("a network gets the committed artifacts/ set, checked against release/relea
   const p = proxyFetch("https://rpc.example.org", { answers: { eth_chainId: { result: "0xaa36a7" } } });
   try {
     const r = await deploy({ ...live, priorityFee: "1000000000" });
-    assert.deepEqual([r.artifacts, r.artifactsMode], [COMMITTED_ARTIFACTS, "release"]);
-    const fromOut = await buildPlan({ chainId: 11155111, realmSalt: SALT, key: null, owner: live.owner });
+    assert.deepEqual([r.artifacts, r.artifactsMode], [join(REPO, "artifacts/prague"), "release"]);
+    // the same plan parameters as the run's: chains/sepolia.json prices the floor under amsterdam
+    const fromOut = await buildPlan({ chainId: 11155111, realmSalt: SALT, key: null, owner: live.owner, floorSchedule: loadChain("sepolia").schedule });
     assert.equal(fromOut.local.artifacts.mode, "forge");
     assert.equal(r.planHash, planDocument(fromOut).planHash, "the committed set plans what out/ plans");
   } finally { p.restore(); }
@@ -1135,18 +1151,57 @@ test("off loopback a weak estimate stops the run unless --accept-weak-estimate; 
   await untouched();
 });
 
-test("off loopback only Sepolia and Humanode Testnet 5, without the test switches; the RPC URL may come from EFS_DEPLOY_RPC; no child gets the key", { timeout: 60_000 }, async (t) => {
+test("off loopback only a chain with a profile in chains/, without the test switches; a flag may not contradict the profile; the RPC URL may come from EFS_DEPLOY_RPC; no child gets the key", { timeout: 60_000 }, async (t) => {
   const real = globalThis.fetch;
   let fetched = 0;
   globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
   try {
     const live = { rpc: "https://rpc.example.org/v2/SECRET", owner: "0x000000000000000000000000000000000000dEaD", realmSalt: SALT, env: {}, live: true, priorityFee: "1000000000", out: join(tmp, "live-chains") };
-    for (const chainId of [1, 5234, 10, 31337]) {
+    for (const chainId of [1, 10, 137]) {
       for (const more of [{}, { dryRun: true }]) {
         const e = await refused(deploy({ ...live, chainId, ...more }), "BAD_OPTION");
-        assert.match(e.message, new RegExp(`--chain-id ${chainId} is refused .*Sepolia \\(11155111\\) and Humanode Testnet 5 \\(14853\\)`));
+        assert.match(e.message, new RegExp(`--chain-id ${chainId} is refused .*no profile names chain ${chainId} \\(the profiles: humanode \\(5234\\), humanode-testnet5 \\(14853\\), local \\(31337\\), sepolia \\(11155111\\)\\)\\. Nothing was fetched or sent\\.$`));
       }
     }
+    // a chain with a profile: the profile decides the fee model, the schedule and the hardfork
+    // (Humanode mainnet is refused before this rule, as not deployable: below; its Testnet 5 has the same fee model)
+    assert.match((await refused(deploy({ ...live, chain: "humanode-testnet5", dryRun: true }), "BAD_OPTION")).message, /--priority-fee 1000000000 contradicts chains\/humanode-testnet5\.json, whose fee model fixedBaseFee/);
+    const { priorityFee: _p, ...noTip } = live;
+    assert.match((await refused(deploy({ ...noTip, chain: "humanode-testnet5", dryRun: true, feeSchedule: "prague" }), "BAD_OPTION")).message, /--fee-schedule prague contradicts chains\/humanode-testnet5\.json, whose fee schedule is shanghai/);
+    assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, hardfork: "prague" }), "BAD_OPTION")).message, /--hardfork prague contradicts chains\/sepolia\.json, whose hardfork is amsterdam/);
+    assert.match((await refused(deploy({ ...noTip, chainId: 11155111, dryRun: true, fixedBaseFee: true }), "BAD_OPTION")).message, /--fixed-base-fee given contradicts chains\/sepolia\.json/);
+    assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, txGasCap: 16_777_217 }), "BAD_OPTION")).message, /above Sepolia's protocol cap 16,777,216/);
+    // Humanode mainnet: its profile says deployable false (and its factory is absent), so it is refused here, before
+    // anything is fetched, whatever the flags (the reviewer's command: another factory, a cap, a stop before G21)
+    for (const more of [{ dryRun: true }, { factory: "safe", txGasCap: 30_000_000, stopAfter: "G20" }, { chainId: 5234, chain: undefined, factory: "safe", txGasCap: 30_000_000, stopAfter: "G20" }]) {
+      const e = await refused(deploy({ ...noTip, chain: "humanode", ...more }), "BAD_OPTION");
+      assert.match(e.message, /chain 5234 \(Humanode mainnet\) is refused on .*: chains\/humanode\.json says deployable false \(false: a deployment on Humanode mainnet is not approved.*\)\. Nothing was fetched or sent\.$/);
+    }
+    // the gate itself, on profiles that pass deployable but not the factory rule, and the reverse
+    const t5 = loadChain("humanode-testnet5");
+    assert.equal(networkRefusal(t5), null);
+    assert.equal(networkRefusal(loadChain("sepolia")), null);
+    assert.match(networkRefusal(loadChain("local")), /chains\/local\.json says deployable false/);
+    for (const presence of ["absent", "unknown"]) {
+      const why = networkRefusal({ ...t5, factory: { ...t5.factory, presence } }, { factory: "safe", stopAfter: "G20" });
+      assert.match(why, new RegExp(`chains/humanode-testnet5\\.json says its factory \\(arachnid\\) is ${presence}, .*could never be completed; --factory safe and --stop-after G20 do not change that`));
+    }
+    // a profile from a path outside this checkout's chains/ is refused off a rehearsal: a copy that names chain 1
+    // (Ethereum mainnet), and a copy of Sepolia's that says target shanghai
+    const copies = mkdtempSync(join(tmpdir(), "efs-chain-copies-"));
+    const sepolia = JSON.parse(readFileSync(join(REPO, "chains/sepolia.json"), "utf8"));
+    mkdirSync(join(copies, "a"));
+    mkdirSync(join(copies, "b"));
+    writeFileSync(join(copies, "a", "eth.json"), JSON.stringify({ ...sepolia, chainId: 1, name: "Ethereum", shortName: "eth", schedule: "prague", hardfork: "prague" }));
+    writeFileSync(join(copies, "b", "sepolia.json"), JSON.stringify({ ...sepolia, target: "shanghai", schedule: "shanghai", hardfork: "shanghai", txGasCap: { cap: 30_000_000, protocol: false } }));
+    for (const file of [join(copies, "a", "eth.json"), join(copies, "b", "sepolia.json")]) {
+      const e = await refused(deploy({ ...live, chain: file, dryRun: true }), "BAD_OPTION");
+      assert.match(e.message, /is not a file of this checkout's chains\/ directory, and a deployment to a network uses only a reviewed profile there .*Nothing was fetched or sent\.$/);
+    }
+    const { priorityFee: _q, ...plain } = live;
+    // --tx-gas-ceiling may not go past the chain's own limit off a rehearsal
+    assert.match((await refused(deploy({ ...plain, chain: "humanode-testnet5", dryRun: true, txGasCeiling: 52_000_001, txGasCap: 30_000_000 }), "BAD_OPTION")).message, /--tx-gas-ceiling 52,000,001 is above Humanode Testnet 5's own per-transaction limit 52,000,000/);
+    rmSync(copies, { recursive: true, force: true });
     for (const more of [{ testNoDebug: true }, { testKill: { step: "G1", at: "before-send" } }]) {
       assert.match((await refused(deploy({ ...live, chainId: 11155111, dryRun: true, ...more }), "BAD_OPTION")).message, /switches for the tests, on a rehearsal only/);
     }
@@ -1240,4 +1295,36 @@ test("a node that caps eth_estimateGas: refused up front by default; with --size
   const elsewhere = url.replace("127.0.0.1", "localhost");
   const resumed = await deploy({ ...options({ out: out5, stopAfter: "G2", resume: true }), rpc: elsewhere });
   assert.deepEqual([resumed.ok, resumed.sent, await nonce()], [true, 2, 2]);
+});
+
+test("before the first transaction of a network run the chain is probed for the target's opcodes; a chain that rejects one is refused", async () => {
+  // what is probed: PUSH0 for every target; MCOPY, TLOAD, TSTORE and the blob reads for prague (compat/targets.json)
+  assert.deepEqual(probeOpcodes("shanghai"), ["0x5f"]);
+  assert.deepEqual(new Set(probeOpcodes("prague")), new Set(["0x5f", "0x49", "0x4a", "0x5c", "0x5d", "0x5e"]));
+  assert.equal(opcodeProbe("0x5e"), "0x6000600060005e00");
+  assert.equal(opcodeProbe("0x5c"), "0x60005c00");
+  assert.equal(opcodeProbe("0x5f"), "0x5f00");
+  // a fake node that runs Shanghai: it rejects MCOPY and the transient-storage opcodes, as an invalid opcode
+  const calls = [];
+  const shanghaiNode = { call: async (method, [tx]) => {
+    assert.equal(method, "eth_call");
+    assert.equal(tx.to, undefined, "a creation: no `to`");
+    calls.push(tx.data);
+    const op = `0x${tx.data.slice(-4, -2)}`;
+    if (["0x49", "0x4a", "0x5c", "0x5d", "0x5e"].includes(op)) throw Object.assign(new Error(`invalid opcode: opcode ${op} not defined`), { code: -32000 });
+    return "0x";
+  } };
+  await probeTarget(shanghaiNode, "shanghai");
+  const e = await refused(probeTarget(shanghaiNode, "prague", { rpc: "https://rpc.example.org (path withheld)" }), "TARGET_OPCODES");
+  assert.match(e.message, /^this chain does not run the prague target: https:\/\/rpc\.example\.org \(path withheld\) rejects opcode 0x[0-9a-f]{2} \(eth_call of creation code that executes it: invalid opcode.*\)\. Nothing was sent\.$/);
+  // a pre-Shanghai node rejects PUSH0: neither target runs there
+  const parisNode = { call: async () => { throw Object.assign(new Error("invalid opcode: PUSH0"), { code: -32000 }); } };
+  for (const target of ["shanghai", "prague"]) assert.match((await refused(probeTarget(parisNode, target), "TARGET_OPCODES")).message, new RegExp(`does not run the ${target} target: .* rejects opcode 0x5f`));
+  // an error that is not an opcode rejection proves nothing: inconclusive (the run stops on it; a dry run reports it)
+  const sullen = { call: async () => { throw Object.assign(new Error("out of gas"), { code: -32000 }); } };
+  assert.match((await probeTarget(sullen, "shanghai", { rpc: "R" })).inconclusive, /^R did not run the shanghai target's opcode probe for 0x5f .*"out of gas".*not known$/);
+  assert.deepEqual(await probeTarget(shanghaiNode, "shanghai"), { inconclusive: null });
+  // a transport failure is not a verdict about the chain: it is thrown as it is
+  const dead = { call: async () => { throw Object.assign(new Error("ECONNREFUSED"), { transport: true }); } };
+  await assert.rejects(probeTarget(dead, "shanghai"), /ECONNREFUSED/);
 });

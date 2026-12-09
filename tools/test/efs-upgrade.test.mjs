@@ -148,6 +148,23 @@ test("an RPC that is not loopback is refused before anything is fetched; Sepolia
       assert.ok(!e.message.includes("SECRET"));
     }
     await refused(upgrade(options({ rpc: remote, chainId: 1, deployment: on(1), swap: "none", out: join(tmp, "net"), live: true })), "BAD_OPTION");
+    // the target and the fee schedule are chains/sepolia.json's (prague, amsterdam), never a manifest's or a flag's:
+    // an efs-deployment/1 manifest given --target shanghai, and an edited /2 one, are refused before any fetch
+    const doc = JSON.parse(readFileSync(manifest, "utf8"));
+    const write = (name, d) => { const path = join(tmp, name); writeFileSync(path, JSON.stringify(d)); return path; };
+    const { target: _t, pair: _p, pairNote: _n, ...chain1 } = doc.chain;
+    const v1 = write("manifest-v1-sepolia.json", { ...doc, schema: "efs-deployment/1", chainId: 11155111, chain: { ...chain1, feeSchedule: "amsterdam", gasModelSchedule: "amsterdam" } });
+    const net = { rpc: remote, chainId: 11155111, swap: "none", dryRun: true, env: {} };
+    let e = await refused(upgrade(options({ ...net, deployment: v1, target: "shanghai" })), "BAD_OPTION");
+    assert.match(e.message, /target shanghai \(--target\) is refused on .*chains\/sepolia\.json runs the prague target\. Nothing was fetched or sent\./);
+    const v2 = write("manifest-v2-sepolia-shanghai.json", { ...doc, chainId: 11155111, chain: { ...doc.chain, target: "shanghai", feeSchedule: "amsterdam", pair: null, pairNote: "edited" } });
+    e = await refused(upgrade(options({ ...net, deployment: v2 })), "BAD_OPTION");
+    assert.match(e.message, /target shanghai \(--deployment's chain\.target\) is refused .*runs the prague target/);
+    const prague = write("manifest-v2-sepolia-prague.json", { ...doc, chainId: 11155111, chain: { ...doc.chain, target: "prague", feeSchedule: "prague", pair: "prague/prague" } });
+    e = await refused(upgrade(options({ ...net, deployment: prague })), "BAD_OPTION");
+    assert.match(e.message, /fee schedule prague \(--deployment's chain\.feeSchedule\) is refused .*prices the amsterdam schedule/);
+    e = await refused(upgrade(options({ ...net, deployment: v1, target: "prague", feeSchedule: "prague" })), "BAD_OPTION");
+    assert.match(e.message, /fee schedule prague \(--fee-schedule\) is refused/);
     assert.equal(fetched, 0);
   } finally { globalThis.fetch = real; }
 });
@@ -204,7 +221,7 @@ test("an activation that replaces nothing; the same command again sends nothing;
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [1, 3, ["activate"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   const was = JSON.parse(readFileSync(old, "utf8"));
   assert.deepEqual([dep.activation.revision, dep.activation.set.revision, dep.upgrades.length, dep.upgrades[0].swapped], [3, 3, 1, []]);
   assert.notEqual(dep.activation.executionSet, was.activation.executionSet);
@@ -240,7 +257,7 @@ test("a new ingress brings a new LedgerControl and LedgerCore; a stopped run goe
   assert.deepEqual([r.sent, r.toRevision], [1, 4]);
   assert.deepEqual(r.transactions.map((x) => [x.id, x.status]), [["ingress", "success"], ["control", "success"], ["ledger", "success"], ["activate", "success"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore"]) {
     assert.notEqual(dep.contracts[name].address, was.contracts[name].address, name);
     assert.deepEqual([dep.contracts[name].replaces, dep.contracts[name].step], [was.contracts[name].address, "upgrade-r4"]);
@@ -280,7 +297,7 @@ test("a new TypeRegistry", { timeout: 120_000 }, async (t) => {
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   assert.deepEqual([r.sent, r.toRevision, r.transactions.map((x) => x.id)], [2, 5, ["registry", "activate"]]);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
-  assert.deepEqual(validate(dep, "efs-deployment-1.schema.json"), []);
+  assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   assert.notEqual(dep.contracts.TypeRegistry.address, was.contracts.TypeRegistry.address);
   assert.deepEqual([dep.proxies.registry.implementation, dep.contracts.LedgerCore, dep.upgrades.length], [dep.contracts.TypeRegistry.address, was.contracts.LedgerCore, 3]);
   const again = await upgrade(options({ swap: "registry", salt: salt(5), out: join(tmp, "r5") }));

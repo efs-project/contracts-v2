@@ -48,7 +48,11 @@ const PROBES = {
   BitmapStoreLayoutProbe: { section: "index", fields: { probe_bitmap: "efs.index.store.bitmap" } },
   GenerationLayoutProbe: { section: "index", fields: { probe_gen: "efs.index.gen" } },
 };
-// Reserved ledger namespaces and the transient lock have no struct; they are part of the manifest.
+// Reserved ledger namespaces and the publication lock have no struct; they are part of the manifest. The lock is one
+// word, packed by hand in LedgerStorage._packLock, at its ERC-7201 root in both spaces: transient storage where the
+// build target has EIP-1153, else ordinary storage (efs-target/Lock.sol, docs/design/compat-targets.md §3). Its
+// manifest entry is the same for every target, so one layout id serves them all (it said `transient: true` before the
+// targets existed, so the layout id moved once).
 const RESERVED = { "efs.ledger.source": "reserved (S4 SourceEvidence)", "efs.ledger.staging": "reserved (stage-then-commit)" };
 const LOCK = "efs.ledger.lock";
 
@@ -125,7 +129,7 @@ for (const [probe, spec] of Object.entries(PROBES)) {
   }
 }
 for (const [id, note] of Object.entries(RESERVED)) manifest.namespaces[id] = { section: "ledger", root: hex32(erc7201(id)), reserved: note };
-manifest.namespaces[LOCK] = { section: "ledger", root: hex32(erc7201(LOCK)), transient: true, fields: [
+manifest.namespaces[LOCK] = { section: "ledger", root: hex32(erc7201(LOCK)), slots: 1, fields: [
   { name: "phase", slot: 0, offset: 0, bytes: 1, type: "uint8" }, { name: "stagedPublication", slot: 0, offset: 1, bytes: 6, type: "uint48" },
   { name: "admissionFrontier", slot: 0, offset: 7, bytes: 6, type: "uint48" }, { name: "mutationsSnapshot", slot: 0, offset: 13, bytes: 6, type: "uint48" } ] };
 
@@ -183,11 +187,11 @@ function emitStructUnpackers(prefix, flat) {
 }
 for (const [id, ns] of Object.entries(manifest.namespaces)) {
   const NS = C(id);
-  P(`    // ---- ${id}${ns.reserved ? " (" + ns.reserved + ")" : ns.transient ? " (transient)" : ` — ${ns.struct}, ${ns.slots} slot(s)`}`);
+  P(`    // ---- ${id}${ns.reserved ? " (" + ns.reserved + ")" : id === LOCK ? " (the publication lock: one word, transient where the build target has EIP-1153, else storage at this root; packed by LedgerStorage._packLock)" : ` — ${ns.struct}, ${ns.slots} slot(s)`}`);
   P(`    bytes32 internal constant ${NS}_ROOT = ${ns.root};`);
   if (ns.reserved) { P(""); continue; }
   for (const f of ns.fields || []) {
-    if (ns.transient) continue;
+    if (id === LOCK) continue; // one word: the root is its slot
     P(`    uint256 internal constant ${NS}_${f.name.replace(/\./g, "_").toUpperCase()}_SLOT = uint256(${NS}_ROOT) + ${f.slot}; // ${f.type} @ byte ${f.offset}`);
   }
   for (const m of ns.mappings || []) {
@@ -208,11 +212,11 @@ for (const [id, ns] of Object.entries(manifest.namespaces)) {
     P("    }");
     P("");
   }
-  if (!ns.transient && ns.fields?.length) emitStructUnpackers(ns.struct, ns);
+  if (id !== LOCK && ns.fields?.length) emitStructUnpackers(ns.struct, ns);
   for (const m of ns.mappings || []) if (m.value) emitStructUnpackers(m.valueType, m.value);
   for (const a of ns.arrays || []) if (a.elem) emitStructUnpackers(a.elemType, a.elem);
 }
-// the transient lock word
+// the lock word
 P("    // efs.ledger.lock: phase at bit 0 | stagedPublication at 8 | admissionFrontier at 56 | mutationsSnapshot at 104");
 P("    function unpackLock(bytes32 w) internal pure returns (uint8 phase, uint48 stagedPublication, uint48 admissionFrontier, uint48 mutationsSnapshot) {");
 P("        uint256 x = uint256(w);");

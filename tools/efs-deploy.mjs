@@ -5,9 +5,12 @@
 // deploymentDocument, verifyChain); this file adds what a real chain needs: a factory that is already there, fees,
 // gas limits under a cap, a balance check, a journal, resuming, and a gas table.
 //
-//   node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR
-//        --rpc URL may instead be the EFS_DEPLOY_RPC variable. An RPC that is not loopback is accepted only for
-//        --chain-id 11155111 (Sepolia) and 14853 (Humanode Testnet 5), before anything is fetched.
+//   node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain NAME --realm-salt 0x… --out DIR
+//        --rpc URL may instead be the EFS_DEPLOY_RPC variable. --chain names a chain profile (chains/<name>.json, or
+//        a path to one); --chain-id N finds the profile by chain id instead. An RPC that is not loopback is accepted
+//        only for a chain with a profile, before anything is fetched: the profile gives the target (and so the
+//        committed artifact set, artifacts/<target>/), the fee schedule, the hardfork, the fee model, the cap and the
+//        factory, and a flag that contradicts it is refused. On a rehearsal the flags override the profile.
 //        EFS_DEPLOY_TEST_KILL and EFS_DEPLOY_TEST_NO_DEBUG (the tests' switches) work on loopback only.
 //        "Loopback" here and below is a rehearsal: a loopback host (127.0.0.0/8, ::1, localhost) whose node
 //        answers web3_clientVersion as anvil or Hardhat. A loopback host with any other node (a local node of a
@@ -17,15 +20,16 @@
 //                                               this repository unless git ignores it; or the EFS_DEPLOY_KEY variable,
 //                                               for CI or a secrets manager (typed, it lands in shell history); never
 //                                               argv
-//        [--factory auto|arachnid|safe|0x…]     default auto: Arachnid's proxy when it is there, else Safe's. With
-//                                               this build Humanode Testnet 5 needs --factory arachnid; auto (Safe)
-//                                               is refused there before anything is sent (CHAIN_RULES below)
-//        [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]     recorded in the manifest (default prague)
-//        [--tx-gas-cap N] [--gas-margin 1.25]   the EIP-7825 cap (default 16,777,216; shanghai 30,000,000). On
-//                                               prague and shanghai no transaction's gas limit is above it; on
+//        [--factory auto|arachnid|safe|0x…]     default: the profile's factory; without a profile, auto (Arachnid's
+//                                               proxy when it is there, else Safe's)
+//        [--fee-schedule prague|amsterdam|shanghai] [--hardfork NAME]     default: the profile's (without one,
+//                                               prague, and the hardfork named like the schedule)
+//        [--tx-gas-cap N] [--gas-margin 1.25]   default: the profile's cap, else the schedule's protocol cap (EIP-7825,
+//                                               2^24); shanghai has none, so a chain without a profile cap needs it.
+//                                               On prague and shanghai no transaction's gas limit is above it; on
 //                                               amsterdam it bounds execution gas only (gasLimitFor below)
-//        [--tx-gas-ceiling N]                   a sanity check only: the cap may not be above it (Humanode: 48,000,000
-//                                               unless given; the chain itself refuses above 52,000,000)
+//        [--tx-gas-ceiling N]                   a sanity check only: the cap may not be above it (default: the
+//                                               profile's txGasCap.toolCeiling)
 //        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]   --priority-fee is required off
 //                                               loopback when blocks carry a base fee
 //        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
@@ -53,16 +57,17 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, keccak256, size } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
+import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
 import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
 import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 import { probeCode } from "./state-gas-probe.mjs";
+import { DEFAULT_TARGET, PAIRS, TARGETS, artifactTargetOf, artifactsDirOf, outOf, pairKey } from "./targets.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
-/** The networks this preview build may deploy to (an RPC that is not loopback). Loopback takes any chain id. */
-export const NETWORK_CHAINS = { 11155111: "Sepolia", 14853: "Humanode Testnet 5" };
-/** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout. */
-export const COMMITTED_ARTIFACTS = join(REPO_ROOT, "artifacts");
+/** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout for the
+ *  chain's target (artifacts/<target>/). */
+export const committedArtifacts = (target) => join(REPO_ROOT, artifactsDirOf(target));
 /** The manifest's names in --out: verified, and before verify (or with --no-verify on loopback). */
 export const MANIFEST = "efs-deployment.json";
 export const EXPECTED = "expected.json";
@@ -70,47 +75,57 @@ export const UNVERIFIED_MANIFEST = "efs-deployment.unverified.json";
 export const UNVERIFIED_EXPECTED = "expected.unverified.json";
 export const JOURNAL_SCHEMA = "efs-deploy-journal/1";
 export const GAS_TABLE_SCHEMA = "efs-deploy-gas/1";
-/** The fee schedules the tool knows by name. A schedule that the release prices itself (a key of GAS_SCHEDULES and
- *  of release.json `gasModel.schedules`) is used as it is. `shanghai` has neither on this release line: Shanghai
- *  charges storage what Prague does (the EIP-2929 and EIP-3529 prices have not moved since London), so its Realm
- *  takes Prague's floor prices and `verify` compares them with Prague's gas-model floor. The manifest still says
- *  `feeSchedule: "shanghai"`, and `gasModelSchedule` names the schedule that was used. */
-export const FEE_SCHEDULES = { prague: { like: "prague" }, amsterdam: { like: "amsterdam" }, shanghai: { like: "prague" } };
-/** What the tool knows about particular chains. Read on 2026-12-04, without sending anything: `eth_getCode` at the
- *  two factory addresses on Humanode Testnet 5 (https://explorer-rpc-http.testnet5.stages.humanode.io) by this
- *  tool's author, and the mainnet facts, the gas limits and the fee history from the integration session's read-only
- *  probe of both chains the same night.
- *   - factory: Arachnid's proxy is on Testnet 5 and NOT on mainnet, and mainnet cannot get it: its presigned
- *     transaction offers 100 gwei a gas against a base fee of 715,000 gwei. The Safe singleton factory is on both.
- *     `auto` names Safe's factory on both chains, so that a Testnet 5 run would predict mainnet's addresses. But
- *     this build's TypeRegistry admits rule instances only through Arachnid's proxy (TypeRegistry.FACTORY is a
- *     constant), so with this build `auto` (Safe) is refused with FACTORY_REGISTRY before anything is sent, until
- *     the registry takes its factory as a constructor value (a later, separate change). Humanode Testnet 5 needs
- *     `--factory arachnid` with this build; Humanode mainnet cannot be deployed with this build at all.
- *   - txGasLimit: one transaction may carry at most 52,000,000 gas (the runtime's weight limit for a normal
- *     extrinsic), though the block is 60,000,000. `eth_estimateGas` there answers figures above the block limit with
- *     no error and overshoots by up to about 10%, so the node is never trusted to refuse an over-size step.
- *   - txGasCeiling: this tool's own ceiling for --tx-gas-cap, 48,000,000: nothing between 48M and 52M is planned
- *     until a real transaction has proved inclusion. `--tx-gas-ceiling` raises it explicitly.
- *   - the base fee is a constant of the runtime, changed by upgrade and not block by block: 10,000 gwei, then
- *     4,300,000 gwei, then, since late October 2026, 715,000 gwei. A total cost can move by a large factor at any
- *     runtime upgrade. */
-const HUMANODE = {
-  factory: "safe", txGasLimit: 52_000_000, txGasCeiling: 48_000_000,
-  feeNote: "Humanode's base fee is a runtime constant that changed three times in autumn 2026 (10,000, then 4,300,000, then 715,000 gwei): this total can move by a large factor at any runtime upgrade",
-};
-export const CHAIN_RULES = {
-  14853: { name: "Humanode Testnet 5", sibling: "Humanode mainnet (5234)", arachnid: "present", ...HUMANODE },
-  5234: { name: "Humanode mainnet", sibling: "Humanode Testnet 5 (14853)", arachnid: "absent", ...HUMANODE },
-};
 /** EIP-7825's per-transaction cap, 2^24. */
 export const EIP7825_CAP = 16_777_216;
 /** EIP-8037's ceiling on a transaction's whole gas limit (2^32 − 1). */
 export const TX_GAS_HARD_MAX = 2n ** 32n - 1n;
-/** The per-transaction cap used when --tx-gas-cap is not given, by fee schedule. prague and amsterdam: EIP-7825's
- *  2^24 (on amsterdam it bounds execution gas only); shanghai: 30,000,000, the Humanode default (Shanghai has no
- *  EIP-7825; the chain's own limit is checked by CHAIN_RULES). */
-export const DEFAULT_TX_GAS_CAP = { prague: EIP7825_CAP, amsterdam: EIP7825_CAP, shanghai: 30_000_000 };
+/** Creation code that executes one opcode (its arguments pushed with PUSH1 0) and stops: the probes of probeTarget. */
+const OPCODE_ARGS = { "0x49": 1, "0x4a": 0, "0x5c": 1, "0x5d": 2, "0x5e": 3, "0x5f": 0 };
+export const opcodeProbe = (op) => `0x${"6000".repeat(OPCODE_ARGS[op])}${op.slice(2)}00`;
+/** The opcodes a chain must run for `target`: PUSH0 (Shanghai's, which every target's bytes use) and every opcode
+ *  another target of compat/targets.json lacks that this one does not (MCOPY, TLOAD, TSTORE and the blob reads for
+ *  the prague target; none beyond PUSH0 for shanghai). */
+export const probeOpcodes = (target) => {
+  const own = new Set(TARGETS[target].missingOpcodes);
+  return ["0x5f", ...new Set(Object.values(TARGETS).flatMap((t) => t.missingOpcodes).filter((op) => !own.has(op)))];
+};
+/** How a node says it does not have an opcode (Geth "invalid opcode: opcode 0x5c not defined", Erigon and Nethermind
+ *  "undefined"/"bad instruction", revm "NotActivated"/"OpcodeNotFound"). Any other error says nothing about the chain. */
+const OPCODE_REJECTED = /invalid opcode|opcode .*not defined|undefined (instruction|opcode)|bad instruction|not ?activated|opcode ?not ?found|InvalidFEOpcode/i;
+/** Probes the chain for the target's opcodes. Refuses (TARGET_OPCODES) a chain that rejects any of them, before
+ *  anything is sent. An error that is not an opcode rejection (a node that will not simulate creations at all) proves
+ *  nothing either way: it is returned as `{ inconclusive }`, for the caller to stop a run on (and report on a dry run). */
+export async function probeTarget(rpc, target, { rpc: shown = "the node", log = () => {} } = {}) {
+  for (const op of probeOpcodes(target)) {
+    try {
+      await rpc.call("eth_call", [{ data: opcodeProbe(op) }, "latest"]);
+    } catch (e) {
+      if (e.transport) throw e;
+      const why = String(e.message ?? e).slice(0, 200);
+      if (OPCODE_REJECTED.test(why)) fail("TARGET_OPCODES", `this chain does not run the ${target} target: ${shown} rejects opcode ${op} (eth_call of creation code that executes it: ${why}). Nothing was sent.`);
+      return { inconclusive: `${shown} did not run the ${target} target's opcode probe for ${op} (eth_call of creation code that executes it answered ${JSON.stringify(why)}, which is not an opcode rejection), so whether this chain runs the ${target} target is not known` };
+    }
+  }
+  log(`efs-deploy: the chain runs the ${target} target's opcodes (${probeOpcodes(target).join(", ")}, each executed once by eth_call)`);
+  return { inconclusive: null };
+}
+
+/** Why a network run (off a rehearsal) may not use this reviewed profile, or null. Deployable only when the profile
+ *  says so (`deployable`, with its note when false), and only where its factory is on the chain (`factory.presence`
+ *  "present"): until the registry takes its factory as a constructor value (docs/design/compat-targets.md section 9)
+ *  a Realm there could never be completed, so no flag (`--factory`, `--stop-after`) lets a run start. */
+export function networkRefusal(profile, { factory = null, stopAfter = null } = {}) {
+  const file = `chains/${profile.shortName}.json`;
+  if (profile.deployable !== true) return `${file} says deployable ${profile.deployable}${profile.notes?.deployable ? ` (${profile.notes.deployable})` : ""}`;
+  if (profile.factory?.presence !== "present") {
+    const flags = [factory !== null && factory !== undefined ? `--factory ${factory}` : null, stopAfter !== null && stopAfter !== undefined ? `--stop-after ${stopAfter}` : null].filter(Boolean);
+    return `${file} says its factory (${profile.factory?.name}) is ${profile.factory?.presence}, and this release's TypeRegistry admits rule instances only through that factory, so a deployment there could never be completed${flags.length ? `; ${flags.join(" and ")} do${flags.length === 1 ? "es" : ""} not change that` : ""}`;
+  }
+  return null;
+}
+
+/** The chain profiles a network deployment may name, as one line for a message: "sepolia (11155111), …". */
+const knownChains = () => { try { return loadChains().map((c) => `${c.shortName} (${c.chainId})`).join(", "); } catch { return chainNames().join(", "); } };
 /** Every JSON-RPC method the tool sends. Nothing that asks the node to sign, and no node admin method. */
 const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call",
@@ -119,8 +134,8 @@ const READ_METHODS = [
 ];
 const SEND_METHODS = [...READ_METHODS, "eth_sendRawTransaction"];
 const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
-/** The steps of the sample seed (the folder docs/ and its four files): --no-seed leaves them out. The root folder
- *  (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
+/** The steps of the sample seed (its four files, bound at the root directory): --no-seed leaves them out. The root
+ *  directory (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
 export const isSampleFile = (id) => id.startsWith("G22.") && id !== "G22.root";
 
 const fail = (code, message, exitCode = EXIT.FAILURE, details) => { throw new FixtureError(code, message, exitCode, details); };
@@ -221,7 +236,6 @@ export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
 function checkOptions(o, node = null) {
   const need = (k, flag) => { if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`); };
   need("rpc", "--rpc (or the EFS_DEPLOY_RPC variable)");
-  need("chainId", "--chain-id");
   need("realmSalt", "--realm-salt");
   if (!o.dryRun) need("out", "--out");
   let url;
@@ -240,14 +254,6 @@ function checkOptions(o, node = null) {
   if (!loopback && !o.dryRun && !o.live) {
     fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${whyNetwork}: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
-  // a network gets the committed artifacts/ set, each unit checked against release/release.json, so that the
-  // manifest's release digest is true of what was deployed; loopback keeps --artifacts, $EFS_ARTIFACTS_DIR or out/
-  let artifacts = o.artifacts;
-  if (!loopback) {
-    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? "artifacts";
-    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is made only from this checkout's committed artifacts/ directory, each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
-    artifacts = COMMITTED_ARTIFACTS;
-  }
   if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
   if (!loopback && o.verify === false) usage("BAD_OPTION", `--no-verify is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is always verified before its manifest is written. Nothing was sent. Leave --no-verify out.`);
   const int = (v, flag, { min = 0 } = {}) => {
@@ -260,37 +266,101 @@ function checkOptions(o, node = null) {
     if (!Number.isFinite(x) || x < min) usage("BAD_OPTION", `${flag} must be a number ≥ ${min} (got ${JSON.stringify(v)})`);
     return x;
   };
-  const chainId = int(o.chainId, "--chain-id", { min: 1 });
-  // this preview build goes to two networks only; anything else, Ethereum mainnet first of all, is refused before
-  // anything is fetched (eth_chainId must then answer the same id)
-  if (!loopback && !NETWORK_CHAINS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: this preview build deploys to a network only on Sepolia (11155111) and Humanode Testnet 5 (14853). ${untouched}`);
-  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a rehearsal only (a loopback RPC whose node is anvil or Hardhat); ${shownRpc(o.rpc)} ${whyNetwork}. Unset them. ${untouched}`);
   const given = (v) => v !== undefined && v !== null;
-  if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
+  // the chain profile (chains/*.json): named by --chain, else found by --chain-id. It replaces the tables this tool
+  // kept before (the networks it may deploy to, and what it knew of particular chains)
+  let profile = null;
+  if (given(o.chain)) {
+    try { profile = loadChain(String(o.chain)); } catch (e) { usage("BAD_OPTION", `--chain ${o.chain}: ${e.message}. ${untouched}`); }
+  }
+  if (!given(o.chainId) && !profile) usage("USAGE", "--chain NAME or --chain-id N is required");
+  const chainId = given(o.chainId) ? int(o.chainId, "--chain-id", { min: 1 }) : profile.chainId;
+  if (profile && profile.chainId !== chainId) usage("BAD_OPTION", `--chain ${o.chain} is chain ${profile.chainId} (${profile.file}), not --chain-id ${chainId}. ${untouched}`);
+  if (!profile) {
+    try { profile = chainById(chainId); } catch (e) { usage("BAD_OPTION", `the chain profiles in chains/ cannot be read: ${e.message}. ${untouched}`); }
+  }
+  // a deployment to a network goes only to a chain with a profile; anything else, Ethereum mainnet first of all, is
+  // refused before anything is fetched (eth_chainId must then answer the same id). realNetwork is a label: it is
+  // not read here or anywhere else
+  if (!loopback && !profile) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: a deployment to a network needs the chain's profile in chains/, and no profile names chain ${chainId} (the profiles: ${knownChains()}). ${untouched}`);
+  // off a rehearsal only a reviewed profile may be used: a file of this checkout's chains/ (a copy elsewhere could
+  // name any chain id, target or cap), that says it may be deployed to, and whose factory is there. Main allowed exactly
+  // two networks and refused every other here, before anything was fetched; these three keep it that strict. The
+  // factory rule holds until the registry takes its factory as a constructor value (docs/design/compat-targets.md
+  // section 9), whatever --factory or --stop-after say: a run that cannot finish must not start
+  if (!loopback && !isCommittedChain(profile.file)) usage("BAD_OPTION", `--chain ${o.chain} is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: ${profile.file} is not a file of this checkout's chains/ directory, and a deployment to a network uses only a reviewed profile there (${knownChains()}). A path to a profile elsewhere is for a rehearsal. ${untouched}`);
+  if (!loopback) {
+    const why = networkRefusal(profile, { factory: o.factory, stopAfter: o.stopAfter });
+    if (why) usage("BAD_OPTION", `chain ${chainId} (${profile.name}) is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: ${why}. ${untouched}`);
+  }
+  if (!loopback && (o.testKill || o.testNoDebug || (o.testEstimateCap !== undefined && o.testEstimateCap !== null))) usage("BAD_OPTION", `EFS_DEPLOY_TEST_KILL, EFS_DEPLOY_TEST_NO_DEBUG and EFS_DEPLOY_TEST_ESTIMATE_CAP are switches for the tests, on a rehearsal only (a loopback RPC whose node is anvil or Hardhat); ${shownRpc(o.rpc)} ${whyNetwork}. Unset them. ${untouched}`);
+  // off a rehearsal a flag may not contradict the profile: the profile is what was reviewed. On a rehearsal the flags
+  // override it (a fork of Testnet 5 priced as another schedule, say)
+  const against = (flag, value, fact, what) => {
+    if (!loopback && given(value) && value !== fact) usage("BAD_OPTION", `${flag} ${value} contradicts chains/${profile.shortName}.json, whose ${what} is ${fact}: on ${shownRpc(o.rpc)}, which ${whyNetwork}, the chain profile decides. Leave ${flag} out (or correct the profile, which is reviewed like code). ${untouched}`);
+  };
+  if (profile) {
+    against("--fee-schedule", o.feeSchedule, profile.schedule, "fee schedule");
+    against("--hardfork", o.hardfork, profile.hardfork, "hardfork");
+    if (o.fixedBaseFee && profile.feeModel.kind !== "fixedBaseFee") against("--fixed-base-fee", "given", "not given", `fee model ${profile.feeModel.kind}, so --fixed-base-fee`);
+    if (given(o.priorityFee) && profile.feeModel.kind === "fixedBaseFee") against("--priority-fee", o.priorityFee, "none", "fee model fixedBaseFee (no tip), so --priority-fee");
+  }
   if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
+  if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
   if (!/^0x[0-9a-fA-F]{64}$/.test(o.realmSalt)) usage("BAD_OPTION", `--realm-salt must be 0x + 64 hex digits (got ${JSON.stringify(o.realmSalt)})`);
-  const factory = o.factory ?? DEFAULTS.factory;
+  const factory = o.factory && o.factory !== "auto" ? o.factory : profile ? profile.factory.name : DEFAULTS.factory;
   if (factory !== "auto" && !FACTORIES[factory] && !/^0x[0-9a-fA-F]{40}$/.test(factory)) usage("BAD_OPTION", `--factory must be auto, ${Object.keys(FACTORIES).join(", ")} or an address (got ${JSON.stringify(factory)})`);
-  const feeSchedule = o.feeSchedule ?? DEFAULTS.feeSchedule;
-  if (!FEE_SCHEDULES[feeSchedule] && !GAS_SCHEDULES[feeSchedule]) usage("BAD_OPTION", `--fee-schedule must be one of ${[...new Set([...Object.keys(FEE_SCHEDULES), ...Object.keys(GAS_SCHEDULES)])].join(", ")} (got ${JSON.stringify(feeSchedule)})`);
-  if (o.fixedBaseFee && o.priorityFee !== undefined) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
+  const feeSchedule = o.feeSchedule ?? profile?.schedule ?? DEFAULTS.feeSchedule;
+  if (!GAS_SCHEDULES[feeSchedule]) usage("BAD_OPTION", `--fee-schedule must be one of ${Object.keys(GAS_SCHEDULES).join(", ")} (got ${JSON.stringify(feeSchedule)})`);
+  const ownSchedule = profile !== null && feeSchedule === profile.schedule;
+  const fixedFlag = o.fixedBaseFee !== undefined && o.fixedBaseFee !== null && o.fixedBaseFee !== false;
+  const fixed = fixedFlag || (ownSchedule && profile.feeModel.kind === "fixedBaseFee" && !given(o.priorityFee));
+  if (fixedFlag && o.priorityFee !== undefined) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
   // --fixed-base-fee alone, or with the fee the operator believes the chain has, in wei
   let statedBaseFee = null;
-  if (o.fixedBaseFee !== undefined && o.fixedBaseFee !== null && o.fixedBaseFee !== false && o.fixedBaseFee !== true) {
+  if (fixedFlag && o.fixedBaseFee !== true) {
     if (!/^[0-9]+$/.test(String(o.fixedBaseFee))) usage("BAD_OPTION", `--fixed-base-fee takes no value or a fee in wei (got ${JSON.stringify(o.fixedBaseFee)})`);
     statedBaseFee = BigInt(o.fixedBaseFee);
   }
-  const known = CHAIN_RULES[chainId] ?? null;
-  const txGasCap = given(o.txGasCap) ? int(o.txGasCap, "--tx-gas-cap", { min: 21000 }) : DEFAULT_TX_GAS_CAP[feeSchedule] ?? null;
-  const txGasCeiling = given(o.txGasCeiling) ? int(o.txGasCeiling, "--tx-gas-ceiling", { min: 21000 }) : known?.txGasCeiling ?? null;
+  // the cap: --tx-gas-cap, else the profile's when the run prices the profile's schedule, else the schedule's
+  // protocol cap (EIP-7825's 2^24 on prague and amsterdam; none on shanghai)
+  const capOfProfile = ownSchedule ? profile.txGasCap.cap : null;
+  const txGasCap = given(o.txGasCap) ? int(o.txGasCap, "--tx-gas-cap", { min: 21000 }) : capOfProfile ?? GAS_SCHEDULES[feeSchedule].txGasCap;
+  const txGasCapSource = given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : capOfProfile !== null ? `chains/${profile.shortName}.json` : `the protocol cap of the ${feeSchedule} schedule`;
+  const chainCap = profile?.txGasCap ?? null;
+  if (!loopback && chainCap?.protocol && txGasCap !== null && txGasCap > chainCap.cap) usage("BAD_OPTION", `--tx-gas-cap ${n(txGasCap)} is above ${profile.name}'s protocol cap ${n(chainCap.cap)} (EIP-7825): every node refuses such a transaction. ${untouched}`);
+  const txGasCeiling = given(o.txGasCeiling) ? int(o.txGasCeiling, "--tx-gas-ceiling", { min: 21000 }) : chainCap?.toolCeiling ?? null;
+  // the ceiling may be raised, never past what the chain itself accepts (the profile's chainLimit), off a rehearsal
+  if (!loopback && given(o.txGasCeiling) && chainCap?.chainLimit && txGasCeiling > chainCap.chainLimit) usage("BAD_OPTION", `--tx-gas-ceiling ${n(txGasCeiling)} is above ${profile.name}'s own per-transaction limit ${n(chainCap.chainLimit)} (chains/${profile.shortName}.json txGasCap.chainLimit): the chain refuses such a transaction. ${untouched}`);
   if (txGasCeiling !== null && txGasCap !== null && txGasCap > txGasCeiling) {
-    usage("BAD_OPTION", `--tx-gas-cap ${n(txGasCap)} is above the ceiling ${n(txGasCeiling)} (${given(o.txGasCeiling) ? "--tx-gas-ceiling" : `this tool's ceiling on ${known.name}: the chain refuses above ${n(known.txGasLimit)}, and nothing above ${n(known.txGasCeiling)} is planned until a real transaction has proved inclusion; --tx-gas-ceiling raises it`}). Nothing was sent.`);
+    usage("BAD_OPTION", `--tx-gas-cap ${n(txGasCap)} is above the ceiling ${n(txGasCeiling)} (${given(o.txGasCeiling) ? "--tx-gas-ceiling" : `this tool's ceiling on ${profile.name} (chains/${profile.shortName}.json txGasCap.toolCeiling)${chainCap.chainLimit ? `: the chain refuses above ${n(chainCap.chainLimit)}` : ""}, and nothing above ${n(txGasCeiling)} is planned until a real transaction has proved inclusion; --tx-gas-ceiling raises it`}). Nothing was sent.`);
   }
-  if (known && txGasCap === null) usage("BAD_OPTION", `${known.name}: --tx-gas-cap is required (at most ${n(known.txGasCeiling)}): the node does not refuse an over-size estimate, so the tool must hold the limit itself`);
+  if (txGasCap === null) usage("BAD_OPTION", `${profile ? `${profile.name}: ` : ""}--tx-gas-cap is required: the ${feeSchedule} schedule has no protocol cap${profile ? ` and chains/${profile.shortName}.json names none${chainCap.toolCeiling ? ` (at most ${n(chainCap.toolCeiling)})` : ""}` : ""}, and the node is not trusted to refuse an over-size estimate, so the tool must hold the limit itself`);
+  // the artifact set: off a rehearsal, the committed release artifacts of the profile's target (artifacts/<target>/),
+  // each unit checked against release/release.json, so that the manifest's release digest is true of what was
+  // deployed; a rehearsal keeps --artifacts, $EFS_ARTIFACTS_DIR, else the build of the profile's target (out/ when
+  // there is no profile). Either way a set built for another target than the profile's is refused
+  let artifacts = o.artifacts;
+  if (!loopback) {
+    const committed = committedArtifacts(profile.target);
+    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? committed;
+    if (resolve(REPO_ROOT, chosen) !== committed) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is made only from this checkout's committed ${artifactsDirOf(profile.target)}/ directory (the ${profile.target} target of chains/${profile.shortName}.json), each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
+    artifacts = committed;
+  } else if (!given(artifacts) && !process.env.EFS_ARTIFACTS_DIR && profile) artifacts = join(REPO_ROOT, outOf(profile.target));
+  let artifactTarget = null;
+  const artifactDir = artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? null;
+  if (artifactDir !== null && existsSync(resolve(REPO_ROOT, artifactDir))) artifactTarget = artifactTargetOf(artifactDir);
+  if (profile && artifactTarget !== profile.target && (!loopback || artifactTarget !== null)) {
+    usage("ARTIFACT_TARGET", `${artifactDir ?? "the artifact set"} ${artifactTarget === null ? "does not say which target it was built for" : `was built for the ${artifactTarget} target`}, and chains/${profile.shortName}.json runs the ${profile.target} target: its bytes ${artifactTarget === "prague" && profile.target === "shanghai" ? "use opcodes the chain does not have" : "are not the ones this chain is deployed with"}. ${untouched} ${loopback ? `Build the ${profile.target} target (${outOf(profile.target)}/) or pass its --artifacts.` : `Regenerate ${artifactsDirOf(profile.target)}/ (tools/README.md).`}`);
+  }
+  // the gas-model pair: a combination that is not one of the measured pairs (tools/targets.mjs PAIRS) is a local
+  // rehearsal only; no manifest or gas table ever names it as a pair
+  const target = profile?.target ?? artifactTarget;
+  if (!loopback && !PAIRS[pairKey(target ?? "?", feeSchedule)]) usage("UNMEASURED_PAIR", `target ${target ?? "(unknown)"} on the ${feeSchedule} schedule is not a measured pair (${Object.keys(PAIRS).join(", ")}); a network deployment runs only a measured pair (chains/<name>.json names one)`);
   return {
-    ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, factory, feeSchedule, hardfork: o.hardfork ?? feeSchedule, known,
-    owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
-    fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource: given(o.txGasCap) ? "--tx-gas-cap" : txGasCap === null ? null : `the default for --fee-schedule ${feeSchedule}`,
+    ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, factory, feeSchedule, hardfork: o.hardfork ?? (ownSchedule ? profile.hardfork : feeSchedule), profile,
+    target, owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
+    fixedBaseFee: fixed, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
     feeMultiplier: o.feeMultiplier === undefined ? DEFAULTS.feeMultiplier : num(o.feeMultiplier, "--fee-multiplier", { min: 1 }),
     priorityFee: o.priorityFee === undefined ? null : BigInt(int(o.priorityFee, "--priority-fee")),
@@ -305,20 +375,12 @@ function checkOptions(o, node = null) {
 
 /** The CREATE2 factory this deployment goes through, found on the chain. Its runtime code hash is compared with the
  *  pinned value (tools/deploy-plan.mjs FACTORIES) before anything else happens; the tool never creates a factory. */
-export async function findFactory(rpc, choice, { known = null, log = () => {} } = {}) {
+export async function findFactory(rpc, choice, { profile = null, log = () => {} } = {}) {
   const at = async (f) => {
     const code = await rpc.call("eth_getCode", [f.address, "latest"]);
     return { ...f, present: code !== "0x", runtimeCodehash: code === "0x" ? null : keccak256(code), pinnedRuntimeCodehash: f.runtimeCodehash, runtimeBytes: size(code) };
   };
   const wrong = (f) => fail("FACTORY_CODE", `the factory at ${f.address} (${f.kind}) holds ${f.runtimeBytes} bytes of code with hash ${f.runtimeCodehash}; the pinned runtime hashes to ${f.pinnedRuntimeCodehash}. Nothing was sent.`, EXIT.FAILURE, { factory: f });
-  if (choice === "auto" && known?.factory) {
-    // a chain where `auto` is ruled: the factory its sibling chain also has
-    const found = await at(factoryOf(known.factory));
-    log(`efs-deploy: ${known.name}: --factory auto names the ${known.factory} factory here, the one both Humanode chains have (Arachnid's proxy is ${known.arachnid} on this chain and ${known.arachnid === "present" ? "absent" : "present"} on ${known.sibling}). This build's registry admits rule instances only through Arachnid's proxy, so the ${known.factory} factory is refused before anything is sent. With this build, Humanode Testnet 5 needs --factory arachnid, and Humanode mainnet cannot be deployed at all.`);
-    if (!found.present) fail("FACTORY_MISSING", `${known.name}: the ${known.factory} factory ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
-    if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
-    return { ...found, selection: `auto (${known.name}: ${known.factory})` };
-  }
   if (choice === "auto") {
     const seen = [];
     for (const f of [FACTORIES.arachnid, FACTORIES.safe]) {
@@ -331,10 +393,11 @@ export async function findFactory(rpc, choice, { known = null, log = () => {} } 
     fail("FACTORY_MISSING", `no CREATE2 factory on this chain: neither Arachnid's proxy (${FACTORIES.arachnid.address}) nor the Safe singleton factory (${FACTORIES.safe.address}) holds code. Arachnid's is created by a presigned transaction that offers 100 gwei a gas, so it can be mined only where the base fee is at or below that; Safe's is created per chain by Safe (github.com/safe-global/safe-singleton-factory). Nothing was sent.`, EXIT.FAILURE, { seen });
   }
   const found = await at(factoryOf(choice));
-  if (known?.factory && found.kind !== known.factory) log(`efs-deploy: NOTE: ${known.name}: --factory ${choice}. Addresses created through it cannot be reproduced on ${known.sibling} unless that chain has the same factory (Arachnid's proxy is ${known.arachnid} here). With this build that is expected: the registry admits rule instances only through Arachnid's proxy.`);
-  if (!found.present) fail("FACTORY_MISSING", `--factory ${choice}: ${found.address} holds no code on this chain. Nothing was sent.`, EXIT.FAILURE, { factory: found });
+  const fromProfile = profile !== null && choice === profile.factory.name;
+  if (profile && !fromProfile) log(`efs-deploy: NOTE: ${profile.name}: --factory ${choice}, not the ${profile.factory.name} factory chains/${profile.shortName}.json names; the addresses differ from a deployment through that one.`);
+  if (!found.present) fail("FACTORY_MISSING", `${fromProfile ? `chains/${profile.shortName}.json names the ${choice} factory, but` : `--factory ${choice}:`} ${found.address} holds no code on this chain${fromProfile && profile.factory.presence !== "present" ? ` (the profile says its presence is ${profile.factory.presence})` : ""}. Nothing was sent.`, EXIT.FAILURE, { factory: found });
   if (found.runtimeCodehash !== found.pinnedRuntimeCodehash) wrong(found);
-  return { ...found, selection: choice };
+  return { ...found, selection: fromProfile ? `chains/${profile.shortName}.json` : choice };
 }
 
 // ---- fees ----------------------------------------------------------------------------------------------------------
@@ -516,10 +579,12 @@ export function keyReferenceToRelease(reference, releaseDigest) {
   if (why === null) return reference;
   return { ...reference, split: new Map(), splitRefused: why };
 }
-/** The per-step reference a schedule is estimated from when --gas-reference is not given: prague and shanghai the
- *  fixture's receipts in gas/report.json; amsterdam deploy/gas-amsterdam.json, the gas table of the deployer's run
- *  on a fork of Sepolia under --hardfork amsterdam, with each step's state and execution gas. */
-export const REFERENCE_BY_SCHEDULE = { prague: "gas/report.json", amsterdam: "deploy/gas-amsterdam.json" };
+/** The per-step reference a (target, schedule) pair is estimated from when --gas-reference is not given: the pair's
+ *  `reference` in tools/targets.mjs PAIRS (prague/prague the fixture's receipts in gas/report.json; prague/amsterdam
+ *  deploy/gas-amsterdam.json, the gas table of the deployer's run on a fork of Sepolia under --hardfork amsterdam,
+ *  with each step's state and execution gas; shanghai/shanghai deploy/gas-shanghai.json). A pair that is not measured
+ *  falls back to prague/prague's, which the estimate then calls weak. */
+export const referenceOf = (pair) => (PAIRS[pair] ?? PAIRS["prague/prague"]).reference;
 
 /** The cap a node put on eth_estimateGas, from its refusal. The wordings seen or documented: publicnode's Sepolia
  *  backends `{"code": -32003, "message": "out of gas: gas required exceeds: 50000000"}`; Geth, Erigon, Nethermind
@@ -852,11 +917,18 @@ export async function deploy(options = {}) {
     log(`efs-deploy: NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
   }
 
+  // 1b. on a network, the chain runs the target's opcodes: each is executed once by eth_call (a creation, no `to`)
+  const targetProbe = o.rehearsal ? { inconclusive: null } : await probeTarget(rpc, o.profile.target, { rpc: shownRpc(o.rpc), log });
+  if (targetProbe.inconclusive) {
+    if (!o.dryRun) fail("TARGET_PROBE", `${targetProbe.inconclusive}. Nothing was sent. Use another endpoint.`);
+    log(`efs-deploy: WOULD STOP: ${targetProbe.inconclusive}`);
+  }
+
   // 2. the factory, by its pinned runtime code hash
-  const factory = await findFactory(rpc, o.factory, { known: o.known, log });
+  const factory = await findFactory(rpc, o.factory, { profile: o.profile, log });
 
   // 3. the plan: every address follows from the factory, the chain id, the salt, the owner and the artifacts
-  const like = GAS_SCHEDULES[o.feeSchedule] ? o.feeSchedule : FEE_SCHEDULES[o.feeSchedule].like;
+  const like = o.feeSchedule;
   const planOptions = key === null ? { key: null, owner, factory: factory.address, floorSchedule: like } : { key, factory: factory.address, floorSchedule: like };
   let plan;
   try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
@@ -878,9 +950,12 @@ export async function deploy(options = {}) {
     fail("FACTORY_REGISTRY", `this build's TypeRegistry admits NATIVE rule instances only at CREATE2(${registry.admitted.join(" or ") || "an address this tool does not know"}, 0, initcode): TypeRegistry.FACTORY is a constant of the contract. The factory chosen here is ${factory.kind} ${factory.address} (${factory.selection}). Every contract could be created through it, but each of the ${plan.profile.length} registrations (step G21) would revert E_INSTANCE, after the steps before them were paid for. Nothing was sent.${arachnid === null ? "" : ` Arachnid's proxy ${FACTORIES.arachnid.address} ${arachnid === "0x" ? "holds no code on this chain: this build cannot register its Types here" : "holds code on this chain: use --factory arachnid"}.`} --stop-after ${plan.steps[plan.steps.findIndex((s) => s.id.startsWith("G21.")) - 1].id} runs every step before the first registration.`, EXIT.FAILURE, { factory, registry });
   }
   if (!registry.admitsPlanFactory) log(`efs-deploy: WARNING: this build's TypeRegistry cannot register Types created through ${factory.kind} ${factory.address}; this run stops at ${o.stopAfter}, before the first registration, and can never be completed into a Realm with Types.`);
-  const relPath = join(plan.local.repoRoot, "release/release.json");
-  const relSchedules = existsSync(relPath) ? JSON.parse(readFileSync(relPath, "utf8")).gasModel?.schedules ?? {} : {};
-  const gasModelSchedule = relSchedules[o.feeSchedule] ? o.feeSchedule : like;
+  // the gas-model profile that prices this run: "<target>/<schedule>" (gas/model.json efs-gas-model/3), the target the
+  // profile names, else the artifact set's own, else the default. Only a measured pair is a key; any other combination
+  // (a loopback rehearsal: checkOptions refuses it elsewhere) is written as target and schedule, with pair null
+  const target = o.target ?? DEFAULT_TARGET;
+  const pair = PAIRS[pairKey(target, o.feeSchedule)] ? pairKey(target, o.feeSchedule) : null;
+  const pairNote = pair ? null : `${target} on the ${o.feeSchedule} schedule is not a measured pair (tools/targets.mjs PAIRS): no gas-model profile prices it; a local rehearsal only`;
 
   // 4. the chain's rules and fee, the signer's balance, the estimate
   const fees = await feeReader(rpc, o);
@@ -890,7 +965,7 @@ export async function deploy(options = {}) {
   const balance = BigInt(await rpc.call("eth_getBalance", [owner, "latest"]));
   const nonceLatest = Number(await rpc.call("eth_getTransactionCount", [owner, "latest"]));
   const reference = (() => {
-    const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, REFERENCE_BY_SCHEDULE[like] ?? REFERENCE_BY_SCHEDULE.prague);
+    const path = o.gasReference ? resolve(o.gasReference) : join(plan.local.repoRoot, referenceOf(pair));
     if (!existsSync(path)) { if (o.gasReference) usage("BAD_OPTION", `--gas-reference ${path} does not exist`); return null; }
     try { return keyReferenceToRelease(readReference(path, plan), releaseDigest); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
   })();
@@ -920,22 +995,22 @@ export async function deploy(options = {}) {
   const summary = {
     rpc: shownRpc(o.rpc), loopback: o.loopbackHost, rehearsal: o.rehearsal, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
-    hardfork: o.hardfork, gasModelSchedule, txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
+    target, hardfork: o.hardfork, feeSchedule: o.feeSchedule, pair, ...(pairNote ? { pairNote } : {}), txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
     seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
-    wouldStop: [],
+    wouldStop: targetProbe.inconclusive ? ["TARGET_PROBE"] : [],
     estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), requiredBalanceWei: required.toString(), reference: estimate.reference, weak: estimate.weak },
   };
-  log(`efs-deploy: chain ${o.chainId}${o.known ? ` (${o.known.name})` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
+  log(`efs-deploy: chain ${o.chainId}${o.profile ? ` (${o.profile.name}, chains/${o.profile.shortName}.json)` : ""} at ${summary.rpc}${client ? ` (${client})` : ""}, block ${fees.first.number}, block gas limit ${n(blockGasLimit)}${o.txGasCap ? `, tx gas cap ${n(o.txGasCap)} (${o.txGasCapSource}${o.txGasCeiling ? `; ceiling ${n(o.txGasCeiling)}` : ""})` : ", no tx gas cap"}`);
   log(`efs-deploy: factory ${factory.kind} ${factory.address} (${factory.selection}), runtime code hash ${factory.runtimeCodehash} = pinned`);
   log(`efs-deploy: owner and signer ${owner}${key === null ? " (no key: a dry run for this owner)" : ""}, balance ${eth(balance)}, nonce ${nonceLatest}`);
   log(`efs-deploy: plan ${planDoc.planHash} from ${plan.local.artifacts.dir} (${plan.local.artifacts.mode}): ${plan.steps.length} steps, ledger ${plan.addresses.ledgerProxy}, realm ${plan.realm.realmId}; this run: ${runSteps.length - 1} steps${o.seed ? "" : " (--no-seed: the root folder only, no sample files)"}${partial ? `, stopping after ${o.stopAfter}` : ""}`);
   if (key === null) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
   log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
-  log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}${gasModelSchedule !== o.feeSchedule ? ` (priced like ${gasModelSchedule})` : ""}`);
+  log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}, target ${o.target ?? `unknown (${DEFAULT_TARGET} assumed)`}: gas-model profile ${pair ?? `none (${pairNote})`}`);
   log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (at ${gwei(fees.start.ceiling)}, the most a transaction offers, × 1.25)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
   if (fees.start.mode === "eip1559") log(`efs-deploy: tip ${fees.start.tip} wei (${gwei(fees.start.tip)}) a gas, from ${fees.tipSource}; every transaction offers it. The cost above is at base fee + tip; a funds check per transaction asks for its gas limit × maxFeePerGas`);
-  const feeNote = fees.start.mode !== "fixed-base-fee" ? null : o.known?.feeNote ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
+  const feeNote = fees.start.mode !== "fixed-base-fee" ? null : (o.profile?.feeModel.kind === "fixedBaseFee" ? o.profile.notes.feeModel : null) ?? "a fixed base fee is a constant of the chain that can change at an upgrade: this total moves with it";
   if (feeNote) log(`efs-deploy: ${feeNote}`);
   if (preflight) {
     log(`efs-deploy: state gas before each send: ${preflight.traceCall ? "the node simulates each call (debug_traceCall prestateTracer)" : `the node does not serve debug_traceCall: ${preflight.reference ? `the measured split in ${preflight.reference}` : `no reference with a measured split${preflight.splitRefused ? ` (the reference's split is not used: ${preflight.splitRefused})` : ""}`}`}`);
@@ -1274,10 +1349,10 @@ export async function deploy(options = {}) {
     const signer = { signerCapable: accounts.length > 0, accounts: accounts.length, signing: "local (eth_sendRawTransaction)", unsignedSend: "not probed" };
     const head = await rpc.call("eth_getBlockByNumber", ["latest", false]);
     const chain = {
-      hardfork: o.hardfork, feeSchedule: o.feeSchedule, gasModelSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null,
+      target, hardfork: o.hardfork, feeSchedule: o.feeSchedule, pair, ...(pairNote ? { pairNote } : {}), txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null,
       txGasCapRule: o.txGasCap === null ? null : reservoir
         ? `${o.txGasCapSource}; EIP-8037: the cap bounds execution gas only, and a gas limit above it holds a state-gas reservoir, so the deployer sized each limit from eth_estimateGas without clamping it at the cap; it did not probe the chain`
-        : `${o.txGasCapSource}; the deployer signed nothing above it and did not probe the chain${o.known ? ` (${o.known.name} refuses a transaction above ${n(o.known.txGasLimit)} gas)` : ""}`,
+        : `${o.txGasCapSource}; the deployer signed nothing above it and did not probe the chain${o.profile?.txGasCap.chainLimit ? ` (${o.profile.name} refuses a transaction above ${n(o.profile.txGasCap.chainLimit)} gas)` : ""}`,
       blockGasLimit: Number(head.gasLimit), atBlock: Number(head.number), snapshot: "taken when the deployment finished; read live values from the chain",
       // what the chain reported when this run started; a fixed base fee changes only by an upgrade of the chain
       ...(o.fixedBaseFee ? { baseFee: { fixed: fees.start.baseFee.toString() } } : {}),
@@ -1304,8 +1379,8 @@ export async function deploy(options = {}) {
       fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not say (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`);
     }
     const expected = expectedDocument(plan, deployment);
-    const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-1.schema.json");
-    if (schemaErrors.length) fail("MANIFEST", `the deployment manifest does not validate against schemas/efs-deployment-1.schema.json: ${schemaErrors.join("; ")}`);
+    const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-2.schema.json");
+    if (schemaErrors.length) fail("MANIFEST", `the deployment manifest does not validate against schemas/efs-deployment-2.schema.json: ${schemaErrors.join("; ")}`);
     // an older verified manifest in --out no longer describes this run until this one is verified
     for (const p of Object.values(final)) rmSync(p, { force: true });
     writeFileSync(unverified.manifest, toJSON(deployment));
@@ -1315,7 +1390,7 @@ export async function deploy(options = {}) {
       const v = await verifyChain({
         name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
         docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
-        probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelSchedule, planFile: paths.plan, seed: o.seed,
+        probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelPair: pair, planFile: paths.plan, seed: o.seed,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
       });
       verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
@@ -1541,7 +1616,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
   const doc = {
     schema: GAS_TABLE_SCHEMA, releaseDigest: summary.releaseDigest ?? null, chainId: j.chainId, planHash: j.planHash, factory: j.factory, owner: j.owner,
     measuredAt: { client: summary.client ?? null, firstBlock: summary.atBlock, chainId: j.chainId, hardfork: o.hardfork },
-    chain: { feeSchedule: o.feeSchedule, hardfork: o.hardfork, txGasCap: o.txGasCap, blockGasLimit: summary.blockGasLimit, gasLimitRule: summary.gasLimitRule },
+    chain: { target: o.target ?? DEFAULT_TARGET, feeSchedule: o.feeSchedule, ...(PAIRS[pairKey(o.target ?? DEFAULT_TARGET, o.feeSchedule)] ? { pair: pairKey(o.target ?? DEFAULT_TARGET, o.feeSchedule) } : { pair: null, pairNote: "not a measured pair (tools/targets.mjs PAIRS): a local rehearsal only" }), hardfork: o.hardfork, txGasCap: o.txGasCap, blockGasLimit: summary.blockGasLimit, gasLimitRule: summary.gasLimitRule },
     fee: { ...j.fee, note: "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice" },
     runs: j.runs.length, wallMs, totals, steps,
   };
@@ -1573,14 +1648,20 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["rpc", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
+const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
 const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
-const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-id N --realm-salt 0x… --out DIR [options]
+const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain NAME --realm-salt 0x… --out DIR [options]
   --rpc URL                  the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable (a provider URL carries an API
-                             key: keep it out of shell history). Not loopback: only --chain-id 11155111 (Sepolia) or
-                             14853 (Humanode Testnet 5), checked before anything is fetched
+                             key: keep it out of shell history). Not loopback: only a chain with a profile in chains/,
+                             checked before anything is fetched
+  --chain NAME|FILE          the chain profile: chains/NAME.json, or a path to a profile file. It gives the target
+                             (and so artifacts/<target>/), the fee schedule, the hardfork, the fee model, the cap and
+                             the factory; off loopback a flag that contradicts it is refused, on loopback flags
+                             override it
+  --chain-id N               the chain id (default: the profile's); without --chain, the profile naming this id is
+                             used when there is one. eth_chainId must answer it
                              "Loopback" below is a rehearsal: a loopback host whose node answers
                              web3_clientVersion as anvil or Hardhat; any other node there gets the network rules
   --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
@@ -1589,18 +1670,19 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --key-file PATH            the signing key, in a file only its owner can read (mode 600), kept outside this
                              repository (refused inside it unless git ignores it). Else the EFS_DEPLOY_KEY variable,
                              for CI or a secrets manager; do not type it (it lands in shell history)
-  --factory auto|arachnid|safe|0x…     default auto: Arachnid's proxy when it is on the chain, else Safe's.
-                             With this build, Humanode Testnet 5 (14853) needs --factory arachnid. There auto names
-                             the Safe factory, which is refused before anything is sent until the registry takes its
-                             factory as a constructor value. Humanode mainnet (5234) has no Arachnid proxy and cannot
-                             be deployed with this build at all.
-  --fee-schedule prague|amsterdam|shanghai   default prague        --hardfork NAME   default: the fee schedule's name
-  --tx-gas-cap N             the per-transaction cap (default 16,777,216; 30,000,000 with --fee-schedule shanghai).
+  --factory auto|arachnid|safe|0x…     default: the profile's factory; without a profile auto, Arachnid's proxy
+                             when it is on the chain, else Safe's. This build's registry admits rule instances only
+                             through Arachnid's proxy, so any other factory is refused before anything is sent
+                             (FACTORY_REGISTRY); a chain without Arachnid's proxy cannot be deployed with this build.
+  --fee-schedule prague|amsterdam|shanghai   default: the profile's, else prague
+  --hardfork NAME            default: the profile's, else the fee schedule's name
+  --tx-gas-cap N             the per-transaction cap (default: the profile's cap, else the schedule's protocol cap,
+                             16,777,216 on prague and amsterdam; shanghai has none, so it is then required).
                              prague and shanghai: no transaction's gas limit is above it; the tool holds this itself
                              and never trusts the node to refuse. amsterdam: it bounds execution gas only (EIP-8037):
                              a limit is eth_estimateGas × margin, never clamped at it, at most the block gas limit
-  --tx-gas-ceiling N         a sanity check: --tx-gas-cap may not be above it. Humanode refuses a transaction above
-                             52,000,000 gas; on its two chains the ceiling is 48,000,000 unless this raises it
+  --tx-gas-ceiling N         a sanity check: --tx-gas-cap may not be above it (default: the profile's
+                             txGasCap.toolCeiling, below the chain's own limit)
   --gas-margin 1.25          gas limit = eth_estimateGas × margin, or the cap when that is lower and the bare estimate
                              fits; a step whose estimate is above the cap or the block gas limit is not sent
   --fee-multiplier 2         maxFeePerGas = base fee × multiplier + tip
@@ -1608,8 +1690,8 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              1000000000, suits Sepolia); on loopback the node's eth_maxPriorityFeePerGas, else 0
   --fixed-base-fee [WEI]     the base fee is a constant of the chain, changed only by an upgrade: the chain's current
                              base fee is read and offered with no tip (the larger of it and WEI, when WEI is given).
-                             Humanode's has been 10,000, 4,300,000 and, since late October 2026, 715,000 gwei, so a
-                             total cost can move by a large factor at any runtime upgrade.
+                             The default on a profile whose fee model is fixedBaseFee; refused off loopback on any
+                             other. A total cost can move by a large factor at any runtime upgrade.
   --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
   --size-from-reference      on a node that refuses to estimate above a cap (publicnode's Sepolia: 50,000,000): send a
                              step it will not estimate with its limit from the measured reference of this release,
@@ -1618,12 +1700,16 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --accept-weak-estimate     off loopback, a weak estimate (steps counted at their lower bound, a reference of
                              another schedule or release) is refused unless this is given
   --gas-reference FILE       per-step gas of an earlier run, for the estimate and, on amsterdam, each call's
-                             state gas where the node has no debug_traceCall (default by schedule:
-                             deploy/gas-amsterdam.json on amsterdam, gas/report.json otherwise)
-  --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else out/ of this checkout. Any other RPC: only the
-                             committed artifacts/ of this checkout (the default there), each unit checked against
-                             release/release.json; another directory is refused before anything is fetched
-  --seed | --no-seed         publish the sample files under docs/ (default --seed); the root folder is always published
+                             state gas where the node has no debug_traceCall (default by target and schedule, the
+                             pair's reference in tools/targets.mjs: gas/report.json, deploy/gas-amsterdam.json,
+                             deploy/gas-shanghai.json)
+  --artifacts DIR            loopback: default $EFS_ARTIFACTS_DIR, else the build of the profile's target (out/,
+                             out/shanghai), else out/. Any other RPC: only the committed artifacts/<target>/ of this
+                             checkout (the default there), each unit checked against release/release.json; another
+                             directory is refused before anything is fetched. A set built for another target than
+                             the profile's is refused (ARTIFACT_TARGET)
+  --seed | --no-seed         publish the four sample files at the root directory (default --seed); the root
+                             directory is always published
   --stop-after STEP          stop after this plan step (no manifest, no verify); --resume continues
   --resume                   continue the journal in --out               --dry-run   read the chain, send nothing
   --replace                  with --resume: a transaction left pending (NOT_MINED) is not waited for; its step is
@@ -1669,7 +1755,7 @@ async function main() {
     delete process.env.EFS_DEPLOY_KEY;
     delete process.env.EFS_DEPLOY_RPC;
     const result = await deploy({
-      env, rpc, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
+      env, rpc, chain: o.chain, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
       receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,

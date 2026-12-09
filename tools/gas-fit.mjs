@@ -26,7 +26,8 @@ export function allGasOverBoundPercent(v, limitPercent, freshSlotStateGas) {
 export function overBound(profiles, { limitPercent, freshSlotStateGas, underOnlyStates = [] }) {
   const out = [];
   for (const [name, p] of Object.entries(profiles)) {
-    const amsterdam = name === "amsterdam";
+    // a profile is keyed "<target>/<schedule>" (gas/model.json efs-gas-model/3); the schedule decides what the cap counts
+    const amsterdam = (name.includes("/") ? name.split("/")[1] : name) === "amsterdam";
     for (const k of ["maxUnderErrorPercent", "maxUnderExecutionErrorPercent", ...(amsterdam ? ["maxOverExecutionErrorPercent"] : ["maxOverErrorPercent"])]) {
       if (p[k] !== undefined && p[k] > limitPercent) out.push(`${name} ${k} ${p[k]}% exceeds ${limitPercent}%`);
     }
@@ -47,4 +48,28 @@ export function overBound(profiles, { limitPercent, freshSlotStateGas, underOnly
     }
   }
   return out;
+}
+
+/** `targetDelta`: the shanghai/shanghai row minus the prague/prague row, per publication both measured (frame gas, the
+ *  gas a transaction pays, and kernel frame gas, the kernel's own share): min, median, max and the worst row, in gas
+ *  and in percent of the prague/prague row. `measured: false` (and no statistics) when either pair was not measured. */
+export function targetDeltaOf(profiles, from = "prague/prague", to = "shanghai/shanghai") {
+  const note = `${to} row − ${from} row, per measured publication: what the shanghai target's bytes cost above the default target's, each under its own identity schedule. prague and shanghai price every opcode the shanghai bytes use alike, so the difference is the compiler's and the port's (copy loops for MCOPY, a storage slot for the transient publication lock). A planner never uses one pair's constants for another: each pair has its own profile.`;
+  if (!profiles[from] || !profiles[to]) return { from, to, note, measured: false };
+  const by = Object.fromEntries(profiles[from].rows.map((r) => [r.key, r]));
+  const stats = (field) => {
+    const d = profiles[to].rows.filter((r) => by[r.key] && Number.isFinite(r[field]) && Number.isFinite(by[r.key][field]) && by[r.key][field] !== 0)
+      .map((r) => ({ key: r.key, gas: r[field] - by[r.key][field], percent: ((r[field] - by[r.key][field]) / by[r.key][field]) * 100 }));
+    assert.ok(d.length, `targetDelta: no row both ${from} and ${to} measured with ${field}`);
+    const sorted = d.map((x) => x.gas).sort((a, b) => a - b);
+    const pick = (f, cmp) => d.reduce((a, b) => (cmp(f(b), f(a)) ? b : a));
+    const max = pick((x) => x.gas, (a, b) => a > b);
+    const min = pick((x) => x.gas, (a, b) => a < b);
+    const worst = pick((x) => Math.abs(x.percent), (a, b) => a > b);
+    return {
+      rows: d.length, minGas: min.gas, minRow: min.key, medianGas: sorted[(sorted.length - 1) >> 1], maxGas: max.gas, maxRow: max.key,
+      worstPercent: Number(worst.percent.toFixed(3)), worstPercentRow: worst.key,
+    };
+  };
+  return { from, to, note, measured: true, frameGas: stats("frameGas"), kernelFrameGas: stats("kernelFrameGas") };
 }

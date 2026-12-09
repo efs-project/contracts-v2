@@ -41,7 +41,9 @@ import { fileURLToPath } from "node:url";
 import { concat, createPublicClient, custom, decodeErrorResult, decodeFunctionResult, defineChain, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, size, stringToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ACTION, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, UNITS, artifact, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
-import { COMMITTED_ARTIFACTS, DEFAULT_TX_GAS_CAP, EIP7825_CAP, LIVE_FLAG, REFERENCE_BY_SCHEDULE, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
+import { chainById } from "./chains.mjs";
+import { EIP7825_CAP, LIVE_FLAG, committedArtifacts, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, referenceOf, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
+import { TARGETS, artifactTargetOf, artifactsDirOf, pairKey } from "./targets.mjs";
 import { EXIT, FixtureError, rpcClient } from "./efs-fixture.mjs";
 
 const ZERO = pad("0x", { size: 32 });
@@ -58,8 +60,8 @@ const ORDER = Object.keys(SWAPPABLE);
 /** The one network this command sends to (an RPC that is not a local anvil or Hardhat node). A rehearsal takes any
  *  chain id. */
 export const UPGRADE_NETWORKS = { 11155111: "Sepolia" };
-/** The step of the schedule's gas reference (tools/efs-deploy.mjs REFERENCE_BY_SCHEDULE: deploy/gas-amsterdam.json on
- *  amsterdam) that created each unit, for a figure where the node cannot estimate yet. */
+/** The step of the pair's gas reference (tools/efs-deploy.mjs referenceOf: deploy/gas-amsterdam.json on
+ *  prague/amsterdam) that created each unit, for a figure where the node cannot estimate yet. */
 const REFERENCE_STEP = { ingress: "G1", apply: "G2", control: "G2c", ledger: "G13", registry: "G14" };
 const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call", "eth_estimateGas", "eth_gasPrice",
@@ -144,15 +146,25 @@ export async function upgrade(opts) {
   if (o.out && depPath === resolve(o.out, "efs-deployment.json")) usage("BAD_OPTION", "--out is the directory of --deployment: the new manifest would overwrite the one it was made from. Give another directory.");
   let dep;
   try { dep = JSON.parse(readFileSync(depPath, "utf8")); } catch (e) { usage("BAD_OPTION", `--deployment ${o.deployment} is not JSON (${e.message})`); }
-  const schemaErrors = validate(dep, "efs-deployment-1.schema.json");
+  const schemaErrors = validate(dep, dep?.schema === "efs-deployment/1" ? "efs-deployment-1.schema.json" : "efs-deployment-2.schema.json");
   if (schemaErrors.length) usage("BAD_OPTION", `--deployment ${o.deployment} is not a deployment manifest: ${schemaErrors.slice(0, 3).join("; ")}`);
   if (dep.chainId !== chainId) usage("BAD_OPTION", `--deployment describes chain ${dep.chainId}, --chain-id is ${chainId}`);
   // the fee schedule: the one the deployment was made under, unless --fee-schedule names another
   const feeSchedule = o.feeSchedule ?? dep.chain?.feeSchedule;
   if (!GAS_SCHEDULES[feeSchedule]) usage("BAD_OPTION", `--deployment records fee schedule ${JSON.stringify(dep.chain?.feeSchedule)}, which this command does not price: give --fee-schedule ${Object.keys(GAS_SCHEDULES).join(" or ")}`);
   const reservoir = GAS_SCHEDULES[feeSchedule].freshSlot.stateGas > 0;
-  const txGasCap = o.txGasCap === undefined || o.txGasCap === null ? DEFAULT_TX_GAS_CAP[feeSchedule] ?? EIP7825_CAP : Math.floor(number(o.txGasCap, "--tx-gas-cap", 0, 21000));
-  const txGasCapSource = o.txGasCap === undefined || o.txGasCap === null ? `the default for fee schedule ${feeSchedule}` : "--tx-gas-cap";
+  // the target the deployment runs: its manifest says (efs-deployment/2); a manifest written before targets
+  // (efs-deployment/1) needs --target. The artifacts must be built for it (below)
+  const target = dep.chain?.target ?? o.target ?? null;
+  if (target === null) usage("BAD_OPTION", `--deployment ${o.deployment} is ${dep.schema}, written before build targets, so it does not say which target's bytecode the chain runs: give --target ${Object.keys(TARGETS).join(" or ")}`);
+  if (!TARGETS[target]) usage("BAD_OPTION", `target ${JSON.stringify(target)}: one of ${Object.keys(TARGETS).join(", ")}`);
+  if (dep.chain?.target && o.target && o.target !== dep.chain.target) usage("BAD_OPTION", `--target ${o.target}: --deployment records target ${dep.chain.target}`);
+  // the cap: --tx-gas-cap, else the chain profile's when the deployment's schedule is the profile's, else the
+  // schedule's protocol cap (EIP-7825's 2^24)
+  const profile = chainById(chainId);
+  const profileCap = profile && profile.schedule === feeSchedule ? profile.txGasCap.cap : null;
+  const txGasCap = o.txGasCap === undefined || o.txGasCap === null ? profileCap ?? GAS_SCHEDULES[feeSchedule].txGasCap ?? EIP7825_CAP : Math.floor(number(o.txGasCap, "--tx-gas-cap", 0, 21000));
+  const txGasCapSource = o.txGasCap === undefined || o.txGasCap === null ? (profileCap !== null ? `chains/${profile.shortName}.json` : `the default for fee schedule ${feeSchedule}`) : "--tx-gas-cap";
 
   // ---- the node: a rehearsal (a loopback anvil or Hardhat) or a network ------------------------------------------------
   const loopbackHost = isLoopback(o.rpc);
@@ -161,6 +173,11 @@ export async function upgrade(opts) {
   const networkRules = (whyNetwork, untouched) => {
     if (!o.dryRun && !o.live) fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${whyNetwork}: this would send transactions to a network. ${untouched} Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
     if (!UPGRADE_NETWORKS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}, which ${whyNetwork}: this command sends to a network only on ${Object.entries(UPGRADE_NETWORKS).map(([id, name]) => `${name} (${id})`).join(", ")}. ${untouched}`);
+    // the bytes and the prices are the chain profile's, never the manifest's or a flag's alone: a /1 manifest with
+    // --target, or an edited /2 one, may not swap another target's code into a Realm (efs-deploy refuses the same)
+    if (!profile) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}, which ${whyNetwork}: no chain profile in chains/ names it. ${untouched}`);
+    if (target !== profile.target) usage("BAD_OPTION", `target ${target} (${dep.chain?.target ? "--deployment's chain.target" : "--target"}) is refused on ${shownRpc(o.rpc)}, which ${whyNetwork}: chains/${profile.shortName}.json runs the ${profile.target} target. ${untouched}`);
+    if (feeSchedule !== profile.schedule) usage("BAD_OPTION", `fee schedule ${feeSchedule} (${o.feeSchedule ? "--fee-schedule" : "--deployment's chain.feeSchedule"}) is refused on ${shownRpc(o.rpc)}, which ${whyNetwork}: chains/${profile.shortName}.json prices the ${profile.schedule} schedule. ${untouched}`);
   };
   if (!loopbackHost) networkRules("is not a loopback address", "Nothing was fetched or sent.");
   const rpc = rpcClient(o.rpc, { allow: new Set(o.dryRun ? READ_METHODS : [...READ_METHODS, "eth_sendRawTransaction"]), timeoutMs: 60_000 });
@@ -176,10 +193,15 @@ export async function upgrade(opts) {
   // ---- the artifacts: on a network only the committed set, each unit checked against release/release.json --------------
   let artifactsDir = o.artifacts ?? DEFAULT_ARTIFACTS;
   if (!rehearsal) {
-    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? "artifacts";
-    if (resolve(REPO_ROOT, chosen) !== COMMITTED_ARTIFACTS) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: an upgrade on a network is made only from this checkout's committed artifacts/ directory. Nothing was sent.`);
-    artifactsDir = COMMITTED_ARTIFACTS;
+    const committed = committedArtifacts(target);
+    const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? committed;
+    if (resolve(REPO_ROOT, chosen) !== committed) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: an upgrade on a network is made only from this checkout's committed ${artifactsDirOf(target)}/ directory (the deployment's ${target} target). Nothing was sent.`);
+    artifactsDir = committed;
   }
+  // the artifact-target refusal: bytes built for another target than the deployment's are never swapped in (on a
+  // rehearsal a set that does not say its target is allowed)
+  const artifactTarget = existsSync(resolve(REPO_ROOT, artifactsDir)) ? artifactTargetOf(artifactsDir) : null;
+  if (artifactTarget !== target && (!rehearsal || artifactTarget !== null)) usage("ARTIFACT_TARGET", `${artifactsDir} ${artifactTarget === null ? "does not say which target it was built for" : `was built for the ${artifactTarget} target`}, and the deployment runs the ${target} target: its code would not be the chain's. Nothing was sent.`);
   let source;
   try { source = useArtifacts(artifactsDir); } catch (e) { fail("ARTIFACTS", `the artifacts cannot be read: ${e.message}`); }
   if (!rehearsal && !(source.mode === "release" && source.checkedAgainstRelease && source.repoRoot === REPO_ROOT)) fail("ARTIFACTS", `${source.dir} was read as ${source.mode} artifacts${source.checkedAgainstRelease ? "" : " not checked against release/release.json"}; an upgrade on a network needs this checkout's committed artifacts/. Nothing was sent.`);
@@ -311,7 +333,7 @@ export async function upgrade(opts) {
   const fee = fees.start;
   const blockGasLimit = fees.first.gasLimit;
   const schedule = GAS_SCHEDULES[feeSchedule];
-  const referencePath = join(REPO_ROOT, REFERENCE_BY_SCHEDULE[feeSchedule] ?? REFERENCE_BY_SCHEDULE.prague);
+  const referencePath = join(REPO_ROOT, referenceOf(pairKey(target, feeSchedule)));
   let reference = {};
   try { if (existsSync(referencePath)) reference = Object.fromEntries(readReference(referencePath, null).steps); } catch { /* no per-step figures: estimates only */ }
   const referenceName = referencePath.split("/").slice(-2).join("/");
@@ -559,8 +581,10 @@ export async function upgrade(opts) {
     revision: newRevision, executionSet: set.expectedExecutionSet, fromRevision: manifestRevision, fromExecutionSet: dep.activation.executionSet,
     swapped: units.map((u) => ({ contract: u.contract, address: u.address, replaces: u.replaces })), releaseDigest, txHash: tx.activate?.hash ?? null, blockNumber: manifest.activation.blockNumber,
   }];
-  const errs = validate(JSON.parse(toJSON(manifest)), "efs-deployment-1.schema.json");
-  if (errs.length) fail("MANIFEST", `the new manifest does not validate against schemas/efs-deployment-1.schema.json: ${errs.join("; ")}. The upgrade is on the chain; ${paths.record} has what was done.`);
+  // the manifest keeps its own schema version (a deployment written before targets stays efs-deployment/1)
+  const manifestSchema = `efs-deployment-${String(manifest.schema).split("/")[1]}.schema.json`;
+  const errs = validate(JSON.parse(toJSON(manifest)), manifestSchema);
+  if (errs.length) fail("MANIFEST", `the new manifest does not validate against schemas/${manifestSchema}: ${errs.join("; ")}. The upgrade is on the chain; ${paths.record} has what was done.`);
   paths.manifest = join(o.out, "efs-deployment.json");
   writeFileSync(paths.manifest, toJSON(manifest));
   log(`efs-upgrade: OK: revision ${newRevision}, execution set ${set.expectedExecutionSet}; ${checks} checks; ${n(record.gasUsed)} gas, ${eth(record.feeWei)} paid by this journal's transactions`);
@@ -570,7 +594,7 @@ export async function upgrade(opts) {
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["deployment", "rpc", "chain-id", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms"];
+const VALUES = ["deployment", "rpc", "chain-id", "target", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms"];
 const FLAGS = ["dry-run", "json", LIVE_FLAG];
 /** A flag that may be followed by a value (the deploy tool's). */
 const OPTIONAL = ["fixed-base-fee"];
@@ -599,7 +623,10 @@ const USAGE = `usage: node tools/efs-upgrade.mjs --deployment FILE --rpc URL --c
                         and a step whose estimate is above it is not sent. amsterdam (EIP-8037): it bounds execution
                         gas only; a limit may be above it, at most the block gas limit (tools/efs-deploy.mjs gasLimitFor)
   --artifacts DIR       a rehearsal only: the artifact directory (default $EFS_ARTIFACTS_DIR, else out/). On a network
-                        only this checkout's committed artifacts/
+                        only this checkout's committed artifacts/<target>/. A set built for another target than the
+                        deployment's is refused (ARTIFACT_TARGET)
+  --target prague|shanghai   the target the deployment runs, for a manifest written before targets (efs-deployment/1);
+                        an efs-deployment/2 manifest names it
   --salt 0x…            the CREATE2 salt of the new contracts (default zero). Another salt puts the same code at
                         another address: how a swap is rehearsed
   --dry-run             read the chain, print what would be done, send nothing
@@ -638,7 +665,7 @@ async function main() {
     delete process.env.EFS_DEPLOY_KEY;
     delete process.env.EFS_DEPLOY_RPC;
     const result = await upgrade({
-      env, rpc, deployment: o.deployment, chainId: o["chain-id"], swap: o.swap, salt: o.salt, keyFile: o["key-file"], artifacts: o.artifacts, out: o.out,
+      env, rpc, deployment: o.deployment, chainId: o["chain-id"], swap: o.swap, target: o.target, salt: o.salt, keyFile: o["key-file"], artifacts: o.artifacts, out: o.out,
       feeSchedule: o["fee-schedule"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], txGasCap: o["tx-gas-cap"], receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"],
       fixedBaseFee: o["fixed-base-fee"], dryRun: o["dry-run"], live: o[LIVE_FLAG], log,
     });
