@@ -23,6 +23,11 @@ node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:8545 --bi
 | `--status 0xA,0xB` | Prints what the chain answers for each account. |
 | `--chain 5234` | Uses Humanode **mainnet**'s addresses (Biomapper `0x45E7F628eFd31774De8299EABC80D73Be3E751B3`, BiomapperLog `0x877Bb6c2d22918563c4688e68b62c2F678Cc0BFD`). The anvil must have been started with `--chain-id 5234`. Combine it with any flag above. |
 
+A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real
+wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND. The
+tool prints that sentence when it is run with `--chain 5234`. A rehearsal in a browser uses a chain id that no real
+network has.
+
 A chain dressed as mainnet:
 
 ```bash

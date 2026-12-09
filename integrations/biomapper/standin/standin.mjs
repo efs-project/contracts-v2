@@ -57,6 +57,10 @@ const call = async (to, data) => BigInt(await rpc("eth_call", [{ to, data }, "la
 const generationsHead = () => call(LOG, doc.read.selectors.generationsHead);
 const generationBiomapping = (account, generation) => call(LOG, doc.read.selectors.generationBiomapping + word(account) + word(generation.toString(16)));
 
+/** The rule for a chain dressed as 5234 (the same sentence as integrations/poll/tools/two-chains.mjs NOT_FOR_BROWSERS;
+ *  integrations/poll/test/docs.test.mjs holds the two equal). */
+const NOT_FOR_BROWSERS = "A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND.";
+
 async function send(to, data, what) {
   const block = await rpc("eth_getBlockByNumber", ["latest", false]);
   const tx = { from: SENDER, to, data, gas: "0x7a120" };
@@ -73,6 +77,7 @@ async function send(to, data, what) {
 const client = await rpc("web3_clientVersion").catch((e) => fail(`${rpcUrl} did not answer: ${e.message}`));
 if (!/^anvil\//i.test(client)) fail(`${rpcUrl} answers as "${client}", not anvil. This tool is for a local anvil only. Nothing was sent.`);
 const chainId = Number(await rpc("eth_chainId"));
+if (dress === "5234") console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);
 if (dress !== undefined && chainId !== Number(dress)) fail(`--chain ${dress}: this anvil's chain id is ${chainId}. Start it with --chain-id ${dress}. Nothing was sent.`);
 if (dress === undefined && chainId !== doc.chain.chainId) console.log(`biomapper-standin: note: this chain's id is ${chainId}; the addresses are Testnet 5's (${doc.chain.chainId}). A Humanode-shaped local chain is: anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`);
 

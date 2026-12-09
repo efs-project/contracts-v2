@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Two local chains side by side, for the SDK and client sessions: one dressed as Humanode Testnet 5 (14853), where
-// EFS lives, and one dressed as Humanode mainnet (5234), where the demo's votes are counted. Both are anvil with
+// Two local chains side by side, for tools and node tests (the SDK's node tests, this module's own): one dressed as
+// Humanode Testnet 5 (14853), where EFS lives, and one dressed as Humanode mainnet (5234), where the demo's votes are
+// counted. Both are anvil with
 // Shanghai rules, 60M-gas blocks and a base fee that starts at 715,000 gwei. Each gets the Biomapper stand-in at its
 // own chain's addresses, and (unless --no-poll) the poll contracts, deployed by deploy.mjs exactly as on the real
 // chains: through Arachnid's proxy on 14853 (three contracts, the TEST gate among them), and on 5234 through the Safe
 // singleton factory (two contracts, no TEST gate). As on the real 5234, the dressed chain has the proxy's runtime at
 // the Safe factory's address and nothing at Arachnid's.
 // The chains keep running after this command returns, until `stop`, or until --lifetime runs out.
+// A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real
+// wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND.
+// `start` prints that sentence first (NOT_FOR_BROWSERS). A browser rehearsal uses a chain id no real network has.
 //
 //   node integrations/poll/tools/two-chains.mjs start --testnet5-port 8751 --mainnet-port 8752 [--biomap 0xA,0xB] [--no-poll] [--lifetime S] [--dir DIR]
 //   node integrations/poll/tools/two-chains.mjs stop  --testnet5-port 8751 --mainnet-port 8752 [--dir DIR]
@@ -42,6 +46,9 @@ export async function installSafeFactory(rpc) {
   if ((await rpc.call("eth_getCode", [SAFE_FACTORY, "latest"])) !== FACTORY_RUNTIME()) fail(`the proxy's runtime is not at ${SAFE_FACTORY} after anvil_setCode`);
 }
 const DEFAULT_LIFETIME = 4 * 3600;
+/** The rule for the chain dressed as 5234 (the PM's, 2026-12-09, from the client review). Printed by `start`, written
+ *  into chains.json, and quoted by both READMEs (test/docs.test.mjs). */
+export const NOT_FOR_BROWSERS = "A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND.";
 
 const fail = (message) => { const e = new Error(message); e.twoChains = true; throw e; };
 const say = (line) => console.log(`two-chains: ${line}`);
@@ -100,6 +107,7 @@ export async function stop(o) {
 }
 
 export async function start(o) {
+  say(NOT_FOR_BROWSERS);
   mkdirSync(o.dir, { recursive: true });
   const statePath = join(o.dir, "state.json");
   if (existsSync(statePath)) fail(`${statePath} exists: these ports were started before. Run stop with the same ports first.`);
@@ -146,7 +154,7 @@ export async function start(o) {
       const m = JSON.parse(readFileSync(join(mout, MANIFEST), "utf8"));
       Object.assign(chains.mainnet, { factory: m.factory.address, GatedPoll: m.contracts.GatedPoll.address, BiomapperGate: m.contracts.BiomapperGate.address, TestGate: null, biomapperLog: m.contracts.BiomapperGate.biomapperLog, artifacts: join(mout, REHEARSAL_RECORD_FILE) });
     }
-    const summary = { schema: "efs-poll-two-chains/1", what: "Two local rehearsal chains (anvil). Nothing here is a real network: a reader must give no verified-humans badge on them (the node answers as anvil).", biomapped: o.biomap, chains };
+    const summary = { schema: "efs-poll-two-chains/1", what: "Two local rehearsal chains (anvil). Nothing here is a real network: a reader must give no verified-humans badge on them (the node answers as anvil).", notForBrowsers: NOT_FOR_BROWSERS, biomapped: o.biomap, chains };
     writeFileSync(join(o.dir, "chains.json"), JSON.stringify(summary, null, 2) + "\n");
     for (const [role, c] of Object.entries(chains)) say(`${role}: ${c.rpc} chain ${c.chainId}${c.GatedPoll ? `, GatedPoll ${c.GatedPoll}, BiomapperGate ${c.BiomapperGate}${c.TestGate ? `, TestGate ${c.TestGate}` : ", no TEST gate"}, factory ${c.factory}` : ""}`);
     say(`wrote ${join(o.dir, "chains.json")}; the anvils stop by themselves after ${o.lifetime} s, or with: node integrations/poll/tools/two-chains.mjs stop --testnet5-port ${o.testnet5} --mainnet-port ${o.mainnet}${o.dir.startsWith(tmpdir()) ? "" : ` --dir ${o.dir}`}`);

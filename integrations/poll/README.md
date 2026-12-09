@@ -291,7 +291,8 @@ anvil dressed as 5234 (refusals, a resume into another chain's folder after anot
 resume after the gate, a vote) and runs the two-chain command above from start to stop (`--ports` names the five
 local ports it may use; each must be free, and the tool talks only to its own child answering as anvil).
 
-The two-chain command is for the SDK and client sessions: it leaves two local chains running on the ports you name,
+The two-chain command is for tools and node tests (the SDK's node tests and this module's own): it leaves two local
+chains running on the ports you name,
 one dressed as Testnet 5 (14853, where EFS lives) and one as mainnet (5234, where votes are counted: no proxy at
 Arachnid's address and the proxy's runtime at the Safe factory's, as there). Each has the Biomapper stand-in at its own chain's addresses, the accounts given to
 `--biomap` biomapped, and the poll contracts deployed by `deploy.mjs` as on the real chain (unless `--no-poll`). It
@@ -299,6 +300,10 @@ prints the RPC URLs and addresses and writes them to `chains.json` in its direct
 named after the two ports in the system's temporary directory). `stop` stops those two anvils and nothing else; they
 also stop by themselves after `--lifetime` seconds (four hours by default). Both chains answer as anvil, so a reader
 gives them no "verified humans" badge.
+
+A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real
+wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND. The
+command prints that sentence when it starts. A rehearsal in a browser uses a chain id that no real network has.
 
 `deploy.mjs` sends only to a chain whose profile (`chains/<name>.json`) is a real network with a
 `modules.biomapper` block (`log`, the BiomapperLog address, and `logRuntimeHash`, its proxy's runtime code hash) and

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { REAL_MONEY_FLAG } from "../deploy.mjs";
 import { buildDigest } from "../tools/build-artifacts.mjs";
+import { NOT_FOR_BROWSERS } from "../tools/two-chains.mjs";
 
 const at = (rel) => new URL(rel, import.meta.url);
 const text = (rel) => readFileSync(at(rel), "utf8");
@@ -88,4 +89,21 @@ test("the README's gas table is the measured one", () => {
   for (const step of ["deploy GatedPoll", "deploy BiomapperGate", "deploy TestGate", "vote, the first in the poll", "vote, for a choice that has votes", "retract"]) assert.ok(readme.includes(`| ${n(row(step).gas)} |`), `README.md does not quote ${n(row(step).gas)} gas for "${step}"`);
   const within = row("change of vote, both choices in one count word").gas, across = row("change of vote, across count words").gas;
   assert.ok(readme.includes(`| ${n(within)} to ${n(across)} |`), "README.md: the change-of-vote range");
+});
+
+test("the 5234 stand-in is offered to tools and node tests only, in one sentence, everywhere it is offered", () => {
+  const flat = (s) => s.replace(/\s+/g, " ");
+  const standinReadme = text("../../biomapper/standin/README.md");
+  assert.match(NOT_FOR_BROWSERS, /never for a browser app that can reach a real wallet/);
+  assert.ok(flat(readme).includes(NOT_FOR_BROWSERS), "integrations/poll/README.md");
+  assert.ok(flat(standinReadme).includes(NOT_FOR_BROWSERS), "integrations/biomapper/standin/README.md");
+  // both tools print it: two-chains when it starts, the stand-in when it dresses a chain as 5234
+  const standin = text("../../biomapper/standin/standin.mjs");
+  assert.ok(standin.includes(`const NOT_FOR_BROWSERS = ${JSON.stringify(NOT_FOR_BROWSERS)};`), "standin.mjs has the same sentence");
+  assert.ok(standin.includes('if (dress === "5234") console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);'), "standin.mjs prints it");
+  assert.ok(text("../tools/two-chains.mjs").includes("export async function start(o) {\n  say(NOT_FOR_BROWSERS);"), "two-chains.mjs prints it first");
+  // no document offers the chain dressed as 5234 to the client
+  for (const [name, doc] of [["README.md", readme], ["the stand-in's README", standinReadme], ["BIOMAPPER-VOTE.md", design], ["the mainnet runbook", mainnet]]) {
+    assert.doesNotMatch(flat(doc), /two-chain command is for the SDK and client/, name);
+  }
 });
