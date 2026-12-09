@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Limits} from "../../interfaces/Limits.sol";
+import {Lock} from "efs-target/Lock.sol";
 
 /// @title LedgerStorage — the kernel's ERC-7201 namespaces (design §4.1–§4.4)
 /// @notice Every canonical row of a Realm. One namespaced struct per table, declared here so the
@@ -356,23 +357,24 @@ abstract contract LedgerStorage {
         0xc8f8104a8aeeb64ca2e69ce6149d38108a5874c5323ed475213f98156ae60100;
 
     // ---------------------------------------------------------------------------------------------
-    // efs.ledger.lock — the transient publication lock (one word; EIP-1153)
+    // efs.ledger.lock — the publication lock (one word)
     //   phase u8@0 | stagedPublication u48@8 | admissionFrontier u48@56 | mutationsSnapshot u48@104
+    // Where the word lives is the build target's choice (`efs-target/Lock.sol`, docs/design/compat-targets.md):
+    // transient storage (EIP-1153) where the target has it, else ordinary storage at the same slot. The kernel
+    // is written for the stricter of the two: nothing may be assumed to clear the word at the end of a
+    // transaction. `LedgerCore._final` clears it, and a call that returned with the word nonzero would leave a
+    // storage-lock Realm locked for good. The only writers are `LedgerCore._run`, `_begin` and `_final`.
     // ---------------------------------------------------------------------------------------------
 
     bytes32 internal constant LOCK_SLOT =
         0x4c4f67d80a37938dcd47d00dc4f183f159d48fe29a94186c0984897509322c00;
 
     function _lockWord() internal view returns (uint256 word) {
-        assembly ("memory-safe") {
-            word := tload(LOCK_SLOT)
-        }
+        word = Lock.load(LOCK_SLOT);
     }
 
     function _setLockWord(uint256 word) internal {
-        assembly ("memory-safe") {
-            tstore(LOCK_SLOT, word)
-        }
+        Lock.store(LOCK_SLOT, word);
     }
 
     function _packLock(

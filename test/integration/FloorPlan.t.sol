@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {FloorBase} from "./FloorBase.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
@@ -51,10 +52,7 @@ contract FloorPlanTest is FloorBase {
     // ---- the vectors -------------------------------------------------------------------------------------------------
 
     function _key(string memory shape, string memory field) internal view returns (string memory) {
-        return
-            string.concat(
-                ".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", shape, ".", field
-            );
+        return string.concat(".schedules.", KernelDeploy.schedule(), ".", shape, ".", field);
     }
 
     function _u(string memory shape, string memory field) internal view returns (uint256) {

@@ -5,6 +5,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {KernelDeploy} from "./KernelDeploy.sol";
 import {ExecutionSets} from "./ExecutionSets.sol";
 import {StateDigest} from "./StateDigest.sol";
+import {LockCheck} from "./LockCheck.sol";
 import {MockRegistry} from "./doubles/MockRegistry.sol";
 import {IndexDoubleCore} from "./doubles/IndexDoubles.sol";
 import {RecordingIndex} from "./doubles/RecordingIndex.sol";
@@ -305,7 +306,9 @@ abstract contract KernelFixture is Test {
 
     function _exec(Action[] memory a, bytes[] memory b) internal returns (uint64, uint64) {
         _track(principal, a);
-        return ledger.execute(a, b, _native(_nonce(principal)), "");
+        (uint64 publication, uint64 first) = ledger.execute(a, b, _native(_nonce(principal)), "");
+        LockCheck.assertClear(k.proxy);
+        return (publication, first);
     }
 
     /// As a key principal: `eoa` is both `msg.sender` and `tx.origin` (a code-less sender that is not the
@@ -319,7 +322,9 @@ abstract contract KernelFixture is Test {
         _track(p, a);
         uint64 n = _nonce(p);
         vm.prank(eoa, eoa);
-        return ledger.execute(a, b, _native(n), "");
+        (uint64 publication, uint64 first) = ledger.execute(a, b, _native(n), "");
+        LockCheck.assertClear(k.proxy);
+        return (publication, first);
     }
 
     function _expectNoChange(Action[] memory a, bytes[] memory b, bytes memory err) internal {
@@ -360,6 +365,7 @@ abstract contract KernelFixture is Test {
         assertEq(digest(), before, "a refused call changed state");
         (uint8 phase,,,) = hot.phase();
         assertEq(phase, Phase.IDLE, "the lock did not clear");
+        LockCheck.assertClear(k.proxy);
     }
 
     /// The arguments of a custom error after checking its selector.

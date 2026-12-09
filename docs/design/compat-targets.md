@@ -1,6 +1,7 @@
 # One codebase, several chains: compile targets and chain profiles
 
-Status: design note for review, nothing built. Written against main `615b511`, the port branch
+Status: approved to build by the PM (planning `Decisions.md` at `d6f0b0b`), with the answers and conditions
+in section 12. Written against main `615b511`, the port branch
 `fable/2026-12-04-shanghai-port` at `cc1c3f4` and the Biomapper branch at `c8c197e`.
 
 James's ruling (planning vault `4151516`, `Designs/efsv2/owner-rulings.md`): one codebase on main that uses the newest EVM fully, with patches or
@@ -39,8 +40,10 @@ special builds for old or unusual chains, and no chain branch. Humanode is the f
    scan in `tools/checks.mjs` over every built unit (section 6).
 4. **Name targets by the oldest fork they need, not "modern".** `prague` and `shanghai`. A target
    called "modern" changes meaning without notice the day main adopts a newer opcode. With fork
-   names that day is an explicit event: the default becomes `osaka`, and `prague` is kept as a
-   compatibility target or dropped.
+   names that day is an explicit event. **The day main adopts an opcode from a fork after Prague,**
+   the default target takes that fork's name in the same change, and `prague` is either kept as a
+   compatibility target (with its own implementation of the new primitive and its CI job) or
+   dropped. Which of the two is the PM's explicit decision, made before that change merges.
 5. **"Adding a chain is adding a file" holds only for a fee model the tools already implement.**
    A fee model is code plus a name in the profile. Provider limits (publicnode's 50M estimate cap,
    a `getLogs` time limit) belong to a provider, not a chain; the tools should probe for them and
@@ -76,9 +79,12 @@ chains/
   `efs-target/`.
 - No runtime switch. solc refuses `tload`, `tstore` and `mcopy` on an older target even in a
   branch that is never taken, so a compile target is the only clean way. I know of no other.
-- **Chain profile fields:** chain id, name, target, schedule, fee model and its parameters, the
-  transaction gas cap, the factory, the coin's symbol, whether it is a real network, and optional
-  modules (for Biomapper, the log's address and its pinned runtime hash). These replace
+- **Chain profile fields:** chain id, name, target, schedule, hard fork, block gas limit, fee
+  model and its parameters, the transaction gas cap and whether it is the protocol's (EIP-7825)
+  or the chain's own, whether the EIP-7623 calldata floor applies, the factory, the coin's
+  symbol, whether it is a real network (a label only; it unlocks nothing), a sample pack, and
+  optional modules (for Biomapper: the log's address and pinned runtime hash, the Biomapper
+  address and Multicall3). These replace
   `NETWORK_CHAINS`, `CHAIN_RULES`, `UPGRADE_NETWORKS`, the poll tool's `NETWORKS` and the
   real-chain list in the parked efs-upgrade follow-up.
 
@@ -107,8 +113,8 @@ the opcodes can move to the default target by an ordinary upgrade.
 - If a future rule cannot hold this (solc picks `MCOPY` for a byte copy inside it), the remedy is
   to build the rules once at the oldest target and use those bytes on every chain. I would not
   build that until the check first fails.
-- **The floor is Shanghai.** A chain without `PUSH0` would get different rule bytes and so
-  different Type ids. That floor becomes permanent at the freeze.
+- **Freeze-list item: equal Type ids down to Shanghai; a chain without `PUSH0` gets other ids.**
+  This becomes permanent at the freeze.
 - A third party's rule that uses a newer opcode registers on a newer chain and reverts on an older
   one. I propose to document this and not police it on chain, since a refusal would be a limit on
   modern chains for the sake of old ones.
@@ -168,8 +174,14 @@ chains/*.json
 - **What the SDK receives:** one bundle. ABIs, Type ids and errors once; per target the digest
   and code hashes; gas-model profiles by target and schedule; the chain profiles. It resolves
   chain id to profile to target and schedule. For a chain id with no profile the caller must
-  supply one. The SDK already has an edition and a schedule; the SDK dev should confirm that
-  "edition" maps onto "target".
+  supply one.
+- **Confirmed by the SDK dev (2026-12-09).** The SDK's "edition" is both axes in one name today
+  and the two axes replace it. Three things it asked for, all accepted:
+  - `efs-deployment.json` names its `target` in the `chain` block next to `feeSchedule`. The SDK
+    refuses a chain profile whose target or schedule differs from the deployment's.
+  - Every per-pair figure uses the key `<target>/<schedule>`, `reads.recommended` and the vectors
+    included.
+  - The chain profile fields listed in section 3.
 
 | Value | Default target | Shanghai target |
 |---|---|---|
@@ -257,3 +269,22 @@ If the gateway must stay a separate release, I would say plainly that Dec 15 is 
 - How many tests assert a target-specific gas or size figure.
 - The SDK side of section 7.
 - The `poll` job's time.
+
+## 12. The PM's answers and conditions
+
+- **One layout id for both targets:** yes.
+- **`exttload` answers only for the lock's slot on the storage lock:** yes, with a test that
+  asserts the same answers on both targets for the lock's slot and two other slots.
+- **One release for the targets and the gateway:** yes, as two commit ranges. The targets range
+  must be green on its own, on both jobs, before the gateway range goes on top.
+- **After the demo, before Sepolia:** the factory as a constructor value. **After the demo:** the
+  single upgrade tool.
+- **Best effort** as in section 8, plus: on any pair a chain file names, a publication the planner
+  plans must not fail.
+- **`kernelTail`:** a planned batch must land on every pair, proven by a vector at the largest
+  planned batch.
+- **Sample content:** a chain file may name a sample pack. Testnet 5 and the local dev chain both
+  name the Humanode library at the shared path `/humanode/`, so what is tested locally is what the
+  demo shows. `docs` stays in the base seed until the PM says otherwise.
+- **A third party's rule with a newer opcode:** documented, not policed.
+

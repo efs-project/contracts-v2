@@ -10,6 +10,7 @@ import {ILedgerViews} from "../interfaces/ILedgerViews.sol";
 import {IFilesPageReader, IReader} from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Qualified, Status} from "../interfaces/Results.sol";
 import {Keys} from "../lib/Keys.sol";
+import {Mem} from "efs-target/Mem.sol";
 
 /// A dependency (the ledger, a facet, the index or its bitmap store) reverted, ran out of gas or has no code.
 error E_FILES_READ(address source, bytes4 selector); // none
@@ -806,9 +807,13 @@ contract FilesPageReader is IFilesPageReader {
         uint256 len = _w(ret, off / 32);
         if (len > NAME_MAX || off + 32 + len > ret.length) revert E_FILES_REPLY(i, len);
         out = new bytes(len);
+        uint256 dst;
+        uint256 src;
         assembly ("memory-safe") {
-            mcopy(add(out, 32), add(add(ret, 64), off), len)
+            dst := add(out, 32)
+            src := add(add(ret, 64), off)
         }
+        Mem.copy(dst, src, len); // no overlap: `out` is a new allocation, above all of `ret`
     }
 }
 

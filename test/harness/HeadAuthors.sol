@@ -12,6 +12,7 @@ import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {DigestSpec, Effect, FamilyEntry, Unit, WorkModel} from "../../src/interfaces/Index.sol";
 import {IGeneration1} from "./IndexDeploy.sol";
+import {MemJoin} from "./MemJoin.sol";
 import {IndexDoubleDefaults} from "./doubles/IndexDoubles.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -391,10 +392,8 @@ contract ListIndexDeployer {
         returns (bytes memory code)
     {
         code = new bytes(init.length + encoded.length - 32);
-        assembly ("memory-safe") {
-            mcopy(add(code, 32), add(init, 32), mload(init))
-            mcopy(add(add(code, 32), mload(init)), add(encoded, 64), sub(mload(encoded), 32))
-        }
+        // no overlap, twice: `code` is a new allocation, above all of `init` and of `encoded`
+        MemJoin.into(code, init, encoded);
     }
 
     function _create(bytes memory initcode) private returns (address created) {
@@ -453,10 +452,8 @@ library HeadAuthorsGenesis {
         bytes memory encoded = abi.encode(x);
         bytes memory init = type(HeadAuthorsReads).creationCode;
         code = new bytes(init.length + encoded.length - 32);
-        assembly ("memory-safe") {
-            mcopy(add(code, 32), add(init, 32), mload(init))
-            mcopy(add(add(code, 32), mload(init)), add(encoded, 64), sub(mload(encoded), 32))
-        }
+        // no overlap, twice: `code` is a new allocation, above all of `init` and of `encoded`
+        MemJoin.into(code, init, encoded);
     }
 
     function create(bytes memory code) internal returns (address a) {

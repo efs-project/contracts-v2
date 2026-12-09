@@ -5,6 +5,8 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {LedgerStorage} from "./storage/LedgerStorage.sol";
 import {Layout} from "./layout/Layout.sol";
 import {Keys} from "../lib/Keys.sol";
+import {Mem} from "efs-target/Mem.sol";
+import {Lock} from "efs-target/Lock.sol";
 import {Action, ActionKind, BindingNumber, Native, Intent} from "../interfaces/Actions.sol";
 import {Phase} from "../interfaces/Results.sol";
 import {ClosureConstants, Limits} from "../interfaces/Limits.sol";
@@ -45,7 +47,8 @@ interface IControlPins {
 
 /// @title LedgerCore — the Realm kernel (design §3.1 row 1, §6, §8)
 /// @notice The proxied implementation that owns every canonical row and runs the ordered single-pass
-///         admission under a transient lock. Its writes are split across three codehash-pinned delegates it
+///         admission under a lock (one word, cleared before a publication returns). Its writes are
+///         split across three codehash-pinned delegates it
 ///         alone can reach: `LedgerApply` (the per-action writers), `LedgerIngress` (zero-write preparation,
 ///         acceptor validation, index dispatch) and `LedgerControl` (genesis, activation, freeze and
 ///         transition). The kernel keeps the lock, the retry law, the evidence writer and the Etched reads.
@@ -214,7 +217,9 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
     ) private returns (uint64, uint64) {
         RealmStorage storage $ = _realm();
         CountersStorage storage c = _counters();
-        // 1. lock
+        // 1. lock. On a target without transient storage the word is ordinary storage (`efs-target/Lock.sol`):
+        // from here to `_final`'s clear every exit must be a revert, which restores the zero word. This function
+        // has one `return`, after `_final`.
         (uint8 ph,,,) = _unpackLock(_lockWord());
         if (ph != Phase.IDLE) revert E_PUBLICATION_ACTIVE();
         _setLockWord(_packLock(Phase.PREPARING, c.publications + 1, c.admissions, 0));
@@ -423,11 +428,15 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
         if (ret.length != LEAF_BLOB_SIZE) revert E_INGRESS(ret.length);
         // copy the 24 Effect words into the publication's effect buffer and the refs into the refs buffer
         uint256 refCount;
+        uint256 src;
+        uint256 dst;
         assembly ("memory-safe") {
-            let src := add(ret, 32)
-            mcopy(add(add(effects, 32), mul(leaf, EFFECT_SIZE)), src, EFFECT_SIZE)
+            src := add(ret, 32)
+            dst := add(add(effects, 32), mul(leaf, EFFECT_SIZE))
             refCount := mload(add(src, mul(24, 32)))
         }
+        // no overlap: `effects` was allocated before the loop and `ret` after it, so the slot ends below `ret`
+        Mem.copy(dst, src, EFFECT_SIZE);
         uint256 base = r.refCount;
         for (uint256 i; i < refCount; ++i) {
             bytes32 w;
@@ -595,6 +604,21 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
         );
         _recheck(r);
         _counters().publications = uint48(r.publication);
+        // The clear. On a target without transient storage the lock is ordinary storage, so nothing clears it
+        // for us at the end of the transaction, and a call that returned with it set would lock the Realm for
+        // good. Why no returning path skips it:
+        //   - only `_run`, `_begin` and this function write the word, and only `_run` (private; reached from
+        //     `execute` and `executeSigned`, each `return _run(...)`) takes it from zero;
+        //   - `_run` has one `return`, on the line after this function, and `_begin`, `_applyOne`, `_notifyIndex`,
+        //     `_recheck`, `_emitAdmitted` and this function have none: each ends by falling through or reverts;
+        //   - no assembly in this contract ends the call except the `revert` in `_bubble`;
+        //   - a delegate runs in its own DELEGATECALL frame: whatever it does ends that frame, not this one, and
+        //     a failed one is bubbled as a revert (`_delegate`, `_notifyIndex`). None of the three writes the lock
+        //     slot (the ingress has no SSTORE at all, tools/checks.mjs);
+        //   - every other exit between the first write and here is a revert or running out of gas, and both undo
+        //     this frame's writes, the lock's included.
+        // Nothing after this line can fail except by reverting, which restores the set word and then the zero
+        // word the whole call started from. `test/invariant/LockInvariant.t.sol` checks it after every call.
         _setLockWord(0);
         emit Published(
             r.publication,
@@ -773,9 +797,11 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
         }
     }
 
+    /// @inheritdoc ILedgerHot
+    /// @dev The publication lock's word at its slot and zero at every other slot, on every build target
+    ///      (`efs-target/Lock.sol`): a `TLOAD` where the target has transient storage, else an `SLOAD` of the
+    ///      lock's slot only.
     function exttload(bytes32 slot) external view returns (bytes32 w) {
-        assembly ("memory-safe") {
-            w := tload(slot)
-        }
+        w = Lock.ext(LOCK_SLOT, slot);
     }
 }

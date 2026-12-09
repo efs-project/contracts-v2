@@ -9,6 +9,7 @@ import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
 import {IndexReads} from "../../src/index/IndexReads.sol";
 import {IndexDeploy} from "../harness/IndexDeploy.sol";
+import {MemJoin} from "../harness/MemJoin.sol";
 import {Purpose} from "../../src/interfaces/Actions.sol";
 import {DigestSpec, Unit} from "../../src/interfaces/Index.sol";
 
@@ -210,9 +211,7 @@ contract LivenessCostTest is Test {
         bytes memory encoded = abi.encode(x);
         bytes memory init = type(IndexReads).creationCode;
         code = new bytes(init.length + encoded.length - 32);
-        assembly ("memory-safe") {
-            mcopy(add(code, 32), add(init, 32), mload(init))
-            mcopy(add(add(code, 32), mload(init)), add(encoded, 64), sub(mload(encoded), 32))
-        }
+        // no overlap, twice: `code` is a new allocation, above all of `init` and of `encoded`
+        MemJoin.into(code, init, encoded);
     }
 }

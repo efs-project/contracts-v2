@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Keys} from "../lib/Keys.sol";
+import {Mem} from "efs-target/Mem.sol";
 import {Coordinate, FamilyId, Purpose, ScopeKey} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
@@ -817,10 +818,14 @@ contract LensReader is ILensReader {
         if (limited) return (Status.LIMIT_EXCEEDED, h, body);
         body = new bytes(len);
         bytes32 first;
+        uint256 dst;
+        uint256 src;
         assembly ("memory-safe") {
-            mcopy(add(body, 0x20), add(r, 512), len)
-            first := mload(add(r, 512))
+            dst := add(body, 0x20)
+            src := add(r, 512)
+            first := mload(src)
         }
+        Mem.copy(dst, src, len); // no overlap: `body` is a new allocation, above all of `r`
         if (len < 32) first &= bytes32(~(type(uint256).max >> (len << 3)));
         if (Keys.recordFromHash(h.typeId, keccak256(body)) != id || first != h.word0) {
             return (Status.UNKNOWN, h, new bytes(0));

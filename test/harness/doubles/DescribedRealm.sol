@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "../LockCheck.sol";
 import {Test} from "forge-std/Test.sol";
 import {
     TransparentUpgradeableProxy
@@ -265,6 +266,7 @@ abstract contract DescribedRealm is Test {
         returns (uint64 publication)
     {
         (publication,) = ILedger(x.k.proxy).execute(acts, bodies, _native(x), "");
+        LockCheck.assertClear(x.k.proxy);
     }
 
     /// Publishes one body in `x`; returns its record id and asserts it landed and `by-type` folded it.
@@ -302,6 +304,7 @@ abstract contract DescribedRealm is Test {
         assertEq(_digest(x, acts), before, "a refused publication changed state");
         (uint8 phase,,,) = ILedgerHot(x.k.proxy).phase();
         assertEq(phase, Phase.IDLE, "the lock cleared");
+        LockCheck.assertClear(x.k.proxy);
     }
 
     function _refused(Action[] memory acts, bytes[] memory bodies, bytes memory err) internal {

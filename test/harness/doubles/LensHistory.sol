@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "../LockCheck.sol";
 import {Test} from "forge-std/Test.sol";
 import {KernelDeploy} from "../KernelDeploy.sol";
 import {IndexDeploy} from "../IndexDeploy.sol";
@@ -141,6 +142,7 @@ abstract contract LensFixture is Test {
         ctx.nonce = nonces[author]++;
         if (author != address(this)) vm.prank(author, author);
         ledger.execute(actions, bodies, ctx, "");
+        LockCheck.assertClear(address(ledger));
         vm.roll(vm.getBlockNumber() + 1);
     }
 

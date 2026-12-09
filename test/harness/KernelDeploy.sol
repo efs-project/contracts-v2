@@ -73,6 +73,16 @@ library KernelDeploy {
                 == keccak256("amsterdam");
     }
 
+    /// The fee schedule the suites run under, a key of gas/model.json `profiles` and of test/vectors/floor-plan.json
+    /// and gas-schedules.json `schedules`: "amsterdam" under `FOUNDRY_PROFILE=amsterdam`; otherwise the EVM version's
+    /// own, "shanghai" (the default profile: the release bytes, docs/SHANGHAI-PORT.md) or "prague" (the same source
+    /// built with `FOUNDRY_EVM_VERSION=prague`). Shanghai's storage prices are Prague's, so `s1Limits()` is the same
+    /// on both.
+    function schedule() internal view returns (string memory) {
+        if (_amsterdam()) return "amsterdam";
+        return keccak256(bytes(VM.getEvmVersion())) == keccak256("shanghai") ? "shanghai" : "prague";
+    }
+
     /// Deploys everything and initializes the proxy; `controller` becomes the ProxyAdmin owner and the
     /// realm's controller; `registry` is recorded in the realm. Writes stay disabled until `activate`.
     /// The four implementations only (ingress, apply, control, core); the proxy is someone else's (RealmGenesis).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {TopicListsHistory} from "../integration/TopicListsHistory.sol";
 import {IGeneration1} from "../harness/IndexDeploy.sol";
@@ -477,7 +478,7 @@ contract BuildWalkTest is TopicListsHistory {
     function _k(string memory shape) internal view returns (uint256) {
         return vm.parseJsonUint(
             vm.readFile("test/vectors/floor-plan.json"),
-            string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", shape, ".k")
+            string.concat(".schedules.", KernelDeploy.schedule(), ".", shape, ".k")
         );
     }
 
