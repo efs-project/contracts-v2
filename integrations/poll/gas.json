@@ -1,0 +1,112 @@
+{
+  "schema": "efs-poll-gas/1",
+  "what": "Measured gas of the Shanghai-compiled GatedPoll and gates on two local anvils (integrations/poll/tools/integration.mjs). HMND = gas × 715,000 gwei, Humanode's fixed base fee since late October 2026.",
+  "limits": "Both nodes are anvil: its EVM, not Humanode's Frontier runtime. The second node is anvil's default hardfork, before Glamsterdam's repricing of new storage (EIP-8037): these figures say nothing about a chain that has it. Only the Biomapper read was measured on Testnet 5 itself.",
+  "feeWeiPerGas": "715000000000000",
+  "nodes": [
+    {
+      "name": "humanode-shaped",
+      "client": "anvil/v1.8.3",
+      "chainId": 14853,
+      "hardfork": "Shanghai"
+    },
+    {
+      "name": "modern",
+      "client": "anvil/v1.8.3",
+      "chainId": 31337,
+      "hardfork": "Bpo1"
+    }
+  ],
+  "biomapperRead": {
+    "standin": 24238,
+    "realTestnet5": 32265,
+    "addToEveryVoteThroughTheRealGate": 8027,
+    "note": "eth_estimateGas of generationBiomapping(account, generation) as a call of its own, 21,000 base included; the real BiomapperLog is a proxy"
+  },
+  "rows": [
+    {
+      "step": "deploy GatedPoll",
+      "gas": 668652,
+      "hmnd": "478.09",
+      "gasOnAnvilDefaultHardfork": 668652
+    },
+    {
+      "step": "deploy BiomapperGate",
+      "gas": 240545,
+      "hmnd": "171.99",
+      "gasOnAnvilDefaultHardfork": 240545
+    },
+    {
+      "step": "deploy TestGate",
+      "gas": 230282,
+      "hmnd": "164.65",
+      "gasOnAnvilDefaultHardfork": 230282
+    },
+    {
+      "step": "vote, the first in the poll",
+      "gas": 83026,
+      "hmnd": "59.36",
+      "gasOnAnvilDefaultHardfork": 83026,
+      "gasThroughTheRealGate": 91053,
+      "hmndThroughTheRealGate": "65.10"
+    },
+    {
+      "step": "vote, for a choice that has votes",
+      "gas": 65926,
+      "hmnd": "47.14",
+      "gasOnAnvilDefaultHardfork": 65926,
+      "gasThroughTheRealGate": 73953,
+      "hmndThroughTheRealGate": "52.88"
+    },
+    {
+      "step": "vote, first for a choice in another count word",
+      "gas": 83038,
+      "hmnd": "59.37",
+      "gasOnAnvilDefaultHardfork": 83038,
+      "gasThroughTheRealGate": 91065,
+      "hmndThroughTheRealGate": "65.11"
+    },
+    {
+      "step": "change of vote, both choices in one count word",
+      "gas": 49742,
+      "hmnd": "35.57",
+      "gasOnAnvilDefaultHardfork": 49742,
+      "gasThroughTheRealGate": 57769,
+      "hmndThroughTheRealGate": "41.30"
+    },
+    {
+      "step": "change of vote, across count words",
+      "gas": 54542,
+      "hmnd": "39.00",
+      "gasOnAnvilDefaultHardfork": 54542,
+      "gasThroughTheRealGate": 62569,
+      "hmndThroughTheRealGate": "44.74"
+    },
+    {
+      "step": "retract",
+      "gas": 29541,
+      "hmnd": "21.12",
+      "gasOnAnvilDefaultHardfork": 29541
+    },
+    {
+      "step": "vote again after a retract",
+      "gas": 83038,
+      "hmnd": "59.37",
+      "gasOnAnvilDefaultHardfork": 83038,
+      "gasThroughTheRealGate": 91065,
+      "hmndThroughTheRealGate": "65.11"
+    },
+    {
+      "step": "TEST gate: allow an account",
+      "gas": 45988,
+      "hmnd": "32.88",
+      "gasOnAnvilDefaultHardfork": 45988
+    },
+    {
+      "step": "vote through the TEST gate, first in the poll",
+      "gas": 79751,
+      "hmnd": "57.02",
+      "gasOnAnvilDefaultHardfork": 79751
+    }
+  ]
+}
