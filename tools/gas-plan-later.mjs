@@ -33,21 +33,25 @@ export const EXAMPLE_SURCHARGE = {
  *  re-measured at the list release): a first statement on a new list (create file),
  *  a later statement's counter (mask / release / restore of a BOUND head), a re-bind (an edit). */
 export const LIST_LIVE = {
-  prague: { first: 41_715, later: 23_092, rebind: 1_137 },
-  amsterdam: { first: 32_215, later: 30_692, rebind: 1_149 },
+  "prague/prague": { first: 41_715, later: 23_092, rebind: 1_137 },
+  "prague/amsterdam": { first: 32_215, later: 30_692, rebind: 1_149 },
 };
+/** The pairs the example was measured on (keys "<target>/<schedule>"): prague/prague and prague/amsterdam. The
+ *  shanghai target has no measurement of the example list and no protocol cap, so this harness leaves it out. */
+const measuredPairs = (model) => Object.keys(model.profiles).filter((s) => LIST_LIVE[s]);
 
 /** The model with the example generation's work model on both schedules (and, with `list`, the list's E per HEAD
  *  statement added to the HEAD bind constants). */
 export function exampleModel(model, { list = false } = {}) {
   const m = structuredClone(model);
-  for (const [schedule, p] of Object.entries(m.profiles)) {
+  for (const schedule of measuredPairs(m)) {
+    const p = m.profiles[schedule];
     const wm = p.floor.workModel;
     if (wm.surchargePurpose !== PURPOSE.HEAD) throw new Error(`${schedule}: generation 1's surcharge is not HEAD's`);
     for (const [k, v] of Object.entries(EXAMPLE_SURCHARGE)) wm[k] += v;
     if (!list) continue;
     const l = LIST_LIVE[schedule];
-    const exec = schedule === "prague" ? p.constants : p.split.executionGas;
+    const exec = p.split ? p.split.executionGas : p.constants;
     exec.bindHeadFresh += l.first;
     exec.bindHeadRebind += l.rebind;
   }
@@ -77,7 +81,7 @@ export function laterShapes(model) {
 export function table(model) {
   const variants = { generation1: model, exampleReservation: exampleModel(model), exampleReservationAndList: exampleModel(model, { list: true }) };
   const out = {};
-  for (const schedule of Object.keys(model.profiles)) {
+  for (const schedule of measuredPairs(model)) {
     out[schedule] = {};
     for (const [name, shape] of Object.entries(laterShapes(model))) {
       const row = {};

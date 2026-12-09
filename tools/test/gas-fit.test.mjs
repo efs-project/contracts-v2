@@ -7,14 +7,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { allGasOverBoundPercent, median, overBound } from "../gas-fit.mjs";
+import { allGasOverBoundPercent, median, overBound, targetDeltaOf } from "../gas-fit.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
 const committed = () => JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
 
 test("fixed is the implied fixed cost of the pair fit.fixedFrom names (CREATE's), on every schedule", () => {
   const model = committed();
-  assert.equal(model.schema, "efs-gas-model/2");
+  assert.equal(model.schema, "efs-gas-model/3");
   for (const [s, p] of Object.entries(model.profiles)) {
     assert.equal(p.fit.fixedFrom, "create", `${s}: fixed is CREATE's`);
     assert.equal(p.fit.fixedAnchors, undefined, `${s}: the anchor list of efs-gas-model/1 is gone`);
@@ -81,4 +81,19 @@ test("under-predictions are bounded everywhere, over-predictions on the gas the 
   assert.deepEqual(overBound(profileOf("prague", [composite("prague inside", 14.9, { executionErrorPercent: undefined })]), bound), []);
   // a stated maximum over the limit is refused as well
   assert.equal(overBound({ amsterdam: { validation: [], maximaExcludeStates: [], maxUnderErrorPercent: 15.1 } }, bound).length, 1);
+});
+
+test("targetDelta: shanghai/shanghai minus prague/prague per measured row, min, median, max and the worst row; unmeasured without both pairs", () => {
+  const rows = (pairs) => pairs.map(([key, frameGas, kernelFrameGas]) => ({ key, frameGas, kernelFrameGas }));
+  const profiles = {
+    "prague/prague": { rows: rows([["a", 100, 50], ["b", 200, 80], ["c", 1000, 400], ["only prague", 5, 5]]) },
+    "shanghai/shanghai": { rows: rows([["a", 110, 50], ["b", 260, 90], ["c", 1020, 401], ["only shanghai", 7, 7]]) },
+  };
+  const d = targetDeltaOf(profiles);
+  assert.deepEqual([d.from, d.to, d.measured], ["prague/prague", "shanghai/shanghai", true]);
+  assert.deepEqual(d.frameGas, { rows: 3, minGas: 10, minRow: "a", medianGas: 20, maxGas: 60, maxRow: "b", worstPercent: 30, worstPercentRow: "b" });
+  assert.deepEqual([d.kernelFrameGas.rows, d.kernelFrameGas.minGas, d.kernelFrameGas.maxGas, d.kernelFrameGas.maxRow], [3, 0, 10, "b"]);
+  assert.deepEqual(targetDeltaOf({ "prague/prague": profiles["prague/prague"] }), { from: "prague/prague", to: "shanghai/shanghai", note: d.note, measured: false });
+  const model = committed();
+  if (model.targetDelta?.measured) assert.deepEqual(model.targetDelta, targetDeltaOf(model.profiles), "the committed targetDelta is the profiles' own");
 });

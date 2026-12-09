@@ -130,7 +130,7 @@ test("down never signals a process that is not the anvil its lease recorded", { 
   await new Promise((r) => setTimeout(r, 300));
   const info = procInfo(victim.pid);
   assert.ok(info, "victim started");
-  const base = { schema: "efs-fixture-lease/1", kind: "chain", state: "ready", generation: 1, owner: { pid: process.pid, user: "test" }, hostname: (await import("node:os")).hostname(), host: "127.0.0.1", port: 8999, url: "http://127.0.0.1:8999", ttl: 0, startedAt: new Date().toISOString(), expiresAt: null, chainId: 31337 };
+  const base = { schema: "efs-fixture-lease/2", kind: "chain", state: "ready", generation: 1, owner: { pid: process.pid, user: "test" }, hostname: (await import("node:os")).hostname(), host: "127.0.0.1", port: 8999, url: "http://127.0.0.1:8999", ttl: 0, startedAt: new Date().toISOString(), expiresAt: null, chainId: 31337 };
   try {
     // 1. the pid is live and its identity matches, but it is not anvil: refused (exit 3), not signalled
     writeFileSync(leasePath("impostor", home), JSON.stringify({ ...base, name: "impostor", pid: info.pid, startTime: info.startTime, command: info.command }));

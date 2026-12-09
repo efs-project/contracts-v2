@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MIT
-// The planning rule of tools/gas-plan.mjs (design §10.4, gas/model.json `planning` and `profiles.<schedule>.floor`): it
-// reads nothing but the model, its quote is the kernel's formula, E and K are fixed + Σ cost(action) + first use +
-// laterProbe × probes (efs-gas-model/2), `tagLists.priceAsNew` is read from the model, it refuses past the Realm limits,
+// The planning rule of tools/gas-plan.mjs (design §10.4, gas/model.json `planning` and `profiles["<target>/<schedule>"]
+// .floor`): it reads nothing but the model, its quote is the kernel's formula, E and K are fixed + Σ cost(action) +
+// first use + laterProbe × probes (efs-gas-model/3, every per-pair figure keyed by (target, schedule) pair), `tagLists.priceAsNew` is read from the model, it refuses past the Realm limits,
 // and test/vectors/floor-plan.json is what it computes from the committed model.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, plannedCaps, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
 const committed = () => JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
 const freeze = (o) => { if (o && typeof o === "object") { Object.values(o).forEach(freeze); Object.freeze(o); } return o; };
+/** The model's pairs ("<target>/<schedule>"). */
 const schedules = (m) => Object.keys(m.profiles);
+/** Whether a pair's schedule splits execution gas from state gas (amsterdam, EIP-8037): its planner counts split.executionGas. */
+const isSplit = (s) => s.split("/").pop() === "amsterdam";
+/** The planner of a pair at the cap the vectors use: the protocol's, else the first cap the model plans the pair at. */
+const plannerAt = (m, s, o = {}) => planner(m, s, { txGasCap: plannedCaps(m, s)?.[0], ...o });
+const PRAGUE = "prague/prague";
 
 test("the planner imports nothing but node:assert, so it can use only the model it is given", () => {
   const src = readFileSync(join(root, "tools/gas-plan.mjs"), "utf8");
@@ -26,7 +32,7 @@ test("the planner imports nothing but node:assert, so it can use only the model 
 test("every shape plans on every schedule of a frozen model", () => {
   const model = freeze(formula3());
   for (const s of schedules(model)) {
-    const pl = planner(model, s);
+    const pl = plannerAt(model, s);
     for (const [name, sh] of Object.entries(shapes(model))) {
       const k = pl.largest(sh.of, Math.floor(model.planning.limits.maxActions / sh.units));
       assert.ok(k >= 1, `${s} ${name}`);
@@ -71,8 +77,8 @@ test("the planner's purpose words are the deploy plan's", () => {
 
 test("the planner refuses a work model of another formula", () => {
   const m = formula3();
-  m.profiles.prague.floor.workModel.formulaVersion = 2;
-  assert.throws(() => planner(m, "prague"), /formula 3/);
+  m.profiles[PRAGUE].floor.workModel.formulaVersion = 2;
+  assert.throws(() => plannerAt(m, PRAGUE), /formula 3/);
 });
 
 test("the quote is the kernel's formula (design §10.4, formula 3) on a hand-computed publication", () => {
@@ -95,7 +101,7 @@ test("the quote is the kernel's formula (design §10.4, formula 3) on a hand-com
     const rw10 = w.rwPerPublication + 2 * w.rwPerPublish + w.rwPerBindFirst + w.rwPerRebind + w.surchargeRwFirst + w.surchargeRwRebind;
     const fresh = Math.ceil(fresh10 / 10);
     const rw = Math.ceil(rw10 / 10);
-    const q = planner(model, s).quote(acts);
+    const q = plannerAt(model, s).quote(acts);
     assert.equal(q.freshSlots, fresh);
     assert.equal(q.rewrites, rw);
     assert.equal(q.prefixFloor, w.computeBase + 5 * w.computePerAction + w.computePerBindFirst + w.computePerRebind + w.surchargeComputeFirst + w.surchargeComputeRebind + fresh * l.floorFreshGas + rw * l.floorRewriteGas);
@@ -107,7 +113,7 @@ test("the surcharge charges its purpose only, and every WITHDRAW after the first
   const model = withoutSurcharge();
   for (const s of schedules(model)) {
     const w = model.profiles[s].floor.workModel;
-    const plain = planner(model, s);
+    const plain = plannerAt(model, s);
     const tag = [{ kind: "bind", cost: "unbindTagLone", first: true }, { kind: "bind", cost: "unbindTag", first: false }];
     const head = [{ kind: "bind", cost: "bindHeadFresh", first: true }, { kind: "bind", cost: "bindHeadRebind", first: false }];
     const m = withoutSurcharge();
@@ -116,7 +122,7 @@ test("the surcharge charges its purpose only, and every WITHDRAW after the first
       surchargeFreshRebind: 0, surchargeRwRebind: 0, surchargeComputeRebind: 0,
       surchargeFreshLater: 0, surchargeRwLater: 10, surchargeComputeLater: 10_000,
     });
-    const sur = planner(m, s);
+    const sur = plannerAt(m, s);
     assert.deepEqual(sur.quote(tag), plain.quote(tag), `${s}: TAG statements pay nothing for a HEAD surcharge`);
     const a = plain.quote(head);
     const b = sur.quote(head);
@@ -142,8 +148,8 @@ test("the surcharge applies on plain equality with surchargePurpose, zero includ
   for (const s of schedules(withoutSurcharge())) {
     const m = withoutSurcharge();
     Object.assign(m.profiles[s].floor.workModel, { surchargeFreshFirst: 10, surchargeRwFirst: 10, surchargeComputeFirst: 7_000 });
-    const pl = planner(m, s);
-    const plain = planner(withoutSurcharge(), s);
+    const pl = plannerAt(m, s);
+    const plain = plannerAt(withoutSurcharge(), s);
     const zero = [{ kind: "bind", cost: "bindTagFresh", first: true, purpose: ZERO }];
     const tag = [{ kind: "bind", cost: "bindTagFresh", first: true }];
     const l = m.profiles[s].floor.limits;
@@ -154,8 +160,8 @@ test("the surcharge applies on plain equality with surchargePurpose, zero includ
 
 test("V adds the two 63/64 steps, the dispatch overhead, the final reserve and the kernel tail", () => {
   const model = formula3();
-  const f = model.profiles.prague.floor;
-  const pl = planner(model, "prague");
+  const f = model.profiles[PRAGUE].floor;
+  const pl = plannerAt(model, PRAGUE);
   const P = 1_000_000;
   const need = Math.ceil(((Math.ceil((P * 64) / 63) + f.dispatchOverhead) * 64) / 63);
   assert.ok(Math.abs(pl.prefixNeed(P) - need) <= 1);
@@ -184,8 +190,8 @@ test("labels, SAME and BROADER statements are priced from the model alone, on ev
   const model = freeze(formula3());
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const exec = s === "prague" ? p.constants : p.split.executionGas;
-    const pl = planner(model, s);
+    const exec = !isSplit(s) ? p.constants : p.split.executionGas;
+    const pl = plannerAt(model, s);
     for (const [cost, first] of Object.entries(STATEMENTS)) {
       for (const c of [p.constants, exec, p.floor.kernel]) assert.ok(Number.isInteger(c[cost]), `${s}: ${cost}`);
       // a later statement in a short list (the list tiers: these rows are measured at distinct subjects, so they are
@@ -208,13 +214,13 @@ test("labels, SAME and BROADER statements are priced from the model alone, on ev
       + f.publishNew["text/1"] + f.bindPropertyFresh + f.anyIndexed + f.anyPublish + f.anyBind));
     const v = p.validation.find((x) => x.key === "validate label new text");
     assert.ok(v, `${s}: the label composite is validated`);
-    assert.ok(Math.abs((s === "prague" ? v.predicted : v.predictedExecutionGas) - c.E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
+    assert.ok(Math.abs((!isSplit(s) ? v.predicted : v.predictedExecutionGas) - c.E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
   }
 });
 
 test("the Realm limits refuse before gas", () => {
   const model = formula3();
-  const pl = planner(model, "prague");
+  const pl = plannerAt(model, PRAGUE);
   const create = { kind: "create" };
   assert.equal(pl.check(Array(model.planning.limits.maxActions + 1).fill(create)).refused, "maxActions");
   assert.equal(pl.check([]).refused, "empty");
@@ -247,16 +253,16 @@ test("the stated maximum errors: all gas on every schedule, execution gas on ams
       assert.ok(mid.length >= 4, `${s}: the mid-list composites are reported`);
       const midOver = (field) => { const v = mid.reduce((a, x) => (x[field] > a[field] ? x : a)); return [Number(v[field].toFixed(2)), v.key]; };
       assert.deepEqual([p.maxMidListOverErrorPercent, p.maxMidListOverErrorComposite], midOver("errorPercent"), `${s}: maxMidListOverErrorPercent`);
-      if (s === "amsterdam") assert.deepEqual([p.maxMidListOverExecutionErrorPercent, p.maxMidListOverExecutionErrorComposite], midOver("executionErrorPercent"), `${s}: maxMidListOverExecutionErrorPercent`);
+      if (isSplit(s)) assert.deepEqual([p.maxMidListOverExecutionErrorPercent, p.maxMidListOverExecutionErrorComposite], midOver("executionErrorPercent"), `${s}: maxMidListOverExecutionErrorPercent`);
       for (const v of mid) {
         assert.ok(-v.errorPercent <= model.planning.headroomPercent, `${s} ${v.key}: a midList composite is not under-predicted beyond the headroom`);
-        if (s === "amsterdam") assert.ok(-v.executionErrorPercent <= model.planning.headroomPercent, `${s} ${v.key}: nor on execution gas`);
+        if (isSplit(s)) assert.ok(-v.executionErrorPercent <= model.planning.headroomPercent, `${s} ${v.key}: nor on execution gas`);
       }
       // the guarded composites are counted in the stated maxima, except those in a mid-sized list
       for (const v of p.validation.filter((x) => /^validate guarded/.test(x.key))) assert.ok(v.state === "guarded" || v.state === "midList", `${s} ${v.key}: state ${v.state}`);
       assert.deepEqual([p.maxUnderErrorPercent, p.maxUnderErrorComposite], under(rows, "errorPercent"), `${s}: maxUnderErrorPercent names the largest under-prediction`);
       assert.ok(p.maxUnderErrorPercent <= model.planning.headroomPercent, `${s}: the all-gas under-prediction is inside the headroom`);
-      if (s === "amsterdam") {
+      if (isSplit(s)) {
         assert.deepEqual([p.maxUnderExecutionErrorPercent, p.maxUnderExecutionErrorComposite], under(rows, "executionErrorPercent"), `${s}: maxUnderExecutionErrorPercent`);
         assert.ok(p.maxUnderExecutionErrorPercent <= model.planning.headroomPercent, `${s}: the execution-gas under-prediction (the cap condition's) is inside the headroom`);
       } else assert.equal(p.maxUnderExecutionErrorPercent, undefined);
@@ -267,7 +273,7 @@ test("the stated maximum errors: all gas on every schedule, execution gas on ams
     const over = (field) => { const v = rows.reduce((a, x) => (x[field] > a[field] ? x : a)); return v[field] > 0 ? [Number(v[field].toFixed(2)), v.key] : [0, null]; };
     assert.deepEqual([p.maxOverErrorPercent, p.maxOverErrorComposite], over("errorPercent"), `${s}: maxOverErrorPercent names the largest over-prediction`);
     assert.equal(p.maxAbsErrorPercent, Math.max(p.maxUnderErrorPercent, p.maxOverErrorPercent), `${s}: maxAbsErrorPercent is the larger of under and over`);
-    if (s === "prague") {
+    if (!isSplit(s)) {
       // prague: the cap counts all gas, so over- and under-predictions of all gas are bounds
       assert.ok(p.maxAbsErrorPercent <= model.planning.headroomPercent, `${s}: the all-gas maximum is inside the headroom`);
       assert.equal(p.maxAbsExecutionErrorPercent, undefined, "prague has one figure: the cap counts all gas there");
@@ -318,14 +324,14 @@ test("every list-tier row of the model comes in pairs and the planner reads the 
   assert.equal(model.laterLists.claimEntries, 1024);
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const exec = s === "prague" ? p.constants : p.split.executionGas;
+    const exec = !isSplit(s) ? p.constants : p.split.executionGas;
     for (const c of [p.constants, exec, p.floor.kernel]) {
       for (const k of Object.keys(c).filter((x) => x.endsWith("LongNewPlace"))) {
         const row = k.slice(0, -"LongNewPlace".length);
         assert.ok(Number.isInteger(c[row]) && Number.isInteger(c[`${row}LongSamePlace`]), `${s}: ${row} has its row and both long rows`);
       }
     }
-    const pl = planner(model, s);
+    const pl = plannerAt(model, s);
     // one mask alone: E less fixed and the first use every indexed action and every bind shares
     const one = (a) => pl.check([{ kind: "bind", cost: "unbindTag", first: false, ...a }]).E - exec.fixed - exec.first.anyIndexed - exec.first.anyBind;
     // short tier: the new-place row and its first use, and one probe for a two-entry list (floor(log2(2)) = 1)
@@ -391,7 +397,7 @@ test("every constants key a planner can price by has a first-use term, in every 
 
 test("laterProbes: floor(log2(entries)) for a short-tier later statement of a row that searches the list, else 0", () => {
   const model = committed();
-  const c = model.profiles.prague.constants;
+  const c = model.profiles[PRAGUE].constants;
   const has = (k) => k in c;
   const lists = model.laterLists;
   assert.equal(lists.shortTierMaxEntries, 48);
@@ -437,8 +443,8 @@ test("end to end: E and K of a mixed publication are the hand-computed sums of t
   };
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const exec = s === "prague" ? p.constants : p.split.executionGas;
-    const got = planner(model, s).check(acts);
+    const exec = !isSplit(s) ? p.constants : p.split.executionGas;
+    const got = plannerAt(model, s).check(acts);
     const [e, k] = [sum(exec), sum(p.floor.kernel)];
     assert.notEqual(e.first, 0, `${s}: the first-use terms are not zero, so the test tells the formulas apart`);
     assert.ok(exec.laterProbe > 0, `${s}: the probe term is not zero on E`);
@@ -452,8 +458,8 @@ test("deepestPaths: per schedule and case the deepest one-statement path the rul
   const deep = deepestPaths(model);
   assert.deepEqual(Object.keys(deep), schedules(model));
   for (const s of schedules(model)) {
-    const pl = planner(model, s);
-    const c = s === "prague" ? model.profiles[s].constants : model.profiles[s].split.executionGas;
+    const pl = plannerAt(model, s);
+    const c = !isSplit(s) ? model.profiles[s].constants : model.profiles[s].split.executionGas;
     assert.deepEqual(Object.keys(deep[s]), Object.keys(DEPTH_CASES));
     for (const [name, row] of Object.entries(deep[s])) {
       const d = DEPTH_CASES[name];
@@ -499,8 +505,8 @@ test("every later row of the committed model states its measured position, and t
     for (const k of Object.keys(c).filter((k) => /^(unbind|release|restore)(Tag|Folder|Property|Same|Broader|Head)|AfterNo|Rebind|NumberChange/.test(k) && k !== "unbindTagLone")) {
       assert.ok(k in model.laterRows.rows, `${s}: ${k} has a measured position`);
     }
-    const pl = planner(model, s);
-    const exec = s === "prague" ? c : model.profiles[s].split.executionGas;
+    const pl = plannerAt(model, s);
+    const exec = !isSplit(s) ? c : model.profiles[s].split.executionGas;
     // the symmetric correction on a yes after a lone no at revision 2 (no → release → yes)
     const yes = (revisionBefore) => [{ kind: "bind", cost: "bindTagAfterNo", first: false, entries: 1, revisionBefore }];
     assert.equal(pl.check(yes(2)).E - pl.check(yes(1)).E, 0 - exec.historyWordOpen + 0, `${s}: revision 2 subtracts one history word`);
@@ -526,7 +532,7 @@ test("the guard's terms: guardCost is the model's formula, guardBytes the read s
 test("a guard over the read-set limits is refused with its reason, as the kernel refuses it (E_READSET_SHAPE)", () => {
   const model = committed();
   for (const s of schedules(model)) {
-    const pl = planner(model, s);
+    const pl = plannerAt(model, s);
     const L = model.planning.limits;
     assert.deepEqual([L.maxReadSetPrincipals, L.maxReadSetPositions, L.maxReadCount], [64, 128, 256]);
     const acts = [{ kind: "create" }];
@@ -544,10 +550,10 @@ test("a guarded plan is the unguarded plan of the same actions plus exactly the 
   const model = committed();
   for (const s of schedules(model)) {
     const p = model.profiles[s];
-    const pl = planner(model, s);
-    const exec = s === "prague" ? p.guard.constants : p.guard.split.executionGas;
+    const pl = plannerAt(model, s);
+    const exec = !isSplit(s) ? p.guard.constants : p.guard.split.executionGas;
     assert.deepEqual(p.guard.kernel, exec, `${s}: the guard is kernel gas only (kernel = execution terms)`);
-    if (s === "amsterdam") for (const k of Object.keys(p.guard.constants)) assert.ok(Math.abs(p.guard.constants[k] - p.guard.split.executionGas[k] - p.guard.split.stateGas[k]) <= 1e-3 + 1, `${s}: ${k} = execution + state`);
+    if (isSplit(s)) for (const k of Object.keys(p.guard.constants)) assert.ok(Math.abs(p.guard.constants[k] - p.guard.split.executionGas[k] - p.guard.split.stateGas[k]) <= 1e-3 + 1, `${s}: ${k} = execution + state`);
     const acts = [{ kind: "publish", shape: "files-child/1 form 0", bytes: 114, fresh: true }, { kind: "bind", cost: "bindHeadRebind", first: false }];
     for (const guard of [GUARD, { principals: 64, positions: 1, written: 1, twoWords: 63 }, { principals: 2, positions: 128, twoWords: 256 }]) {
       const plain = pl.check(acts);
@@ -557,7 +563,7 @@ test("a guarded plan is the unguarded plan of the same actions plus exactly the 
       // a new PUBLISH and a re-bind (no new-place row, no list search: no probe term), each with its first use
       const estimate = (c) => c.fixed + c.publishNew["files-child/1 form 0"] + c.perWord * 4 + c.perByte * 114 + c.bindHeadRebind
         + c.first.publishNew["files-child/1 form 0"] + c.first.bindHeadRebind + c.first.anyIndexed + c.first.anyPublish + c.first.anyBind;
-      assert.equal(guarded.E, Math.round(estimate(s === "prague" ? p.constants : p.split.executionGas) + ge), `${s}: E carries the guard once`);
+      assert.equal(guarded.E, Math.round(estimate(!isSplit(s) ? p.constants : p.split.executionGas) + ge), `${s}: E carries the guard once`);
       assert.equal(guarded.K, Math.round(estimate(p.floor.kernel) + gk), `${s}: K carries the guard once`);
       assert.ok(Math.abs(guarded.E - plain.E - ge) <= 1 && Math.abs(guarded.K - plain.K - gk) <= 1, `${s}: the difference is the guard's terms (rounding)`);
       for (const k of ["prefixFloor", "finalReserve", "freshSlots", "rewrites"]) assert.equal(guarded[k], plain[k], `${s}: the floor's quote does not change with a guard (${k})`);
@@ -571,8 +577,8 @@ test("unguarded planning is unchanged: every unguarded shape plans with no guard
   const stripped = JSON.parse(JSON.stringify(model));
   for (const p of Object.values(stripped.profiles)) delete p.guard;
   for (const s of schedules(model)) {
-    const a = planner(model, s);
-    const b = planner(stripped, s);
+    const a = plannerAt(model, s);
+    const b = plannerAt(stripped, s);
     for (const [name, sh] of Object.entries(shapes(model))) {
       if (sh.guard) continue;
       const max = Math.floor(model.planning.limits.maxActions / sh.units);

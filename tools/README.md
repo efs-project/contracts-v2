@@ -68,7 +68,7 @@ key-shape rule of an encrypted Swarm reference, whose verdict every case carries
 test, so a change of the rule is that function, that test and a regeneration); `sdkSupported`, false on a scheme
 the SDK has no reader for; `totals`; the media type's canonical form for a list of spellings; and the encoded
 bodies, Type id and record ids of the canonical Swarm, IPFS and Arweave locations and of the seed's
-`docs/kite.txt`. Computed in JS (viem; the locator law is `locatorRefusal` in `deploy-plan.mjs`, written from the
+`kite.txt` (bound at the root since seed /6). Computed in JS (viem; the locator law is `locatorRefusal` in `deploy-plan.mjs`, written from the
 rule's NatSpec, and the media canonical form is `mediaTypeCanonical` there).
 
 Every row's class, reason and canonical spelling are computed by `locatorSpelling`, the reference implementation of
@@ -88,13 +88,17 @@ file alone from the current build.
 ## gas-plan.mjs
 
 The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "The floor and the planning rule"): a
-reference implementation for the SDK's planner that reads only the model it is given (`planner(model, schedule)`:
+reference implementation for the SDK's planner that reads only the model it is given (`planner(model, pair,
+{txGasCap})`, where `pair` is a measured `"<target>/<schedule>"` key of `profiles` and the cap defaults to the
+model's `planning.txGasCapBySchedule[pair].cap`:
 `quote`, `check`, `largest`), the first-use terms of a publication (`firstUse`, `firstClass`) and the list-search
 probes of a short-tier later statement (`laterProbes`), the history-word correction of a later statement that carries
 `revisionBefore` (`historyWordAdds`, symmetric, from `laterRows`), the deepest path one first TAG statement is
 planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the thirty-five shapes
-`test/integration/FloorPlan.t.sol` proves. `pnpm release` writes `test/vectors/floor-plan.json` from it
-(`planVectors`), `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.
+`test/integration/FloorPlan.t.sol` proves. `pnpm release` writes `test/vectors/floor-plan.json`
+(`efs/vectors/floor-plan/2`) from it (`planVectors`): every per-pair figure (`schedules`, `caps`, `deepestPaths`,
+`txGasCap`) is keyed `"<target>/<schedule>"`; shanghai/shanghai has no cap of its own (`cap: null`) and is planned at
+each of `planning.txGasCapBySchedule["shanghai/shanghai"].plannedAt`; `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.
 
 ## gas-plan-later.mjs
 
@@ -173,10 +177,12 @@ one-way door moved; `test/unit/Layout.t.sol` pins the id and proves typed writes
 
 The deployment and release surface the SDK consumes (design §13), documented step by step in
 [RELEASE.md](RELEASE.md). In short: `pnpm release` writes `release/release.json`, `release/errors.json` and
-`artifacts/` from the identity build; `pnpm plan` computes `deploy/plan.json` offline (every address, initcode hash
-and post-check). `pnpm fixture:up -- --json` starts a **named instance**: it leases a free port in the machine-wide
+`artifacts/<target>/` from the identity build of each target; `pnpm plan` computes `deploy/<target>/plan.json`
+offline (every address, initcode hash and post-check). The layout and the regeneration procedure are in "Build
+targets and the release" below. `pnpm fixture:up -- --json` starts a **named instance**: it leases a free port in the machine-wide
 registry (`$EFS_FIXTURE_HOME`, else `~/.local/state/efs/fixtures`), starts its own anvil under a TTL watchdog, runs the
-plan with locally signed transactions, registers the thirteen Types (ten Files, three Topics), seeds the root, a folder and four files (inline, a chunked large file, a `web3://` location and a Swarm `bzz://` location), runs every
+plan with locally signed transactions, registers the thirteen Types (ten Files, three Topics), seeds the root and four files bound at it (`readme.txt` inline, `big.bin` chunked, `remote.txt` a `web3://`
+location this deployment's gateway serves, `kite.txt` a Swarm `bzz://` location; seed `efs-fixture-seed/6`), runs every
 verify check, and prints one JSON object with its name, port, RPC URL, addresses and seed ids. Any number of instances,
 from any number of checkouts, run at once; each keeps its pid, log, journal and documents in its own state directory,
 never in a tracked file. `pnpm fixture:verify -- --name N` re-derives every address, runtime, `describe()` field,
@@ -184,9 +190,10 @@ execution set, manifest, Type id and seed row (exit 1 on any mismatch); `fixture
 `fixture:reset` and `fixture:gc` manage instances; `pnpm fixture:down -- --name N` stops only the anvil that
 instance's lease records, after checking its start time and command line. `--artifacts DIR` deploys from another
 build, a snapshot (`pnpm fixture:snapshot -- --to DIR`) or a committed `artifacts/` directory without a forge build.
-`pnpm gas:report -- --fixture N` writes `gas/report.json` under both gas schedules with that instance's receipts. The
-committed sample `release/efs-deployment.json` / `release/expected.json` is written only by
-`fixture:up -- --write-release` on the default configuration. Exit codes: 0 ok, 1 mismatch, 2 usage, 3 port or lease
+`pnpm gas:report -- --fixture N` writes `gas/report.json` (the prague/prague and prague/amsterdam pairs; its columns
+keep the names `prague` and `amsterdam`) with that instance's receipts. The committed samples
+`release/<target>/efs-deployment.json` and `release/<target>/expected.json` are written only by
+`fixture:up -- --write-release` on the default configuration of that target. Exit codes: 0 ok, 1 mismatch, 2 usage, 3 port or lease
 conflict, 4 not found or dead, 5 other failure. `pnpm test:tools` runs the registry and concurrency tests.
 
 ## efs-deploy.mjs
@@ -198,7 +205,9 @@ network deployer". `pnpm deploy:network -- --key-file ~/.config/efs/deploy.key -
 anvil or Hardhat; a loopback port that leads anywhere else gets the rules for a network), takes its key only from `--key-file` (a file of mode 600, refused inside
 this repository unless git ignores it) or the `EFS_DEPLOY_KEY` variable (for CI or a secrets manager, not for typing:
 it would land in the shell history), never from the command line (the owner is the signer); the RPC URL from `--rpc` or `EFS_DEPLOY_RPC`; off loopback
-it accepts only Sepolia (11155111) and Humanode Testnet 5 (14853) and the committed `artifacts/`; uses a CREATE2 factory that is already on the chain
+it accepts only a chain whose profile (`chains/<name>.json`, `--chain NAME`) is a real network, and only the
+committed `artifacts/<target>/` of the profile's target; a target and fee schedule that are not one of the three
+measured pairs (prague/prague, prague/amsterdam, shanghai/shanghai) are refused off loopback (`UNMEASURED_PAIR`); uses a CREATE2 factory that is already on the chain
 after checking its runtime code hash, sizes each gas limit for the fee schedule (under the cap on prague and
 shanghai; on amsterdam the cap bounds execution gas only, and state gas comes from `debug_traceCall` or the measured
 split in `deploy/gas-amsterdam.json`), sends the first transaction above 2^24 as a proof step, checks the signer's
@@ -212,6 +221,64 @@ early. With this build, Humanode Testnet 5 needs `--factory arachnid`; `auto` (S
 sent until the registry takes its factory as a constructor value, and Humanode mainnet cannot be deployed at all. It
 reuses the fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a
 local anvil before any network; nothing in this repository authorizes a deployment.
+
+## Build targets and the release
+
+Two build targets, one source (docs/design/compat-targets.md): `prague` (the default profile, `out/`) and `shanghai`
+(`FOUNDRY_PROFILE=shanghai`, `out/shanghai/`), named in `tools/targets.mjs`. A chain profile names its target and its
+fee schedule; gas is measured per pair, and only three pairs are measured: `prague/prague` (reference
+`gas/report.json`), `prague/amsterdam` (`deploy/gas-amsterdam.json`) and `shanghai/shanghai`
+(`deploy/gas-shanghai.json`). A figure is never keyed by any other pair.
+
+| Per target `t` | What |
+|---|---|
+| `artifacts/<t>/` | the deploy units and `index.json` (`efs-artifacts-index/2`, with `target`) |
+| `deploy/<t>/plan.json` | the offline plan from that target's build |
+| `release/<t>/efs-deployment.json`, `release/<t>/expected.json` | the fixture's committed samples for that target |
+| `release/release.json` `targets.<t>` | the target's code hashes, sizes, toolchain, files, deploy plan, sample and its own `digest` |
+
+`release/release.json` is `efs-contracts-release/2`: a `shared` block (Type ids, ABIs, errors, limits, layout id,
+hot ABI id, store ABI ids, index profiles, privileged roles and `idCode`), recorded once; `targets.<t>` per target, each
+with a digest over its own canonical JSON; and one release digest over the whole file. Machine facts
+(`machine`: platform, reproducibility, cross-check) are recorded and never digested. `shared.idCode` records, for
+every unit in `compat/id-code.json` (`efs-id-code/1`: the thirteen rules and `DescribedTypeRule`), its
+`runtimeCodehash`, `initcodeHash` and `runtimeBytes`. These units fix the Type ids, so they must be byte-identical
+on every target. `DescribedTypeRule` is not a deploy unit: it is read from `out/DescribedTypeRule.sol/` and
+`out/shanghai/DescribedTypeRule.sol/`, and a missing one stops the release with "build that target".
+
+`tools/release.mjs` builds one part per target in a child process (`--part <t>`, with that target's
+`FOUNDRY_PROFILE`, `EFS_ARTIFACTS_DIR` and AST directory), then joins them (`tools/release-shared.mjs` `joinParts`).
+It refuses to write when any shared field differs between targets (it names the field and the two targets), and when
+any `idCode` unit's runtime or creation code differs (it names the unit, the two targets and which code).
+`--check 1` compares the stable parts of every built target; `--target <t>` limits a check to one target.
+`tools/test/release-shared.test.mjs` doctors one byte of a runtime and of a creation code, and one shared field per
+test, and checks that every name of `compat/id-code.json` is in the committed `shared.idCode`.
+
+`gas/model.json` is `efs-gas-model/3`: `profiles` keyed by pair, `reads.recommended` by pair,
+`planning.txGasCapBySchedule` by pair (`{cap, parameter, rule, plannedAt}`), `plannedAtCaps` for a pair without a
+cap of its own, and `targetDelta`: shanghai/shanghai minus prague/prague per row (`minGas`, `medianGas`, `maxGas`,
+the worst row), for the measured rows, the frame gas and the kernel frame gas.
+
+### Regenerating a release
+
+For both targets, in this order. Each step reads what the one before wrote; none sends to a network.
+
+1. `forge build` (prague, `out/`) and `FOUNDRY_PROFILE=shanghai forge build` (`out/shanghai/`).
+2. The AST builds the release reads immutable layouts from: `FOUNDRY_OUT=out/release-ast forge build --ast`, and
+   `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
+   build --ast`.
+3. `pnpm layout`, `pnpm abi:snapshot` (unchanged unless the sources changed; the release refuses differing ABIs).
+4. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,
+   `--artifacts out/shanghai` for shanghai), then `pnpm fixture:down -- --name N`: rewrites
+   `release/<t>/efs-deployment.json` and `release/<t>/expected.json`.
+5. `pnpm gas:report -- --fixture N` on a prague instance: `gas/report.json` (prague/prague, prague/amsterdam).
+6. The two reference tables, from a rehearsal of each pair: `deploy/gas-amsterdam.json` (prague target on a forked
+   anvil with `--hardfork amsterdam`) and `deploy/gas-shanghai.json` (shanghai target on `anvil --hardfork shanghai`).
+7. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/3`).
+8. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
+   `deploy/<t>/plan.json` and the vectors, among them `test/vectors/floor-plan.json` (`efs/vectors/floor-plan/2`).
+9. `pnpm release:check`, `pnpm gas:model:check` and `pnpm test:tools`: all pass with nothing skipped for want of a
+   regenerated file.
 
 ## efs-upgrade.mjs
 

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 // gas/model.json: a per-action gas model for the SDK's write planner, so a large write can be split into
 // publications without one eth_estimateGas round trip per guess (eth_estimateGas stays the authority before sending).
-// It runs test/integration/GasModel.t.sol with `--json -vv` under the default profile (prague, the release bytes,
-// out/) and the `amsterdam` profile (EIP-8037/8038, its own out/amsterdam + cache/amsterdam so the identity build in
-// out/ is never touched), reads the "model <key> frame gas" lines (and "frame state gas" under amsterdam), fits
+// It runs test/integration/GasModel.t.sol with `--json -vv` once per measured (target, schedule) pair
+// (tools/targets.mjs PAIRS, each run in its own out/ and cache/ so no target's identity build is touched by another):
+// prague/prague (the default target's release bytes, out/), prague/amsterdam (the same source under solc's
+// experimental amsterdam target, EIP-8037/8038; never release bytes) and shanghai/shanghai (the shanghai target's
+// release bytes, out/shanghai). Every per-pair figure is keyed "<target>/<schedule>": profiles,
+// planning.txGasCapBySchedule, reads.schedules. It reads the "model <key> frame gas" lines (and "frame state gas"
+// under amsterdam), fits
 //
 //   gas(publication) = fixed + Σ cost(action) + firstUse + laterProbe·Σ probes
 //   firstUse = Σ over the DISTINCT constants the actions are priced by: first[key]
@@ -44,18 +48,24 @@
 //
 // `--check 1` (`pnpm gas:model:check`, CI) writes nothing: it re-measures, refits and exits 1 when a checked profile's
 // validation error exceeds 15% or when its fitted constants or measured rows differ from the committed gas/model.json
-// (gas is deterministic for identical bytecode, so the comparison is exact). `--skip-amsterdam 1` checks prague only.
+// (gas is deterministic for identical bytecode, so the comparison is exact). `--pairs a,b` measures those pairs,
+// `--target t` one target's pairs, `--skip-amsterdam 1` leaves prague/amsterdam out (CI: the builds it has). A run
+// that measures fewer than every pair writes nothing unless --check (the model is one document over every pair).
+// `EFS_GAS_ALARM` (seconds, default 900, at most 3300) is the watchdog of each forge run.
 //
-//   node tools/gas-model.mjs [--skip-amsterdam 1] [--check 1]
+//   node tools/gas-model.mjs [--pairs prague/prague,shanghai/shanghai] [--target t] [--skip-amsterdam 1] [--check 1]
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
-import { allGasOverBoundPercent, median, overBound as overBoundOf } from "./gas-fit.mjs";
-import { firstClass, firstUse, historyWordAdds, laterKey, laterProbes } from "./gas-plan.mjs";
+import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, floorPrices, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
+import { allGasOverBoundPercent, median, overBound as overBoundOf, targetDeltaOf } from "./gas-fit.mjs";
+import { firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes } from "./gas-plan.mjs";
+import { ALARM, PAIRS, PAIR_KEYS, measuredPairs, parsePair, runEnv } from "./targets.mjs";
 
-const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "check"]);
+const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "pairs", "target", "check"]);
+/** The pairs this run measures (tools/targets.mjs measuredPairs). */
+const MEASURED = measuredPairs(o);
 const CHECK = !!o.check && o.check !== "0";
 const SUITE = "test/integration/GasModel.t.sol";
 const LIMIT_PERCENT = 15;
@@ -63,10 +73,10 @@ const LIMIT_PERCENT = 15;
 const FRESH_SLOT_STATE_GAS = GAS_SCHEDULES.amsterdam.freshSlot.stateGas;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
 
-function run(profile) {
-  const env = { ...process.env, FOUNDRY_PROFILE: profile };
-  if (profile !== "default") Object.assign(env, { FOUNDRY_OUT: `out/${profile}`, FOUNDRY_CACHE_PATH: `cache/${profile}` });
-  const r = spawnSync("perl", ["-e", "alarm 900; exec @ARGV", "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: 900_000, maxBuffer: 256 << 20 });
+function run(pair) {
+  const profile = pair;
+  const env = runEnv(pair);
+  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: 256 << 20 });
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));
@@ -547,10 +557,13 @@ const rounded = (c) => ({
   tagLevel: Object.fromEntries(Object.entries(c.tagLevel).map(([k, v]) => [k, round(v)])),
 });
 
-/** The kernel's quote inputs exactly as the Realm of this schedule activates them (design §10.4). */
+/** The kernel's quote inputs exactly as the Realm of this schedule activates them (design §10.4), by schedule (a
+ *  pair's floor limits are its schedule's: the target does not change a Realm's prices). */
 const FLOOR_LIMITS = {
   prague: { floorFreshGas: LIMITS.floorFreshGas, floorRewriteGas: LIMITS.floorRewriteGas, kernelTail: LIMITS.kernelTail },
   amsterdam: GLAMSTERDAM_FLOOR,
+  // Shanghai's storage prices are Berlin's, which are Prague's (GAS_SCHEDULES): the same floor prices, read from the table
+  shanghai: { ...floorPrices("shanghai"), kernelTail: LIMITS.kernelTail },
 };
 /** An upper bound on the gas the ingress's dispatchIndex spends before its own 63/64 check (the whole dispatch,
  *  calldata decode, encoding, CALL and acknowledgement, is 1,947 on both schedules in the -vvvv traces). */
@@ -561,7 +574,7 @@ const FLOOR_FORMULA = [
   "prefixFloor P = compute + freshSlots·limits.floorFreshGas + rewrites·limits.floorRewriteGas; finalReserve F = finalComputeBase + binds·finalComputePerBind + publishes·finalComputePerPublish (binds = the BIND/UNBIND/RELEASE count, publishes = the PUBLISH/REUSE count).",
   "The checks (design §6.4, §6.5): before callback i the kernel requires its gasleft g > F + T and forwards (g − F − T)·63/64 to the ingress, which spends at most dispatchOverhead, then requires (its gasleft)·63/64 ≥ R_i = max(0, P − the callbacks' spend so far) (E_INDEX_GAS otherwise); before the final phase it requires (g − T)·63/64 ≥ F. T = limits.kernelTail.",
   "Sufficient visible execution gas (G = the gas limit less intrinsic gas and calldata; E and K as measured carry the intrinsic cost and the calldata too, the model's note, so the condition is conservative by that much): G ≥ V = max(K + ceil((ceil(P·64/63) + dispatchOverhead)·64/63), E) + ceil(F·64/63) + T, where E is the publication's execution gas and K the kernel's own share of it (callbacks excluded): at callback i the gas spent so far is at most K plus the callbacks' spend s, and R_i·(64/63)² ≥ P·(64/63)² − s, so the kernel's spend and the floor never need more than K + P·(64/63)²; the final check needs at most E + F·64/63 + T.",
-  "A planner uses the model's execution estimate for E (prague: constants; amsterdam: split.executionGas) and floor.kernel (the same model fitted with the callbacks removed) for K.",
+  "A planner uses the model's execution estimate for E (constants; split.executionGas where the schedule splits state gas off, amsterdam) and floor.kernel (the same model fitted with the callbacks removed) for K.",
   "ILedgerCommitments.indexFloor quotes without a principal, so it prices every bind-kind action with the largest of the three rows field by field: it is an upper bound on P only, and a consumer plans from this rule, never from indexFloor.",
 ].join(" ");
 
@@ -572,9 +585,9 @@ function floorOf(rows, name, types) {
   });
   return {
     formula: FLOOR_FORMULA,
-    quantity: "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only)",
+    quantity: "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only; on prague and shanghai all gas is execution gas)",
     workModel: WORK_MODEL,
-    limits: FLOOR_LIMITS[name],
+    limits: FLOOR_LIMITS[parsePair(name).schedule],
     callGasRetained: { numerator: 63, denominator: 64 },
     dispatchOverhead: DISPATCH_OVERHEAD,
     types: Object.fromEntries(Object.entries(types).sort(([a], [b]) => a.localeCompare(b))),
@@ -584,7 +597,7 @@ function floorOf(rows, name, types) {
 }
 
 function profile({ rows, types }, name) {
-  const amsterdam = name === "amsterdam";
+  const amsterdam = parsePair(name).schedule === "amsterdam";
   const total = (r) => r.frameGas + (r.frameStateGas ?? 0);
   const c = fit(rows, total);
   const out = { quantity: amsterdam ? "frame gas + frame state gas (EIP-8037 execution + state)" : "frame gas", constants: rounded(c) };
@@ -680,10 +693,26 @@ function profile({ rows, types }, name) {
 
 const TAG_LEVELS_METHOD = `a first TAG statement (either sign) on an n-word topic = bindTagFresh (no author has stated anything at the position) or bindTagSecondAuthor (the position exists; measured as a first yes, which files one place entry, so it is an upper bound for a first no there) + Σ over its n − 1 proper ancestors of tagLevel.mineNew | mineExisting (the author's scope-below list at that ancestor is empty | not) + (a fresh position, either sign, or a first yes at an existing position: every filing) tagLevel.sharedNew | sharedExisting (the place-below list at that ancestor is empty | not); a list with exactly 1 entry or a multiple of 5 takes a fresh word on its next append, so price it as new (tagLists.priceAsNew). Measured: (k2 − k1) / ${LEVEL_SPAN} of a first statement on a 2-word and on a 6-word topic from the same state (rows "tag level all new | all existing": a first tag at a fresh position; "mine new | mine existing": a first no at an existing position, which files nothing below); shared = all − mine`;
 /** The planning rule (tools/gas-plan.mjs implements it; tools/release.mjs reads txGasCap and headroomPercent from here). */
+/** The caps the shanghai/shanghai pair, whose schedule has no protocol cap, is given planned batch sizes at. */
+const SHANGHAI_PLANNED_CAPS = [16_777_216, 30_000_000, 60_000_000];
+/** The per-transaction cap of each measured pair (keyed "<target>/<schedule>"): the schedule's protocol cap
+ *  (tools/deploy-plan.mjs GAS_SCHEDULES), or a parameter where it has none. */
+const CAP_RULES = {
+  prague: "EIP-7825 (Osaka): a transaction whose gas limit exceeds the cap is invalid; the cap counts all gas",
+  amsterdam: "EIP-7825, and EIP-8037: the cap counts execution gas only; state gas is drawn from the reservoir above it",
+  shanghai: "No EIP-7825 on this schedule. The cap is the chain's own per-transaction gas limit: what one transaction may use there, at most the block gas limit, and lower where the chain or its nodes say so (chains/<name>.json txGasCap). It is a parameter a planner must be given (a deployment document's chain.txGasCap, a chain profile, or a value read from the chain); this model has no default for it. The cap counts all gas.",
+};
+const txGasCapOfPair = (pair) => {
+  const { schedule } = parsePair(pair);
+  const cap = GAS_SCHEDULES[schedule].txGasCap;
+  return cap === null
+    ? { cap: null, parameter: true, rule: CAP_RULES[schedule], plannedAt: SHANGHAI_PLANNED_CAPS, plannedAtNote: "The caps this model gives planned batch sizes for (profiles[pair].plannedAtCaps; test/vectors/floor-plan.json caps[pair]): 16,777,216 (the cap of the other schedules, and the one test/integration/FloorPlan.t.sol proves), 30,000,000 (Humanode Testnet 5's planning cap, chains/humanode-testnet5.json) and 60,000,000. They are examples, not limits of the model." }
+    : { cap, parameter: false, rule: CAP_RULES[schedule] };
+};
+/** The planning rule (tools/gas-plan.mjs implements it; tools/release.mjs reads txGasCapBySchedule and headroomPercent from here). */
 const PLANNING = {
-  rule: "A publication is planned when it is inside limits (1 ≤ actions ≤ maxActions, bind-kind actions ≤ maxBindsPerPublication, PUBLISH body bytes ≤ maxBodyBytesPerPublication) and max(E, V) ≤ floor(txGasCap × (100 − headroomPercent) / 100), on the schedule of the chain: E the model's execution estimate (prague: constants; amsterdam: split.executionGas), V the floor's visible-gas requirement (profiles.<schedule>.floor.formula). A guarded publication is also inside the read-set limits (principals ≤ maxReadSetPrincipals, positions ≤ maxReadSetPositions, principals × positions ≤ maxReadCount) and its E and K carry profiles.<schedule>.guard once. A shape that does not fit is split into publications before it is signed, never shortened; eth_estimateGas on the exact call stays the authority before sending, and the gas limit comes from the estimate, never from V.",
-  txGasCap: 16777216,
-  txGasCapRule: "EIP-7825 (on amsterdam, EIP-8037: the cap counts execution gas only)",
+  rule: "A publication is planned when it is inside limits (1 ≤ actions ≤ maxActions, bind-kind actions ≤ maxBindsPerPublication, PUBLISH body bytes ≤ maxBodyBytesPerPublication) and max(E, V) ≤ floor(txGasCap × (100 − headroomPercent) / 100), on the (target, schedule) pair of the chain: txGasCap the per-transaction gas limit of that pair (txGasCapBySchedule, keyed \"<target>/<schedule>\": EIP-7825's on the prague and amsterdam schedules; on shanghai, which has no such rule, the chain's own per-transaction gas limit, a parameter the planner is given), E the model's execution estimate (constants; split.executionGas where the schedule splits state gas off, amsterdam), V the floor's visible-gas requirement (profiles[\"<target>/<schedule>\"].floor.formula). A guarded publication is also inside the read-set limits (principals ≤ maxReadSetPrincipals, positions ≤ maxReadSetPositions, principals × positions ≤ maxReadCount) and its E and K carry profiles[\"<target>/<schedule>\"].guard once. A shape that does not fit is split into publications before it is signed, never shortened; eth_estimateGas on the exact call stays the authority before sending, and the gas limit comes from the estimate, never from V.",
+  txGasCapBySchedule: Object.fromEntries(PAIR_KEYS.map((k) => [k, txGasCapOfPair(k)])),
   headroomPercent: 15,
   headroomCovers: "the model's own error over the validation composites (the 21,000 intrinsic cost and the calldata are inside E, K and V: the model's note; earlier releases listed them here) in both states (the author's lists new and existing). The cap condition is tested against the under-prediction of the gas the cap counts (headroom exists to stop a plan coming out too small; an over-prediction only costs batch size): on prague all gas, profiles.prague.maxUnderErrorPercent; on amsterdam execution gas only, profiles.amsterdam.maxUnderExecutionErrorPercent. The maximum-error fields keep their meaning (maxAbsErrorPercent, and on amsterdam maxAbsExecutionErrorPercent); profiles.amsterdam.maxAbsErrorPercent is the all-gas error (execution + state gas), which bounds the publication's total against the block, never the 2^24 cap. Each figure names its composite (maxAbsErrorComposite, maxUnderErrorComposite, maxAbsExecutionErrorComposite, maxUnderExecutionErrorComposite), each is taken over the composites whose state is not in maximaExcludeStates. The under-prediction fields and the over-prediction of the gas the cap counts (profiles.prague.maxOverErrorPercent, profiles.amsterdam.maxOverExecutionErrorPercent) are at most headroomPercent; profiles.amsterdam.maxOverErrorPercent (all gas) is stated with a per-composite bound (method.maxima)",
   limits: { maxActions: LIMITS.maxActions, maxBindsPerPublication: LIMITS.maxBindsPerPublication, maxBodyBytesPerPublication: LIMITS.maxBodyBytesPerPublication, maxReadSetPrincipals: LIMITS.maxReadSetPrincipals, maxReadSetPositions: LIMITS.maxReadSetPositions, maxReadCount: LIMITS.maxReadCount },
@@ -694,8 +723,7 @@ const TAG_LISTS = {
   note: "A per-author (scope-below) or shared (place-below) roll-up list holding exactly one entry, or a multiple of five entries (zero included: an empty list), takes a fresh word on its next append, so price that append as new (tagLevel.mineNew or sharedNew); otherwise as existing. The fresh word costs one slot rewrite more than a new list, inside the headroom; not separately measured.",
 };
 
-const prague = profile(run("default"), "prague");
-const amsterdam = o["skip-amsterdam"] ? null : profile(run("amsterdam"), "amsterdam");
+const profiles = Object.fromEntries(MEASURED.map((pair) => [pair, profile(run(pair), pair)]));
 
 /** `laterRows`: the positions, and for the new-target restore rows the measured over-price of a same-target restore. */
 function laterRowsOf(profiles) {
@@ -706,8 +734,8 @@ function laterRowsOf(profiles) {
       const d = (fitted, same) => fitted[base] - same[base];
       const all = d(p.constants, st.all);
       const kernel = d(p.floor.kernel, st.kernel);
-      return name === "amsterdam"
-        ? `amsterdam ${all} all gas (${d(p.split.executionGas, st.execution)} of execution), kernel share ${kernel}`
+      return parsePair(name).schedule === "amsterdam"
+        ? `${name} ${all} all gas (${d(p.split.executionGas, st.execution)} of execution), kernel share ${kernel}`
         : `${name} ${all} gas, kernel share ${kernel}`;
     });
     for (const k of Object.keys(rows).filter((k) => k === base || k.startsWith(`${base}LongNewPlace`) || k.startsWith(`${base}LongSamePlace`) || k === `${base}NewPlace`)) {
@@ -716,16 +744,16 @@ function laterRowsOf(profiles) {
   }
   return { rule: LATER_ROWS_DOC.rule, note: LATER_ROWS_DOC.note, historyWordConstant: "historyWordOpen", rows };
 }
-const laterRows = laterRowsOf({ prague, ...(amsterdam ? { amsterdam } : {}) });
-for (const p of [prague, amsterdam].filter(Boolean)) delete p._sameTarget;
+const laterRows = laterRowsOf(profiles);
+for (const p of Object.values(profiles)) delete p._sameTarget;
 
 const model = {
-  schema: "efs-gas-model/2",
+  schema: "efs-gas-model/3",
   note: "Planning only: predicts the gas of one native-lane ILedger.execute publication from its actions, so the SDK can split a large write into publications without an eth_estimateGas round trip per guess. eth_estimateGas stays the authority before sending. INCLUDED, in every measured publication (corrected at the guard release; earlier releases of this note said excluded): the 21,000 intrinsic cost and the call's calldata at 16 / 4 gas per non-zero / zero byte. The suites run under Foundry's isolate mode (forge 1.8.3 reports `isolate = true` in `forge config`; nothing in this repository sets it), where each state-changing call a test makes is a transaction of its own, so `vm.lastFrameGas().gasTotalUsed` is that transaction's gas. Shown by a probe: one call measures 26,410 gas with isolation and 406 without, the difference being 21,000 + 204 (its 36 bytes of calldata) + 4,800 (the cold accesses a new transaction pays); and a 32-byte calldata word with no zero byte costs 372 gas (31 × 12) more than one with 31. So `fixed` carries the 21,000 once, every constant carries its action's calldata, and floor.<schedule>.kernel carries both too: E estimates the transaction's gas used before refunds, and K and V are high by 21,000 plus the calldata's gas against the visible execution gas they are compared with (conservative). A planner that also adds the intrinsic cost or the calldata from the encoded transaction counts them twice (conservative). One visible effect: turning b0 on or changing a Realm limit changes the execution-set and acceptance-profile words the call sends, and each byte of them that turns zero or non-zero moves a row by 12 gas. Excluded: any EIP-7623 floor excess (it applies only when execution gas is small against calldata, never here), refunds (EIP-3529; not applied, so the model errs high on clears), the signed lane and STAGE/COMMIT. A guarded publication adds profiles.<schedule>.guard (kernel gas only; its terms include the guard's calldata, as the action constants include the actions'). The measured Realm is the fixture's live set (b0 NATIVE_GUARD on).",
   method: {
     suite: SUITE,
-    prague: "FOUNDRY_PROFILE=default (evm prague, the release bytes)",
-    amsterdam: amsterdam ? "FOUNDRY_PROFILE=amsterdam FOUNDRY_OUT=out/amsterdam FOUNDRY_CACHE_PATH=cache/amsterdam (solc experimental amsterdam target; never release bytes)" : "skipped",
+    pairs: Object.fromEntries(PAIR_KEYS.map((k) => [k, profiles[k] ? PAIRS[k].how : "skipped"])),
+    pairKey: "Every per-pair figure is keyed \"<target>/<schedule>\" (tools/targets.mjs): the target is the bytecode set (compat/targets.json), the schedule the gas prices (tools/deploy-plan.mjs GAS_SCHEDULES). A chain runs one pair (chains/<name>.json target and schedule).",
     measurement: "vm.lastFrameGas() of the execute call frame (gasTotalUsed, and gasStateUsed under amsterdam); every account the setUp touched is cooled (vm.cool) before each measured execute, so each publication pays the cold costs of a transaction of its own; the principal has written before except in the first-write pair",
     marginal: "cost of one action = gas(k = 2) − gas(k = 1) of two publications of the same shape with distinct bodies",
     slopes: `perWord and perByte: least squares of the files-bytes/1 marginal over body sizes ${BYTES_SIZES.join(", ")} (100 and 1,000 are not word multiples, which separates the two terms); publishNew[shape] = its marginal − perWord·ceil(n/32) − perByte·n, averaged over the measured sizes (fit.publishNewBaseBySize)`,
@@ -742,13 +770,37 @@ const model = {
   tagLists: TAG_LISTS,
   laterLists: LATER_LISTS,
   laterRows,
-  profiles: { prague, ...(amsterdam ? { amsterdam } : {}) },
+  profiles,
   source: { test: SUITE, commit: git("rev-parse", "HEAD"), dirtyFiles: (git("status", "--porcelain") || "").split("\n").filter(Boolean).length, date: new Date().toISOString(), foundry: execFileSync("forge", ["--version"]).toString().split("\n")[0].trim() },
 };
+// The shanghai target's bytes against the default target's, both priced by their own identity schedule (prague and
+// shanghai charge every opcode the shanghai bytes use alike, so the difference is the compiler's: the copy loops for
+// MCOPY and a storage lock for the transient one), row by row over the publications both runs measured.
+model.targetDelta = targetDeltaOf(profiles);
+// The planned batch sizes of a pair whose cap is a parameter, at each cap the model names (the planning rule of
+// tools/gas-plan.mjs on this very model, as a consumer reads it).
+for (const [pair, p] of Object.entries(profiles)) {
+  const at = PLANNING.txGasCapBySchedule[pair].plannedAt;
+  if (!at) continue;
+  const view = JSON.parse(toJSON(model));
+  p.plannedAtCaps = Object.fromEntries(at.map((cap) => {
+    const pl = planner(view, pair, { txGasCap: cap });
+    const maxActions = view.planning.limits.maxActions;
+    return [String(cap), {
+      budget: pl.budget,
+      shapes: Object.fromEntries(Object.entries(planShapes(view)).map(([name, sh]) => {
+        const opt = (j) => (sh.guard ? { guard: sh.guard(j) } : {});
+        const k = sh.fixedK ?? pl.largest(sh.of, Math.floor(maxActions / sh.units), sh.guard);
+        const next = !sh.fixedK && (k + 1) * sh.units <= maxActions ? pl.check(sh.of(k + 1), opt(k + 1)) : null;
+        return [name, { k, actions: k * sh.units, boundBy: sh.fixedK ? "fixedK" : next ? next.refused : "maxActions" }];
+      })),
+    }];
+  }));
+}
 // the topic readers' read terms and call bounds (tools/gas-reads.mjs; a section of its own beside the profiles)
 const { measureReads, checkReads } = await import("./gas-reads.mjs");
-model.reads = measureReads({ amsterdam: !o["skip-amsterdam"] });
-const errs = validate(JSON.parse(toJSON(model)), "efs-gas-model-2.schema.json");
+model.reads = measureReads({ pairs: MEASURED });
+const errs = validate(JSON.parse(toJSON(model)), "efs-gas-model-3.schema.json");
 assert.deepEqual(errs, [], `gas/model.json does not match its schema:\n${errs.join("\n")}`);
 if (CHECK) {
   const committed = JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
@@ -757,10 +809,15 @@ if (CHECK) {
   if (!stale.length) console.log(`gas-model --check: OK, the committed reads rows equal the measurement (${Object.keys(model.reads.schedules).join(" + ")})`);
   process.exit(check(committed) | (stale.length ? 1 : 0));
 }
+// the model is one document over every pair: a partial run checks, it never writes
+if (MEASURED.length < PAIR_KEYS.length) {
+  console.error(`gas-model: measured ${MEASURED.join(" + ")} only; gas/model.json covers every pair (${PAIR_KEYS.join(", ")}), so nothing was written. Run without --pairs, --target or --skip-amsterdam to write it, or with --check 1 to compare.`);
+  process.exit(2);
+}
 mkdirSync(join(root, "gas"), { recursive: true });
 writeFileSync(join(root, "gas/model.json"), toJSON(model));
 
-console.log(`gas-model: gas/model.json (prague${amsterdam ? " + amsterdam" : ""})`);
+console.log(`gas-model: gas/model.json (${MEASURED.join(" + ")})`);
 for (const [name, p] of Object.entries(model.profiles)) {
   console.log(`  ${name}: ${JSON.stringify(p.constants)}`);
   for (const v of p.validation) console.log(`    ${v.key.padEnd(32)} measured ${String(v.measured).padStart(10)} predicted ${String(v.predicted).padStart(10)} ${v.errorPercent.toFixed(2).padStart(7)}%${v.executionErrorPercent === undefined ? "" : ` (execution ${v.executionErrorPercent.toFixed(2)}%)`}`);
@@ -801,13 +858,15 @@ function check(committed) {
   for (const [name, p] of Object.entries(fresh.profiles)) {
     const c = committed.profiles?.[name];
     if (!c) { differences.push(`profiles.${name}: absent from the committed gas/model.json`); continue; }
-    for (const k of ["constants", "split", "floor", "guard", "rows"]) diff(c[k], p[k], `profiles.${name}.${k}`, differences);
+    for (const k of ["constants", "split", "floor", "guard", "rows", "plannedAtCaps"]) diff(c[k], p[k], `profiles.${name}.${k}`, differences);
   }
+  // the target delta is compared when both its pairs were measured
+  if (fresh.targetDelta.measured) diff(committed.targetDelta, fresh.targetDelta, "targetDelta", differences);
   for (const k of ["planning", "tagLists", "laterLists"]) diff(committed[k], fresh[k], k, differences);
   // laterRows: its rows' notes quote every measured schedule, so with a schedule skipped only the positions, the rule
   // and the note are compared (the notes' prague figures are in the compared constants either way)
   const positions = (lr) => lr && { ...lr, rows: Object.fromEntries(Object.entries(lr.rows ?? {}).map(([k, { note, ...v }]) => [k, v])) };
-  if (o["skip-amsterdam"]) diff(positions(committed.laterRows), positions(fresh.laterRows), "laterRows", differences);
+  if (MEASURED.length < PAIR_KEYS.length) diff(positions(committed.laterRows), positions(fresh.laterRows), "laterRows", differences);
   else diff(committed.laterRows, fresh.laterRows, "laterRows", differences);
   for (const m of bound) console.error(`gas-model --check: ${m}`);
   if (differences.length) {

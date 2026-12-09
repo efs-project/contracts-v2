@@ -1,63 +1,188 @@
 // SPDX-License-Identifier: MIT
-// The release manifest of design §13 (`efs-contracts-release/1`), generated from the identity build in out/, the
-// auxiliary AST build in out/release-ast (immutable names; its bytecode must equal out/'s, the double-build check)
-// and the chain-free plan facts of tools/deploy-plan.mjs. It also writes release/errors.json (the error catalog),
-// artifacts/<Unit>.json (ABI union, bytecode, immutables, method identifiers), test/vectors/media.json (the
-// media-type vectors of tools/media-vectors.mjs for the release Type ids), test/vectors/locators.json (the locator
-// vectors of tools/locator-vectors.mjs for the release Type ids and the seed), test/vectors/numbers.json (the binding
-// number vectors of tools/number-vectors.mjs), test/vectors/topics.json (the Topics vectors of
-// tools/topic-vectors.mjs) and test/vectors/names.json (the file name vectors of tools/name-vectors.mjs) and cross-checks the JS Files and Topics twin against the Solidity FilesTypes and
-// TopicTypes through `forge script script/Genesis.s.sol --sig "profile(address)"`.
+// The release manifest of design §13 (`efs-contracts-release/2`): one release over every target of
+// compat/targets.json (docs/design/compat-targets.md section 7). The values every target shares (the 13 Type ids, the
+// hot ABI id, the limits profile id, the layout id, the ABIs, the error catalog, the constants, the gas model) are
+// written once; `targets.<target>` carries each target's toolchain, sources, code hashes, sizes, addresses, artifacts
+// and deploy plan, with its own digest. A release whose targets disagree on a shared value is refused before anything
+// is written (tools/release-shared.mjs). The release digest is sha256(release/release.json), over the whole file.
 //
-//   node tools/release.mjs [--skip-script 1] [--check 1]
+// Each target is computed by a child run (`--part <target>`) against that target's identity build (tools/targets.mjs
+// outOf: out/ for prague, out/shanghai for shanghai), its auxiliary AST build (<out>/release-ast: immutable names; its
+// bytecode must equal the identity build's, the double-build check) and the chain-free plan facts of
+// tools/deploy-plan.mjs. The parent joins the parts and writes release/release.json, release/errors.json (the error
+// catalog), artifacts/<target>/<Unit>.json (ABI union, bytecode, immutables, method identifiers) and
+// artifacts/<target>/index.json, test/vectors/media.json, locators.json, numbers.json, topics.json, names.json (the
+// vectors of tools/{media,locator,number,topic,name}-vectors.mjs for the release Type ids and the seed) and
+// test/vectors/floor-plan.json (tools/gas-plan.mjs on gas/model.json, keyed "<target>/<schedule>"), and cross-checks
+// the JS Files and Topics twin against the Solidity FilesTypes and TopicTypes through `forge script
+// script/Genesis.s.sol --sig "profile(address)"` under each target's Foundry profile.
 //
-// `--check 1` writes nothing: it regenerates every document in memory and fails when a committed file differs
-// (release/errors.json, artifacts/*.json, test/vectors/media.json, test/vectors/locators.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json and deploy/plan.json byte for byte; release/release.json without the facts
-// of the machine and the moment: source commit, forge and node versions, build platform, the double-build count and
-// the script cross-check record). CI runs it after the suites, so a push whose snapshot is stale against its own
-// sources cannot merge. Without an AST build (CI) the immutable names are the manifest's and their offsets are checked
-// against the build; the fixture's verify then reads every named immutable from the chain.
+//   node tools/release.mjs [--skip-script 1] [--check 1 [--target t]]
 //
-// Digest = sha256(release/release.json); the fixture copies it into efs-deployment/1.
+// Writing needs every target's builds (forge build and the AST build per target; tools/README.md). `--check 1` writes
+// nothing: it regenerates every document in memory for each target whose build exists and fails when a committed file
+// differs (release/errors.json, artifacts/<target>/*.json, the vectors and deploy/<target>/plan.json byte for byte;
+// release/release.json without the facts of the machine and the moment: `source` and `machine`, and the targets not
+// built here). CI runs it after the suites, so a push whose snapshot is stale against its own sources cannot merge.
+// Without an AST build (CI) the immutable names are the manifest's and their offsets are checked against the build;
+// the fixture's verify then reads every named immutable from the chain.
+//
+// Digest = sha256(release/release.json); a deployment copies it into its efs-deployment.json.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { arch, platform, release as osRelease } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { tmpdir } from "node:os";
 import { keccak256, toFunctionSelector } from "viem";
 import { mediaVectors } from "./media-vectors.mjs";
 import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
-import { firstUse, planVectors } from "./gas-plan.mjs";
+import { firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
+import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
+import { canonical, idCodeOf, joinParts } from "./release-shared.mjs";
+import { chainNames, loadChain } from "./chains.mjs";
 import { ABI_IDS, idFromSnapshot } from "./abi-id.mjs";
-import { ARTIFACTS_MODE, AST_OUT, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, hasAst, immutableLayout, jsonable, parseArgs, planDocument, root, toJSON } from "./deploy-plan.mjs";
+import { ARTIFACTS_MODE, ARTIFACTS_TARGET, AST_OUT, GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, floorPrices, hasAst, immutableLayout, jsonable, limitsProfileId, parseArgs, planDocument, root, toJSON, validate } from "./deploy-plan.mjs";
 
-const o = parseArgs(process.argv.slice(2), ["skip-script", "check"]);
+const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "part", "part-out"]);
 const CHECK = !!o.check && o.check !== "0";
-/** Write a generated document, or (--check) compare it with the committed one. `stable` maps a parsed document to
- *  the part that must reproduce on any machine; without it the comparison is byte for byte. */
-const drift = [];
-const warnings = [];
-const generated = new Map();
-const emit = (rel, text, stable) => {
-  generated.set(rel, text);
-  if (!CHECK) return writeFileSync(join(root, rel), text);
-  const path = join(root, rel);
-  if (!existsSync(path)) return drift.push(`${rel}: missing`);
-  const have = readFileSync(path, "utf8");
-  if (!stable) { if (have !== text) drift.push(`${rel}: differs from the build`); return; }
-  const [x, y] = [stable(JSON.parse(have)), stable(JSON.parse(text))];
-  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) drift.push(`${rel}: "${k}" differs from the build`);
-};
-assert.equal(ARTIFACTS_MODE, "forge", `tools/release.mjs reads a Foundry build; ${OUT} is a ${ARTIFACTS_MODE} directory (unset EFS_ARTIFACTS_DIR)`);
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
+const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+
+if (!o.part) await parent();
+
+/** The parent run: one child per target, the shared values joined (refused when they differ), then write or check. */
+async function parent() {
+  // --target t (with --check) checks that target only
+  if (o.target) {
+    assert.ok(TARGETS[o.target], `--target ${o.target}: one of ${Object.keys(TARGETS).join(", ")}`);
+    assert.ok(CHECK, "--target checks one target; writing a release needs every target (drop --target)");
+  }
+  const built = Object.keys(TARGETS).filter((t) => (!o.target || t === o.target) && targetOfBuild(outOf(t)) === t);
+  const missing = Object.keys(TARGETS).filter((t) => !built.includes(t));
+  if (!CHECK && missing.length) {
+    console.error(`release: no identity build for ${missing.join(", ")} (${missing.map((t) => `${outOf(t)}/`).join(", ")}); a release covers every target of compat/targets.json. Build each (tools/README.md "Regenerating a release"), then run this again.`);
+    process.exit(1);
+  }
+  if (!built.length) { console.error("release: no target is built (forge build; tools/README.md)"); process.exit(1); }
+  const tmp = mkdtempSync(join(tmpdir(), "efs-release-"));
+  const parts = [];
+  try {
+    for (const t of built) {
+      const out = join(tmp, `${t}.json`);
+      const args = ["tools/release.mjs", "--part", t, "--part-out", out, ...(o["skip-script"] ? ["--skip-script", "1"] : [])];
+      const env = { ...process.env, ...buildEnvOf(t), EFS_ARTIFACTS_DIR: outOf(t), EFS_AST_DIR: astOutOf(t) };
+      const r = spawnSync(process.execPath, args, { cwd: root, env, stdio: ["ignore", "inherit", "inherit"], timeout: 1_800_000 });
+      if (r.status !== 0) { console.error(`release: the ${t} part failed (exit ${r.status ?? r.signal})`); process.exit(1); }
+      parts.push(JSON.parse(readFileSync(out, "utf8")));
+    }
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  let joined;
+  try { joined = joinParts(parts); } catch (e) { console.error(e.message); process.exit(1); }
+  const { shared, targets, generated } = joined;
+  const { common } = parts[0];
+  const dirty = git("status", "--porcelain");
+  const manifest = {
+    schema: "efs-contracts-release/2",
+    version: "0.0.0-s1b.3-local",
+    status: "local fixture release (not reviewed, not published)",
+    source: { commit: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}"), dirty: dirty ? dirty.split("\n").length : 0, standardJsonInputHash: null },
+    // what a second machine cannot reproduce: never in a digest, never compared by --check
+    machine: {
+      buildPlatform: { os: platform(), osRelease: osRelease(), arch: arch() },
+      foundry: (() => { try { return execFileSync("forge", ["--version"]).toString().split("\n")[0].trim(); } catch { return null; } })(),
+      node: process.version,
+      targets: Object.fromEntries(parts.map((p) => [p.target, p.machine])),
+    },
+    targetsFile: { path: "compat/targets.json", sha256: sha256(readFileSync(join(root, "compat/targets.json"))) },
+    shared,
+    ...common,
+    chains: Object.fromEntries(chainNames().map((n) => { const c = loadChain(n); return [n, { path: `chains/${n}.json`, sha256: sha256(readFileSync(join(root, "chains", `${n}.json`))), chainId: c.chainId, target: c.target, schedule: c.schedule, pair: c.pair }]; })),
+    vectors: Object.fromEntries(["vectors/layout.json", "test/vectors/ids.json", ...SHARED_DOCS.filter((p) => p.startsWith("test/vectors/"))].map((p) => [p, sha256(generated[p] !== undefined ? Buffer.from(generated[p]) : readFileSync(join(root, p)))])),
+    targets,
+  };
+  const problems = validate(jsonable(manifest), "efs-contracts-release-2.schema.json");
+  if (problems.length) { console.error(`release: the manifest does not match schemas/efs-contracts-release-2.schema.json:\n  ${problems.join("\n  ")}`); process.exit(1); }
+  const releaseText = toJSON(jsonable(manifest));
+  const drift = [];
+  const warnings = [];
+  const checked = new Set(built);
+  // what --check compares: everything but the machine and the moment, and only the targets built here
+  const stable = ({ source, machine, targets: ts, ...m }) => ({ ...m, ...Object.fromEntries(Object.entries(ts ?? {}).filter(([t]) => checked.has(t)).map(([t, v]) => [`targets.${t}`, v])) });
+  const emit = (rel, text, cmp) => {
+    if (!CHECK) { mkdirSync(dirname(join(root, rel)), { recursive: true }); return writeFileSync(join(root, rel), text); }
+    const path = join(root, rel);
+    if (!existsSync(path)) return drift.push(`${rel}: missing`);
+    const have = readFileSync(path, "utf8");
+    if (!cmp) { if (have !== text) drift.push(`${rel}: differs from the build`); return; }
+    const [x, y] = [cmp(JSON.parse(have)), cmp(JSON.parse(text))];
+    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (canonical(x[k]) !== canonical(y[k])) drift.push(`${rel}: "${k}" differs from the build`);
+  };
+  for (const [rel, text] of Object.entries(generated)) emit(rel, text);
+  emit("release/release.json", releaseText, stable);
+  if (!CHECK) {
+    const digest = sha256(readFileSync(join(root, "release/release.json")));
+    console.log(`release: release/release.json (targets ${built.join(", ")}: ${parts.map((p) => `${p.target} ${Object.keys(p.block.contracts).length} units, ${p.summary}`).join("; ")}; ${Object.keys(generated).length} documents) digest ${digest}`);
+    process.exit(0);
+  }
+  for (const t of built) {
+    const dir = artifactsDirOf(t);
+    const committed = existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f) => f.endsWith(".json")).map((f) => `${dir}/${f}`) : [];
+    for (const f of committed) if (generated[f] === undefined) drift.push(`${f}: committed but no longer generated`);
+    const plan = parts.find((p) => p.target === t);
+    // each pair's reference gas table (tools/targets.mjs PAIRS reference) is measured, not generated; this checks only
+    // that each creation it measured is the same code, by contract and runtime size
+    for (const [key, pair] of Object.entries(PAIRS)) {
+      if (pair.target !== t || !pair.reference.startsWith("deploy/")) continue;
+      const refPath = join(root, pair.reference);
+      if (!existsSync(refPath)) { warnings.push(`${pair.reference} (${key}) is missing: rehearse ${key} and copy its gas-table.json there (tools/RELEASE.md)`); continue; }
+      const ref = JSON.parse(readFileSync(refPath, "utf8"));
+      const relDigest = sha256(readFileSync(join(root, "release/release.json")));
+      if (ref.releaseDigest !== relDigest) warnings.push(`${pair.reference} (${key}) was measured on release ${ref.releaseDigest ?? "(none named)"}; this release is ${relDigest}. efs-deploy will NOT use its state and execution split. Rerun the ${key} rehearsal on this release and copy its gas-table.json there (tools/RELEASE.md).`);
+      for (const r of ref.steps ?? []) {
+        const step = plan.steps.find((x) => x.id === r.id);
+        if (!step) drift.push(`${pair.reference}: step ${r.id} is not in the ${t} plan: rerun the ${key} rehearsal and copy its gas-table.json there`);
+        else if (step.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) drift.push(`${pair.reference}: ${r.id} measured ${r.contract} at ${r.runtimeBytes} bytes; the ${t} plan creates ${step.contract} at ${step.runtimeBytes}: rerun the ${key} rehearsal`);
+      }
+    }
+    // the committed sample deployment of the target names this manifest and this target's plan
+    const sample = join(root, releaseDirOf(t), "efs-deployment.json");
+    if (existsSync(sample)) {
+      const dep = JSON.parse(readFileSync(sample, "utf8"));
+      if (dep.releaseDigest !== sha256(readFileSync(join(root, "release/release.json")))) drift.push(`${releaseDirOf(t)}/efs-deployment.json: releaseDigest is not sha256(release/release.json) (run \`efs-fixture up --name sample --artifacts ${outOf(t)} --write-release\`)`);
+      if (dep.planHash !== plan.planHash) drift.push(`${releaseDirOf(t)}/efs-deployment.json: planHash is not the ${t} build's plan`);
+    }
+  }
+  for (const w of warnings) console.error(`release: WARNING: ${w}`);
+  for (const t of Object.keys(TARGETS).filter((x) => !checked.has(x) && (!o.target || x === o.target))) console.error(`release: WARNING: target ${t} was not checked: no build in ${outOf(t)}/`);
+  if (drift.length) {
+    console.error(`release: the committed snapshot does not match this build (${drift.length}):\n  ${drift.join("\n  ")}\nRegenerate it in the same push (tools/README.md "Regenerating a release").`);
+    process.exit(1);
+  }
+  console.log(`release: the committed snapshot matches this build (targets ${built.join(", ")}; ${Object.keys(generated).length + 1} documents${parts.every((p) => p.machine.crossCheck.ran) ? "; FilesTypes/TopicTypes twin == forge script" : ""})`);
+  process.exit(0);
+}
+
+// ---- the part of one target (`--part <target>`, run by the parent with that target's build) ------------------------
+const TARGET = o.part;
+assert.ok(TARGETS[TARGET], `--part ${TARGET}: one of ${Object.keys(TARGETS).join(", ")}`);
+assert.ok(o["part-out"], "--part needs --part-out FILE");
+assert.equal(ARTIFACTS_TARGET, TARGET, `--part ${TARGET}: ${OUT} is a ${ARTIFACTS_TARGET ?? "unknown"} build`);
+/** A generated document of this part: `shared` (every target must generate it identically) or this target's own. */
+const generated = { shared: {}, own: {} };
+const emit = (rel, text) => { generated[SHARED_DOCS.includes(rel) ? "shared" : "own"][rel] = text; };
+const generatedText = (rel) => generated.shared[rel] ?? generated.own[rel];
+assert.equal(ARTIFACTS_MODE, "forge", `tools/release.mjs reads a Foundry build; ${OUT} is a ${ARTIFACTS_MODE} directory (unset EFS_ARTIFACTS_DIR)`);
 
 const plan = await buildPlan();
-const sizes = JSON.parse(readFileSync(join(root, "test/snapshots/sizes.json"), "utf8"));
+// a target's size snapshot: test/snapshots/<target>/sizes.json where it has one, else the default target's
+const SIZES = existsSync(join(root, `test/snapshots/${TARGET}/sizes.json`)) ? `test/snapshots/${TARGET}/sizes.json` : "test/snapshots/sizes.json";
+const sizes = JSON.parse(readFileSync(join(root, SIZES), "utf8"));
 const budgetOf = (name) => sizes.units.find((u) => u.name === name) ?? null;
 
 // ---- per-unit facts ------------------------------------------------------------------------------------------------
@@ -118,11 +243,9 @@ for (const path of walk("src").sort()) {
 }
 const snap = JSON.parse(readFileSync(join(root, "test/snapshots/abi/Errors.json"), "utf8")).errors;
 for (const [sel, sig] of Object.entries(snap)) assert.equal(errors[sel]?.signature, sig, `error catalog: ${sig} (${sel}) from test/snapshots/abi/Errors.json not reproduced`);
-if (!CHECK) mkdirSync(join(root, "release"), { recursive: true });
 emit("release/errors.json", toJSON({ schema: "efs-errors/1", source: "src/**/*.sol file-level errors; retry class = the trailing comment's first word", errors: Object.fromEntries(Object.entries(errors).sort(([, x], [, y]) => (x.name < y.name ? -1 : 1))) }));
 
 // ---- artifacts/: the deployable units' ABI (kernel = core ∪ apply ∪ ingress ∪ control fragments), bytecode, ids -----
-if (!CHECK) mkdirSync(join(root, "artifacts"), { recursive: true });
 const union = (names) => {
   const seen = new Map();
   for (const n of names) for (const item of artifact(n).abi) {
@@ -149,16 +272,19 @@ function withForwardedReads(abi, methodIdentifiers) {
   }
   return { abi: [...abi, ...extra], methodIdentifiers: Object.fromEntries(Object.entries(ids).sort(([x], [y]) => (x < y ? -1 : 1))) };
 }
+/** Per unit, sha256 of its ABI's canonical JSON: shared, so every target must produce the same. */
+const abis = {};
 for (const name of Object.keys(UNITS)) {
   const a = artifact(name);
   const raw = JSON.parse(readFileSync(join(OUT, `${UNITS[name]}.sol`, `${name}.json`), "utf8"));
   let abi = name === "LedgerCore" ? union(["LedgerCore", "LedgerApply", "LedgerIngress", "LedgerControl"]) : a.abi;
   let methodIdentifiers = raw.methodIdentifiers;
   if (name === "RealmIndex") ({ abi, methodIdentifiers } = withForwardedReads(abi, methodIdentifiers));
-  emit(`artifacts/${name}.json`, toJSON({ schema: "efs-artifact/1", name, source: a.source, abi, methodIdentifiers, bytecode: a.bytecode, deployedBytecode: a.runtime, immutables: contracts[name].immutables, storageLayout: "test/snapshots/layout/", interfaces: "test/snapshots/abi/" }));
+  abis[name] = sha256(canonical(abi));
+  emit(`${artifactsDirOf(TARGET)}/${name}.json`, toJSON({ schema: "efs-artifact/1", name, source: a.source, abi, methodIdentifiers, bytecode: a.bytecode, deployedBytecode: a.runtime, immutables: contracts[name].immutables, storageLayout: "test/snapshots/layout/", interfaces: "test/snapshots/abi/" }));
 }
-// artifacts/index.json: what a deploy from artifacts/ alone needs besides the units (tools/deploy-plan.mjs "release" layout)
-emit("artifacts/index.json", toJSON({ schema: "efs-artifacts-index/1", layoutId: plan.layoutId, hotAbiId: plan.hotAbiId, hotAbiIdString: plan.hotAbiIdString, units: Object.keys(UNITS), manifest: "release/release.json", note: "each <Unit>.json is efs-artifact/1; a fixture deploys from this directory with `efs-fixture up --artifacts artifacts [--plan deploy/plan.json]`" }));
+// artifacts/<target>/index.json: what a deploy from artifacts/<target>/ alone needs besides the units (tools/deploy-plan.mjs "release" layout)
+emit(`${artifactsDirOf(TARGET)}/index.json`, toJSON({ schema: "efs-artifacts-index/2", target: TARGET, evmVersion: TARGETS[TARGET].evmVersion, layoutId: plan.layoutId, hotAbiId: plan.hotAbiId, hotAbiIdString: plan.hotAbiIdString, units: Object.keys(UNITS), manifest: "release/release.json", manifestTarget: `targets.${TARGET}`, note: `each <Unit>.json is efs-artifact/1; a fixture deploys from this directory with \`efs-fixture up --artifacts ${artifactsDirOf(TARGET)} [--plan ${planPathOf(TARGET)}]\`` }));
 
 // ---- test/vectors/media.json: media-type encodings and grammar verdicts for the release Type ids -------------------
 emit("test/vectors/media.json", toJSON(mediaVectors(plan)));
@@ -174,7 +300,8 @@ emit("test/vectors/names.json", toJSON(nameVectors(plan)));
 // ---- cross-check: the JS Files twin against the Solidity FilesTypes ------------------------------------------------
 let scriptCheck = { ran: false };
 if (!o["skip-script"]) {
-  const r = spawnSync("perl", ["-e", "alarm 900; exec @ARGV", "forge", "script", "script/Genesis.s.sol", "--sig", "profile(address)", plan.owner, "--json"], { cwd: root, encoding: "utf8", timeout: 900_000, maxBuffer: 64 << 20 });
+  // under this target's Foundry profile (the parent's environment), so the script runs on this target's bytes
+  const r = spawnSync("perl", ["-e", "alarm 900; exec @ARGV", "forge", "script", "script/Genesis.s.sol", "--sig", "profile(address)", plan.owner, "--json"], { cwd: root, env: { ...process.env, ...buildEnvOf(TARGET) }, encoding: "utf8", timeout: 900_000, maxBuffer: 64 << 20 });
   const line = r.stdout.split("\n").find((l) => l.startsWith('{"logs"'));
   assert.ok(line, `forge script produced no JSON result (exit ${r.status}): ${r.stderr.slice(-2000)}`);
   const returns = JSON.parse(line).returns;
@@ -256,18 +383,22 @@ assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? 
 // smallest of the gas budget and the two Realm limits, for a few named shapes, per fee schedule.
 const MODEL = "gas/model.json";
 const model = JSON.parse(src(MODEL));
-assert.equal(model.schema, "efs-gas-model/2", `${MODEL}: run \`pnpm run gas:model\``);
-// the cap and the headroom are the planning rule's (gas/model.json `planning`), so the envelope and the rule agree
-assert.equal(model.planning?.txGasCap, 16_777_216, `${MODEL}: planning.txGasCap (EIP-7825); run \`pnpm run gas:model\``);
-const TX_GAS_CAP = model.planning.txGasCap;
+assert.equal(model.schema, "efs-gas-model/3", `${MODEL}: run \`pnpm run gas:model\` (efs-gas-model/3 keys every per-pair figure "<target>/<schedule>")`);
 const HEADROOM_PERCENT = model.planning.headroomPercent; // intrinsic gas, calldata and the model's own error
-// the floor inputs the model publishes are the ones this release's Realm activates (a stale model plans a wrong floor)
-assert.deepEqual(model.profiles.prague.floor.workModel, plan.workModel, `${MODEL}: floor.workModel differs from the plan's work model; run \`pnpm run gas:model\``);
-for (const k of ["floorFreshGas", "floorRewriteGas", "kernelTail"]) assert.equal(model.profiles.prague.floor.limits[k], plan.limits[k], `${MODEL}: prague floor.limits.${k} differs from the plan's limits`);
 for (const k of ["maxActions", "maxBindsPerPublication", "maxBodyBytesPerPublication"]) assert.equal(model.planning.limits[k], plan.limits[k], `${MODEL}: planning.limits.${k} differs from the plan's limits`);
-if (model.profiles.amsterdam) assert.deepEqual(model.profiles.amsterdam.floor.workModel, plan.workModel, `${MODEL}: amsterdam floor.workModel differs from the plan's work model`);
-// a Glamsterdam Realm's floor prices (tools/deploy-plan.mjs GAS_SCHEDULES, the single table): a model planned with others is stale
-if (model.profiles.amsterdam) for (const k of ["floorFreshGas", "floorRewriteGas", "kernelTail"]) assert.equal(model.profiles.amsterdam.floor.limits[k], GLAMSTERDAM_FLOOR[k], `${MODEL}: amsterdam floor.limits.${k} differs from GLAMSTERDAM_FLOOR (tools/deploy-plan.mjs GAS_SCHEDULES); run \`pnpm run gas:model\``);
+assert.ok(model.profiles["prague/prague"], `${MODEL}: no prague/prague profile; run \`pnpm run gas:model\``);
+/** The floor prices a Realm on a schedule activates (tools/deploy-plan.mjs GAS_SCHEDULES, the single table). */
+const floorOfSchedule = (schedule) => (schedule === "amsterdam" ? GLAMSTERDAM_FLOOR : { ...floorPrices(schedule), kernelTail: plan.limits.kernelTail });
+assert.deepEqual(floorOfSchedule("prague"), { floorFreshGas: plan.limits.floorFreshGas, floorRewriteGas: plan.limits.floorRewriteGas, kernelTail: plan.limits.kernelTail }, "the plan's limits are not the prague schedule's floor prices");
+// the floor inputs the model publishes are the ones this release's Realm activates on each pair's schedule (a stale
+// model plans a wrong floor)
+for (const [pair, p] of Object.entries(model.profiles)) {
+  const { schedule } = parsePair(pair);
+  assert.deepEqual(p.floor.workModel, plan.workModel, `${MODEL}: ${pair} floor.workModel differs from the plan's work model; run \`pnpm run gas:model\``);
+  for (const [k, v] of Object.entries(floorOfSchedule(schedule))) assert.equal(p.floor.limits[k], v, `${MODEL}: ${pair} floor.limits.${k} differs from the ${schedule} schedule's (tools/deploy-plan.mjs GAS_SCHEDULES); run \`pnpm run gas:model\``);
+}
+/** The cap a pair is planned at: the protocol's, else the first of the caps the model plans it at. */
+const capOf = (pair) => txGasCapOf(model, pair, plannedCaps(model, pair)?.[0]);
 // ---- test/vectors/floor-plan.json: the planning rule's largest publication per shape (tools/gas-plan.mjs) ----------
 emit("test/vectors/floor-plan.json", toJSON(planVectors(model)));
 const SHAPES = {
@@ -297,128 +428,110 @@ const SHAPE_KINDS = {
   spanNode: ["publishNew files-span/1"],
 };
 /** `capped`: the constants the cap applies to (all gas today; execution gas only under EIP-8037). */
-const envelopeOf = (capped, total) => {
+const envelopeOf = (capped, total, txGasCap) => {
   const [costCapped, costTotal] = [shapeCost(capped), shapeCost(total)];
   return Object.fromEntries(Object.entries(SHAPES).map(([k, s]) => {
     // what one publication of this shape costs before its first unit: fixed and the first use of the shape's kinds
     const once = (c) => c.fixed + firstUse(c.first, SHAPE_KINDS[k]);
-    const budget = Math.floor((TX_GAS_CAP * (100 - HEADROOM_PERCENT)) / 100) - once(capped);
+    const budget = Math.floor((txGasCap * (100 - HEADROOM_PERCENT)) / 100) - once(capped);
     const by = { gas: Math.floor(budget / costCapped[k]), maxActions: Math.floor(plan.limits.maxActions / s.actions), maxBodyBytesPerPublication: Math.floor(plan.limits.maxBodyBytesPerPublication / s.bodyBytes) };
     const count = Math.max(0, Math.min(...Object.values(by)));
     return [k, { count, boundBy: Object.keys(by).find((b) => by[b] === count), gasEach: Math.round(costTotal[k]), gasOfPublication: Math.round(once(total) + count * costTotal[k]) }];
   }));
 };
-const [mp, ma] = [model.profiles.prague, model.profiles.amsterdam];
+const PAIR_STATUS = {
+  "prague/prague": "mainnet and Sepolia today (Fusaka): the prague target's bytes on the prague schedule; the cap counts all gas",
+  "prague/amsterdam": "EIP-8037/8038 (Glamsterdam): the prague target's bytes on the amsterdam schedule; the cap counts execution gas only, and the total must also fit the block",
+  "shanghai/shanghai": "the shanghai target's bytes on a Shanghai chain (Humanode): no EIP-7825, the cap is the chain's own per-transaction limit (a parameter); the cap counts all gas",
+};
 const gasModel = {
   schema: model.schema, path: MODEL, sha256: sha256(readFileSync(join(root, MODEL))),
-  note: "Planning only, keyed by fee schedule: never apply one schedule's constants on a chain running the other. gas(publication) = fixed + Σ actions + first use (constants.first: once per distinct constant the actions are priced by, and once per class; gas/model.json method.firstUse) + laterProbe × the short-tier later statements' list-search probes (laterLists.probeRule); a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. The constants carry the 21,000 intrinsic cost once (in fixed) and each action's calldata (gas/model.json note), so a caller adds neither. eth_estimateGas on the exact call stays the authority before sending.",
-  schedules: {
-    prague: { status: "mainnet and Sepolia today (Fusaka); the cap counts all gas", hardforks: ["prague", "osaka"], constants: mp.constants, floor: mp.floor, maxAbsErrorPercent: mp.maxAbsErrorPercent },
-    ...(ma ? { amsterdam: { status: "EIP-8037/8038 (Glamsterdam); the cap counts execution gas only, and the total must also fit the block", hardforks: ["amsterdam"], constants: ma.constants, executionGas: ma.split?.executionGas ?? null, floor: ma.floor, maxAbsErrorPercent: ma.maxAbsErrorPercent, maxAbsExecutionErrorPercent: ma.maxAbsExecutionErrorPercent } } : {}),
-  },
+  note: "Planning only, keyed by (target, schedule) pair, \"<target>/<schedule>\": never apply one pair's constants on a chain running another (a chain's pair is its chains/<name>.json target and schedule, and its efs-deployment.json chain block). gas(publication) = fixed + Σ actions + first use (constants.first: once per distinct constant the actions are priced by, and once per class; gas/model.json method.firstUse) + laterProbe × the short-tier later statements' list-search probes (laterLists.probeRule); a new PUBLISH costs publishNew[type] + perWord × ceil(bodyBytes / 32) + perByte × bodyBytes. The constants carry the 21,000 intrinsic cost once (in fixed) and each action's calldata (gas/model.json note), so a caller adds neither. eth_estimateGas on the exact call stays the authority before sending.",
+  pairs: Object.fromEntries(Object.entries(model.profiles).map(([pair, p]) => {
+    const { target, schedule } = parsePair(pair);
+    return [pair, {
+      target, schedule, status: PAIR_STATUS[pair], hardforks: GAS_SCHEDULES[schedule].hardforks, txGasCap: model.planning.txGasCapBySchedule[pair],
+      constants: p.constants, ...(p.split ? { executionGas: p.split.executionGas } : {}), floor: p.floor, maxAbsErrorPercent: p.maxAbsErrorPercent,
+      ...(p.split ? { maxAbsExecutionErrorPercent: p.maxAbsExecutionErrorPercent } : {}),
+    }];
+  })),
   planning: model.planning,
   tagLists: model.tagLists,
-  // the topic readers' call bounds (gas/model.json `reads`; the terms and rows stay in the model)
+  targetDelta: model.targetDelta,
+  // the topic readers' call bounds (gas/model.json `reads`; the terms and rows stay in the model), keyed by pair
   reads: { callGasCap: model.reads.callGasCap, marginPercent: model.reads.marginPercent, recommended: Object.fromEntries(Object.entries(model.reads.schedules).map(([k, v]) => [k, v.recommended])) },
   envelope: {
-    what: "how many of one shape fit one atomic publication: the smallest of the gas budget and the Realm limits maxActions and maxBodyBytesPerPublication. For user-facing messages; plan with the constants.",
-    txGasCap: TX_GAS_CAP, txGasCapRule: "EIP-7825", headroomPercent: HEADROOM_PERCENT,
+    what: "how many of one shape fit one atomic publication, per pair: the smallest of the gas budget and the Realm limits maxActions and maxBodyBytesPerPublication. For user-facing messages; plan with the constants. A pair whose cap is a parameter is shown at the first cap the model plans it at (txGasCap here).",
+    headroomPercent: HEADROOM_PERCENT,
     budgetRule: "floor(txGasCap × (100 − headroomPercent) / 100) − fixed − the first use of the shape's kinds, on the gas the cap counts",
     limits: { maxActions: plan.limits.maxActions, maxBodyBytesPerPublication: plan.limits.maxBodyBytesPerPublication },
     shapes: SHAPES,
-    prague: envelopeOf(mp.constants, mp.constants),
-    ...(ma?.split?.executionGas ? { amsterdam: envelopeOf(ma.split.executionGas, ma.constants) } : {}),
+    txGasCap: Object.fromEntries(Object.keys(model.profiles).map((pair) => [pair, capOf(pair)])),
+    pairs: Object.fromEntries(Object.entries(model.profiles).map(([pair, p]) => [pair, envelopeOf(p.split ? p.split.executionGas : p.constants, p.constants, capOf(pair))])),
   },
 };
-assert.equal(gasModel.envelope.prague.chunk.count, 2, "two 8 KB chunks per publication is the release's stated envelope today");
+assert.equal(gasModel.envelope.pairs["prague/prague"].chunk.count, 2, "two 8 KB chunks per publication is the release's stated envelope today");
 
 const storeId = (name) => idFromSnapshot(root, ABI_IDS.find((e) => e.name === name));
 
-// ---- the manifest --------------------------------------------------------------------------------------------------
+// ---- this target's part: the shared values, the target's own block, the facts of the machine ----------------------
 const settings = artifact("LedgerCore").settings;
-const forgeVersion = (() => { try { return execFileSync("forge", ["--version"]).toString().split("\n")[0].trim(); } catch { return null; } })();
-const dirty = git("status", "--porcelain");
-const manifest = {
-  schema: "efs-contracts-release/1",
-  version: "0.0.0-s1b.3-local",
-  status: "local fixture release (not reviewed, not published)",
-  source: { commit: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}"), dirty: dirty ? dirty.split("\n").length : 0, standardJsonInputHash: null },
-  toolchain: {
-    solc: artifact("LedgerCore").compiler.version, evmVersion: settings.evmVersion, optimizer: settings.optimizer, viaIR: settings.viaIR, bytecodeHash: settings.metadata?.bytecodeHash, cborMetadata: true,
-    foundry: forgeVersion, node: process.version, viem: JSON.parse(readFileSync(join(root, "node_modules/viem/package.json"), "utf8")).version,
-  },
-  buildPlatform: { os: platform(), osRelease: osRelease(), arch: arch() },
-  reproducibility: { builds: [OUT, AST_OUT].map((p) => relative(root, p)), unitsCompared: reproducible, runtimeAndInitcodeIdentical: reproducible === Object.keys(UNITS).length, note: "the AST build is a second full compile with the identity settings plus AST output; tools/deploy-plan.mjs refuses any unit whose bytes differ" },
-  files,
-  contracts,
-  profiles: {
-    declarationKey: plan.declarationKey,
-    types: plan.profile.map(({ declarationSig, ...p }) => ({ ...p, declarationSig, grade: "NATIVE", wrapperVersion: 0 })),
-    acceptors: { RefuseAllPolicy: { address: plan.addresses.refuseAllPolicy, codehash: contracts.RefuseAllPolicy.deployedBytecodeHash } },
-    wrappers: [],
-    index: { generation: 1, address: plan.index.address, runtimeCodehash: plan.index.runtimeCodehash, reads: plan.index.reads, manifestHash: plan.index.manifestHash, families: plan.index.families, units: plan.index.units, digestSpecs: plan.index.specs, workModel: plan.workModel, stores: { posting: plan.addresses.postingStore, bitmap: plan.addresses.bitmapStore } },
-    limits: plan.limits,
-    layoutId: plan.layoutId,
+assert.equal(settings.evmVersion, TARGETS[TARGET].evmVersion, `${OUT}: evmVersion ${settings.evmVersion}, not target ${TARGET}'s ${TARGETS[TARGET].evmVersion}`);
+const planDoc = planDocument(plan);
+emit(planPathOf(TARGET), toJSON(planDoc));
+const part = {
+  target: TARGET,
+  summary: `${Object.keys(files).length} source files, ${reproducible}/${Object.keys(UNITS).length} double-built identical${scriptCheck.ran ? ", FilesTypes twin == forge script" : ""}`,
+  planHash: planDoc.planHash,
+  // the id code (compat/id-code.json) from this target's Foundry build; the join refuses any that differs between targets
+  idCode: idCodeOf(OUT, { fileOf: (u) => UNITS[u] ?? u, target: TARGET }),
+  steps: plan.steps.map(({ id, kind, contract, runtimeBytes }) => ({ id, kind, contract, runtimeBytes })),
+  // every target must produce these identically (tools/release-shared.mjs SHARED_FIELDS)
+  shared: {
+    typeIds: plan.profile.map(({ type, typeId, descriptor }) => ({ type, typeId, descriptor })),
     hotAbiId: plan.hotAbiId,
     hotAbiIdName: plan.hotAbiIdString,
-    readers: { lens: plan.readers.lens, filesPage: plan.readers.filesPage, topicMine: plan.readers.topicMine, topicEveryone: plan.readers.topicEveryone, topicLookup: plan.readers.topicLookup, web3Gateway: plan.gateway, directory: plan.addresses.readerDirectory, facets: { ledgerReads: plan.addresses.ledgerReads, ledgerViews: plan.addresses.ledgerViews } },
+    limits: plan.limits,
+    limitsProfileId: limitsProfileId(plan.limits),
+    layoutId: plan.layoutId,
+    abis,
+    errors: { path: "release/errors.json", sha256: sha256(Buffer.from(generatedText("release/errors.json"))), count: Object.keys(errors).length },
     statusVocabularyId: constants.status.id,
     storeAbiIds: { posting: storeId("efs/posting-store/2"), bitmap: storeId("efs/bitmap-store/2") },
     abiIdRule: "keccak(name ‖ for each function sorted by selector: selector ‖ keccak(canonical output tuple)) (tools/abi-id.mjs)",
     indexProfiles: { physical: keccak256(Buffer.from("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head")), callback: keccak256(Buffer.from("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs")) },
+    declarationKey: plan.declarationKey,
+    privilegedRoles: { controllerOwner: plan.owner, proxyAdminsOwner: "the Realm's RealmController", steward: null, note: "the fixture key owns the controller; administrator power is total before freeze (SECURITY.md)" },
+  },
+  // the same in every part by construction (one gas/model.json, one set of sources); written once at the top level
+  common: {
+    constants,
+    gasModel,
+    abi: { interfaces: "test/snapshots/abi/", units: "artifacts/<target>/", note: "every target's units have the same ABI (shared.abis); the artifacts differ in bytecode" },
+    dependencyRoot: null,
+  },
+  block: {
+    evmVersion: settings.evmVersion,
+    toolchain: { solc: artifact("LedgerCore").compiler.version, evmVersion: settings.evmVersion, optimizer: settings.optimizer, viaIR: settings.viaIR, bytecodeHash: settings.metadata?.bytecodeHash, cborMetadata: true, viem: JSON.parse(readFileSync(join(root, "node_modules/viem/package.json"), "utf8")).version, foundryProfile: TARGETS[TARGET].profile },
+    files,
+    contracts,
+    profiles: {
+      types: plan.profile.map(({ declarationSig, ...p }) => ({ ...p, declarationSig, grade: "NATIVE", wrapperVersion: 0 })),
+      acceptors: { RefuseAllPolicy: { address: plan.addresses.refuseAllPolicy, codehash: contracts.RefuseAllPolicy.deployedBytecodeHash } },
+      wrappers: [],
+      index: { generation: 1, address: plan.index.address, runtimeCodehash: plan.index.runtimeCodehash, reads: plan.index.reads, manifestHash: plan.index.manifestHash, families: plan.index.families, units: plan.index.units, digestSpecs: plan.index.specs, workModel: plan.workModel, stores: { posting: plan.addresses.postingStore, bitmap: plan.addresses.bitmapStore } },
+      readers: { lens: plan.readers.lens, filesPage: plan.readers.filesPage, topicMine: plan.readers.topicMine, topicEveryone: plan.readers.topicEveryone, topicLookup: plan.readers.topicLookup, web3Gateway: plan.gateway, directory: plan.addresses.readerDirectory, facets: { ledgerReads: plan.addresses.ledgerReads, ledgerViews: plan.addresses.ledgerViews } },
+    },
+    consumer: { pragmaFloor: "^0.8.27", tested: [{ solc: "0.8.27", viaIR: false, profile: "closure" }, { solc: artifact("LedgerCore").compiler.version, viaIR: true, evm: settings.evmVersion, profile: TARGETS[TARGET].profile }], remapping: "@efs/contracts/=src/" },
+    artifacts: { path: `${artifactsDirOf(TARGET)}/`, index: `${artifactsDirOf(TARGET)}/index.json` },
+    sizes: SIZES,
+    deployPlan: { path: planPathOf(TARGET), planHash: planDoc.planHash, chainId: plan.chainId, genesis: plan.addresses.genesis, factory: plan.factory, note: "the plan of the default chain and salt: a template, since the chain id enters the execution set, the Realm id and the domain separator" },
+    sample: { deployment: `${releaseDirOf(TARGET)}/efs-deployment.json`, expected: `${releaseDirOf(TARGET)}/expected.json` },
+  },
+  machine: {
+    reproducibility: { builds: [OUT, AST_OUT].map((p) => relative(root, p)), unitsCompared: reproducible, runtimeAndInitcodeIdentical: reproducible === Object.keys(UNITS).length, note: "the AST build is a second full compile with the identity settings plus AST output; tools/deploy-plan.mjs refuses any unit whose bytes differ" },
     crossCheck: scriptCheck,
   },
-  constants,
-  gasModel,
-  consumer: { pragmaFloor: "^0.8.27", tested: [{ solc: "0.8.27", viaIR: false, profile: "closure" }, { solc: artifact("LedgerCore").compiler.version, viaIR: true, evm: settings.evmVersion, profile: "default" }], remapping: "@efs/contracts/=src/" },
-  privilegedRoles: { controllerOwner: plan.owner, proxyAdminsOwner: "the Realm's RealmController", steward: null, note: "the fixture key owns the controller; administrator power is total before freeze (SECURITY.md)" },
-  errors: { path: "release/errors.json", sha256: sha256(Buffer.from(generated.get("release/errors.json"))), count: Object.keys(errors).length },
-  abi: { interfaces: "test/snapshots/abi/", units: "artifacts/" },
-  vectors: Object.fromEntries(["vectors/layout.json", "test/vectors/ids.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"].map((p) => [p, sha256(generated.has(p) ? Buffer.from(generated.get(p)) : readFileSync(join(root, p)))])),
-  dependencyRoot: null,
-  deployPlan: { path: "deploy/plan.json", genesis: plan.addresses.genesis, factory: plan.factory },
+  generated,
 };
-// what a second machine cannot reproduce, and so --check does not compare
-const stable = ({ source, buildPlatform, reproducibility, ...m }) => {
-  const { foundry, node, ...toolchain } = m.toolchain ?? {};
-  const { crossCheck, ...profiles } = m.profiles ?? {};
-  return { ...m, toolchain, profiles };
-};
-emit("release/release.json", toJSON(jsonable(manifest)), stable);
-if (CHECK) {
-  // deploy/plan.json is tools/deploy-plan.mjs's output for the default chain and salt
-  emit("deploy/plan.json", toJSON(planDocument(plan)));
-  const committed = new Set(readdirSync(join(root, "artifacts")).filter((f) => f.endsWith(".json")).map((f) => `artifacts/${f}`));
-  for (const f of committed) if (!generated.has(f)) drift.push(`${f}: committed but no longer generated`);
-  // deploy/gas-amsterdam.json is measured, not generated (a rehearsal's gas table); this checks only that each
-  // creation it measured is the same code, by contract and runtime size; naming another release is a warning below.
-  const gasRefPath = join(root, "deploy/gas-amsterdam.json");
-  if (existsSync(gasRefPath)) {
-    const ref = JSON.parse(readFileSync(gasRefPath, "utf8"));
-    // its state and execution split is trusted by efs-deploy only for the release it was measured on
-    const relDigest = sha256(readFileSync(join(root, "release/release.json")));
-    // a warning, not a failure: measuring it again needs a fork of Sepolia, and a release is not held for that
-    if (ref.releaseDigest !== relDigest) warnings.push(`deploy/gas-amsterdam.json was measured on release ${ref.releaseDigest ?? "(none named)"}; this release is ${relDigest}. efs-deploy will NOT use its state and execution split, so an amsterdam deployment through a node without debug_traceCall stops before sending (STATE_GAS_UNKNOWN). Before the next Sepolia deployment: rerun the amsterdam rehearsal on this release and copy its gas-table.json there (tools/RELEASE.md).`);
-    for (const r of ref.steps ?? []) {
-      const step = plan.steps.find((x) => x.id === r.id);
-      if (!step) drift.push(`deploy/gas-amsterdam.json: step ${r.id} is not in the plan: rerun the amsterdam rehearsal and copy its gas-table.json there`);
-      else if (step.kind === "CREATE2" && r.runtimeBytes !== undefined && (r.contract !== step.contract || r.runtimeBytes !== step.runtimeBytes)) drift.push(`deploy/gas-amsterdam.json: ${r.id} measured ${r.contract} at ${r.runtimeBytes} bytes; the plan creates ${step.contract} at ${step.runtimeBytes}: rerun the amsterdam rehearsal and copy its gas-table.json there`);
-    }
-  }
-  // the committed sample deployment names this manifest and this plan
-  const sample = join(root, "release/efs-deployment.json");
-  if (existsSync(sample)) {
-    const dep = JSON.parse(readFileSync(sample, "utf8"));
-    if (dep.releaseDigest !== sha256(readFileSync(join(root, "release/release.json")))) drift.push("release/efs-deployment.json: releaseDigest is not sha256(release/release.json) (run `efs-fixture up --name sample --write-release`)");
-    if (dep.planHash !== planDocument(plan).planHash) drift.push("release/efs-deployment.json: planHash is not this build's plan");
-  }
-  for (const w of warnings) console.error(`release: WARNING: ${w}`);
-  if (drift.length) {
-    console.error(`release: the committed snapshot does not match this build (${drift.length}):\n  ${drift.join("\n  ")}\nRegenerate it in the same push: forge build, the AST build, \`pnpm run release\`, \`pnpm run plan\` (tools/RELEASE.md).`);
-    process.exit(1);
-  }
-  console.log(`release: the committed snapshot matches this build (${generated.size} documents: release/, artifacts/, deploy/plan.json, test/vectors/media.json, test/vectors/locators.json, test/vectors/numbers.json, test/vectors/topics.json, test/vectors/names.json${scriptCheck.ran ? "; FilesTypes/TopicTypes twin == forge script" : ""})`);
-  process.exit(0);
-}
-const digest = sha256(readFileSync(join(root, "release/release.json")));
-console.log(`release: release/release.json (${Object.keys(contracts).length} units, ${Object.keys(files).length} source files, ${Object.keys(errors).length} errors, ${reproducible}/${Object.keys(UNITS).length} double-built identical${scriptCheck.ran ? ", FilesTypes twin == forge script" : ""}) digest ${digest}`);
+writeFileSync(o["part-out"], JSON.stringify(jsonable(part)));

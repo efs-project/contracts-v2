@@ -6,16 +6,23 @@ public. Run everything from the repository root under Node 24.21.0 (`eval "$(fnm
 
 ## Commands
 
+Two build targets, `prague` (`out/`) and `shanghai` (`out/shanghai/`); the per-target layout, the release's
+`targets` block and the full ordered regeneration procedure are in [README.md](README.md) "Build targets and the
+release". Per target `t`: `artifacts/<t>/`, `deploy/<t>/plan.json`, `release/<t>/{efs-deployment,expected}.json`.
+
 ```sh
-# 1. the identity build (default profile: prague, via-IR, bytecode_hash = "none") and the double build with ASTs
+# 1. the identity build of each target (via-IR, bytecode_hash = "none") and the double build with ASTs
 perl -e 'alarm 600; exec @ARGV' forge build
 FOUNDRY_OUT=out/release-ast FOUNDRY_CACHE_PATH=cache/release-ast perl -e 'alarm 900; exec @ARGV' forge build --ast
+FOUNDRY_PROFILE=shanghai perl -e 'alarm 600; exec @ARGV' forge build
+FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast perl -e 'alarm 900; exec @ARGV' forge build --ast
 
-# 2. the release manifest, error catalog and artifacts/ (runs `forge script script/Genesis.s.sol` as a cross-check)
+# 2. the release manifest (efs-contracts-release/2, both targets), error catalog and artifacts/<t>/ (runs
+#    `forge script script/Genesis.s.sol` per target as a cross-check); refuses differing shared ids or id code
 node tools/release.mjs
 
 # 3. the offline genesis plan
-node tools/deploy-plan.mjs            # [--chain-id 31337] [--realm-salt 0x…] [--out deploy/plan.json] [--artifacts DIR]
+node tools/deploy-plan.mjs            # [--chain-id 31337] [--realm-salt 0x…] [--out deploy/<t>/plan.json] [--artifacts DIR]
 
 # 4. a fixture instance: an owned anvil, genesis, registration, seed, every verify check; then stop it
 node tools/efs-fixture.mjs up --json          # prints its name, port and rpcUrl; see "The fixture" below
@@ -23,15 +30,16 @@ node tools/efs-fixture.mjs verify --name <n>  # exit 1 on any mismatch
 node tools/gas-report.mjs --fixture <n>       # [--skip-amsterdam 1]; reads that instance's receipts
 node tools/efs-fixture.mjs down --name <n>
 
-# the committed sample release/efs-deployment.json + release/expected.json (default configuration only)
+# the committed sample release/<t>/efs-deployment.json + release/<t>/expected.json (default configuration only)
 node tools/efs-fixture.mjs up --name sample --write-release && node tools/efs-fixture.mjs down --name sample
 ```
 
-**The snapshot rule.** `release/`, `artifacts/` and `deploy/plan.json` are regenerated in the same push as any source
+**The snapshot rule.** `release/`, `artifacts/` and `deploy/<t>/plan.json` are regenerated in the same push as any source
 change (steps 1–3). `node tools/release.mjs --check 1` (`pnpm release:check`) writes nothing and fails when a committed
-document is not the one the current build produces: `release/errors.json`, `artifacts/*.json` and `deploy/plan.json`
-byte for byte, and `release/release.json` without the facts of the machine and the moment (`source`, `buildPlatform`,
-`reproducibility`, `toolchain.foundry`, `toolchain.node`, `profiles.crossCheck`). CI runs it after the suites. With
+document is not the one the current build produces: `release/errors.json`, `artifacts/<t>/*.json` and
+`deploy/<t>/plan.json` byte for byte, and `release/release.json` without the facts of the machine and the moment
+(`source`, `machine`, the toolchain's foundry and node versions) for every target that is built (`--target <t>`
+checks one). CI runs it after the suites. With
 an AST build (`out/release-ast`, locally) immutable names are read from that build; without one (CI) the names are
 the committed manifest's, their offsets are checked against the build, and the fixture tests that follow read every
 named immutable from a deployed instance.
