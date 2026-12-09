@@ -801,7 +801,20 @@ for (const [pair, p] of Object.entries(profiles)) {
 // the topic readers' read terms and call bounds (tools/gas-reads.mjs; a section of its own beside the profiles)
 const { measureReads, checkReads } = await import("./gas-reads.mjs");
 model.reads = measureReads({ pairs: MEASURED });
-const errs = validate(JSON.parse(toJSON(model)), "efs-gas-model-3.schema.json");
+// The schema describes the whole document, every pair. A run that measured only some pairs (`--pairs`, `--target`,
+// `--skip-amsterdam`: each CI job measures the pairs of the build it has) is validated with the committed document's
+// rows standing in for the pairs it did not measure, so the measured pairs are still held to the schema.
+const measuredDoc = JSON.parse(toJSON(model));
+let schemaDoc = measuredDoc;
+if (MEASURED.length < PAIR_KEYS.length) {
+  const rest = JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
+  schemaDoc = {
+    ...measuredDoc,
+    profiles: { ...rest.profiles, ...measuredDoc.profiles },
+    reads: { ...measuredDoc.reads, schedules: { ...rest.reads?.schedules, ...measuredDoc.reads.schedules } },
+  };
+}
+const errs = validate(schemaDoc, "efs-gas-model-3.schema.json");
 assert.deepEqual(errs, [], `gas/model.json does not match its schema:\n${errs.join("\n")}`);
 if (CHECK) {
   const committed = JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
