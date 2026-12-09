@@ -25,6 +25,7 @@ interface IGeneration1 is IRealmIndex, IIndexReads {
 import {Keys} from "../../src/lib/Keys.sol";
 import {DigestSpec, Unit, WorkModel} from "../../src/interfaces/Index.sol";
 import {IndexDoubleDefaults} from "./doubles/IndexDoubles.sol";
+import {MemJoin} from "./MemJoin.sol";
 
 /// @notice Deploys a generation-1 index with its two stores for a ledger: the posting families of design
 ///         §10.2 in one `PostingStore`, the scope, roster and live-scope families in one `BitmapStore`,
@@ -131,9 +132,9 @@ library IndexDeploy {
         bytes memory encoded = abi.encode(x);
         bytes memory init = type(IndexReads).creationCode;
         bytes memory code = new bytes(init.length + encoded.length - 32);
+        // no overlap, twice: `code` is a new allocation, above all of `init` and of `encoded`
+        MemJoin.into(code, init, encoded);
         assembly ("memory-safe") {
-            mcopy(add(code, 32), add(init, 32), mload(init))
-            mcopy(add(add(code, 32), mload(init)), add(encoded, 64), sub(mload(encoded), 32))
             reads := create(0, add(code, 32), mload(code))
             if iszero(reads) {
                 returndatacopy(0, 0, returndatasize())

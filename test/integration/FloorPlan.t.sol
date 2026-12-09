@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {FloorBase} from "./FloorBase.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
@@ -31,6 +32,8 @@ contract FloorPlanTest is FloorBase {
     bytes32 internal topic; // a registered one-word topic
     string internal json;
     address internal constant OTHER = address(0x0DD);
+    /// gas/model.json `planning.headroomPercent`, as the vectors state it (checked in `setUp`).
+    uint256 internal constant HEADROOM_PERCENT = 15;
 
     /// b0 `NATIVE_GUARD` is ON: the Realm the model describes is the fixture's live set (revision 2 with b0,
     /// tools/deploy-plan.mjs G20b), as in `GasModel.t.sol`.
@@ -46,15 +49,17 @@ contract FloorPlanTest is FloorBase {
         _execAs(address(this), a, b);
         topic = id;
         json = vm.readFile("test/vectors/floor-plan.json");
+        assertEq(
+            vm.parseJsonUint(json, ".headroomPercent"),
+            HEADROOM_PERCENT,
+            "the vectors' planning headroom (gas/model.json planning.headroomPercent)"
+        );
     }
 
     // ---- the vectors -------------------------------------------------------------------------------------------------
 
     function _key(string memory shape, string memory field) internal view returns (string memory) {
-        return
-            string.concat(
-                ".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", shape, ".", field
-            );
+        return string.concat(KernelDeploy.planPath(), ".", shape, ".", field);
     }
 
     function _u(string memory shape, string memory field) internal view returns (uint256) {
@@ -120,14 +125,132 @@ contract FloorPlanTest is FloorBase {
         );
         assertLe(w.exec, w.room, "the planned publication executes within the cap");
         assertLe(w.visible, w.room, "the floor admits the planned publication within the cap");
+        _sends(shape, a, b, g, w.room, w.state);
+        _next(shape, a1, b1, g1);
+    }
+
+    /// The planned publication sent from the cooled state: with the whole room under the cap (not on amsterdam, whose
+    /// state gas is not bounded by it), and with the gas the planning rule gives a sender (`_atPlanned`). Its own
+    /// frame, so `_proveG` stays within the stack.
+    function _sends(
+        string memory shape,
+        Action[] memory a,
+        bytes[] memory b,
+        bytes memory g,
+        uint256 room,
+        int256 stateGas
+    ) internal {
+        _atPlanned(shape, a, b, g, room, stateGas);
         if (!_amsterdam()) {
             uint256 snap = vm.snapshotState();
             Native memory c = _ctx(a);
             _coolRealm();
-            r.ledger.execute{gas: w.room}(a, b, c, g);
+            r.ledger.execute{gas: room}(a, b, c, g);
             vm.revertToStateAndDelete(snap);
         }
-        _next(shape, a1, b1, g1);
+    }
+
+    /// The PM's condition (C5): the largest planned publication lands with the gas the planning rule gives a sender.
+    /// The rule (gas/model.json `planning.rule`) never sends the model's own figure: the limit comes from
+    /// eth_estimateGas on the exact call, and the planner keeps `headroomPercent` under the cap for the model's error.
+    /// So what must hold is that the LEAST gas that admits the publication is within that headroom of the plan. Here:
+    /// sent with the plan's capped gas max(E, V) scaled by 100 / (100 − headroomPercent), it is admitted. That figure
+    /// is at most the cap, because the rule plans only max(E, V) ≤ floor(cap × (100 − headroomPercent) / 100); the call
+    /// never gets more than `room`, what a transaction under the cap can give its call. On a
+    /// pair that splits state gas off (amsterdam) the cap counts execution only and Foundry draws state gas from the
+    /// call's own gas, so the call also gets the state gas this publication measured (`stateGas`, from `_need`): the
+    /// claim there is about execution, and the model's state figure is logged beside the measured one.
+    ///
+    /// Sent with EXACTLY the planned gas (`planned`, tools/gas-plan.mjs: max(E, V), plus the model's state gas T − E
+    /// on amsterdam) it is admitted or it is not. Where it is not, the least gas that admits it and the shortfall are
+    /// logged: that is the model's error on this shape, a figure for the release note, never tuned here and never
+    /// what a sender sends.
+    function _atPlanned(
+        string memory shape,
+        Action[] memory a,
+        bytes[] memory b,
+        bytes memory g,
+        uint256 room,
+        int256 stateGas
+    ) internal {
+        uint256 planned = _u(shape, "planned");
+        uint256 capped = _max(_u(shape, "E"), _u(shape, "V"));
+        uint256 withHeadroom = capped * 100 / (100 - HEADROOM_PERCENT);
+        if (_amsterdam()) {
+            uint256 state = stateGas > 0 ? uint256(stateGas) : 0;
+            emit log_named_uint(
+                string.concat("floor ", shape, " model state gas"), planned - capped
+            );
+            emit log_named_uint(string.concat("floor ", shape, " measured state gas"), state);
+            withHeadroom += state;
+        } else if (withHeadroom > room) {
+            // never more than a transaction under the cap can give its call (G = cap − 21,000 − calldata)
+            withHeadroom = room;
+        }
+        emit log_named_uint(string.concat("floor ", shape, " planned gas"), planned);
+        emit log_named_uint(string.concat("floor ", shape, " gas with the headroom"), withHeadroom);
+        (bool okHeadroom, bytes memory errHeadroom) = _tryWith(a, b, g, withHeadroom);
+        if (!okHeadroom) {
+            emit log_named_bytes(
+                string.concat("floor ", shape, " refused with the headroom with"), errHeadroom
+            );
+        }
+        assertTrue(
+            okHeadroom,
+            string.concat(shape, ": admitted within the planning headroom of the planned gas")
+        );
+        (bool ok, bytes memory err) = _tryWith(a, b, g, planned);
+        if (ok) {
+            emit log_named_string(
+                string.concat("floor ", shape, " at exactly the planned gas"), "admitted"
+            );
+            return;
+        }
+        emit log_named_string(
+            string.concat("floor ", shape, " at exactly the planned gas"), "refused"
+        );
+        emit log_named_bytes(string.concat("floor ", shape, " refused at planned gas with"), err);
+        uint256 lo = planned;
+        uint256 hi = planned * 2;
+        (bool okHi,) = _tryWith(a, b, g, hi);
+        if (!okHi) {
+            emit log_named_string(
+                string.concat("floor ", shape, " least gas"), "not admitted even at twice the plan"
+            );
+            return;
+        }
+        while (hi - lo > 1) {
+            uint256 mid = (lo + hi) / 2;
+            (bool okMid,) = _tryWith(a, b, g, mid);
+            if (okMid) hi = mid;
+            else lo = mid;
+        }
+        (, bytes memory below) = _tryWith(a, b, g, hi - 1);
+        emit log_named_uint(string.concat("floor ", shape, " least gas that admits it"), hi);
+        emit log_named_uint(string.concat("floor ", shape, " short by"), hi - planned);
+        emit log_named_bytes(
+            string.concat("floor ", shape, " error one gas below the least"), below
+        );
+    }
+
+    function _max(uint256 x, uint256 y) private pure returns (uint256) {
+        return x > y ? x : y;
+    }
+
+    /// Runs `a` (guarded by `g`) with exactly `gas_` from the cooled current state; leaves the state as it found it.
+    function _tryWith(Action[] memory a, bytes[] memory b, bytes memory g, uint256 gas_)
+        internal
+        returns (bool ok, bytes memory err)
+    {
+        Native memory c = _ctx(a);
+        uint256 snap = vm.snapshotState();
+        _coolRealm();
+        try r.ledger.execute{gas: gas_}(a, b, c, g) {
+            ok = true;
+        } catch (bytes memory e) {
+            err = e;
+        }
+        vm.revertToStateAndDelete(snap);
     }
 
     function _next(string memory shape, Action[] memory a1, bytes[] memory b1, bytes memory g1)

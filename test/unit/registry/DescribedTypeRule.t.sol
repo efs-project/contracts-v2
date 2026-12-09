@@ -151,11 +151,18 @@ contract DescribedTypeRuleTest is DescribedRealm {
     function test_every_field_kind_and_exact_reference() public {
         bytes32 t0 = _register(_structural(_bytesFields(), 1));
         bytes32 other = _register(_structural(_bytesFields(), 1));
+        // The eight fields in two halves: one `bytes.concat` of all eight no longer fits the stack when the
+        // compiler targets Shanghai (it copies each part with a loop where it has no MCOPY; the shanghai target,
+        // docs/design/compat-targets.md).
+        // The bytes are the same.
         bytes memory fields = bytes.concat(
             _f(1, DescribedCodec.KIND_REF32, 0, 32, 0, 0, t0),
             _f(2, DescribedCodec.KIND_BYTES32, 0, 32, 0, 0, 0),
             _f(3, DescribedCodec.KIND_UINT, 0, 2, 10, 1000, 0),
-            _f(4, DescribedCodec.KIND_BOOL, 0, 1, 0, 1, 0),
+            _f(4, DescribedCodec.KIND_BOOL, 0, 1, 0, 1, 0)
+        );
+        fields = bytes.concat(
+            fields,
             _f(5, DescribedCodec.KIND_ENUM, 0, 1, 1, 2, 0),
             _f(6, DescribedCodec.KIND_BYTES, 0, 0, 0, 4, 0),
             _f(7, DescribedCodec.KIND_TEXT_LF, 0, 0, 1, 1024, 0),

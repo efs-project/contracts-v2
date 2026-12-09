@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {FloorBase} from "./FloorBase.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
@@ -47,10 +48,7 @@ contract FloorStatesTest is FloorBase {
     }
 
     function _k(string memory shape) internal view returns (uint256) {
-        return vm.parseJsonUint(
-            json,
-            string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", shape, ".k")
-        );
+        return vm.parseJsonUint(json, string.concat(KernelDeploy.planPath(), ".", shape, ".k"));
     }
 
     function _ft() internal view returns (EfsFiles.Types memory t) {

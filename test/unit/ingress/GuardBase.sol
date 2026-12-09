@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "../../harness/LockCheck.sol";
 import {KernelFixture} from "../../harness/KernelFixture.sol";
 import {Keys} from "../../../src/lib/Keys.sol";
 import {Layout} from "../../../src/core/layout/Layout.sol";
@@ -133,6 +134,7 @@ abstract contract GuardBase is KernelFixture {
     {
         _track(principal, a);
         (publication,) = ledger.execute(a, b, _native(_nonce(principal)), guard);
+        LockCheck.assertClear(k.proxy);
     }
 
     /// The guarded call reverts exactly `err` and leaves `digest()` and the lock unchanged.

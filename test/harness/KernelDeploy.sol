@@ -14,6 +14,7 @@ import {RealmInit, ComponentSet, ActivationSet} from "../../src/interfaces/ILedg
 import {ILedgerControl} from "../../src/interfaces/ILedgerControl.sol";
 import {ExecutionSets} from "./ExecutionSets.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {Target} from "efs-target/Target.sol";
 
 /// @notice Test-only deployer for the kernel vertical: the three delegates, the implementation, the
 ///         Transparent proxy (its ProxyAdmin owned by `controller`) and the genesis `initialize`, then a
@@ -71,6 +72,43 @@ library KernelDeploy {
         return
             keccak256(bytes(VM.envOr("FOUNDRY_PROFILE", string("default"))))
                 == keccak256("amsterdam");
+    }
+
+    /// The fee schedule the suites run under, a key of gas/model.json `profiles` and of test/vectors/floor-plan.json
+    /// and gas-schedules.json `schedules`, by build target (`efs-target/Target.sol`, docs/design/compat-targets.md
+    /// §2): the `shanghai` target runs under "shanghai"; the `prague` target under "prague", or "amsterdam" under
+    /// `FOUNDRY_PROFILE=amsterdam` (the default target's bytes at Glamsterdam prices, as on main). Only the three pairs
+    /// prague/prague, prague/amsterdam and shanghai/shanghai exist; anything else is refused. Shanghai's storage
+    /// prices are Prague's, so `s1Limits()` is the same on both.
+    function schedule() internal view returns (string memory) {
+        bool shanghai = keccak256(bytes(Target.NAME)) == keccak256("shanghai");
+        string memory evm = VM.getEvmVersion();
+        if (shanghai) {
+            require(!_amsterdam(), "KernelDeploy: shanghai/amsterdam is not a target/schedule pair");
+            require(
+                keccak256(bytes(evm)) == keccak256("shanghai"),
+                "KernelDeploy: the shanghai target runs on shanghai"
+            );
+            return "shanghai";
+        }
+        if (_amsterdam()) return "amsterdam";
+        require(
+            keccak256(bytes(evm)) == keccak256("prague"),
+            "KernelDeploy: the prague target runs on prague"
+        );
+        return "prague";
+    }
+
+    /// The (target, schedule) pair the suites run under, "<target>/<schedule>": the key of every per-pair figure in
+    /// gas/model.json and test/vectors/floor-plan.json (efs/vectors/floor-plan/2).
+    function pair() internal view returns (string memory) {
+        return string.concat(Target.NAME, "/", schedule());
+    }
+
+    /// The JSON path of this pair's block in test/vectors/floor-plan.json, `.schedules['<target>/<schedule>']` (the key
+    /// holds a slash, so it is quoted).
+    function planPath() internal view returns (string memory) {
+        return string.concat(".schedules['", pair(), "']");
     }
 
     /// Deploys everything and initializes the proxy; `controller` becomes the ProxyAdmin owner and the

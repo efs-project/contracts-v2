@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {Vm} from "forge-std/Vm.sol";
 import {FloorBase} from "./FloorBase.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
+import {Target} from "efs-target/Target.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {Keys} from "../../src/lib/Keys.sol";
@@ -292,10 +293,7 @@ contract FloorReconcileTest is FloorBase {
         uint256 snap = vm.snapshotState();
         (Action[] memory a, bytes[] memory b) = _recipes("floor-plan file", 1);
         Split memory a1 = _split("A: FloorPlan state, 1 recipe", a, b, true);
-        uint256 k = vm.parseJsonUint(
-            json,
-            string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".createFiles.k")
-        );
+        uint256 k = vm.parseJsonUint(json, string.concat(KernelDeploy.planPath(), ".createFiles.k"));
         (a, b) = _recipes("floor-plan file", k);
         Split memory ak = _split("A: FloorPlan state, k recipes", a, b, false);
         assertEq(ak.w.prefixFloor, vm.parseJsonUint(json, _vec("createFiles.prefixFloor")));
@@ -324,7 +322,7 @@ contract FloorReconcileTest is FloorBase {
     }
 
     function _vec(string memory field) internal view returns (string memory) {
-        return string.concat(".schedules.", _amsterdam() ? "amsterdam" : "prague", ".", field);
+        return string.concat(KernelDeploy.planPath(), ".", field);
     }
 
     // ---- 2. with the planned gas, can it fail? --------------------------------------------------------------------
@@ -388,6 +386,10 @@ contract FloorReconcileTest is FloorBase {
         }
     }
 
+    /// The fresh-slot state gas on amsterdam (test/vectors/gas-schedules.json `freshSlot`) of a publication lock kept
+    /// in storage (`compat/impl/LockStorage.sol`); zero where the target keeps it in transient storage.
+    uint256 internal constant LOCK_PEAK_STATE_GAS = Target.LOCK_IS_TRANSIENT ? 0 : 97_920;
+
     struct Planned {
         string label;
         uint256 plan; // max(E, V) of the plan (the model's for k; from the measured E, K and the kernel's quote for 1)
@@ -415,7 +417,12 @@ contract FloorReconcileTest is FloorBase {
         x.plan = plan != 0 ? plan : (w.visible > w.exec ? w.visible : w.exec);
         x.exec = w.exec;
         x.visible = w.visible;
+        // on amsterdam, on a target that keeps the lock in storage, the net state gas leaves out the publication lock:
+        // its slot is set fresh and cleared in the same transaction, so its fresh-slot state gas (97,920) is refilled
+        // at the end but is still drawn, from the same gas, while the publication runs. A sender carries it on top.
+        // On the prague target the lock is transient and LOCK_PEAK_STATE_GAS is zero (main's arithmetic).
         x.state = w.state > 0 ? uint256(w.state) : 0;
+        if (x.state != 0) x.state += LOCK_PEAK_STATE_GAS;
         x.prefixFloor = w.prefixFloor;
         x.spend = w.exec - w.kernel - _finalPhase(a, b, w.exec);
         (x.least, x.below) = _minimum(a, b, w.exec / 2, x.plan + x.state + 3_000_000);
@@ -430,7 +437,9 @@ contract FloorReconcileTest is FloorBase {
         // exactly the plan admits it: on prague (no state gas) the plan alone; on amsterdam the plan is execution gas
         // and the transaction also carries the state gas, drawn by Foundry from the same gas. Before the Glamsterdam
         // rewrite price one recipe sent with exactly plan + state gas was refused on amsterdam in both states
-        // (24,277 and 14,144 short); with it, 114,791 (A) and 78,791 (B) to spare (measured, see the report).
+        // (24,277 and 14,144 short); with it, 114,791 (A) and 78,791 (B) to spare (measured, see the report). With
+        // the lock in storage (measured on the storage-lock bytes at amsterdam prices) one recipe in A was 2,461
+        // short of plan + net state gas; the lock's peak covers it.
         if (mustFit) {
             assertTrue(x.atPlan, string.concat(label, ": admitted with exactly the planned gas"));
         }

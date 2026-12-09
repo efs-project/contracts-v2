@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {LockCheck} from "../LockCheck.sol";
 import {FilesFixture} from "../../profiles/FilesFixture.sol";
 import {FilesPageReader} from "../../../src/readers/FilesPageReader.sol";
 import {LedgerReads} from "../../../src/readers/LedgerReads.sol";
@@ -93,6 +94,7 @@ abstract contract FilesPageHarness is FilesFixture {
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);
         if (author != address(this)) vm.prank(author, author);
         (publication,) = r.ledger.execute(a, b, c, "");
+        LockCheck.assertClear(address(r.ledger));
     }
 
     /// A file in `folder` named `name` with a root record holding `document`; returns (file, rootRecord).
