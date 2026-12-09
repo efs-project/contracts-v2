@@ -7,8 +7,9 @@ import {Keys} from "../../src/lib/Keys.sol";
 /// @notice The first path segment decides the kind of a gateway path (docs/LARGE-FILES.md "`web3://`"): `0x<40 hex>`
 ///         a home, `~efs/o/<id>` an object link (a folder by its record id with its creator as the default lens, a
 ///         file by its subject id; the id of any other existing object 501, never 404; only an id naming nothing
-///         404), `~efs/v/<record>` a revision link (`EfsWeb3GatewayLinks.t.sol`), any other `~` segment refused,
-///         anything else a topic path that this gateway does not serve, so a folder name is never served as a topic.
+///         404), `~efs/v/<record>` a revision link (`EfsWeb3GatewayLinks.t.sol`), any other `~efs` form refused (400),
+///         any other `~<app>` 501, anything else a shared path (`EfsWeb3GatewayShared.t.sol`), which needs a lens, so
+///         a folder name is never served there.
 contract EfsWeb3GatewayFormsTest is Web3GatewayHarness {
     function setUp() public {
         _setUpGateway();
@@ -110,9 +111,7 @@ contract EfsWeb3GatewayFormsTest is Web3GatewayHarness {
     }
 
     function test_unknown_system_paths_are_400() public view {
-        string[8] memory paths = [
-            string.concat("/~root/hello.txt?lens=", P),
-            string.concat("/~home/", vm.toString(alice), "/alice.txt"),
+        string[6] memory paths = [
             string.concat("/~efs/x/", vm.toString(rootDir), "/hello.txt"),
             "/~efs/o",
             "/~efs/V/x",
@@ -125,41 +124,60 @@ contract EfsWeb3GatewayFormsTest is Web3GatewayHarness {
         }
     }
 
-    function test_a_plain_word_path_is_a_topic_and_not_served() public view {
+    /// `/~<app>/…` (any `~` segment other than `~efs`) is an app: a link form this gateway does not serve.
+    function test_an_app_path_is_501() public view {
+        string[3] memory paths = [
+            string.concat("/~root/hello.txt?lens=", P),
+            string.concat("/~home/", vm.toString(alice), "/alice.txt"),
+            string.concat("/@", P, "/~app/x")
+        ];
+        for (uint256 i; i < paths.length; ++i) {
+            assertEq(_status(paths[i], 501).body, "apps are not served");
+        }
+    }
+
+    function test_a_plain_word_path_is_a_shared_path_and_needs_a_lens() public view {
         // hello.txt and docs/ are names in the root folder: never served at /<name>
-        assertEq(_status("/hello.txt", 501).body, "topic paths are not served");
-        assertEq(_status("/docs/guide.html", 501).body, "topic paths are not served");
-        assertEq(_status(string.concat("/docs?lens=", P), 501).body, "topic paths are not served");
-        _status("/cars/tesla", 501);
+        bytes memory needs = unicode"shared path needs a lens: /@<principal>/… or ?lens=";
+        assertEq(_status("/hello.txt", 400).body, needs);
+        assertEq(_status("/docs/guide.html", 400).body, needs);
+        // with a lens, `docs` is a word nobody registered: not a place
+        assertEq(_status(string.concat("/docs?lens=", P), 404).body, "not found");
+        _status("/cars/tesla", 400);
         // a principal id is not a first segment any more: 64 hex digits are a word
-        _status(string.concat("/", P, "/hello.txt"), 501);
+        assertEq(_status(string.concat("/", P, "/hello.txt"), 400).body, needs);
     }
 
     /// The chain's rule 6, in the gateway: only `0x` (or `0X`) and exactly 40 hex digits (either case) is an address;
-    /// any other first segment starting `0x` is a word, so the path is a topic path and answers as every topic path
-    /// does (501 "topic paths are not served": this gateway serves no topic yet, registered or not).
-    function test_a_0x_word_first_segment_is_a_topic_path() public view {
-        bytes memory topic = "topic paths are not served";
-        assertEq(_status("/0xsplits", 501).body, topic, "a word");
-        assertEq(_status("/0xsplits/hello.txt", 501).body, topic, "a deeper path");
-        assertEq(_status("/0xsplits/a/b", 501).body, topic);
-        assertEq(_status("/0xnope", 501).body, topic, "an unregistered word: as /tesla");
-        assertEq(_status("/0xnope", 501).body, _status("/tesla", 501).body);
+    /// any other first segment starting `0x` is a word, so the path is a shared path and answers as every shared path
+    /// does (400 without a lens; with one, 404 for a word nobody registered).
+    function test_a_0x_word_first_segment_is_a_shared_path() public view {
+        bytes memory topic = unicode"shared path needs a lens: /@<principal>/… or ?lens=";
+        assertEq(_status("/0xsplits", 400).body, topic, "a word");
+        assertEq(_status("/0xsplits/hello.txt", 400).body, topic, "a deeper path");
+        assertEq(_status("/0xsplits/a/b", 400).body, topic);
+        assertEq(_status("/0xnope", 400).body, topic, "an unregistered word: as /tesla");
+        assertEq(_status("/0xnope", 400).body, _status("/tesla", 400).body);
         assertEq(
-            _status("/0Xabc", 501).body, topic, "a refused word: the gateway runs no word rule"
+            _status("/0Xabc", 400).body, topic, "a refused word: the gateway runs no word rule"
         );
-        assertEq(_status("/0x1234/hello.txt", 501).body, topic, "short hex");
-        assertEq(_status(string.concat("/0x", _cut39(alice)), 501).body, topic, "39 hex digits");
+        assertEq(_status("/0x1234/hello.txt", 400).body, topic, "short hex");
+        assertEq(_status(string.concat("/0x", _cut39(alice)), 400).body, topic, "39 hex digits");
         assertEq(
-            _status(string.concat("/0x", _hexAddr(alice), "0"), 501).body, topic, "41 hex digits"
+            _status(string.concat("/0x", _hexAddr(alice), "0"), 400).body, topic, "41 hex digits"
         );
         assertEq(
-            _status("/0x00000000000000000000000000000000000000zz/hello.txt", 501).body,
+            _status("/0x00000000000000000000000000000000000000zz/hello.txt", 400).body,
             topic,
             "40 characters, not all hex"
         );
-        assertEq(_status("/0xsplitssplitssplitssplitssplitssplitsspli", 501).body, topic);
-        assertEq(_status(string.concat("/0x", P, "/hello.txt"), 501).body, topic, "64 hex digits");
+        assertEq(_status("/0xsplitssplitssplitssplitssplitssplitsspli", 400).body, topic);
+        assertEq(_status(string.concat("/0x", P, "/hello.txt"), 400).body, topic, "64 hex digits");
+        assertEq(
+            _status(string.concat("/@", P, "/0xsplits/hello.txt"), 404).body,
+            "not found",
+            "with a lens: a word nobody registered"
+        );
         // the address forms are unchanged: 0x or 0X, hex digits in either case. `0X` + 40 hex is an ADDRESS (today's
         // handling, kept byte for byte), never a word: the chain refuses it as a word anyway (code 3)
         assertEq(_status(string.concat("/0X", _hexAddr(alice), "/x"), 404).body, "not found");

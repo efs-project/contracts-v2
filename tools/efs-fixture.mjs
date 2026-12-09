@@ -1125,7 +1125,7 @@ export async function verifyChain({
   eq("gateway content deployment", [dep.readers.web3Gateway?.content?.address, dep.readers.web3Gateway?.content?.runtimeCodehash], [gwc, plan.gateway.content.runtimeCodehash]);
   eq("gateway content codehash", keccak256(await pub.getCode({ address: gwc })), plan.gateway.content.runtimeCodehash);
   for (const [fn, value] of [["ledger", a.ledgerProxy], ["READS", a.ledgerReads], ["VIEWS", a.ledgerViews], ["PAGER", pageR], ["CONTENT", gwc], ["CONTENT_CODEHASH", plan.gateway.content.runtimeCodehash],
-    ["layoutId", plan.layoutId], ["ROOT_DIRECTORY", exp.root.directoryRecordId], ["DIRECTORY_TYPE", dep.typeIds["files-directory/1"]]]) {
+    ["layoutId", plan.layoutId], ["ROOT_DIRECTORY", exp.root.directoryRecordId], ["DIRECTORY_TYPE", dep.typeIds["files-directory/1"]], ["TOPIC_TYPE", dep.typeIds["topic/1"]], ["WORD_TYPE", dep.typeIds["topic-word/1"]]]) {
     eq(`gateway ${fn}`, await read(pub, gw, "EfsWeb3Gateway", fn), value);
   }
   for (const [fn, value] of [["ledger", a.ledgerProxy], ["READS", a.ledgerReads], ["layoutId", plan.layoutId], ["ROOT_TYPE", dep.typeIds["files-root/1"]], ["CHILD_TYPE", dep.typeIds["files-child/1"]],
@@ -1174,14 +1174,15 @@ export async function verifyChain({
     const listed = await web3Get(base);
     eq("gateway listing", [listed.status, listed.headers["x-efs-listing"], JSON.parse(hexToString(listed.body))], [200, "complete", { entries: exp.files.map((f) => ({ name: f.name, kind: "file" })), complete: true }]);
     eq("gateway statuses", [(await web3Get(`${base}/missing.txt`)).status, (await web3Get(`${base}/${gwReadme.name}?offset=${gwReadme.length}`)).status], [404, 416]);
-    // the first segment decides the kind: a plain word is a topic (not served, so `docs` is never a folder there),
-    // `~` the system, `0x<40 hex>` a home (the fixture account's own, which holds nothing), any other `0x` segment a word
-    // (the root principal id, 64 hex digits, is a topic path, as on the chain's rule 6); the id of an existing
+    // the first segment decides the kind: a plain word is a shared path (400 without a lens, so `docs` is never a
+    // folder there), `~efs` the system and any other `~` segment an app (501), `0x<40 hex>` a home (the fixture
+    // account's own, which holds nothing), any other `0x` segment a word (the root principal id, 64 hex digits, is a
+    // shared path, as on the chain's rule 6); the id of an existing
     // object that is neither a folder nor a file (the sample file's revision record) is 501, never 404, and so is a
     // revision link to a record that is not a revision (the root folder); only an id that names nothing is 404
     const nothing = keccak256(toHex("efs/fixture/no such object"));
     eq("gateway forms", [(await web3Get(`/docs/${gwReadme.name}`)).status, (await web3Get(`/~home/${dep.actors.fixturePrincipal}/docs`)).status, (await web3Get(`/${exp.root.principalId}/docs`)).status, (await web3Get(`/~efs/o/${exp.file.rootRecordId}/`)).status, (await web3Get(`/~efs/v/${exp.root.directoryRecordId}`)).status, (await web3Get(`/~efs/o/${nothing}/`)).status, (await web3Get(`/~efs/v/${nothing}`)).status, (await web3Get("/~efs/v")).status],
-      [501, 400, 501, 501, 501, 404, 404, 400]);
+      [400, 501, 400, 501, 501, 404, 404, 400]);
     // the sample file by its object link (its creator's HEAD) and by its revision link serve the sample bytes
     const byId = await web3Get(`/~efs/o/${exp.file.subjectId}`);
     eq("gateway file by id", [byId.status, sha256(byId.body), byId.headers["x-efs-record"], byId.headers["content-type"]], [200, gwReadme.sha256, exp.file.rootRecordId, "application/octet-stream"]);

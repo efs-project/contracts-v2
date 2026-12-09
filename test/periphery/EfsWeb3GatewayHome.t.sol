@@ -59,21 +59,21 @@ contract EfsWeb3GatewayHomeTest is Web3GatewayHarness {
         );
     }
 
-    /// Not an address (rule 6 needs `0x` and exactly 40 hex digits): a word, so a topic path (501).
-    function test_missing_names_are_404_and_non_addresses_are_topic_paths() public view {
+    /// Not an address (rule 6 needs `0x` and exactly 40 hex digits): a word, so a shared path (400 without a lens).
+    function test_missing_names_are_404_and_non_addresses_are_shared_paths() public view {
         _status(string.concat(H, "/nope.txt"), 404);
         _status(string.concat(H, "/docs/nope.txt"), 404);
-        bytes memory topic = "topic paths are not served";
-        assertEq(_status("/0x1234/readme.txt", 501).body, topic);
-        assertEq(_status("/0xg000000000000000000000000000000000000000/readme.txt", 501).body, topic);
-        assertEq(_status(string.concat("/", vm.toString(home), "/readme.txt"), 501).body, topic); // 64
-        // `~home` is gone: an unknown system path
+        bytes memory topic = unicode"shared path needs a lens: /@<principal>/… or ?lens=";
+        assertEq(_status("/0x1234/readme.txt", 400).body, topic);
+        assertEq(_status("/0xg000000000000000000000000000000000000000/readme.txt", 400).body, topic);
+        assertEq(_status(string.concat("/", vm.toString(home), "/readme.txt"), 400).body, topic); // 64
+        // `~home` is not a system path: an app, not served
         assertEq(
-            _status(string.concat("/~home", H, "/readme.txt"), 400).body, "unknown system path"
+            _status(string.concat("/~home", H, "/readme.txt"), 501).body, "apps are not served"
         );
-        // 40 or 64 hex digits without `0x` are words: a topic path, not served
-        _status("/ab00000000000000000000000000000000000000/readme.txt", 501);
-        _status(string.concat("/", _hex64(home), "/readme.txt"), 501);
+        // 40 or 64 hex digits without `0x` are words: a shared path
+        _status("/ab00000000000000000000000000000000000000/readme.txt", 400);
+        _status(string.concat("/", _hex64(home), "/readme.txt"), 400);
     }
 
     function test_the_home_directory_is_named_as_an_address() public view {

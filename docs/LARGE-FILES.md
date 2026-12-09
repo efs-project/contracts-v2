@@ -441,9 +441,10 @@ Two directions, both in the core design:
 2. **EFS content served over `web3://`** is a reader, `EfsWeb3Gateway`: an immutable periphery contract outside
    the execution set that implements the ERC-5219 resource request mode (`resolveMode() = "5219"`,
    `request(string[] resource, KeyValue[] params) → (statusCode, body, headers)`) with ERC-7617 chunked bodies.
-   `web3://<gateway>:<chainId>/0x<address>/<name>/…` (a home) or `…/~efs/o/<folder id>/<name>/…` (any folder,
-   the Realm root included, by its record id) walks FOLDER bindings by name under a lens (the address's own
-   principal, or the folder's creator; `?lens=<principal>,<principal>` names it instead), reads the file's
+   `web3://<gateway>:<chainId>/0x<address>/<name>/…` (a home), `…/~efs/o/<folder id>/<name>/…` (any folder,
+   the Realm root included, by its record id) or `…/@<principal>/<word>/…/<name>` (a shared path) walks FOLDER
+   bindings by name under a lens (the address's own principal, or the folder's creator; `/@<principal>,…/` or
+   `?lens=<principal>,<principal>` names it instead, and a shared path needs one), reads the file's
    HEAD revision, and answers: inline bytes as the body; a `files-content/1` descriptor's bytes, one chunk per
    response with a `web3-next-chunk` header walking the span tree in order; a `files-external/1` descriptor as a
    `307` with `Location: <locator>`; a directory as a listing. It needs no index (names resolve by point reads) and
@@ -452,8 +453,8 @@ Two directions, both in the core design:
 
 ### The gateway as built (`EfsWeb3Gateway/1` and `EfsWeb3Content/1`)
 
-One grammar, the shared link grammar of the tag spec (§5) and of the SDK (`parseLink`, `@efs/sdk/links`): the FIRST
-path segment decides the kind of path.
+One grammar, the shared link grammar of the tag spec (§5) and of the SDK (`parseLink`, `@efs/sdk/links`): an optional
+lens segment first, then the next path segment decides the kind of path.
 
 | First segment | Path | Meaning | Default lens |
 |---|---|---|---|
@@ -461,17 +462,50 @@ path segment decides the kind of path.
 | `~efs` | `/~efs/o/<folder id>[/<name>…][/]` | an **object link** to a folder (`0x` + 64 hex, a `files-directory/1` record id), the Realm root included, then the names below it (a path link) | the folder's creator (the directory record's body word 0, `abi.encode(creator, salt)`) |
 | `~efs` | `/~efs/o/<file id>[/]` | an **object link** to a file (`0x` + 64 hex, its created subject id): the file's current HEAD under the lens, served exactly as a named file is; a name after it is `404 not found: file used as a folder` | the file's creator: the principal of the publication that created the subject (`LedgerReads.subjectInfo`) |
 | `~efs` | `/~efs/v/<revision id>[/]` | a **revision link**: exactly that `files-root/1` or `files-child/1` record's bytes, whether or not it is anyone's HEAD | none: `lens` is ignored |
-| any other `~…` | | the system's: `400 unknown system path` (also every other `~efs/…` form) | |
-| anything else, any other segment starting `0x` included (`0xsplits`, `0x` and 39, 41 or 64 hex digits) | `/<word>/…` | a **topic** path: `501 topic paths are not served` (this gateway serves none yet); a folder is never served there, so a topic link can never mean a folder. Only `0x` and exactly 40 hex digits is an address, as on the chain (`topic-word/1` rule 6) and in the SDK's links; the gateway runs no word rule, so a segment the chain refuses as a word (`0Xabc`) is answered the same | |
+| `~efs` | any other `/~efs/…` form | `400 unknown system path` | |
+| any other `~<app>` | `/~<app>/…` | an app: `501 apps are not served` (`/~` alone is `400 unknown system path`) | |
+| anything else, any other segment starting `0x` or `@` included (`0xsplits`, `0x` and 39, 41 or 64 hex digits, a second `@…` segment) | `/<word>[/<word or name>…][/]` | a **shared path**: the named entries of a registered topic (below). Only `0x` and exactly 40 hex digits is an address, as on the chain (`topic-word/1` rule 6) and in the SDK's links; the gateway runs no word rule, so a segment the chain refuses as a word (`0Xabc`) is a word nobody can register (`404`) | none: a shared path has no owner, so without a lens it is `400 shared path needs a lens: /@<principal>/… or ?lens=` |
 
-Query: `?lens=<principal>,<principal>…` replaces the default lens with exactly the listed principals (64 at most), so
+**The lens segment.** The first path segment may be `@` followed by 1 to 64 principals separated by `,`, in the forms
+`lens` takes and parsed by the same code (`/@` alone and an empty item are `400 malformed principal`, more than 64
+`400 too many principals`, a contract account in address form `400`). It applies to the path after it, whatever its
+kind: `/@<L>/0x<address>/…`, `/@<L>/~efs/o/<id>/…`, `/@<L>/<word>/…`; on a revision link it is accepted and ignored,
+as `lens` is. Only the first segment is a lens; a later `@…` segment is an ordinary name or word. A lens segment and a
+nonempty `lens` parameter together are `400 lens given twice`, never a silent pick (an empty `lens=` is no lens, as
+before). The lens lives in the path because a page served from EFS loads its styles and pictures by relative links,
+which keep the path and drop the query: `/@<L>/humanode/site/index.html` and its `style.css` resolve in the same lens.
+
+**A shared path** `/<w1>/…/<wk>` is the place of a registered topic, by the ids the chain derives
+(`EfsTopics.pathId`: the `topic-word/1` page of `w1`, then `topic/1` children by `EfsTopics.childId`), computed from
+the segment bytes as given (no case fold, no word rule). A place exists when a record of that id has the place's Type
+(`topic-word/1` for one word, `topic/1` below), the test the chain applies to a registered topic; the first word must
+be one, else `404 not found`. Each further segment `s` at place `P` reads the lens entry at `(FOLDER, P, keccak256(s))`
+(first bound wins, a mask stops, unset and released fall through) and the sub-path, the child place of `P` by `s`:
+
+- a lens entry bound to a directory: the walk continues in that folder, by the folder rules, whatever comes after;
+- a lens entry bound to a file, where the link can ask for a file (the last segment, no trailing slash): the file,
+  served as a named file is;
+- else the sub-path, when it exists: the walk continues there;
+- else `404`: `not found: removed` when the lens entry is masked, `not found: file used as a folder` when it is a
+  file, `not found` otherwise.
+
+So a lens author's entry wins over a sub-path of the same name wherever it can be what the link asks for: registering
+a path is open to anyone, so "sub-path first" would let a stranger shadow the author's file, while an entry outside
+the lens never wins, so a stranger's file cannot shadow a sub-path. A path that ends at a place (with or without a
+trailing slash) lists it: one page of `FilesPageReader.listDirectory(place, lens…)`, the same JSON as a folder, with
+`x-efs-record: <place id>` and `x-efs-listing`; it holds the lens's named entries only, not the sub-paths. Without a
+page reader it is `200 directory`. Each segment costs about one head read per lens principal and one `recordHeader`.
+
+Query: `?lens=<principal>,<principal>…` (or the lens segment) replaces the default lens with exactly the listed principals (64 at most), so
 another author's entry is served only when the lens names that author (`?lens=<them>,<owner>` puts them first). A
 principal is 64 hex digits, `0x` + 64 hex digits, or `0x` + 40 hex digits for a key account (an EOA or an EIP-7702
 account); a contract account in address form is `400` (its principal depends on the Realm, so name it by id). Hex is
 case-insensitive. `&offset=<n>` (decimal, default 0) is the first byte served. A large file is one chunk per
-response; the `web3-next-chunk` header carries the URL of the next one (the request's own path, `?offset=` and the
-`lens` given; a revision link carries no `lens`), so an ERC-7617 client streams the whole file. At most 32 names of
-1..255 bytes. A trailing slash is ignored. For each name, and for a file's HEAD, the first principal of the lens with a
+response; the `web3-next-chunk` header carries the URL of the next one (the request's own path, the lens segment
+included, then `?offset=` and, when the lens came from the parameter, `&lens=`; a revision link carries no `lens`), so
+an ERC-7617 client streams the whole file. Names are 1..255 bytes, with no cap on their number. A trailing slash is
+ignored in a folder walk; on a shared path it asks for a place or a folder. A segment holding `;` (a view; the chain
+refuses `;` in names and words) is `501 views are not served`. For each name, and for a file's HEAD, the first principal of the lens with a
 live binding wins; a mask stops the walk (`404`); unset and released fall through, so a file whose creator released
 their HEAD answers `404 not found: no revision` under the creator's lens, exactly as a named file with no HEAD does.
 
@@ -501,22 +535,23 @@ checked on every call: `500 content server changed`, unreachable after EIP-6780 
 `SELFDESTRUCT`, `CREATE` or `DELEGATECALL`), so it cannot be swapped; and every input it takes is one a URL can name
 (`/~efs/v/<revision>?offset=<n>` serves the same bytes), so a direct call reveals nothing the gateway does not. Its
 refusals are the same `E_WEB3_STATUS(status, reason)` reverts and pass through `request` as statuses. Sizes (prague,
-via-IR): `EfsWeb3Gateway` 15,565 B and `EfsWeb3Content` 9,371 B of the 19,660 B budget (4,095 B and 10,289 B of headroom; the
+via-IR): `EfsWeb3Gateway` 16,932 B and `EfsWeb3Content` 9,371 B of the 19,660 B budget (2,728 B and 10,289 B of headroom; the
 single gateway was 19,628 B). The split also restored the five distinct 500 bodies merged for size on 2026-11-25:
 `HEAD law: target is not a record` (a HEAD whose target is not a record), `HEAD law: target not a revision`, `HEAD
 law: short revision`, `HEAD law: revision of other file`, and `listing refused` (the pager answered a status other
 than PRESENT; `listing failed` stays for a pager that reverts). Measured in `test/periphery/EfsWeb3GatewayForms.t.sol`,
-`EfsWeb3GatewayLinks.t.sol`, `EfsWeb3GatewayHome.t.sol`, `EfsWeb3GatewayUrl.t.sol` and `EfsWeb3Gateway.t.sol`.
+`EfsWeb3GatewayLinks.t.sol`, `EfsWeb3GatewayHome.t.sol`, `EfsWeb3GatewayUrl.t.sol`, `EfsWeb3GatewayShared.t.sol`
+and `EfsWeb3Gateway.t.sol`.
 
 | Status | When |
 |---|---|
 | 200 | a file's bytes or one chunk of them; a directory as JSON `{"entries":[{"name","kind"}…],"complete":bool}` |
 | 307 | the file is a `files-external/1` location: an empty body, `Location` carries the URI byte for byte, `x-efs-length` and `x-efs-sha256` what to expect there, `x-efs-descriptor` the location record, `x-efs-media-type` its declared media type, `x-efs-withdrawn: 1` when its publisher took it back; no `Content-Type` |
-| 400 | malformed address, id, lens principal or offset; a revision link without its id or with more after it; an unknown system path; an empty name; too many names or principals |
-| 404 | no such name, a hidden (masked) name or HEAD, a file used as a folder, an id that names nothing, no revision, remote-only content |
+| 400 | malformed address, id, lens principal or offset; a revision link without its id or with more after it; an unknown system path; an empty name; too many principals; a lens given twice; a shared path without a lens |
+| 404 | no such name or place (a word nobody registered), a hidden (masked) name or HEAD, a file used as a folder, an id that names nothing, no revision, remote-only content |
 | 416 | `offset` at or past the end (offset 0 of an empty file is `200`) |
 | 500 | a broken Files invariant (wrong Type or length, a missing tree node, a HEAD law breach), a refused or failed listing |
-| 501 | a link form not served by this gateway yet: a topic path (a plain-word first segment), an object link to an existing object that is neither a folder nor a file (a revision, any other record), or a revision link to an existing object that is not a revision — never `404` |
+| 501 | a link form not served by this gateway: an app (`/~<app>/…`), a view (`;` in a segment), an object link to an existing object that is neither a folder nor a file (a revision, any other record), or a revision link to an existing object that is not a revision — never `404` |
 | 503 | another ledger layout, or a read the facet refuses |
 
 Headers of a 200 that serves a file, in this order: `Content-Type` (a `files-content/1` descriptor's declared media
@@ -562,13 +597,13 @@ Measured in the suites (cold storage): an inline file 0.21M gas, an 8,160-byte c
 read). A local fixture deploys both contracts (`readers.web3Gateway` in `efs-deployment.json`, with the content
 server's address and codehash under `content` and a ready `seedUrl`, the seed root by id) and `verify` reads the four
 seed files back through it, following `web3-next-chunk` and checking each location's 307 header by header, reads the sample file by its object link and by its revision
-link and `docs/big.bin` chunk by chunk through both, and checks the forms (a topic path 501, `~home` 400, a principal
-id first segment 400, the sample file's revision record as an object link 501, a revision link to the root folder
+link and `docs/big.bin` chunk by chunk through both, and checks the forms (a shared path without a lens 400, `~home`
+an app 501, a principal id first segment a shared path 400, the sample file's revision record as an object link 501, a revision link to the root folder
 501, an id that names nothing 404 through both links, a revision link without an id 400, the fixture account's own
 empty home).
 
 The shared root has no named path: it is a folder like any other, reached by its id (ruled 2026-11-25 with the link
-grammar). Topic paths are reserved and not served until a reader for them exists.
+grammar). A shared path is a registered topic's named entries, never a folder's name.
 
 ## What a size costs on chain (measured 2026-11-24)
 

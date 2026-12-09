@@ -138,8 +138,9 @@ contract EfsWeb3GatewayUrlTest is Web3GatewayHarness {
             deep = string.concat(deep, "/d");
         }
         assertEq(_status(_p(deep), 404).body, "not found", "32 names are well formed");
-        Res memory res = _status(_p(string.concat(deep, "/d")), 400);
-        assertEq(res.body, "too many segments");
+        // no cap on the number of names: the 33rd is read as every other
+        assertEq(_status(_p(string.concat(deep, "/d")), 404).body, "not found");
+        Res memory res;
         bytes memory name = new bytes(255);
         for (uint256 i; i < 255; ++i) {
             name[i] = "n";
@@ -292,7 +293,15 @@ contract EfsWeb3GatewayUrlTest is Web3GatewayHarness {
         address c = address(content);
         vm.expectRevert(abi.encodeWithSelector(E_WEB3_CONFIG.selector, uint8(1)));
         new EfsWeb3Gateway(
-            address(0), address(reads), address(views), address(0), c, rootDir, typeIds[T_DIRECTORY]
+            address(0),
+            address(reads),
+            address(views),
+            address(0),
+            c,
+            rootDir,
+            typeIds[T_DIRECTORY],
+            typeIds[T_TOPIC],
+            typeIds[T_TOPIC_WORD]
         );
         vm.expectRevert(abi.encodeWithSelector(E_WEB3_CONFIG.selector, uint8(1)));
         new EfsWeb3Gateway(
@@ -302,7 +311,9 @@ contract EfsWeb3GatewayUrlTest is Web3GatewayHarness {
             address(0),
             c,
             rootDir,
-            typeIds[T_DIRECTORY]
+            typeIds[T_DIRECTORY],
+            typeIds[T_TOPIC],
+            typeIds[T_TOPIC_WORD]
         );
         vm.expectRevert(abi.encodeWithSelector(E_WEB3_CONFIG.selector, uint8(1)));
         _gateway(address(0), address(0));

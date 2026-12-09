@@ -757,9 +757,9 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
     LEDGER: ledgerProxy, READS: reads.address, LAYOUT: layoutId,
     ROOT_TYPE: ids[T.ROOT], CHILD_TYPE: ids[T.CHILD], CONTENT_TYPE: ids[T.CONTENT], EXTERNAL_TYPE: ids[T.EXTERNAL], BYTES_TYPE: ids[T.BYTES], SPAN_TYPE: ids[T.SPAN],
   });
-  const gateway = add("R5", "EfsWeb3Gateway", [ledgerProxy, reads.address, views.address, page.address, web3Content.address, rootDirectory, ids[T.DIRECTORY]], {
+  const gateway = add("R5", "EfsWeb3Gateway", [ledgerProxy, reads.address, views.address, page.address, web3Content.address, rootDirectory, ids[T.DIRECTORY], ids[T.TOPIC], ids[T.TOPIC_WORD]], {
     LEDGER: ledgerProxy, READS: reads.address, VIEWS: views.address, PAGER: page.address, CONTENT: web3Content.address, CONTENT_CODEHASH: web3Content.runtimeCodehash,
-    LAYOUT: layoutId, ROOT_DIRECTORY: rootDirectory, DIRECTORY_TYPE: ids[T.DIRECTORY],
+    LAYOUT: layoutId, ROOT_DIRECTORY: rootDirectory, DIRECTORY_TYPE: ids[T.DIRECTORY], TOPIC_TYPE: ids[T.TOPIC], WORD_TYPE: ids[T.TOPIC_WORD],
   });
   // R6–R11: the three topic readers (docs/TAG-DESIGN.md §6; the lens view, the public views, the lookups) and their
   // ReaderDirectory listings

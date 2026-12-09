@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {EfsTopics} from "../lib/EfsTopics.sol";
 import {Keys} from "../lib/Keys.sol";
 import {Purpose} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
@@ -12,7 +13,7 @@ import {IWeb3Content} from "../interfaces/IWeb3Content.sol";
 import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 
 // Narrowing casts are ASCII bytes and the facet's 32-bit word index; the gateway reads the ledger row by row, so
-// calls in loops are its purpose, bounded by the path depth and the lens length. Ignored tuple components are fields
+// calls in loops are its purpose, bounded by the path depth (the URL) and the lens length. Ignored tuple components are fields
 // the gateway does not need; a zero page reader is the documented "no listings" configuration; `_fail` is the one
 // refusal path, loops included.
 // forge-lint: disable-start(unsafe-typecast)
@@ -30,12 +31,17 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///         (`CONTENT_CODEHASH`, checked on every call). Bound at construction to one ledger, its `LedgerReads`
 ///         facet (a folder's creator word, a subject's creator), its `LedgerViews` facet (held for parity with the
 ///         other readers; this version needs no composite read), an optional `FilesPageReader` (zero: no listings),
-///         the content server, the Realm's root `files-directory/1` record and the `files-directory/1` Type id.
+///         the content server, the Realm's root `files-directory/1` record and the `files-directory/1`, `topic/1`
+///         and `topic-word/1` Type ids.
 ///         Facts come from the Etched hot getters (`head`, `recordHeader`, `layoutId`) and the facet; it never
 ///         reads raw slots and never consults the index for a file read.
 ///
-///         URL grammar (docs/LARGE-FILES.md "`web3://`"; the shared link grammar): the FIRST path segment decides
-///         the kind of path.
+///         URL grammar (docs/LARGE-FILES.md "`web3://`"; the shared link grammar): the first path segment may be a
+///         LENS segment: an at sign (0x40) and then 1 to 64 principals separated by `,`, in the forms `lens` takes,
+///         parsed by the same code with the same refusals (the at sign alone is 400 "malformed principal"). It
+///         applies to every kind of path after it and is accepted and ignored on a revision link, as `lens` is; only
+///         the first segment is a lens, a later segment starting with an at sign is an ordinary name or word. A lens segment with a nonempty `lens` parameter is
+///         400 "lens given twice". The next segment decides the kind of path.
 ///         - `/0x<40 hex>[/<name>…][/][?lens=…][&offset=<n>]`: that address's HOME (its place,
 ///           `bytes32(uint256(uint160(address)))`, design §12.5). The lens defaults to the address's own author
 ///           identity, `Keys.principalFor(address, realmOrigin)`: the key principal of a key account, the Realm's
@@ -45,9 +51,9 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///           address, never a word (the chain refuses it as a word anyway, code 3: uppercase is not in a word's 39
 ///           characters). Only that shape is an address: as on the chain (`topic-word/1` rule 6) and in the SDK's
 ///           links, any other first segment starting `0x` or `0X` (`/0xsplits`, `0x` and 39 or 41 hex digits, 40
-///           characters with one non-hex) is an ordinary word and the path is a topic path, below. The gateway does
-///           not run the word rule: a segment the chain refuses as a word (`0Xabc`) is answered as every topic path
-///           is.
+///           characters with one non-hex) is an ordinary word and the path is a shared path, below. The gateway
+///           does not run the word rule: a segment the chain refuses as a word (`0Xabc`) is answered as every shared
+///           path is.
 ///         - `/~efs/o/<object id>[/<name>…][/][?lens=…][&offset=<n>]` (an object link; `0x` + 64 hex, any case):
 ///           a `files-directory/1` record id is that FOLDER, the Realm root included, with the names below it; the
 ///           lens defaults to the folder's creator, the record's body word 0 (`abi.encode(creator, salt)`). A
@@ -63,17 +69,20 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///           `Content-Type` from its descriptor, else `application/octet-stream` (there is no name). An existing
 ///           record of another Type or a created subject is 501 "object not served", an id that names nothing 404,
 ///           a malformed id 400 "malformed id", and a missing id or a segment after it 400 "malformed revision
-///           link". Every other `~` first segment, and every other `~efs/…` form, is 400 "unknown system path"
-///           (`~` first segments are the system's).
-///         - Anything else is a topic path (`/<word>/…`): 501 "topic paths are not served" (this gateway serves
-///           none yet). No folder is ever served there, so a topic link can never mean a folder.
+///           link". Every other `~efs/…` form, and `~` alone, is 400 "unknown system path"; any other `~<app>`
+///           segment is an app, 501 "apps are not served".
+///         - Anything else is a SHARED PATH (`/<word>[/<word or name>…][/]`): the named entries of a registered
+///           topic. It has no owner, so no default lens: without one it is 400 "shared path needs a lens" (the
+///           reason goes on to name the lens segment and `?lens=`).
 ///         `lens` replaces the default lens with exactly the listed principals (at most 64): each 64 hex digits (a
 ///         principal id), `0x` + 64 hex digits (the same), or `0x` + 40 hex digits (an account; accepted only when
 ///         `Keys.principalFor` makes it a key principal — no code, or exactly an EIP-7702 designator — and then the
 ///         left-padded address; a contract account is 400, use its id). Hex is case-insensitive, no checksum.
 ///         `offset` (decimal, < 2^64, default 0) is the first byte served. Other parameters are ignored; a repeated
 ///         parameter's last value wins. A trailing empty segment (a trailing slash) is dropped; any other empty
-///         segment is 400. At most 32 names, each 1..255 bytes. `ROOT_DIRECTORY` is the Realm root's record id, the
+///         segment is 400. Names and words are 1..255 bytes each, with no cap on their number. A `;` in any segment
+///         is a view: 501 "views are not served" (the chain refuses `;` in names and words, so such a segment is
+///         never a name). `ROOT_DIRECTORY` is the Realm root's record id, the
 ///         folder id of the root's own path `/~efs/o/<ROOT_DIRECTORY>/…`; it is configuration, never a default.
 ///
 ///         Resolution: each name is one FOLDER position `(FOLDER, directoryRecord, keccak256(name))`, read for each
@@ -85,17 +94,32 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///         HEAD law ("HEAD law: target not a revision", "HEAD law: short revision", "HEAD law: revision of other
 ///         file") and serves it: inline bytes, one chunk of a `files-content/1` descriptor, or a `files-external/1`
 ///         location as a 307 (see `EfsWeb3Content`). When a chunk does not reach the end of the file the gateway adds
-///         `web3-next-chunk: /<path>?offset=<next>[&lens=…]`. A directory: with a page reader, 200
+///         `web3-next-chunk: /<path>?offset=<next>[&lens=…]`: the request's path, a lens segment kept as given, and
+///         `&lens=` only when the lens came from the parameter. A directory: with a page reader, 200
 ///         `application/json` `{"entries":[{"name":…,"kind":"file"|"directory"}…],"complete":bool}` from one page of
 ///         at most `LISTING_LIMIT` rows and `x-efs-listing: complete|partial`; a listing the pager answers with a
 ///         status other than PRESENT is 500 "listing refused" (UNSUPPORTED 503), one that reverts 500 "listing
 ///         failed"; without a page reader, 200 `directory`.
 ///
+///         A shared path `/w1/…/wk`: places are the topic ids the chain derives (`EfsTopics.wordPageId` for `w1`,
+///         `EfsTopics.childId` below), from the bytes as given (no case fold, no word rule); a place exists when the
+///         record of that id has the place's Type (`WORD_TYPE` for one word, `TOPIC_TYPE` below), the chain's test
+///         for a registered topic. The first word must be a place, else 404 "not found". Each further segment `s` at
+///         place `P` reads the lens entry at `(FOLDER, P, keccak256(s))` as above and the sub-path (the child place of
+///         `P` by `s`): an entry bound to a directory continues the walk in that folder by the folder rules; an
+///         entry bound to a file is served when the segment is the last and there is no trailing slash; else an
+///         existing sub-path becomes `P`; else 404 "not found: removed" (masked), "not found: file used as a folder"
+///         (bound to a file) or "not found". A lens author's entry thus wins over a sub-path of the same name
+///         wherever it can be what the link asks for (registering a path is open to anyone), and an entry outside
+///         the lens never shadows a sub-path. A path that ends at a place lists it like a folder (the lens's named
+///         entries, `x-efs-record: <place id>`; sub-paths are not rows). Each segment costs one head read per lens
+///         principal up to the first decided one and one `recordHeader`.
+///
 ///         Statuses (never a revert for anything a URL can cause): 200 served; 307 external location; 400 malformed
-///         URL or unknown system path; 404 not found, removed (masked), file used as a folder, no revision, an id that
-///         names nothing, or remote-only content; 501 a link form not served yet (a topic path, the id of an
-///         existing object that is neither a folder nor a file, a revision link to an object that is not a
-///         revision); 416 `offset` at or past the end (except 0 on an empty file); 500 a broken invariant (a Type,
+///         URL, unknown system path, a lens given twice, a shared path without a lens; 404 not found (a word nobody
+///         registered included), removed (masked), file used as a folder, no revision, an id that names nothing, or
+///         remote-only content; 501 a link form not served (an app, a view, the id of an existing object that is
+///         neither a folder nor a file, a revision link to an object that is not a revision); 416 `offset` at or past the end (except 0 on an empty file); 500 a broken invariant (a Type,
 ///         length or record the Files laws guarantee is wrong or missing, a failed listing); 503 a ledger layout or
 ///         head state this gateway was not built for, or a read the facet refuses (UNSUPPORTED, LIMIT_EXCEEDED).
 /// @dev `request` calls `serve` on itself by STATICCALL; every refusal inside, the content server's included, is
@@ -103,7 +127,6 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///      a 500, so `request` itself only fails when the outer frame cannot encode its answer.
 contract EfsWeb3Gateway is IWeb3Gateway {
     uint16 public constant FACET_VERSION = 1;
-    uint256 public constant MAX_NAMES = 32;
     uint256 public constant MAX_NAME_BYTES = 255;
     uint256 public constant MAX_PRINCIPALS = 64;
     uint32 public constant LISTING_LIMIT = 64;
@@ -131,11 +154,15 @@ contract EfsWeb3Gateway is IWeb3Gateway {
     bytes32 private immutable LAYOUT;
     bytes32 public immutable ROOT_DIRECTORY;
     bytes32 public immutable DIRECTORY_TYPE;
+    /// The `topic/1` and `topic-word/1` Type ids: a shared path's places (`EfsTopics.pathId`).
+    bytes32 public immutable TOPIC_TYPE;
+    bytes32 public immutable WORD_TYPE;
 
     /// One request's working state.
     struct Req {
         bytes32[] lens;
         uint256 offset;
+        /// The lens as written (the lens segment without its at sign, or the `lens` parameter); empty: the default.
         bytes lensParam;
         uint256 last;
         KeyValue[] h;
@@ -144,12 +171,19 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         bytes32 home;
         bytes32 folder;
         bool revision;
+        /// A shared path (`/<word>/…`); its first word is `resource[start]`.
+        bool shared;
+        /// The URL ends in `/`.
+        bool slash;
+        /// The lens came from the first path segment.
+        bool lensInPath;
     }
 
     /// @param pager_ a `FilesPageReader` bound to `ledger_`, or zero for no listings
     /// @param content_ an `EfsWeb3Content` bound to `ledger_`
     /// @param rootDirectory_ the Realm root's `files-directory/1` record id (served as `/~efs/o/<id>/`)
     /// @param directoryType_ the `files-directory/1` Type id
+    /// @param topicType_ the `topic/1` Type id; @param wordType_ the `topic-word/1` Type id
     constructor(
         address ledger_,
         address reads_,
@@ -157,7 +191,9 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         address pager_,
         address content_,
         bytes32 rootDirectory_,
-        bytes32 directoryType_
+        bytes32 directoryType_,
+        bytes32 topicType_,
+        bytes32 wordType_
     ) {
         if (
             ledger_ == address(0) || reads_ == address(0) || views_ == address(0)
@@ -176,6 +212,8 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         LAYOUT = ILedgerHot(ledger_).layoutId();
         ROOT_DIRECTORY = rootDirectory_;
         DIRECTORY_TYPE = directoryType_;
+        TOPIC_TYPE = topicType_;
+        WORD_TYPE = wordType_;
     }
 
     function facetVersion() external pure returns (uint16) {
@@ -234,12 +272,13 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         if (ILedgerHot(LEDGER).layoutId() != LAYOUT) _fail(503, "foreign ledger layout");
         // a revision link: exactly that revision, no lens, no name (the content server judges the id)
         if (q.revision) return _serveRevision(q, resource, q.folder, 0, "");
+        if (q.shared) return _shared(q, resource);
         bytes32 dir = q.home;
         if (q.home == 0) {
             // an object by id: a `files-directory/1` record is a folder, never a silent empty folder, and its
             // creator (body word 0, `abi.encode(creator, salt)`) is the lens unless `lens` names one
             dir = q.folder;
-            (bytes32 t,,,,) = ILedgerHot(LEDGER).recordHeader(dir);
+            bytes32 t = _typeOf(dir);
             if (t != DIRECTORY_TYPE) {
                 // a record of another Type (every record has a nonzero Type) exists: never absent
                 if (t != 0) _fail(501, "object not served");
@@ -254,7 +293,20 @@ contract EfsWeb3Gateway is IWeb3Gateway {
             }
             if (q.lensParam.length == 0) q.lens[0] = _words(dir, 0, 1)[0];
         }
-        for (uint256 i = q.start; i < q.last; ++i) {
+        return _walk(q, resource, dir, q.start);
+    }
+
+    // =============================================================================================
+    // Files
+    // =============================================================================================
+
+    /// The folder walk from folder `dir` over the names `resource[from:q.last]`.
+    function _walk(Req memory q, string[] calldata resource, bytes32 dir, uint256 from)
+        private
+        view
+        returns (uint16, bytes memory, KeyValue[] memory)
+    {
+        for (uint256 i = from; i < q.last; ++i) {
             (uint8 state, uint8 kind, bytes32 target) =
                 _select(q.lens, Keys.position(Purpose.FOLDER, dir, keccak256(bytes(resource[i]))));
             if (state == MASKED) _fail(404, "not found: removed");
@@ -271,13 +323,49 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         return _directory(q, dir);
     }
 
-    // =============================================================================================
-    // Files
-    // =============================================================================================
+    /// A shared path `/<w1>/…`: the place of `w1` (its word page), then for each further segment the lens entry at
+    /// the place by that name (first BOUND wins), else the sub-path (the child place by that word). A lens entry
+    /// wins wherever it can be what the link asks for: a directory always (the folder walk takes over), a file only
+    /// as the last segment without a trailing slash. A path that ends at a place lists the place.
+    function _shared(Req memory q, string[] calldata resource)
+        private
+        view
+        returns (uint16, bytes memory, KeyValue[] memory)
+    {
+        bytes32 place = EfsTopics.wordPageId(WORD_TYPE, bytes(resource[q.start]));
+        if (_typeOf(place) != WORD_TYPE) _fail(404, "not found");
+        for (uint256 i = q.start + 1; i < q.last; ++i) {
+            bytes memory s = bytes(resource[i]);
+            (uint8 state, uint8 kind, bytes32 target) =
+                _select(q.lens, Keys.position(Purpose.FOLDER, place, keccak256(s)));
+            if (state == BOUND) {
+                if (kind != TARGET_SUBJECT) {
+                    if (kind != TARGET_RECORD || !_isDirectory(target)) {
+                        _fail(500, "folder target is not a directory");
+                    }
+                    return _walk(q, resource, target, i + 1);
+                }
+                // a file, where the link may ask for one: the last segment, no trailing slash
+                if (i + 1 == q.last && !q.slash) return _file(q, resource, target, s);
+            }
+            bytes32 child = EfsTopics.childId(TOPIC_TYPE, place, EfsTopics.wordPageId(WORD_TYPE, s));
+            if (_typeOf(child) != TOPIC_TYPE) {
+                if (state == MASKED) _fail(404, "not found: removed");
+                if (state == BOUND) _fail(404, "not found: file used as a folder");
+                _fail(404, "not found");
+            }
+            place = child;
+        }
+        return _directory(q, place);
+    }
 
     function _isDirectory(bytes32 id) private view returns (bool) {
-        (bytes32 typeId,,,,) = ILedgerHot(LEDGER).recordHeader(id);
-        return typeId == DIRECTORY_TYPE;
+        return _typeOf(id) == DIRECTORY_TYPE;
+    }
+
+    /// The Type of record `id`; zero when no record has that id (every record has a nonzero Type).
+    function _typeOf(bytes32 id) private view returns (bytes32 typeId) {
+        (typeId,,,,) = ILedgerHot(LEDGER).recordHeader(id);
     }
 
     /// The lens selection at `position`: (BOUND, kind, target), (MASKED, 0, 0) or (0, 0, 0) when every principal
@@ -402,35 +490,57 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         returns (Req memory q)
     {
         uint256 last = resource.length;
-        if (last > 1 && bytes(resource[last - 1]).length == 0) --last; // a trailing slash
-        if (last == 0 || bytes(resource[0]).length == 0) _fail(400, "empty segment");
-        // the first segment decides the kind: `~` the system, `0x` + 40 hex digits an address's home, anything
-        // else (any other `0x` word included) a topic
-        bytes calldata s0 = bytes(resource[0]);
+        if (last > 1 && bytes(resource[last - 1]).length == 0) {
+            --last; // a trailing slash
+            q.slash = true;
+        }
+        // a view (`;` in any segment; the chain refuses `;` in names and words, so it is never a name)
+        for (uint256 i; i < last; ++i) {
+            bytes calldata s = bytes(resource[i]);
+            for (uint256 j; j < s.length; ++j) {
+                if (s[j] == ";") _fail(501, "views are not served");
+            }
+        }
+        // an optional lens segment `@<principal>[,<principal>…]` first; then the next segment decides the kind:
+        // `~` the system, `0x` + 40 hex digits an address's home, anything else (any other `0x` word and a later
+        // `@` segment included) a shared path
+        uint256 at = 0;
+        bytes calldata lens = msg.data[0:0];
+        if (last != 0 && bytes(resource[0]).length != 0 && bytes(resource[0])[0] == "@") {
+            lens = bytes(resource[0])[1:];
+            if (lens.length == 0) _fail(400, "malformed principal");
+            q.lensInPath = true;
+            at = 1;
+        }
+        if (last <= at || bytes(resource[at]).length == 0) _fail(400, "empty segment");
+        bytes calldata s0 = bytes(resource[at]);
         bytes32 first;
         if (s0[0] == "~") {
             // `/~efs/o/<object id>/…` (an object link) and `/~efs/v/<revision id>` (a revision link, nothing after
-            // the id); every other system path is unknown
-            bytes32 sys =
-                last < 2 ? bytes32(0) : keccak256(bytes.concat(s0, "/", bytes(resource[1])));
-            if (sys == keccak256("~efs/v")) {
-                if (last != 3) _fail(400, "malformed revision link");
-                q.revision = true;
-            } else if (last < 3 || sys != keccak256("~efs/o")) {
+            // the id); every other `~efs` path is unknown, any other `~<app>` an app
+            if (keccak256(s0) != keccak256("~efs")) {
+                if (s0.length > 1) _fail(501, "apps are not served");
                 _fail(400, "unknown system path");
             }
-            q.folder = bytes32(_id(bytes(resource[2]), 66));
-            q.start = 3;
+            bytes32 sys = last < at + 2 ? bytes32(0) : keccak256(bytes(resource[at + 1]));
+            if (sys == keccak256("v")) {
+                if (last != at + 3) _fail(400, "malformed revision link");
+                q.revision = true;
+            } else if (last < at + 3 || sys != keccak256("o")) {
+                _fail(400, "unknown system path");
+            }
+            q.folder = bytes32(_id(bytes(resource[at + 2]), 66));
+            q.start = at + 3;
         } else if (s0.length == 42 && _prefixed(s0) && _isHex(s0[2:])) {
             q.home = bytes32(_hexValue(s0[2:]));
             first = Keys.principalFor(
                 address(uint160(uint256(q.home))), ILedgerHot(LEDGER).realmOrigin()
             );
-            q.start = 1;
+            q.start = at + 1;
         } else {
-            _fail(501, "topic paths are not served");
+            q.shared = true;
+            q.start = at;
         }
-        if (last - q.start > MAX_NAMES) _fail(400, "too many segments");
         for (uint256 i = q.start; i < last; ++i) {
             uint256 n = bytes(resource[i]).length;
             if (n == 0) _fail(400, "empty segment");
@@ -438,15 +548,24 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         }
         q.last = last;
         q.h = new KeyValue[](MAX_HEADERS);
-        bytes calldata lens = msg.data[0:0];
+        bytes calldata param = msg.data[0:0];
         for (uint256 i; i < params.length; ++i) {
             bytes32 key = keccak256(bytes(params[i].key));
-            if (key == keccak256("lens")) lens = bytes(params[i].value);
+            if (key == keccak256("lens")) param = bytes(params[i].value);
             else if (key == keccak256("offset")) q.offset = _uint(bytes(params[i].value));
         }
-        // a revision link has no lens; elsewhere the lens is the `lens` parameter alone when one is given, else the
-        // place's default principal (the address's own; a folder's or a file's creator, read in `serve`)
-        if (q.revision) lens = msg.data[0:0];
+        if (param.length != 0) {
+            if (q.lensInPath) _fail(400, "lens given twice");
+            lens = param;
+        }
+        // a revision link has no lens; elsewhere the lens is the one given (the `@` segment or the `lens` parameter)
+        // alone, else the place's default principal (the address's own; a folder's or a file's creator, read in
+        // `serve`). A shared path has no owner, so no default.
+        if (q.revision) {
+            lens = msg.data[0:0];
+        } else if (q.shared && lens.length == 0) {
+            _fail(400, unicode"shared path needs a lens: /@<principal>/… or ?lens=");
+        }
         uint256 k = lens.length != 0 ? 0 : 1;
         uint256 count = k;
         for (uint256 i; i < lens.length; ++i) {
@@ -524,18 +643,22 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         if (v > type(uint64).max) _fail(400, "malformed offset");
     }
 
-    /// The request's own path `?offset=<next>[&lens=<lens>]`, every segment byte outside RFC 3986 unreserved escaped.
+    /// The request's own path `?offset=<next>[&lens=<lens>]`, every segment byte outside RFC 3986 unreserved escaped
+    /// (the lens segment, kept as given, excepted); `&lens=` only when the lens came from the parameter.
     function _nextUrl(Req memory q, string[] calldata resource, uint256 next)
         private
         pure
         returns (string memory)
     {
-        bytes memory u = bytes.concat("/", bytes(resource[0]));
-        for (uint256 i = 1; i < q.last; ++i) {
+        // the lens segment as given (its bytes are hex digits, `0x`, `,` and the `@`)
+        bytes memory u = q.lensInPath ? bytes.concat("/", bytes(resource[0])) : bytes("");
+        for (uint256 i = q.lensInPath ? 1 : 0; i < q.last; ++i) {
             u = bytes.concat(u, "/", _escapeUrl(bytes(resource[i])));
         }
         u = bytes.concat(u, "?offset=", bytes(_dec(next)));
-        if (q.lensParam.length != 0) u = bytes.concat(u, "&lens=", q.lensParam);
+        if (q.lensParam.length != 0 && !q.lensInPath) {
+            u = bytes.concat(u, "&lens=", q.lensParam);
+        }
         return string(u);
     }
 

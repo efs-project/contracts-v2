@@ -54,6 +54,8 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         assertEq(bare.PAGER(), address(0));
         assertEq(gw.ROOT_DIRECTORY(), rootDir);
         assertEq(gw.DIRECTORY_TYPE(), typeIds[T_DIRECTORY]);
+        assertEq(gw.TOPIC_TYPE(), typeIds[T_TOPIC]);
+        assertEq(gw.WORD_TYPE(), typeIds[T_TOPIC_WORD]);
         // the content server: pinned by address and codehash, bound to the same ledger and facet
         assertEq(gw.CONTENT(), address(content));
         assertEq(gw.CONTENT_CODEHASH(), address(content).codehash);

@@ -106,7 +106,9 @@ abstract contract Web3GatewayHarness is FilesPageHarness {
             pager,
             server,
             rootDir,
-            typeIds[T_DIRECTORY]
+            typeIds[T_DIRECTORY],
+            typeIds[T_TOPIC],
+            typeIds[T_TOPIC_WORD]
         );
     }
 
