@@ -25,7 +25,7 @@ node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:8545 --bi
 
 A local chain dressed as 5234 is for tools and node tests only, never for a browser app that can reach a real
 wallet: a wallet asked for chain 5234 switches to the real Humanode mainnet and sends there for real HMND. The
-tool prints that sentence when it is run with `--chain 5234`. A rehearsal in a browser uses a chain id that no real
+tool prints that sentence whenever the node it talks to reports chain id 5234. A rehearsal in a browser uses a chain id that no real
 network has.
 
 A chain dressed as mainnet:

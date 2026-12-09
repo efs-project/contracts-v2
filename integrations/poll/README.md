@@ -154,7 +154,8 @@ The most a run on 5234 can spend is fixed before it sends: it pays exactly the f
 (no tip, never a legacy transaction; a chain asking more is refused, `FEE_MOVED`), with the gas limits committed in
 `gas.json` (`mainnetSafeFactory`: 304,025 and 847,089, the rehearsal's estimates × 1.25; a node estimating more is
 refused, `GAS_ABOVE_LIMIT`). It prints `the most this run can spend is 823.04651 HMND` and refuses a balance below it.
-Each transaction is written to `poll-sent.json` in `--out` when the node takes it, before its receipt is awaited. A
+Each transaction is written to `poll-sent.json` in `--out` before it is handed to the node (its hash is known once it
+is signed), and the node's answer is then written into the same entry. A
 written file records a transaction only when this chain confirms it (status 1, sent to the factory, its input the
 salt and init code of that step); a contract another account created is recorded with `transaction: null`. If
 another account's creation lands first and this run's transaction reverts, the tool finds the pinned code at the

@@ -30,11 +30,18 @@
       "wei": "715000000000000",
       "hmndPerGas": "0.000715"
     },
+    "realNode": {
+      "what": "estimateOnHumanode: eth_estimateGas on Humanode mainnet's own node (a keyless dry run of deploy.mjs; nothing was sent). It estimates above anvil. The runbook's stop rule: an estimate more than tolerancePercent off these stops the run.",
+      "block": 21051213,
+      "on": "2026-12-09",
+      "tolerancePercent": 2
+    },
     "rows": [
       {
         "step": "BiomapperGate",
         "gas": 240545,
         "estimate": 243220,
+        "estimateOnHumanode": 261842,
         "limit": 304025,
         "hmnd": "171.99",
         "mostHmnd": "217.38"
@@ -43,6 +50,7 @@
         "step": "GatedPoll",
         "gas": 668652,
         "estimate": 677671,
+        "estimateOnHumanode": 703328,
         "limit": 847089,
         "hmnd": "478.09",
         "mostHmnd": "605.67"
@@ -51,6 +59,8 @@
     "total": {
       "gas": 909197,
       "hmnd": "650.08",
+      "estimateOnHumanode": 965170,
+      "estimateOnHumanodeHmnd": "690.10",
       "limit": 1151114,
       "mostHmnd": "823.05"
     }

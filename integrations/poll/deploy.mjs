@@ -440,6 +440,8 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   const logPin = NETWORKS[chainId]?.biomapperLogRuntimeCodeHash ?? null;
   if (!rehearsal && pinned?.biomapperLogRuntimeCodeHash !== logPin) fail("BAD_ARTIFACTS", `${ARTIFACTS} pins BiomapperLog code hash ${pinned?.biomapperLogRuntimeCodeHash ?? "(none)"} for chain ${chainId}; ${NETWORKS[chainId].profile} pins ${logPin}. Nothing was sent.`);
   if (!rehearsal && keccak256(logCode) !== logPin) fail("BAD_BIOMAPPER", `the code at BiomapperLog ${biomapperLog} on chain ${chainId} has hash ${keccak256(logCode)}, not ${logPin}, the proxy this tool knows as Humanode's. Either this node is not ${NETWORKS[chainId].name} or Humanode replaced the contract. Nothing was sent: tell the contracts dev.`);
+  // said when it passes too: the gate is fixed to this contract for good
+  log(rehearsal ? `BiomapperLog ${biomapperLog}: code hash ${keccak256(logCode)} (a rehearsal: no pin is checked)` : `BiomapperLog ${biomapperLog}: code hash ${keccak256(logCode)} matches the pin (${NETWORKS[chainId].profile} and ${ARTIFACTS})`);
 
   // what is there already: the pinned runtime is skipped, anything else at the address is refused
   const codeNow = async (s) => {
@@ -449,18 +451,27 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   };
   for (const s of plan) s.deployed = await codeNow(s);
   let todo = plan.filter((s) => !s.deployed);
-  for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : route ? "to deploy (the address the artifact file predicts)" : "to deploy"}`);
+  for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : route ? "to deploy (the address the artifact file predicts)" : "to deploy"}; runtime code hash ${s.runtimeCodeHash}`);
   const raceLine = (s) => `${s.id}  ${s.contract.padEnd(13)} created by someone else first: ${s.address} holds the pinned runtime; the contract is the pinned one`;
 
-  // the journal of what this run sent: every transaction the node took, before its receipt is awaited
+  // the journal of what this run signed for a node: each transaction is written BEFORE it is handed over (its hash is
+  // the hash of what was signed), so a process that dies between the send and the next line loses nothing; the node's
+  // answer is then written into the same entry
   const journalPath = o.out ? join(o.out, SENT_JOURNAL) : null;
   const readJournal = () => {
     if (!journalPath || !existsSync(journalPath)) return [];
     try { const j = JSON.parse(readFileSync(journalPath, "utf8")); return Array.isArray(j.sent) ? j.sent : []; } catch { return []; }
   };
-  const journal = (entry) => {
+  const writeJournal = (sent) => {
     mkdirSync(o.out, { recursive: true });
-    writeFileSync(journalPath, JSON.stringify({ schema: "efs-poll-sent/1", note: "every transaction this tool's runs in this folder handed to a node, written before its receipt was awaited; a written file records one only when the chain confirms it", sent: [...readJournal(), entry] }, null, 2) + "\n");
+    writeFileSync(journalPath, JSON.stringify({ schema: "efs-poll-sent/1", note: "every transaction this tool's runs in this folder signed for a node, written before it was handed over; `node` says what the node answered (\"not answered yet\": the run stopped before the answer, and the node may hold the transaction); a written file records one only when the chain confirms it", sent }, null, 2) + "\n");
+  };
+  const journal = (entry) => writeJournal([...readJournal(), entry]);
+  /** Writes the node's answer into the newest entry of that hash. */
+  const journalAnswer = (hash, answer) => {
+    const sent = readJournal();
+    const i = sent.map((e) => e.hash).lastIndexOf(hash);
+    if (i >= 0) { sent[i] = { ...sent[i], ...answer }; writeJournal(sent); }
   };
 
   const result = { chainId, rehearsal, biomapperLog, plan, sent: [], dryRun: o.dryRun };
@@ -528,10 +539,12 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
       const signed = await account.signTransaction({ chainId, nonce: Number(next), to: factory, data: s.data, gas: s.gas, value: 0n, ...fee.tx });
       // the transaction's hash is the hash of what was signed, whatever the node answers
       const hash = keccak256(signed);
+      // written before the node is asked; if this write fails, nothing is sent
+      journal({ chainId, rehearsal, step: s.id, contract: s.contract, address: s.address, hash, nonce: Number(next), factory, at: new Date().toISOString(), node: "not answered yet" });
       let taken = true, why = null;
       try { await rpc.call("eth_sendRawTransaction", [signed]); } catch (e) { taken = false; why = e.message; }
-      // written whether or not the node said it took it: it may have; a written file records it only if the chain confirms it
-      journal({ chainId, rehearsal, step: s.id, contract: s.contract, address: s.address, hash, nonce: Number(next), factory, at: new Date().toISOString(), ...(taken ? {} : { nodeRefused: String(why).slice(0, 200) }) });
+      // a node that refused may still have taken it: the entry stays, and a written file records it only if the chain confirms it
+      journalAnswer(hash, taken ? { node: "took it" } : { node: "refused", nodeRefused: String(why).slice(0, 200) });
       if (!taken) fail("SEND", `${s.id} ${s.contract}: the node did not take the transaction ${hash} (${why}). It may or may not have been accepted: run the same command again, it skips what is deployed and refuses while a transaction is pending.`);
       const r = await waitReceipt(rpc, hash, { timeoutMs: o.receiptTimeoutMs, pollMs: rehearsal ? 50 : 1000, step: s.id });
       if (typeof r.status !== "string" || typeof r.gasUsed !== "string") fail("ODD_RECEIPT", `${s.id} ${s.contract}: the receipt of ${hash} has no status or no gas used. Nothing more was sent. Run the same command again: it reads the chain and skips what is deployed.`);

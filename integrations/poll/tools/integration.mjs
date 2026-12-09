@@ -34,6 +34,9 @@ const STANDIN = join(HERE, "..", "biomapper", "standin", "standin.mjs");
 const artifacts = JSON.parse(readFileSync(join(HERE, "artifacts", "poll-artifacts.json"), "utf8"));
 const C = artifacts.contracts;
 const HUMANODE_FEE = 715_000n * 10n ** 9n;
+/** eth_estimateGas of the two creations on Humanode mainnet itself (a keyless dry run of deploy.mjs, nothing sent).
+ *  Humanode's node estimates above anvil's; the runbook's stop rule compares the owner's dry run with these. */
+const MAINNET_NODE = { block: 21_051_213, on: "2026-12-09", tolerancePercent: 2, estimates: { BiomapperGate: 261_842, GatedPoll: 703_328 } };
 const REAL_READ = 32_265; // eth_estimateGas of generationBiomapping on Testnet 5 itself (research/probe-2026-12-08.log)
 const children = [];
 const stopAll = () => { for (const c of children) { try { c.kill("SIGKILL"); } catch { /* gone */ } } };
@@ -410,14 +413,15 @@ try {
     nodes: [humanode, modern].map((s) => ({ name: s.name, client: s.client, chainId: s.chainId, hardfork: s.hardfork })),
     biomapperRead: { standin: humanode.standinRead, realTestnet5: REAL_READ, addToEveryVoteThroughTheRealGate: extra, note: "eth_estimateGas of generationBiomapping(account, generation) as a call of its own, 21,000 base included; the real BiomapperLog is a proxy" },
     mainnetSafeFactory: (() => {
-      const rows = Object.entries(two.gas).map(([step, gas]) => { const estimate = mainnet.estimates[step]; const limit = Math.ceil((estimate * 125) / 100); return { step, gas, estimate, limit, hmnd: hmnd(gas), mostHmnd: hmnd(limit) }; });
+      const rows = Object.entries(two.gas).map(([step, gas]) => { const estimate = mainnet.estimates[step]; const limit = Math.ceil((estimate * 125) / 100); assert.ok(MAINNET_NODE.estimates[step] * (100 + MAINNET_NODE.tolerancePercent) <= limit * 100, `${step}: the committed limit ${limit} does not cover Humanode's own estimate plus the stop rule's tolerance`); return { step, gas, estimate, estimateOnHumanode: MAINNET_NODE.estimates[step], limit, hmnd: hmnd(gas), mostHmnd: hmnd(limit) }; });
       const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
       return {
         what: "Humanode mainnet (5234): the gate and the counter through the Safe singleton factory, the same proxy as Arachnid's at its own address. Measured on an anvil dressed as 5234 (tools/two-chains.mjs).",
         limitRule: "limit = the node's estimate on the rehearsal × 1.25, rounded up. deploy.mjs sends each step on Humanode mainnet with exactly this gas limit, and refuses (GAS_ABOVE_LIMIT) when the node it talks to estimates more.",
         fee: { wei: HUMANODE_FEE.toString(), hmndPerGas: "0.000715" },
+        realNode: { what: "estimateOnHumanode: eth_estimateGas on Humanode mainnet's own node (a keyless dry run of deploy.mjs; nothing was sent). It estimates above anvil. The runbook's stop rule: an estimate more than tolerancePercent off these stops the run.", block: MAINNET_NODE.block, on: MAINNET_NODE.on, tolerancePercent: MAINNET_NODE.tolerancePercent },
         rows,
-        total: { gas: sum("gas"), hmnd: hmnd(sum("gas")), limit: sum("limit"), mostHmnd: hmnd(sum("limit")) },
+        total: { gas: sum("gas"), hmnd: hmnd(sum("gas")), estimateOnHumanode: sum("estimateOnHumanode"), estimateOnHumanodeHmnd: hmnd(sum("estimateOnHumanode")), limit: sum("limit"), mostHmnd: hmnd(sum("limit")) },
       };
     })(),
     rows: rows.map(([label, key, from]) => ({ step: label, gas: humanode[from][key], hmnd: hmnd(humanode[from][key]), gasOnAnvilDefaultHardfork: modern[from][key], ...(from === "gas" && !key.includes("TestGate") && !key.includes("testGate") && key !== "retract" ? { gasThroughTheRealGate: humanode[from][key] + extra, hmndThroughTheRealGate: hmnd(humanode[from][key] + extra) } : {}) })),

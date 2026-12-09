@@ -159,6 +159,9 @@ test("the dry run prints the two predicted addresses, two transactions and their
   assert.match(text, new RegExp(`P3 {2}BiomapperGate ${AT.BiomapperGate} {2}to deploy \\(the address the artifact file predicts\\)`));
   assert.match(text, new RegExp(`P1 {2}GatedPoll {5}${AT.GatedPoll} {2}to deploy \\(the address the artifact file predicts\\)`));
   assert.ok(!/TestGate|P2 /.test(text), "the dry run shows a TEST gate");
+  // said before anything is sent: each step's runtime code hash, and that the BiomapperLog there is the pinned one
+  for (const s of result.plan) assert.ok(lines.some((l) => l.startsWith(`${s.id}  ${s.contract}`) && l.endsWith(`; runtime code hash ${keccak256(RUNTIME[s.contract])}`)), `${s.contract}: no runtime code hash line`);
+  assert.ok(lines.includes(`BiomapperLog ${LOG}: code hash ${keccak256(LOG_CODE)} matches the pin (chains/humanode.json and ${ARTIFACTS})`), "no line says the BiomapperLog matched its pin");
   assert.match(text, /cost: 2 transaction\(s\)/);
   assert.match(text, /715,000 gwei expected/);
   assert.match(text, /WARNING: the balance 0 HMND is 823\.04651 HMND short of 823\.04651 HMND/);
@@ -309,14 +312,31 @@ test("losing the race: someone else creates the gate first; the contract is the 
   assert.equal(node.raw.length, 1);
 });
 
-test("every transaction the node takes is journalled before its receipt is awaited", async () => {
+test("every transaction is journalled before the node is asked, and the node's answer is written into the entry", async () => {
   const out = outDir();
   node = fresh();
+  // what is on disk at the moment the node receives the transaction
+  let atSend = null;
+  node.onSend = (raw, hash) => { atSend = { hash, journal: JSON.parse(readFileSync(join(out, SENT_JOURNAL), "utf8")) }; };
   let error;
   try { await deploy({ rpc: url, chainId: "5234", out, ...GO, receiptTimeout: "1" }, { env: ENV, log: () => {} }); } catch (e) { error = e; }
   assert.equal(error?.code, "NOT_MINED");
+  assert.deepEqual(atSend.journal.sent.map((e) => [e.hash, e.node]), [[atSend.hash, "not answered yet"]], "the entry was not on disk when the node was asked");
   const j = JSON.parse(readFileSync(join(out, SENT_JOURNAL), "utf8"));
-  assert.deepEqual(j.sent.map((e) => [e.chainId, e.rehearsal, e.step, e.contract, e.address, e.hash, e.nonce]), [[5234, false, "P3", "BiomapperGate", AT.BiomapperGate, keccak256(node.raw[0]), 0]]);
+  assert.deepEqual(j.sent.map((e) => [e.chainId, e.rehearsal, e.step, e.contract, e.address, e.hash, e.nonce, e.node]), [[5234, false, "P3", "BiomapperGate", AT.BiomapperGate, keccak256(node.raw[0]), 0, "took it"]]);
+});
+
+test("a transaction the node refuses stays in the journal, marked refused", async () => {
+  const out = outDir();
+  node = fresh();
+  node.onSend = () => { throw new Error("txpool is full"); };
+  let error;
+  try { await deploy({ rpc: url, chainId: "5234", out, ...GO }, { env: ENV, log: () => {} }); } catch (e) { error = e; }
+  assert.equal(error?.code, "SEND");
+  const j = JSON.parse(readFileSync(join(out, SENT_JOURNAL), "utf8"));
+  // the node may have taken it all the same: the hash is kept, and a written file records it only if the chain confirms it
+  assert.deepEqual(j.sent.map((e) => [e.step, e.hash, e.node]), [["P3", keccak256(node.raw[0]), "refused"]]);
+  assert.match(j.sent[0].nodeRefused, /txpool is full/);
 });
 
 test("the TEST gate can never be planned or signed for 5234", () => {

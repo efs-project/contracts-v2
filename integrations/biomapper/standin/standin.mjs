@@ -77,7 +77,8 @@ async function send(to, data, what) {
 const client = await rpc("web3_clientVersion").catch((e) => fail(`${rpcUrl} did not answer: ${e.message}`));
 if (!/^anvil\//i.test(client)) fail(`${rpcUrl} answers as "${client}", not anvil. This tool is for a local anvil only. Nothing was sent.`);
 const chainId = Number(await rpc("eth_chainId"));
-if (dress === "5234") console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);
+// whatever flags were given: an anvil whose chain id is 5234 is a chain dressed as mainnet
+if (chainId === 5234) console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);
 if (dress !== undefined && chainId !== Number(dress)) fail(`--chain ${dress}: this anvil's chain id is ${chainId}. Start it with --chain-id ${dress}. Nothing was sent.`);
 if (dress === undefined && chainId !== doc.chain.chainId) console.log(`biomapper-standin: note: this chain's id is ${chainId}; the addresses are Testnet 5's (${doc.chain.chainId}). A Humanode-shaped local chain is: anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`);
 

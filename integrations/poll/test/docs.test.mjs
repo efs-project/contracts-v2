@@ -100,10 +100,52 @@ test("the 5234 stand-in is offered to tools and node tests only, in one sentence
   // both tools print it: two-chains when it starts, the stand-in when it dresses a chain as 5234
   const standin = text("../../biomapper/standin/standin.mjs");
   assert.ok(standin.includes(`const NOT_FOR_BROWSERS = ${JSON.stringify(NOT_FOR_BROWSERS)};`), "standin.mjs has the same sentence");
-  assert.ok(standin.includes('if (dress === "5234") console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);'), "standin.mjs prints it");
+  assert.ok(standin.includes('if (chainId === 5234) console.log(`biomapper-standin: ${NOT_FOR_BROWSERS}`);'), "standin.mjs prints it for any node whose chain id is 5234");
   assert.ok(text("../tools/two-chains.mjs").includes("export async function start(o) {\n  say(NOT_FOR_BROWSERS);"), "two-chains.mjs prints it first");
   // no document offers the chain dressed as 5234 to the client
   for (const [name, doc] of [["README.md", readme], ["the stand-in's README", standinReadme], ["BIOMAPPER-VOTE.md", design], ["the mainnet runbook", mainnet]]) {
     assert.doesNotMatch(flat(doc), /two-chain command is for the SDK and client/, name);
   }
+});
+
+test("the mainnet runbook's dry-run table: Humanode's own estimates, the 2% stop rule, the hashes the tool prints", () => {
+  const own = gas.mainnetSafeFactory;
+  const tol = own.realNode.tolerancePercent;
+  assert.equal(tol, 2);
+  const n = (x) => x.toLocaleString("en-US");
+  for (const r of own.rows) {
+    // the stop rule's window sits inside the committed limit, so a run the rule lets through is never GAS_ABOVE_LIMIT
+    const low = Math.ceil((r.estimateOnHumanode * (100 - tol)) / 100), high = Math.floor((r.estimateOnHumanode * (100 + tol)) / 100);
+    assert.ok(high <= r.limit, `${r.step}: the committed limit ${r.limit} is below the stop rule's window`);
+    assert.ok(mainnet.includes(`\`${n(r.estimateOnHumanode)} gas, limit ${n(r.limit)} (committed)\`. The estimate must be between ${n(low)} and ${n(high)} |`), `the mainnet runbook's table does not hold ${r.step} to ${n(low)}..${n(high)}`);
+  }
+  const total = own.rows.reduce((a, r) => a + r.estimateOnHumanode, 0);
+  assert.equal(total, own.total.estimateOnHumanode);
+  const wei = BigInt(total) * BigInt(own.fee.wei);
+  const exact = `${wei / 10n ** 18n}.${(wei % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "")}`;
+  assert.ok(mainnet.includes(`\`2 transaction(s), ${n(total)} gas, expected ${exact} HMND\``), "the runbook does not show the cost line the tool prints on Humanode's estimates");
+  assert.ok(mainnet.includes(`${n(total)} × 0.000715 = **${own.total.estimateOnHumanodeHmnd}** HMND`));
+  assert.ok(mainnet.includes(`(read on ${own.realNode.on} at block ${n(own.realNode.block)}, with no key, nothing sent)`));
+  assert.match(mainnet, /more than 2% off \(outside the range in the table\), stop and tell the contracts dev\. Do not send\./);
+  // the lines the tool prints before it sends
+  const route = artifacts.safeFactory.byChain[5234];
+  for (const c of Object.values(route.contracts)) assert.ok(mainnet.includes(`to deploy (the address the artifact file predicts); runtime code hash ${c.runtimeCodeHash}\` |`), `the runbook does not show the runtime code hash ${c.runtimeCodeHash}`);
+  const profile = JSON.parse(text("../../../chains/humanode.json")).modules.biomapper;
+  assert.ok(mainnet.includes(`| \`poll-deploy: BiomapperLog\` | \`${profile.log}: code hash ${profile.logRuntimeHash} matches the pin\` |`));
+});
+
+test("the Testnet 5 runbook says which figure is the node's estimate and which is gas used", () => {
+  const n = (x) => x.toLocaleString("en-US");
+  const used = ["deploy GatedPoll", "deploy BiomapperGate", "deploy TestGate"].reduce((a, step) => a + gas.rows.find((r) => r.step === step).gas, 0);
+  assert.ok(runbook.includes(`${n(used)} gas,\nabout ${Math.round(used * 0.000715)} HMND`), `the Testnet 5 runbook does not state the ${n(used)} gas the rehearsal used`);
+  assert.match(runbook, /Testnet 5's own estimate, 1,216,429 gas/);
+});
+
+test("CI runs the poll job when the tools it imports or the runbooks it reads change", () => {
+  const ci = text("../../../.github/workflows/check.yml");
+  assert.match(ci, /git diff --name-only "\$BASE" HEAD -- integrations\/poll integrations\/biomapper chains tools docs \| grep -q \./);
+  // what the filter must cover: every file outside integrations/ that the deploy tool imports
+  const imports = [...text("../deploy.mjs").matchAll(/from "(\.\.\/\.\.\/[^"]+)"/g)].map((m) => m[1].replace("../../", ""));
+  assert.ok(imports.length > 0);
+  for (const f of imports) assert.ok(/^(tools|chains)\//.test(f), `deploy.mjs imports ${f}, which the poll job's filter does not watch`);
 });

@@ -201,7 +201,9 @@ already, Arachnid's deployment proxy and Humanode's BiomapperLog.
 It deploys three small contracts for the HumanodeCon poll: a vote counter, the gate that asks Humanode's Biomapper
 who is a unique human, and a gate marked TEST for rehearsals. They are not part of EFS and EFS does not depend on
 them. They have no owner, so the account that deploys them gets no power over them: any account of yours with about
-**1,090 HMND** will do. It expects to spend about **870 HMND**.
+**1,090 HMND** will do (test HMND: the tool prints it as eHMND). The tool will say it expects to spend about
+**870 HMND**: that is Testnet 5's own estimate, 1,216,429 gas. The rehearsal on a local chain used 1,139,479 gas,
+about 815 HMND, and what a transaction is charged is gas used, so the spend should be between the two.
 
 The command is in the same checkout (`integrations/poll/`). It reads the chain profile's Biomapper module
 (`chains/humanode-testnet5.json` `modules.biomapper`: the BiomapperLog address and its code hash) and refuses a chain

@@ -52,6 +52,12 @@ These are the gas figures measured on a local chain set up like mainnet (the reh
 
 **Expected spend: about 650.08 HMND.**
 
+That is gas used, which is what a transaction is charged. The tool's `cost:` line shows something else: the node's
+estimate, the most it thinks each step needs. Humanode mainnet's own node estimates higher than the rehearsal's:
+261,842 gas for `P3` and 703,328 for `P1` (read on 2026-12-09 at block 21,051,213, with no key, nothing sent).
+Together that is 965,170 gas, 965,170 × 0.000715 = **690.10** HMND. So the `cost:` line will say about 690, and the
+run should spend between about 650 and 690.
+
 The tool sends each step with a fixed gas limit, committed with the code (`integrations/poll/gas.json`): 304,025 for
 `P3` and 847,089 for `P1`, each a quarter above the rehearsal's estimate. It pays exactly the fee you give it with
 `--fixed-base-fee`, and never more: if the chain asks more, it refuses and sends nothing. So it can state, before it
@@ -105,17 +111,23 @@ Read these lines:
 |---|---|
 | `poll-deploy: Humanode mainnet, chain 5234` | and end with `(dry run: nothing will be sent)` |
 | `poll-deploy: through the Safe singleton factory` | `two contracts, the Biomapper gate then the counter` |
-| `poll-deploy: P3  BiomapperGate` | `0xb16A3a4a25B9E120239648F54633b7DbDb452154  to deploy (the address the artifact file predicts)` |
-| `poll-deploy: P1  GatedPoll` | `0xA2e2791F822607072ee58CA8F4B1Acb88dAc9de8  to deploy (the address the artifact file predicts)` |
+| `poll-deploy: BiomapperLog` | `0x877Bb6c2d22918563c4688e68b62c2F678Cc0BFD: code hash 0x705b7ef234767bd6917de9215955288b677c1ea7110e81e3d422d2b8f29589ad matches the pin` |
+| `poll-deploy: P3  BiomapperGate` | `0xb16A3a4a25B9E120239648F54633b7DbDb452154  to deploy (the address the artifact file predicts); runtime code hash 0x33e4ce92e5f1c5bcb5b5c3529ebefaa1d1309e98acb9111305a42bab06e9734b` |
+| `poll-deploy: P1  GatedPoll` | `0xA2e2791F822607072ee58CA8F4B1Acb88dAc9de8  to deploy (the address the artifact file predicts); runtime code hash 0x762ca740fd15bd78ebc75ef66de3c3f440cd33ef61f8e33242c5c5c8246571c9` |
 | `poll-deploy: sender` | your address and your balance |
 | `poll-deploy: fee:` | `fixed-base-fee, 715,000 gwei expected, at most 715,000 gwei` |
-| `poll-deploy: P3  BiomapperGate estimate` | `limit 304,025 (committed)` |
-| `poll-deploy: P1  GatedPoll     estimate` | `limit 847,089 (committed)` |
-| `poll-deploy: cost:` | `2 transaction(s)`, about 920,000 gas, about 650 HMND expected |
+| `poll-deploy: P3  BiomapperGate estimate` | `261,842 gas, limit 304,025 (committed)`. The estimate must be between 256,606 and 267,078 |
+| `poll-deploy: P1  GatedPoll     estimate` | `703,328 gas, limit 847,089 (committed)`. The estimate must be between 689,262 and 717,394 |
+| `poll-deploy: cost:` | `2 transaction(s), 965,170 gas, expected 690.09655 HMND` (the estimates, not the spend: see "What it costs") |
 | `poll-deploy: the most this run can spend is` | `823.04651 HMND (1,151,114 gas of limits × 715,000 gwei)` |
 | the last line | `poll-deploy: dry run: nothing was sent` |
 
-There must be no line about a `TestGate`. If either address differs from the table, stop and tell the contracts dev.
+There must be no line about a `TestGate`. If an address or a code hash differs from the table, stop and tell the
+contracts dev.
+
+**Stop rule for the estimates.** The gas limits were measured on a local chain, not on Humanode's node. The two
+estimates in the table are what Humanode mainnet's node answered on 2026-12-09. If either estimate in your dry run
+is more than 2% off (outside the range in the table), stop and tell the contracts dev. Do not send.
 
 If a line starts with `poll-deploy: WARNING`, the balance is short, by the amount it says. Top up first.
 
@@ -128,8 +140,8 @@ node integrations/poll/deploy.mjs --rpc https://explorer-rpc-http.mainnet.stages
 ```
 
 It prints the same lines as the dry run. Then one line for each transaction, ending in `ok`, its gas, its cost, its
-block and its hash. Each transaction is also written to `deploy-out/mainnet-poll/poll-sent.json` as soon as the node
-takes it, before the tool waits for it. Then a list of checks. A good run ends with:
+block and its hash. Each transaction is also written to `deploy-out/mainnet-poll/poll-sent.json` before it is handed
+to the node, so its hash is on disk whatever happens next. Then a list of checks. A good run ends with:
 
 ```text
 poll-deploy: verify: 18 checks passed
@@ -200,6 +212,19 @@ transaction of yours for that contract.
   key that was ever in a repository, a test or a chat. Use your own account's key, from its own file.
 - **Never skip step 4.**
 - **Never edit or copy `poll-artifacts.json`**, and never delete `deploy-out/mainnet-poll/`.
+
+## For the contracts dev, before the owner's run
+
+The committed gas limits come from a local chain. Two checks tie them to Humanode before real HMND is spent:
+
+1. After the owner's Testnet 5 poll run ([`HUMANODE-TESTNET5-RUNBOOK.md`](HUMANODE-TESTNET5-RUNBOOK.md), step 8),
+   read the gas used of its three transactions from its `poll-deployment.json` and compare each with
+   `integrations/poll/gas.json` (`deploy GatedPoll`, `deploy BiomapperGate`, `deploy TestGate`). Testnet 5 runs the
+   same node software as mainnet. If a step used more than its row plus 2%, tell the PM before the mainnet run: the
+   limits may need renewing.
+2. `gas.json` `mainnetSafeFactory` carries what mainnet's own node estimated (`estimateOnHumanode`). The owner's dry
+   run is held to those within 2% (section 2). Renew them with a keyless dry run (`--owner <any address> --dry-run`,
+   nothing is sent) if the node software changes.
 
 ## For the contracts dev, after the owner's run
 
