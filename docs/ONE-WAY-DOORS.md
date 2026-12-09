@@ -39,7 +39,8 @@ ids, the status vocabulary id (`efs/status-vocabulary/1`, `src/interfaces/Result
 ## Layout
 
 `Layout.LAYOUT_ID` (see [STORAGE.md](STORAGE.md)); the byte-aligned widths; the twenty-five-word
-revision row; the transient lock word.
+revision row; the publication lock word and its `ledger.lock` root (where the word lives, transient storage or
+that storage slot, is the build target's choice: see STORAGE.md).
 
 ## Codec and limits that enter validity
 

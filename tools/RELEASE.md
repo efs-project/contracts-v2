@@ -243,6 +243,25 @@ gas: the transaction reverts as a whole.
 What a consumer should do today: keep `eth_estimateGas` as the authority, as the planning rule says. On
 prague/amsterdam treat the model's whole-gas figure as low for batches of new names or records when showing a cost.
 
+#### Owed after this release (the PM's review of 2026-12-09; none of it blocks this release)
+
+1. **The gas-model refit** is the next gas release, and it comes before Sepolia. Its scope:
+   - the three gaps above: the kernel's memory growth, the posting store's words and the name constant, and the
+     amsterdam figures checked on a chain;
+   - `kernelTail`. It is 20,000. The review measured a tail at 64 actions of 97,244 gas on prague and 192,443 on
+     shanghai, and `KernelTail.t.sol` asserts 1 and 5 actions only. Decide a fixed figure or one that grows with the
+     action count, with a test at 16 and at 64 actions;
+   - `FloorPlan.t.sol` `_atPlanned` in its strict form (admitted with exactly the planned gas) becomes the gate. In
+     this release it asserts what the planning rule claims (admitted within the headroom) and logs the strict result.
+2. **`src/interfaces/ILedgerHot.sol`, the lock's comment** says "on a chain without" transient storage. The build
+   target decides, not the chain. Correct it in the next release that changes source.
+3. **The bytes gate** does not yet read the OpenZeppelin units in `artifacts/<target>/` or run-time initcode. Before
+   Sepolia.
+4. **`efs-upgrade`**: a test for the `ARTIFACT_TARGET` refusal.
+5. **`tools/test/efs-deploy.test.mjs`**: 22 of its 31 tests skip when the plan cannot be built. In CI that must
+   fail, not skip.
+6. **The reference cap of 8**: a design note for a variable tail, before any freeze ([`docs/LIMITS.md`](../docs/LIMITS.md)).
+
 The refit (a memory term, the posting-word terms, a corrected name constant, the 64-name shape among the validation
 composites) is the next gas release. It changes the planner's formula, so it is a new model schema.
 
