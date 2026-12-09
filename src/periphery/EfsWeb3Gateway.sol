@@ -339,19 +339,23 @@ contract EfsWeb3Gateway is IWeb3Gateway {
             (uint8 state, uint8 kind, bytes32 target) =
                 _select(q.lens, Keys.position(Purpose.FOLDER, place, keccak256(s)));
             if (state == BOUND) {
-                if (kind != TARGET_SUBJECT) {
-                    if (kind != TARGET_RECORD || !_isDirectory(target)) {
-                        _fail(500, "folder target is not a directory");
-                    }
+                // a directory always wins: the folder walk takes over
+                if (kind == TARGET_RECORD && _isDirectory(target)) {
                     return _walk(q, resource, target, i + 1);
                 }
                 // a file, where the link may ask for one: the last segment, no trailing slash
-                if (i + 1 == q.last && !q.slash) return _file(q, resource, target, s);
+                if (kind == TARGET_SUBJECT && i + 1 == q.last && !q.slash) {
+                    return _file(q, resource, target, s);
+                }
             }
+            // any other entry never hides a sub-path of the same name; it only decides the refusal when none exists
             bytes32 child = EfsTopics.childId(TOPIC_TYPE, place, EfsTopics.wordPageId(WORD_TYPE, s));
             if (_typeOf(child) != TOPIC_TYPE) {
                 if (state == MASKED) _fail(404, "not found: removed");
-                if (state == BOUND) _fail(404, "not found: file used as a folder");
+                if (state == BOUND) {
+                    if (kind != TARGET_SUBJECT) _fail(500, "folder target is not a directory");
+                    _fail(404, "not found: file used as a folder");
+                }
                 _fail(404, "not found");
             }
             place = child;
