@@ -23,6 +23,25 @@
     "addToEveryVoteThroughTheRealGate": 8027,
     "note": "eth_estimateGas of generationBiomapping(account, generation) as a call of its own, 21,000 base included; the real BiomapperLog is a proxy"
   },
+  "mainnetSafeFactory": {
+    "what": "Humanode mainnet (5234): the gate and the counter through the Safe singleton factory, the same proxy as Arachnid's at its own address. Measured on an anvil dressed as 5234 (tools/two-chains.mjs).",
+    "rows": [
+      {
+        "step": "BiomapperGate",
+        "gas": 240545,
+        "hmnd": "171.99"
+      },
+      {
+        "step": "GatedPoll",
+        "gas": 668652,
+        "hmnd": "478.09"
+      }
+    ],
+    "total": {
+      "gas": 909197,
+      "hmnd": "650.08"
+    }
+  },
   "rows": [
     {
       "step": "deploy GatedPoll",

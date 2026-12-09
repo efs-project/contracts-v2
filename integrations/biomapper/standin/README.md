@@ -21,6 +21,25 @@ node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:8545 --bi
 | `--biomap 0xA,0xB` | Marks the accounts as unique humans in the current generation. |
 | `--new-generation` | Starts a new generation. Nobody is biomapped in it until `--biomap` is run again. |
 | `--status 0xA,0xB` | Prints what the chain answers for each account. |
+| `--chain 5234` | Uses Humanode **mainnet**'s addresses (Biomapper `0x45E7F628eFd31774De8299EABC80D73Be3E751B3`, BiomapperLog `0x877Bb6c2d22918563c4688e68b62c2F678Cc0BFD`). The anvil must have been started with `--chain-id 5234`. Combine it with any flag above. |
+
+A chain dressed as mainnet:
+
+```bash
+anvil --hardfork shanghai --chain-id 5234 --base-fee 715000000000000 --gas-limit 60000000 --disable-default-create2-deployer
+```
+
+```bash
+node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:8545 --chain 5234 --biomap 0xYourTestAccount
+```
+
+`--disable-default-create2-deployer` leaves Arachnid's address empty, as on the real mainnet; the real mainnet has
+the same proxy at the Safe singleton factory's address, which `two-chains.mjs` installs (`installSafeFactory`). For
+both chains side by side, with the poll contracts deployed, use `node integrations/poll/tools/two-chains.mjs` (its README section
+"Working on it"). The mock Biomapper holds its log's address as an immutable, so at mainnet's address it runs with
+that one word changed (`immutables.biomapper` in `biomapper-standin.json`); the mock log's code is the same on both.
+The stand-in's code is the mock's, not Humanode's proxy, on both chains: the code hash pinned for each real
+BiomapperLog never matches it, so a gate on a rehearsal chain never earns the verified-humans badge.
 
 It needs Node only (no packages). It works on a fresh anvil and on one started from a saved state.
 

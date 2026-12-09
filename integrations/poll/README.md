@@ -69,7 +69,9 @@ event topic, the bytecode and the id vectors are in [`artifacts/poll-artifacts.j
 ## Gates, and what a reader may call "verified humans"
 
 A gate is any contract with `eligible(address account, bytes32 scope) view returns (bool)`. Anyone can write one,
-and a poll file can name any address. So a reader decides what a gate is by what is on the chain, not by what the
+and a poll file can name any address. A gate must be per-scope and non-transferable: within one scope, the right to
+vote must not be able to pass from one account to another. A vote counts if the account was eligible when it voted;
+eligibility is never checked again. So a reader decides what a gate is by what is on the chain, not by what the
 gate says about itself:
 
 | A gate whose chain, address **and** runtime code hash are | The reader shows |
@@ -100,6 +102,12 @@ If any of those reads fails, the result is unknown and carries no badge.
 
 The list is `pins` in `artifacts/poll-artifacts.json`.
 
+A reader identifies a contract by its chain, its **address and** its runtime code hash, together. A pin by code hash
+alone is refused: creation code can write storage before it returns the same runtime, so a contract with the pinned
+hash at another address can start with counts already in it. A pin says where a contract is or will be: it is
+deployed only where a reader finds the pinned runtime code hash at that address on that chain, never because the file
+lists it.
+
 `KIND()` (`"efs.gate.biomapper/1"`, `"efs.gate.TEST/1"`) and the TEST gate's `WARNING()` are a courtesy for people
 reading the chain. A hostile gate can return the same strings; it cannot have the same address and code hash.
 
@@ -114,6 +122,49 @@ addresses follow from their bytes:
 
 They are not deployed anywhere yet. After James's run the same values are in `poll-deployment.json`, read back from
 the chain.
+
+### Humanode mainnet (5234): where the demo's votes are counted
+
+The owner ruled on 2026-12-09 that the demo's votes are counted on Humanode mainnet, by the real Biomapper
+(`BiomapperLog` `0x877Bb6c2d22918563c4688e68b62c2F678Cc0BFD`), while EFS stays on Testnet 5. Arachnid's proxy is
+not on mainnet and cannot be (its presigned transaction offers 100 gwei a gas; the fee there is 715,000 gwei). The
+Safe singleton factory is there, at `0x914d7Fec6aaC8cd542e72Bca78B30650d45643d7`, with exactly the proxy's 69-byte
+runtime (code hash `0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989`, read at block 21,041,034).
+`deploy.mjs` sends two transactions to it, with the same salt:
+
+| Step | Contract | Predicted address | Runtime code hash |
+|---|---|---|---|
+| `P3` | `BiomapperGate`, with mainnet's `BiomapperLog` | `0xb16A3a4a25B9E120239648F54633b7DbDb452154` | `0x33e4ce92e5f1c5bcb5b5c3529ebefaa1d1309e98acb9111305a42bab06e9734b` |
+| `P1` | `GatedPoll` | `0xA2e2791F822607072ee58CA8F4B1Acb88dAc9de8` | `0x762ca740fd15bd78ebc75ef66de3c3f440cd33ef61f8e33242c5c5c8246571c9` |
+
+Each address is known before the deployment because it is CREATE2 of the factory's address, the salt and the
+contract's published creation code (with the constructor argument): it proves where the contract will be and which
+bytes created it, but not that it is there; that is only proved by finding its runtime code hash at that address.
+The init code hashes are in `safeFactory.byChain["5234"]` (`initcodeHash`).
+
+The factory is open to anyone. Anyone can create these same two contracts at these same addresses before the owner
+does; that changes nothing (the same code, and no constructor state but the gate's `BiomapperLog` address), and the
+tool then skips them. Anyone can also create the TEST gate through it: `deploy.mjs` never does (it refuses it by name
+and by its bytes), and a reader gives the TEST gate its "test" label wherever it is. Sending on 5234 needs
+`--i-understand-this-spends-real-money` as well as the live-network flag, on a rehearsal too.
+
+The proof of each contract is state anyone can read with `eth_getCode` and arithmetic: the factory keeps and reads
+no state, so its code hash alone proves what it does; each contract's address is CREATE2(factory, salt, its
+published creation code with the real constructor argument); each runtime code hash matches. `--verify-only` checks
+all of that, plus what the constructor set (the gate's `BIOMAPPER_LOG`) and the counter's fixed values. The
+transaction hashes are recorded as information, not as the proof.
+
+The "verified humans" claim rests on Humanode's own contract and on whoever administers it: `BiomapperLog` is an
+upgradeable proxy, the pin is of the proxy's code, and the implementation address and code hash the tool saw are
+recorded beside the pin as information, so that a change can be noticed.
+
+The artifact file has these addresses in `pins` and in `safeFactory.byChain["5234"]` now, with `predicted: true` and
+`transaction: null`. After the owner's run the tool writes the same file with the transactions and `predicted:
+false` to `--out`; the owner copies it over `artifacts/poll-artifacts.json`, checks it with `--verify-only` and
+commits it. No address can change. `tools/build-artifacts.mjs` keeps a recorded deployment, and refuses one marked
+as a rehearsal's.
+
+The steps for the owner are in [`docs/HUMANODE-MAINNET-POLL-RUNBOOK.md`](../../docs/HUMANODE-MAINNET-POLL-RUNBOOK.md).
 
 One person, one vote rests on two things. The counter gives one vote to an account in a poll. Biomapper gives one
 account to a person in a generation, and a poll names one generation, so a person who biomaps again in a later
@@ -137,6 +188,15 @@ It can lie about who is eligible, which only affects polls that name it. It cann
 called with `STATICCALL`, so it cannot write, cannot call back into `vote`, and a poll that names it has an id of
 its own. A gate that tries to write, or that loops, makes the vote revert and uses up the gas the voter gave the
 transaction. A wallet's simulation shows that revert before anything is sent.
+
+Two things a reader must not conclude:
+
+- **From an error, who refused.** A gate's revert data comes back to the voter unchanged, and a gate can revert with
+  the counter's own error words (`NotEligible`, `BadChoices`, ...). An error says the vote did not count; only the
+  counter's state (`choiceOf`, `tally`) says what did.
+- **From a gate's answer, more than its first word.** The counter decodes the first 32 bytes of the answer as a `bool`
+  (a word other than 0 or 1 makes the vote revert) and ignores the rest: extra bytes carry nothing, and a reader
+  must not read meaning into them.
 
 ## Gas
 
@@ -189,23 +249,48 @@ node integrations/poll/tools/build-artifacts.mjs
 ```
 
 ```bash
-node --test integrations/poll/test/deploy.test.mjs
+node --test integrations/poll/test/deploy.test.mjs integrations/poll/test/deploy-mainnet.test.mjs integrations/poll/test/docs.test.mjs
 ```
 
 ```bash
 node integrations/poll/tools/integration.mjs
 ```
 
+```bash
+node integrations/poll/tools/two-chains.mjs start --testnet5-port 8751 --mainnet-port 8752 --biomap 0xYourTestAccount
+```
+
+```bash
+node integrations/poll/tools/two-chains.mjs stop --testnet5-port 8751 --mainnet-port 8752
+```
+
 The first needs Foundry and the repository's `dependencies/` (`forge soldeer install` at the root). The second
 rewrites `artifacts/poll-artifacts.json` from that build (`--check` compares instead). The third runs the deploy
-command against a fake node. The fourth starts two local anvils, installs the Biomapper stand-in
+command against fake nodes (Testnet 5's route, and mainnet's route through the Safe factory) and checks the documents' figures.
+The forge suite also runs every test against contracts deployed from the committed creation code
+(`test/Published.t.sol`), and the review's tests (`test/Review.t.sol`).
+
+The fourth starts two local anvils, installs the Biomapper stand-in
 ([`../biomapper/standin`](../biomapper/standin/README.md)), deploys with `deploy.mjs`, votes, tries every refusal and
-the hijack, and prints the gas table (`--write` replaces `gas.json`).
+the hijack, and prints the gas table (`--write` replaces `gas.json`); then it rehearses Humanode mainnet on a third
+anvil dressed as 5234 (refusals, a resume after the gate, a vote) and runs the two-chain command above from start to
+stop (`--ports` names the five local ports it may use).
+
+The two-chain command is for the SDK and client sessions: it leaves two local chains running on the ports you name,
+one dressed as Testnet 5 (14853, where EFS lives) and one as mainnet (5234, where votes are counted: no proxy at
+Arachnid's address and the proxy's runtime at the Safe factory's, as there). Each has the Biomapper stand-in at its own chain's addresses, the accounts given to
+`--biomap` biomapped, and the poll contracts deployed by `deploy.mjs` as on the real chain (unless `--no-poll`). It
+prints the RPC URLs and addresses and writes them to `chains.json` in its directory (`--dir`, by default a folder
+named after the two ports in the system's temporary directory). `stop` stops those two anvils and nothing else; they
+also stop by themselves after `--lifetime` seconds (four hours by default). Both chains answer as anvil, so a reader
+gives them no "verified humans" badge.
 
 `deploy.mjs` sends only to a chain whose profile (`chains/<name>.json`) is a real network with a
 `modules.biomapper` block (`log`, the BiomapperLog address, and `logRuntimeHash`, its proxy's runtime code hash) and
 for which `artifacts/poll-artifacts.json` has a Biomapper gate built; any other chain is refused before anything is
-fetched. Today that is Humanode Testnet 5 alone. A rehearsal uses `chains/local.json`'s `log` address.
+fetched. Today that is Humanode Testnet 5 and Humanode mainnet. A rehearsal uses `chains/local.json`'s `log` address,
+or, on a chain dressed as mainnet (chain id 5234), mainnet's.
 
 Deploying to Humanode Testnet 5 is James's to run: the steps are in
-[`docs/HUMANODE-TESTNET5-RUNBOOK.md`](../../docs/HUMANODE-TESTNET5-RUNBOOK.md), section 8.
+[`docs/HUMANODE-TESTNET5-RUNBOOK.md`](../../docs/HUMANODE-TESTNET5-RUNBOOK.md), section 8. Deploying to Humanode
+mainnet is his too: [`docs/HUMANODE-MAINNET-POLL-RUNBOOK.md`](../../docs/HUMANODE-MAINNET-POLL-RUNBOOK.md).

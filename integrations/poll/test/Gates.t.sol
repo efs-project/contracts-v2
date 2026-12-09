@@ -19,12 +19,21 @@ contract GatesTest is Test {
     address internal bob = address(0xB2);
     address internal sybil = address(0x5B);
 
+    /// The contracts under test. The published-bytes suite (test/Published.t.sol) deploys the committed creation code.
+    function _newPoll() internal virtual returns (GatedPoll) {
+        return new GatedPoll();
+    }
+
+    function _newGate(address log) internal virtual returns (BiomapperGate) {
+        return new BiomapperGate(log);
+    }
+
     function setUp() public {
         vm.roll(1000);
-        poll = new GatedPoll();
+        poll = _newPoll();
         biomapper = new MockBiomapper(); // starts generation 1000
         biomapperLog = IBiomapperLogRead(biomapper.getMockBiomapperLogAddress());
-        gate = new BiomapperGate(address(biomapperLog));
+        gate = _newGate(address(biomapperLog));
     }
 
     function _poll(uint256 generation) internal view returns (GatedPoll.Poll memory) {

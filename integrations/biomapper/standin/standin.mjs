@@ -6,6 +6,8 @@
 //   node integrations/biomapper/standin/standin.mjs --rpc … --biomap 0xA…,0xB…                     mark accounts as unique humans
 //   node integrations/biomapper/standin/standin.mjs --rpc … --new-generation                       start a new generation: nobody is biomapped in it
 //   node integrations/biomapper/standin/standin.mjs --rpc … --status 0xA…,0xB…                     print what the chain says
+//   node integrations/biomapper/standin/standin.mjs --rpc … --chain 5234 [any of the above]       on an anvil started with --chain-id 5234:
+//                                                                                                  the same mock at Humanode MAINNET's addresses
 //
 // Node built-ins only. It uses anvil's own methods (anvil_setCode, anvil_impersonateAccount, anvil_setBalance), so it
 // works only on anvil, and it refuses any RPC that is not a loopback host answering as anvil. It never signs: the
@@ -14,13 +16,24 @@ import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 
 const doc = JSON.parse(readFileSync(new URL("./biomapper-standin.json", import.meta.url), "utf8"));
-const { biomapper: BIOMAPPER, biomapperLog: LOG } = doc.chain;
 const SENDER = "0x00000000000000000000000000000000B10A1FEE"; // local only: impersonated, never a key
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : true; };
 const fail = (message) => { console.error(`biomapper-standin: ${message}`); process.exit(1); };
 const rpcUrl = opt("rpc");
+// --chain: which Humanode chain's addresses the stand-in takes. Without it, Testnet 5's, whatever the chain id (as before)
+const dress = opt("chain");
+if (dress !== undefined && (typeof dress !== "string" || !/^[0-9]+$/.test(dress) || !doc.chains[dress])) fail(`--chain takes one of ${Object.keys(doc.chains).filter((k) => k !== "note").join(", ")}`);
+const addressSet = dress === undefined ? doc.chain : doc.chains[dress];
+const { biomapper: BIOMAPPER, biomapperLog: LOG } = addressSet;
+/** The mock Biomapper's runtime with its log's address in its immutable (the committed runtime has Testnet 5's). */
+function biomapperRuntime(log) {
+  let code = doc.runtime.biomapper.slice(2);
+  for (const { start, length } of doc.immutables.biomapper.MOCK_BIOMAPPER_LOG) code = code.slice(0, start * 2) + log.slice(2).toLowerCase().padStart(length * 2, "0") + code.slice((start + length) * 2);
+  return `0x${code}`;
+}
+if (biomapperRuntime(doc.chain.biomapperLog).toLowerCase() !== doc.runtime.biomapper.toLowerCase()) fail("biomapper-standin.json: immutables.biomapper does not describe runtime.biomapper. Nothing was sent.");
 if (typeof rpcUrl !== "string") fail("--rpc URL is required (a local anvil, for example http://127.0.0.1:8545)");
 // loopback only: the literal name localhost, or an IP literal in 127.0.0.0/8 or ::1. A DNS name that merely starts
 // with "127." is a network host and is refused.
@@ -60,15 +73,16 @@ async function send(to, data, what) {
 const client = await rpc("web3_clientVersion").catch((e) => fail(`${rpcUrl} did not answer: ${e.message}`));
 if (!/^anvil\//i.test(client)) fail(`${rpcUrl} answers as "${client}", not anvil. This tool is for a local anvil only. Nothing was sent.`);
 const chainId = Number(await rpc("eth_chainId"));
-if (chainId !== doc.chain.chainId) console.log(`biomapper-standin: note: this chain's id is ${chainId}; the addresses are Testnet 5's (${doc.chain.chainId}). A Humanode-shaped local chain is: anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`);
+if (dress !== undefined && chainId !== Number(dress)) fail(`--chain ${dress}: this anvil's chain id is ${chainId}. Start it with --chain-id ${dress}. Nothing was sent.`);
+if (dress === undefined && chainId !== doc.chain.chainId) console.log(`biomapper-standin: note: this chain's id is ${chainId}; the addresses are Testnet 5's (${doc.chain.chainId}). A Humanode-shaped local chain is: anvil --hardfork shanghai --chain-id 14853 --base-fee 715000000000000 --gas-limit 60000000`);
 
 // 1. install: the mock's runtime code at the real addresses (their storage starts empty)
-for (const [name, address, code] of [["Biomapper", BIOMAPPER, doc.runtime.biomapper], ["BiomapperLog", LOG, doc.runtime.biomapperLog]]) {
+for (const [name, address, code] of [["Biomapper", BIOMAPPER, biomapperRuntime(LOG)], ["BiomapperLog", LOG, doc.runtime.biomapperLog]]) {
   const have = await rpc("eth_getCode", [address, "latest"]);
   if (have.toLowerCase() === code.toLowerCase()) continue;
   if (have !== "0x") console.log(`biomapper-standin: ${name} ${address} held other code (${(have.length - 2) / 2} bytes, a fork of the real chain?): replaced by the stand-in; its storage was left as it was`);
   await rpc("anvil_setCode", [address, code]);
-  console.log(`biomapper-standin: ${name} stand-in installed at ${address}`);
+  console.log(`biomapper-standin: ${name} stand-in installed at ${address}${dress ? ` (${addressSet.name}'s address)` : ""}`);
 }
 await rpc("anvil_impersonateAccount", [SENDER]);
 await rpc("anvil_setBalance", [SENDER, "0x56bc75e2d63100000000"]);

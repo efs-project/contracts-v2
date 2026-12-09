@@ -188,7 +188,12 @@ That one file is what the SDK and the client read: the chain, every contract add
 ledger was created in, the Type ids, the readers and the sample files. Nothing secret is in `deploy-out/`: no key,
 and of the RPC only its address. `gas-table.md` beside it says what each step cost.
 
-## 8. Optional: the one-person-one-vote poll
+## 8. The one-person-one-vote poll on Testnet 5
+
+The demo's votes are counted on Humanode **mainnet** (the owner's ruling of 2026-12-09), with
+[`HUMANODE-MAINNET-POLL-RUNBOOK.md`](HUMANODE-MAINNET-POLL-RUNBOOK.md). Run this section first, once, as part of this
+Testnet 5 deploy: it is the same tool on a chain where nothing costs real money, so you see every line before the
+mainnet run.
 
 Do this after step 7, on the same day or later. It deploys three small contracts for the HumanodeCon poll: a vote
 counter, the gate that asks Humanode's Biomapper who is a unique human, and a gate marked TEST for rehearsals. They
@@ -200,10 +205,11 @@ The command is in the same checkout (`integrations/poll/`). It reads the chain p
 without one. Check that you have the build this section was tested with:
 
 ```bash
-shasum -a 256 integrations/poll/artifacts/poll-artifacts.json release/release.json
+node integrations/poll/tools/build-artifacts.mjs --digest && shasum -a 256 release/release.json
 ```
 
-The first line must start with `c666977a1cae7b2da9000633305d732df1160560fc27ea94bfc1e54070fa527f` and the second with
+The first line must be `poll build digest f4c5baa2a9212947b57cc9397344ef0241ee6ea1da51899d9eaf088a25d8a1f6` (the
+poll's contracts, the same before and after the mainnet deployment is written into the file) and the second must start with
 the release digest of step 1 (`e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81` *(port)*). If either differs, stop and tell the contracts
 dev.
 

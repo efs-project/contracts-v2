@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Deploys GatedPoll and its two gates (the Biomapper gate and the TEST gate) through Arachnid's CREATE2 proxy, then
-// checks what is on the chain. Three small transactions, outside the EFS release. Same habits as tools/efs-deploy.mjs:
+// checks what is on the chain. Three small transactions, outside the EFS release. On a chain where Arachnid's proxy
+// cannot exist (Humanode mainnet, 5234: artifacts safeFactory) the contracts go through the Safe singleton factory, the
+// same proxy at its own address: two transactions, the Biomapper gate then the counter, never the TEST gate, and a
+// sending run needs --i-understand-this-spends-real-money as well. Same habits as tools/efs-deploy.mjs:
 //   - the key comes from --key-file or EFS_DEPLOY_KEY, never from the command line, and is never printed;
 //   - --dry-run reads the chain, estimates, shows the cost and sends nothing;
 //   - a network needs --i-understand-this-is-a-live-network; without it only a local anvil or Hardhat node is written to;
@@ -17,7 +20,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { LIVE_FLAG, isDevNode, isLoopback, isPublicDevAccount, keyFileCommittable, shownRpc } from "../../tools/efs-deploy.mjs";
 import { FACTORIES } from "../../tools/deploy-plan.mjs";
 import { loadChain, loadChains } from "../../tools/chains.mjs";
-import { create2, fillImmutables } from "./tools/build-artifacts.mjs";
+import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, create2, create2At, fillImmutables, recordDeployment, recordOf, serialize, unrecorded } from "./tools/build-artifacts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const ARTIFACTS = join(HERE, "artifacts", "poll-artifacts.json");
@@ -26,7 +29,17 @@ export const MANIFEST = "poll-deployment.json";
  *  `modules.biomapper` block naming its BiomapperLog and that proxy's runtime code hash, and for which
  *  artifacts/poll-artifacts.json has a Biomapper gate built (BiomapperGate.byChain). Any other chain is refused before
  *  anything is fetched. */
-const GATES = JSON.parse(readFileSync(ARTIFACTS, "utf8")).contracts.BiomapperGate.byChain;
+const COMMITTED = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
+const GATES = COMMITTED.contracts.BiomapperGate.byChain;
+/** The chains whose contracts go through the Safe singleton factory (artifacts safeFactory). */
+export const SAFE_ROUTE = COMMITTED.safeFactory?.byChain ?? {};
+/** The chains whose coin is real money: sending there needs REAL_MONEY_FLAG as well, on a rehearsal too. */
+export const REAL_MONEY = Object.fromEntries(Object.entries(SAFE_ROUTE).filter(([, e]) => e.realMoney === true).map(([id, e]) => [id, e.chain]));
+export const REAL_MONEY_FLAG = "i-understand-this-spends-real-money";
+/** Written to --out on a Safe-factory chain after the checks pass: the artifact file with this deployment's
+ *  transactions recorded (the one to commit), or, from a rehearsal, the same under a name never to be committed. */
+export const RECORD_FILE = "poll-artifacts.json";
+export const REHEARSAL_RECORD_FILE = "poll-artifacts.rehearsal.json";
 export const NETWORKS = Object.fromEntries(loadChains()
   .filter((c) => c.realNetwork && c.modules?.biomapper?.log && c.modules.biomapper.logRuntimeHash && GATES[c.chainId])
   .map((c) => [c.chainId, { name: c.name, unit: c.coin.symbol, profile: `chains/${c.shortName}.json`, biomapperLog: getAddress(c.modules.biomapper.log), biomapperLogRuntimeCodeHash: c.modules.biomapper.logRuntimeHash }]));
@@ -84,7 +97,7 @@ export function rpcClient(url, { timeoutMs = 30_000 } = {}) {
 // ---- options and the key ----------------------------------------------------------------------------------------------
 
 const VALUES = ["rpc", "chain-id", "key-file", "owner", "out", "priority-fee", "gas-margin", "fee-multiplier", "receipt-timeout", "biomapper-log"];
-const FLAGS = ["dry-run", "verify-only", LIVE_FLAG, "help"];
+const FLAGS = ["dry-run", "verify-only", LIVE_FLAG, REAL_MONEY_FLAG, "help"];
 const OPTIONAL = ["fixed-base-fee"];
 export const USAGE = `usage: node integrations/poll/deploy.mjs --chain-id N --out DIR --key-file PATH [options]
 
@@ -103,6 +116,8 @@ export const USAGE = `usage: node integrations/poll/deploy.mjs --chain-id N --ou
   --receipt-timeout S     how long to wait for each transaction (default ${DEFAULTS.receiptTimeout})
   --biomapper-log 0x…     on a local rehearsal only: a BiomapperLog other than Humanode Testnet 5's address
   --verify-only           send nothing: check what is on the chain and write ${MANIFEST}
+  --${REAL_MONEY_FLAG}
+                          required as well to send on a chain whose coin is real money (${Object.entries(REAL_MONEY).map(([id, name]) => `${name}, ${id}`).join("; ")}), rehearsals included
 
 Networks this tool sends to: ${Object.entries(NETWORKS).map(([id, c]) => `${c.name} (${id})`).join(", ")}.`;
 
@@ -114,6 +129,7 @@ export function parseCli(argv) {
     const k = a.slice(2);
     const camel = k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     if (k === LIVE_FLAG) o.live = true;
+    else if (k === REAL_MONEY_FLAG) o.realMoney = true;
     else if (FLAGS.includes(k)) o[camel] = true;
     else if (OPTIONAL.includes(k)) {
       o[camel] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : true;
@@ -167,6 +183,9 @@ function checkOptions(raw, env) {
   // off loopback, the chain must be one this tool knows, and sending needs the long flag: both before anything is fetched
   if (!loopbackHost && !NETWORKS[chainId]) usage("BAD_OPTION", `--chain-id ${chainId} is refused on ${shownRpc(o.rpc)}: this tool sends to a network only on ${Object.entries(NETWORKS).map(([id, c]) => `${c.name} (${id})`).join(", ")}. Nothing was fetched or sent.`);
   if (!loopbackHost && sends && !o.live) fail("LIVE_NETWORK", `${shownRpc(o.rpc)} is not a loopback address: this would send transactions to a network. Nothing was fetched or sent. Run with --dry-run first; to send for real, pass --${LIVE_FLAG}.`, EXIT.USAGE);
+  // a chain whose coin is real money: one more flag, on a rehearsal too, so that the rehearsed command is the real one
+  if (REAL_MONEY[chainId] && sends && !o.realMoney) fail("REAL_MONEY", `chain ${chainId} is ${REAL_MONEY[chainId]}: what this sends is paid in real money. Nothing was fetched or sent. Run with --dry-run first and read the cost; to send, pass --${REAL_MONEY_FLAG} as well.`, EXIT.USAGE);
+  if (o.realMoney && !REAL_MONEY[chainId]) usage("BAD_OPTION", `--${REAL_MONEY_FLAG} is for a chain whose coin is real money (${Object.entries(REAL_MONEY).map(([id, name]) => `${name}, ${id}`).join("; ")}); chain ${chainId} is not one. Check --chain-id. Nothing was fetched or sent.`);
   const given = (v) => v !== undefined && v !== null;
   const address = (v, flag) => {
     if (!/^0x[0-9a-fA-F]{40}$/.test(v)) usage("BAD_OPTION", `${flag} must be an address (got ${/[0-9a-fA-F]{64}/.test(v) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(v)})`);
@@ -182,7 +201,7 @@ function checkOptions(raw, env) {
   }
   if (given(o.priorityFee) && !/^[0-9]+$/.test(String(o.priorityFee))) usage("BAD_OPTION", `--priority-fee is a fee in wei (got ${JSON.stringify(o.priorityFee)})`);
   return {
-    rpc: o.rpc, chainId, loopbackHost, sends, dryRun: !!o.dryRun, verifyOnly: !!o.verifyOnly, live: !!o.live, keyFile: o.keyFile ?? null,
+    rpc: o.rpc, chainId, loopbackHost, sends, dryRun: !!o.dryRun, verifyOnly: !!o.verifyOnly, live: !!o.live, realMoney: !!o.realMoney, keyFile: o.keyFile ?? null,
     owner: given(o.owner) ? address(o.owner, "--owner") : null, out: o.out ? resolve(o.out) : null,
     biomapperLog: given(o.biomapperLog) ? address(o.biomapperLog, "--biomapper-log") : null,
     fixedBaseFee: !!o.fixedBaseFee, statedBaseFee, priorityFee: given(o.priorityFee) ? BigInt(o.priorityFee) : null,
@@ -194,18 +213,29 @@ function checkOptions(raw, env) {
 
 // ---- the plan ---------------------------------------------------------------------------------------------------------
 
-/** The three contracts, in the order they are sent: what each one's creation call is, where it lands, and the
- *  runtime code it must have there. Pure: nothing is read from a chain. */
-export function planOf(artifacts, biomapperLog) {
+/** The contracts, in the order they are sent: what each one's creation call is, where it lands, and the runtime
+ *  code it must have there. Through Arachnid's proxy: the counter and both gates. Through the Safe singleton factory
+ *  (`safe`): the Biomapper gate, then the counter, and never the TEST gate. Pure: nothing is read from a chain. */
+export function planOf(artifacts, biomapperLog, { safe = false } = {}) {
   const c = artifacts.contracts;
   const gateInit = concat([c.BiomapperGate.creation, encodeAbiParameters([{ type: "address" }], [biomapperLog])]);
   const gateRuntime = fillImmutables(c.BiomapperGate.runtimeTemplate, c.BiomapperGate.immutables.BIOMAPPER_LOG, pad(biomapperLog, { size: 32 }).toLowerCase());
-  const step = (id, contract, initcode, runtime) => ({ id, contract, initcode, address: create2(initcode), runtimeCodeHash: keccak256(runtime), runtimeBytes: (runtime.length - 2) / 2, data: concat([artifacts.factory.salt, initcode]) });
-  return [
-    step("P1", "GatedPoll", c.GatedPoll.creation, c.GatedPoll.runtime),
-    step("P2", "TestGate", c.TestGate.creation, c.TestGate.runtime),
-    step("P3", "BiomapperGate", gateInit, gateRuntime),
-  ];
+  const at = (initcode) => (safe ? create2At(SAFE_FACTORY, initcode) : create2(initcode));
+  const step = (id, contract, initcode, runtime) => ({ id, contract, initcode, address: at(initcode), runtimeCodeHash: keccak256(runtime), runtimeBytes: (runtime.length - 2) / 2, data: concat([artifacts.factory.salt, initcode]) });
+  const poll = step("P1", "GatedPoll", c.GatedPoll.creation, c.GatedPoll.runtime);
+  const bio = step("P3", "BiomapperGate", gateInit, gateRuntime);
+  if (safe) return refuseTestGate(artifacts, [bio, poll]);
+  return [poll, step("P2", "TestGate", c.TestGate.creation, c.TestGate.runtime), bio];
+}
+
+/** On a Safe-factory chain the TEST gate is never deployed: refused by name and by its bytes, when the plan is made and
+ *  again before each transaction is signed. Returns the steps. */
+export function refuseTestGate(artifacts, steps) {
+  const tg = artifacts.contracts.TestGate.creation.slice(2).toLowerCase();
+  for (const s of steps) {
+    if (s.contract === "TestGate" || String(s.data ?? s.initcode ?? "").toLowerCase().includes(tg)) fail("TEST_GATE_REFUSED", "the TEST gate is never deployed on a chain whose coin is real money or whose contracts go through the Safe singleton factory: anyone can make any account eligible in it. Nothing was sent.");
+  }
+  return steps;
 }
 
 async function feeOf(rpc, o, rehearsal) {
@@ -249,11 +279,19 @@ const SEL = { generationsHead: "0x14c78bba" };
 
 /** Everything a reader relies on, read back from the chain. Returns the list of checks; throws VERIFY_FAILED with
  *  every failed one. */
-export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null, log = () => {} }) {
+export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null, log = () => {}, safe = false }) {
   const checks = [];
   const check = (name, ok, got) => { checks.push({ name, ok: !!ok, ...(ok ? {} : { got: String(got).slice(0, 200) }) }); };
   const c = artifacts.contracts;
-  const [poll, testGate, bioGate] = plan;
+  const poll = plan.find((s) => s.contract === "GatedPoll"), testGate = plan.find((s) => s.contract === "TestGate"), bioGate = plan.find((s) => s.contract === "BiomapperGate");
+  // through the Safe singleton factory, creation is proved from state alone: the factory is the proxy (it has no state,
+  // so its code is all it is), and each address is CREATE2 over that factory, the salt and the published creation code
+  if (safe) {
+    const fcode = await rpc.call("eth_getCode", [SAFE_FACTORY, "latest"]);
+    check(`Safe singleton factory at ${SAFE_FACTORY}: runtime code hash ${PROXY_RUNTIME_CODEHASH}, the proxy's`, fcode !== "0x" && keccak256(fcode) === PROXY_RUNTIME_CODEHASH, fcode === "0x" ? "no code" : keccak256(fcode));
+    for (const s of plan) check(`${s.contract} address ${s.address} is CREATE2(Safe factory, salt, its published creation code${s.contract === "BiomapperGate" ? `, BiomapperLog ${biomapperLog}` : ""})`, create2At(SAFE_FACTORY, s.initcode) === s.address && s.initcode.startsWith(c[s.contract].creation), create2At(SAFE_FACTORY, s.initcode));
+    check("no TEST gate in this deployment", !testGate, "a TEST gate step");
+  }
   const read = async (address, abi, functionName, args = []) => decodeFunctionResult({ abi, functionName, data: await rpc.call("eth_call", [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
   const attempt = async (name, body) => { try { await body(); } catch (e) { if (e.transport) throw e; check(name, false, e.message); } };
 
@@ -273,11 +311,13 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null
   });
   await attempt("GatedPoll.choiceOf", async () => { const [voted, choice] = await read(poll.address, c.GatedPoll.abi, "choiceOf", [artifacts.vectors[0].pollId, bioGate.address]); check("GatedPoll.choiceOf of a non-voter is (false, 0)", voted === false && choice === 0, `${voted} ${choice}`); });
 
-  await attempt("TestGate.KIND", async () => { const v = await read(testGate.address, c.TestGate.abi, "KIND"); check('TestGate.KIND is "efs.gate.TEST/1"', v === "efs.gate.TEST/1", v); });
-  await attempt("TestGate.WARNING", async () => { const v = await read(testGate.address, c.TestGate.abi, "WARNING"); check('TestGate.WARNING starts with "TEST GATE"', v.startsWith("TEST GATE"), v); });
-  // the TEST gate is open to everyone, so any fixed (scope, account) can be allowed by anyone to spoil this check:
-  // the scope asked about is 32 fresh random bytes
-  await attempt("TestGate.eligible", async () => { const v = await read(testGate.address, c.TestGate.abi, "eligible", [poll.address, `0x${randomBytes(32).toString("hex")}`]); check("TestGate.eligible is false in a scope nobody has used", v === false, v); });
+  if (testGate) {
+    await attempt("TestGate.KIND", async () => { const v = await read(testGate.address, c.TestGate.abi, "KIND"); check('TestGate.KIND is "efs.gate.TEST/1"', v === "efs.gate.TEST/1", v); });
+    await attempt("TestGate.WARNING", async () => { const v = await read(testGate.address, c.TestGate.abi, "WARNING"); check('TestGate.WARNING starts with "TEST GATE"', v.startsWith("TEST GATE"), v); });
+    // the TEST gate is open to everyone, so any fixed (scope, account) can be allowed by anyone to spoil this check:
+    // the scope asked about is 32 fresh random bytes
+    await attempt("TestGate.eligible", async () => { const v = await read(testGate.address, c.TestGate.abi, "eligible", [poll.address, `0x${randomBytes(32).toString("hex")}`]); check("TestGate.eligible is false in a scope nobody has used", v === false, v); });
+  }
 
   // `logPin`: on a network, the hash of Humanode's own proxy; null on a rehearsal, where the stand-in is expected
   const logCode = await rpc.call("eth_getCode", [biomapperLog, "latest"]);
@@ -326,18 +366,31 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   const unit = NETWORKS[chainId]?.unit ?? "ETH";
   const amount = (wei) => `${formatEther(BigInt(wei))} ${unit}`;
   // Humanode Testnet 5's address is the default everywhere: the local stand-in installs Humanode's mock at that address
-  const biomapperLog = o.biomapperLog ?? (rehearsal ? REHEARSAL_LOG : NETWORKS[chainId].biomapperLog);
-  const plan = planOf(artifacts, biomapperLog);
+  // a Safe-factory chain (a rehearsal dressed as one included): its BiomapperLog is the real one's address, where the
+  // stand-in installs the mock (standin.mjs --chain 5234), and the plan's addresses must be the predicted ones
+  const route = SAFE_ROUTE[chainId] ?? null;
+  if (route && !rehearsal && getAddress(route.contracts.BiomapperGate.biomapperLog) !== NETWORKS[chainId].biomapperLog) fail("BAD_ARTIFACTS", `${ARTIFACTS} names BiomapperLog ${route.contracts.BiomapperGate.biomapperLog} for chain ${chainId}; ${NETWORKS[chainId].profile} names ${NETWORKS[chainId].biomapperLog}. Nothing was sent.`);
+  const biomapperLog = o.biomapperLog ?? (route ? getAddress(route.contracts.BiomapperGate.biomapperLog) : rehearsal ? REHEARSAL_LOG : NETWORKS[chainId].biomapperLog);
+  const plan = planOf(artifacts, biomapperLog, { safe: route !== null });
+  const bioStep = plan.find((s) => s.contract === "BiomapperGate");
   const pinned = artifacts.contracts.BiomapperGate.byChain[chainId];
-  if (!rehearsal && (!pinned || getAddress(pinned.address) !== plan[2].address || pinned.runtimeCodeHash !== plan[2].runtimeCodeHash)) fail("BAD_ARTIFACTS", `the Biomapper gate planned for chain ${chainId} is not the one ${ARTIFACTS} publishes. Nothing was sent.`);
+  if (!rehearsal && (!pinned || getAddress(pinned.address) !== bioStep.address || pinned.runtimeCodeHash !== bioStep.runtimeCodeHash)) fail("BAD_ARTIFACTS", `the Biomapper gate planned for chain ${chainId} is not the one ${ARTIFACTS} publishes. Nothing was sent.`);
+  if (route && !o.biomapperLog) {
+    for (const s of plan) {
+      const want = route.contracts[s.contract];
+      if (want.address !== s.address || want.runtimeCodeHash !== s.runtimeCodeHash || want.initcodeHash !== keccak256(s.initcode)) fail("BAD_ARTIFACTS", `${s.contract}: the plan gives ${s.address}, not the address ${ARTIFACTS} predicts for chain ${chainId} (${want.address}). Nothing was sent.`);
+    }
+  }
 
-  log(`${rehearsal ? `rehearsal on ${client}` : NETWORKS[chainId].name}, chain ${chainId}, ${shownRpc(o.rpc)}${o.dryRun ? " (dry run: nothing will be sent)" : o.verifyOnly ? " (verify only: nothing will be sent)" : ""}`);
+  log(`${rehearsal ? `rehearsal on ${client}${route ? ` (dressed as ${route.chain})` : ""}` : NETWORKS[chainId].name}, chain ${chainId}, ${shownRpc(o.rpc)}${o.dryRun ? " (dry run: nothing will be sent)" : o.verifyOnly ? " (verify only: nothing will be sent)" : ""}`);
+  if (route) log("through the Safe singleton factory: two contracts, the Biomapper gate then the counter; the TEST gate is never deployed on this chain");
 
   // the factory and the BiomapperLog must be there, with the code this tool expects
-  const factory = getAddress(artifacts.factory.address);
+  const factory = route ? SAFE_FACTORY : getAddress(artifacts.factory.address);
+  const factoryName = route ? "the Safe singleton factory" : "Arachnid's deployment proxy";
   const factoryCode = await rpc.call("eth_getCode", [factory, "latest"]);
-  if (factoryCode === "0x") fail("NO_FACTORY", `Arachnid's deployment proxy ${factory} has no code on chain ${chainId}${rehearsal ? " (start anvil without --no-create2, or install the proxy)" : ""}. Nothing was sent.`);
-  if (keccak256(factoryCode) !== FACTORIES.arachnid.runtimeCodehash) fail("BAD_FACTORY", `the code at ${factory} is not Arachnid's deployment proxy (code hash ${keccak256(factoryCode)}). Nothing was sent.`);
+  if (factoryCode === "0x") fail("NO_FACTORY", `${factoryName} ${factory} has no code on chain ${chainId}${rehearsal ? (route ? " (install the proxy's runtime there: tools/two-chains.mjs does)" : " (start anvil without --no-create2, or install the proxy)") : ""}. Nothing was sent.`);
+  if (keccak256(factoryCode) !== FACTORIES.arachnid.runtimeCodehash) fail("BAD_FACTORY", `the code at ${factory} is not ${factoryName} (code hash ${keccak256(factoryCode)}, not ${FACTORIES.arachnid.runtimeCodehash}). Nothing was sent.`);
   const logCode = await rpc.call("eth_getCode", [biomapperLog, "latest"]);
   if (logCode === "0x") fail("NO_BIOMAPPER", `BiomapperLog ${biomapperLog} has no code on chain ${chainId}${rehearsal ? ": install the stand-in first (node integrations/biomapper/standin/standin.mjs --rpc URL)" : ""}. Nothing was sent.`);
   // on a network the code there must be Humanode's own proxy: a gate fixed to anything else is not a Biomapper gate
@@ -353,7 +406,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     if (s.deployed && keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.contract}: ${s.address} holds code with hash ${keccak256(code)}, not ${s.runtimeCodeHash}. Nothing was sent.`);
   }
   const todo = plan.filter((s) => !s.deployed);
-  for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : "to deploy"}`);
+  for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : route ? "to deploy (the address the artifact file predicts)" : "to deploy"}`);
 
   const result = { chainId, rehearsal, biomapperLog, plan, sent: [], dryRun: o.dryRun };
   if (o.verifyOnly) {
@@ -405,6 +458,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     for (const s of todo) {
       const now = await feeOf(rpc, o, rehearsal);
       if (now.expected > fee.ceiling) fail("FEE_MOVED", `${s.id} ${s.contract}: the fee is now ${gwei(now.expected)}, above the ${gwei(fee.ceiling)} this run offers. Nothing more was sent. Run the same command again to see the new cost.`);
+      if (route) refuseTestGate(artifacts, [s]);
       const signed = await account.signTransaction({ chainId, nonce: Number(next), to: factory, data: s.data, gas: s.gas, value: 0n, ...fee.tx });
       // the transaction's hash is the hash of what was signed, whatever the node answers
       const hash = keccak256(signed);
@@ -434,7 +488,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
 
   // verify what is on the chain, then write the manifest
   log("verify:");
-  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log });
+  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log, safe: route !== null });
   log(`verify: ${checks.length} checks passed`);
   result.checks = checks.length;
   if (o.dryRun) log("dry run: nothing was sent and no file was written");
@@ -447,26 +501,38 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     const entry = (s, extra = {}) => {
       const before = earlier?.contracts?.[s.contract];
       const tx = s.tx ? { hash: s.tx.hash, block: s.tx.block, gasUsed: Number(s.tx.gasUsed), effectiveGasPrice: s.tx.effectiveGasPrice.toString(), cost: s.tx.cost.toString(), ...(s.tx.priceMeasured ? {} : { priceNote: "the receipt gave no effectiveGasPrice: this is the fee the run expected, not a measured one" }) } : before && before.address === s.address ? before.transaction ?? null : null;
-      return { address: s.address, runtimeCodeHash: s.runtimeCodeHash, runtimeBytes: s.runtimeBytes, ...extra, transaction: tx };
+      return { address: s.address, runtimeCodeHash: s.runtimeCodeHash, runtimeBytes: s.runtimeBytes, ...(route ? { initcodeHash: keccak256(s.initcode) } : {}), ...extra, transaction: tx };
     };
+    const testStep = plan.find((s) => s.contract === "TestGate");
     const manifest = {
       schema: "efs-poll-deployment/1",
       chainId, chain: rehearsal ? `rehearsal (${client})` : NETWORKS[chainId].name, rehearsal,
       what: "GatedPoll and its gates. Outside the EFS release. A reader badges a gate \"verified humans\" only when its chain, address and runtime code hash are on the list it ships; the kind below is a courtesy.",
-      factory: { name: "arachnid", address: factory, salt: artifacts.factory.salt },
+      factory: route ? { name: "safe-singleton-factory", address: factory, runtimeCodeHash: PROXY_RUNTIME_CODEHASH, salt: artifacts.factory.salt } : { name: "arachnid", address: factory, salt: artifacts.factory.salt },
       pollDomain: artifacts.pollDomain,
       contracts: {
-        GatedPoll: entry(plan[0]),
-        TestGate: entry(plan[1], { kind: "efs.gate.TEST/1", badge: "TEST: anyone can make any account eligible" }),
-        BiomapperGate: entry(plan[2], { kind: "efs.gate.biomapper/1", biomapperLog, biomapperLogRuntimeCodeHash: logHash, biomapperLogIsHumanodes: !rehearsal && logHash === logPin, badge: rehearsal ? "REHEARSAL: a local chain; the Biomapper behind this gate is a stand-in, whatever the chain id says" : "verified humans (Biomapper)" }),
+        GatedPoll: entry(plan.find((s) => s.contract === "GatedPoll")),
+        ...(testStep ? { TestGate: entry(testStep, { kind: "efs.gate.TEST/1", badge: "TEST: anyone can make any account eligible" }) } : {}),
+        BiomapperGate: entry(bioStep, { kind: "efs.gate.biomapper/1", biomapperLog, biomapperLogRuntimeCodeHash: logHash, biomapperLogIsHumanodes: !rehearsal && logHash === logPin, badge: rehearsal ? "REHEARSAL: a local chain; the Biomapper behind this gate is a stand-in, whatever the chain id says" : "verified humans (Biomapper)" }),
       },
       currentScope: { scope, readAtBlock: head, note: "BiomapperLog's current generation when this was verified; a poll file names the scope it counts in" },
       verified: { checks: checks.length, atBlock: head },
+      ...(route ? { testGate: "never deployed on this chain by this tool" } : {}),
     };
     mkdirSync(o.out, { recursive: true });
     writeFileSync(path, JSON.stringify(manifest, null, 2) + "\n");
     log(`wrote ${path}`);
     result.manifest = path;
+    if (route && !o.biomapperLog) {
+      // the artifact file with this deployment's transactions recorded: the addresses are the predicted ones, so only
+      // the transactions (information) and `predicted: false` change. A rehearsal's goes under a name never committed.
+      const committed = recordOf(artifacts, chainId);
+      const doc = recordDeployment(unrecorded(artifacts), chainId, { rehearsal, contracts: Object.fromEntries(plan.map((s) => [s.contract, { address: s.address, transaction: manifest.contracts[s.contract].transaction ? { hash: manifest.contracts[s.contract].transaction.hash, block: manifest.contracts[s.contract].transaction.block } : committed?.contracts[s.contract]?.transaction ?? null }])) });
+      const recordPath = join(o.out, rehearsal ? REHEARSAL_RECORD_FILE : RECORD_FILE);
+      writeFileSync(recordPath, serialize(doc));
+      log(`wrote ${recordPath}${rehearsal ? " (a REHEARSAL's: never commit it)" : `: copy it over ${ARTIFACTS} and commit it`}`);
+      result.record = recordPath;
+    }
   }
   return result;
 }
