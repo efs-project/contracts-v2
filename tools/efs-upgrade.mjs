@@ -4,13 +4,21 @@
 // A Realm has two proxies (the ledger and the Type registry). The only way to change what is behind them is
 // RealmController.activate(ActivationSet), sent by the controller's owner (docs/DESIGN.md §8.3). This command builds
 // that call from a deployment manifest and the chain as it is now, creates the new code first, sends the activation,
-// checks the result and writes a new manifest. It never touches the index, the Types, the readers or the gateway.
+// checks the result and writes a new manifest. It never touches the Types, the readers or the gateway.
+//
+// `--swap index` replaces the index generation: the laws (FilesFinalValidator) and the lists. The new generation is
+// built for the Realm's Types. It carries a store of the live index when the live index's manifest declares every
+// family the new generation keeps there with the same id, from admission 1, under the same recipe; then its two
+// contracts are created through the factory and one `build` call moves its frontier. Otherwise the store is fresh:
+// one IndexDeployer.run creates it with the reads contract and the generation, and `build` folds the whole history
+// into it, one transaction per walk, before the activation (docs/INDEX-BUILD.md §3.5; docs/design/upgrade-map.md).
+// The chain makes the same choice: a generation that carries a store it may not carry never becomes ready.
 //
 //   node tools/efs-upgrade.mjs --deployment FILE --rpc URL --chain-id N --swap LIST --out DIR [options]
 //
 //   --swap LIST   what to replace, separated by commas: ledger (LedgerCore), control (LedgerControl), ingress
-//                 (LedgerIngress), apply (LedgerApply), registry (TypeRegistry); or `none` for an activation that
-//                 replaces nothing (the next revision with the same code).
+//                 (LedgerIngress), apply (LedgerApply), registry (TypeRegistry), index (a new index generation); or
+//                 `none` for an activation that replaces nothing (the next revision with the same code).
 //
 // What follows from what (the tool adds these itself and says so):
 //   - LedgerControl holds the addresses of the ingress and the apply delegate, so a new ingress or a new apply
@@ -38,15 +46,16 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concat, createPublicClient, custom, decodeErrorResult, decodeFunctionResult, defineChain, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, size, stringToHex } from "viem";
+import { concat, createPublicClient, custom, decodeErrorResult, decodeFunctionResult, defineChain, encodeAbiParameters, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, size, stringToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ACTION, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, UNITS, artifact, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
+import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
 import { chainById } from "./chains.mjs";
 import { EIP7825_CAP, LIVE_FLAG, committedArtifacts, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, referenceOf, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
 import { TARGETS, artifactTargetOf, artifactsDirOf, pairKey } from "./targets.mjs";
 import { EXIT, FixtureError, rpcClient } from "./efs-fixture.mjs";
 
 const ZERO = pad("0x", { size: 32 });
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const fail = (code, message, exitCode = EXIT.FAILURE, details) => { throw new FixtureError(code, message, exitCode, details); };
 const usage = (code, message) => fail(code, message, EXIT.USAGE);
 const n = (x) => BigInt(x).toLocaleString("en-US");
@@ -62,25 +71,28 @@ const ORDER = Object.keys(SWAPPABLE);
 export const UPGRADE_NETWORKS = { 11155111: "Sepolia" };
 /** The step of the pair's gas reference (tools/efs-deploy.mjs referenceOf: deploy/gas-amsterdam.json on
  *  prague/amsterdam) that created each unit, for a figure where the node cannot estimate yet. */
-const REFERENCE_STEP = { ingress: "G1", apply: "G2", control: "G2c", ledger: "G13", registry: "G14" };
+const REFERENCE_STEP = { ingress: "G1", apply: "G2", control: "G2c", ledger: "G13", registry: "G14", validator: "G12", decoder: "G7", reads: "G19a", index: "G19" };
+const NOT_MAINTAINED = 2n ** 64n - 1n;
 const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call", "eth_estimateGas", "eth_gasPrice",
   "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction",
 ];
-const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
+const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000, buildFacts: 64 };
 
 /** What `--swap` asks for, and what follows from it. */
 export function swapClosure(list) {
   const asked = String(list).split(",").map((s) => s.trim()).filter(Boolean);
-  if (!asked.length) usage("BAD_OPTION", "--swap is empty: give none, or one or more of " + ORDER.join(", "));
+  if (!asked.length) usage("BAD_OPTION", "--swap is empty: give none, or one or more of index, " + ORDER.join(", "));
   if (asked.includes("none") && asked.length > 1) usage("BAD_OPTION", "--swap none stands alone");
   const set = new Set(asked.filter((x) => x !== "none"));
-  for (const x of set) if (!SWAPPABLE[x]) usage("BAD_OPTION", `--swap ${JSON.stringify(x)}: one of none, ${ORDER.join(", ")}`);
+  // `index` is no unit behind a proxy: it is a new index generation, planned on its own (upgrade(), "a new index generation")
+  const index = set.delete("index");
+  for (const x of set) if (!SWAPPABLE[x]) usage("BAD_OPTION", `--swap ${JSON.stringify(x)}: one of none, index, ${ORDER.join(", ")}`);
   const added = [];
   const add = (x, why) => { if (!set.has(x)) { set.add(x); added.push({ unit: x, why }); } };
   if (set.has("ingress") || set.has("apply")) add("control", "LedgerControl holds the addresses of the ingress and the apply delegate");
   if (set.has("ingress") || set.has("apply") || set.has("control")) add("ledger", "LedgerCore holds the addresses of the ingress, the apply delegate and LedgerControl");
-  return { asked, units: ORDER.filter((x) => set.has(x)), added };
+  return { asked, units: ORDER.filter((x) => set.has(x)), added, index };
 }
 
 /** A JSON value as the ABI wants it: every integer a bigint. */
@@ -130,6 +142,7 @@ export async function upgrade(opts) {
   const feeMultiplier = number(o.feeMultiplier, "--fee-multiplier", DEFAULTS.feeMultiplier, 1);
   const receiptTimeout = number(o.receiptTimeout, "--receipt-timeout", DEFAULTS.receiptTimeout, 1) * 1000;
   const pollMs = number(o.pollMs, "--poll-ms", DEFAULTS.pollMs, 1);
+  const buildFacts = Math.floor(number(o.buildFacts, "--build-facts", DEFAULTS.buildFacts, 1));
   if (o.priorityFee !== undefined && o.priorityFee !== null && !/^\d+$/.test(String(o.priorityFee))) usage("BAD_OPTION", "--priority-fee takes wei, a whole number");
   const priorityFee = o.priorityFee === undefined || o.priorityFee === null ? null : BigInt(o.priorityFee);
   if (o.fixedBaseFee && priorityFee !== null) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
@@ -297,6 +310,107 @@ export async function upgrade(opts) {
     nextHash[unit] = runtimeCodehash;
   }
 
+  // ---- a new index generation (--swap index) ----------------------------------------------------------------------------
+  // The generation is built for this Realm's Types and pins a FilesFinalValidator of these artifacts. It carries a
+  // store of the index the manifest names when that index's manifest declares every family the new generation keeps
+  // there with the same id, from admission 1, under the same recipe (IndexReads._carriedCheck; docs/INDEX-BUILD.md
+  // §3.5), and gets a fresh store otherwise. Carrying both stores, its two contracts are plain CREATE2. With a fresh
+  // store they are created together with it by one IndexDeployer.run (docs/DESIGN.md §10.1), and the generation then
+  // folds the whole history into the fresh store (`build`), one transaction per walk, before it can be activated.
+  // Everything is planned from the manifest's index, so the same command after the activation plans the same thing.
+  let ix = null;
+  if (swap.index) {
+    const ids = TYPE_NAMES.map((t) => dep.typeIds?.[t]);
+    const missing = TYPE_NAMES.filter((_, i) => !ids[i]);
+    if (missing.length) fail("STATE_MISMATCH", `--deployment names no Type id for ${missing.join(", ")}: this release's index is built for those Types. Nothing was sent.`, EXIT.MISMATCH);
+    if (!dep.index?.address || !dep.index?.reads?.address) usage("BAD_OPTION", `--deployment ${o.deployment} names no index and reads contract`);
+    const liveIndex = getAddress(dep.index.address);
+    const liveReads = getAddress(dep.index.reads.address);
+    for (const [what, address] of [["the index", liveIndex], ["the index's reads contract", liveReads]]) {
+      if ((await codeAt(address)) === "0x") fail("STATE_MISMATCH", `${what} of the manifest (${address}) holds no code on chain ${chainId}. Nothing was sent.`, EXIT.MISMATCH);
+    }
+    // the copy of that index's manifest the new generation is deployed with: its reads contract's manifest(), with the
+    // reads contract's address and codehash (IIndexReads.liveManifestCopy); its hash is what the kernel recorded
+    const manifestOut = art("IndexReads").abi.find((x) => x.type === "function" && x.name === "manifest").outputs;
+    const theirs = await read(liveReads, "IndexReads", "manifest");
+    const liveCopy = encodeAbiParameters([...manifestOut, { type: "address" }, { type: "bytes32" }], [...theirs, liveReads, await chainHash(liveReads)]);
+    if (!same(keccak256(liveCopy), dep.index.manifestHash)) fail("STATE_MISMATCH", `the manifest of the index ${liveIndex}, read from its reads contract ${liveReads}, hashes to ${keccak256(liveCopy)}; --deployment records ${dep.index.manifestHash}. Nothing was sent.`, EXIT.MISMATCH);
+    const livePosting = getAddress(await read(liveIndex, "RealmIndex", "postingStore"));
+    const liveBitmap = getAddress(await read(liveIndex, "RealmIndex", "bitmapStore"));
+    const create2Unit = async (unit, name, args, immutables, unitSalt, replaces) => {
+      const initcode = deployData(name, args);
+      const address = getContractAddress({ opcode: "CREATE2", from: factory, salt: unitSalt, bytecode: initcode });
+      let runtime;
+      try { runtime = runtimeOf(name, typeof immutables === "function" ? immutables(address) : immutables); } catch (e) { fail("ARTIFACTS", `${name}: ${e.message}`); }
+      const have = await codeAt(address);
+      if (have !== "0x" && !same(have, runtime)) fail("CODE_MISMATCH", `${name}: ${address} already holds code, and it is not the code these artifacts create there. Nothing was sent.`, EXIT.MISMATCH);
+      return { unit, contract: name, address, replaces, salt: unitSalt, initcodeHash: keccak256(initcode), initcodeBytes: size(initcode), runtimeCodehash: keccak256(runtime), runtimeBytes: size(runtime), runtime, data: concat([unitSalt, initcode]), created: have !== "0x" };
+    };
+    // the validator and the decoder are code-addressed at salt 0: the same code is the contract that is already there
+    const validator = await create2Unit("validator", "FilesFinalValidator", validatorArgs(ids), {}, ZERO, dep.contracts.FilesFinalValidator?.address ?? null);
+    const decoder = await create2Unit("decoder", "IndexReplayDecoder", [], { LAYOUT_ID: layoutId }, ZERO, dep.contracts.IndexReplayDecoder?.address ?? null);
+    // which stores can be carried: the families this generation keeps in each, against the live manifest
+    const name = Object.fromEntries([...POSTING_FAMILIES, ...BITMAP_FAMILIES].map((f) => [familyId(f).toLowerCase(), f]));
+    const shape = indexParts({ ledger, decoder: decoder.address, posting: { address: livePosting, runtimeCodehash: ZERO }, bitmap: { address: liveBitmap, runtimeCodehash: ZERO }, ids, validator, liveCopy });
+    const notCarried = (storeAddress) => shape.families
+      .filter((f) => same(f.store, storeAddress) && BigInt(f.fromAdmission) !== NOT_MAINTAINED)
+      .filter((f) => !theirs[1].some((t) => same(t.familyId, f.familyId) && same(t.store, storeAddress) && BigInt(t.fromAdmission) === 1n && same(t.recipe, f.recipe)))
+      .map((f) => name[f.familyId.toLowerCase()] ?? f.familyId);
+    const why = { posting: notCarried(livePosting), bitmap: notCarried(liveBitmap) };
+    // the tests' switch (a rehearsal only): a fresh store although the live index keeps its families the same way
+    const forced = (rehearsal && o.testFreshStores) || [];
+    const fresh = { posting: why.posting.length > 0 || forced.includes("posting"), bitmap: why.bitmap.length > 0 || forced.includes("bitmap") };
+    for (const k of forced) if (!why[k].length) why[k] = ["(nothing: the tests' switch)"];
+    const stored = async (address) => ({ address, runtimeCodehash: await chainHash(address) });
+    if (!fresh.posting && !fresh.bitmap) {
+      const posting = await stored(livePosting);
+      const bitmap = await stored(liveBitmap);
+      const parts = indexParts({ ledger, decoder: decoder.address, posting, bitmap, ids, validator, liveCopy });
+      const readsUnit = await create2Unit("reads", "IndexReads", parts.readsArgs, parts.readsImmutables, salt, liveReads);
+      const generation = parts.generation(readsUnit);
+      const indexUnit = await create2Unit("index", "RealmIndex", generation.args, generation.immutables, salt, liveIndex);
+      units.push(validator, decoder, readsUnit, indexUnit);
+      ix = { generation: indexUnit.address, codehash: indexUnit.runtimeCodehash, manifestHash: generation.manifestHash, reads: readsUnit, posting, bitmap, fresh, why, parts, replaces: liveIndex, deployer: null, creates: [] };
+    } else {
+      const count = (fresh.posting ? 1 : 0) + (fresh.bitmap ? 1 : 0);
+      const plan = {
+        hotAbiId: HOT_ABI_ID, decoder: decoder.address,
+        postingInitcode: fresh.posting ? art("PostingStore").bytecode : "0x", postingFamilies: POSTING_FAMILIES.map(familyId), posting: fresh.posting ? ZERO_ADDRESS : livePosting,
+        bitmapInitcode: fresh.bitmap ? art("BitmapStore").bytecode : "0x", bitmapFamilies: BITMAP_FAMILIES.map(familyId), bitmap: fresh.bitmap ? ZERO_ADDRESS : liveBitmap,
+        readsInitcode: art("IndexReads").bytecode, generationInitcode: art("RealmIndex").bytecode,
+        units: shape.units, specs: shape.specs, work: WORK_MODEL, topicTypeId: ids[T.TOPIC], topicWordTypeId: ids[T.TOPIC_WORD], liveManifest: liveCopy,
+      };
+      const runAbi = art("IndexDeployer").abi;
+      const planHash = keccak256(encodeAbiParameters([runAbi.find((x) => x.type === "function" && x.name === "run").inputs[0]], [plan]));
+      const deployer = await create2Unit("deployer", "IndexDeployer", [ledger, planHash], { LEDGER: ledger, PLAN_HASH: planHash }, salt, null);
+      // the deployer creates by its own nonces: the fresh stores, then the reads contract, then the generation
+      const at = (nonce) => getContractAddress({ opcode: "CREATE", from: deployer.address, nonce: BigInt(nonce) });
+      const generationAddress = at(count + 2);
+      let nonce = 1;
+      const freshStore = (contract, families, capacity, more = {}) => {
+        const address = at(nonce++);
+        const runtime = runtimeOf(contract, { LEDGER: ledger, INITIAL_WRITER: generationAddress, ...more, ...familySlots(families, capacity) });
+        return { contract, address, runtime, runtimeCodehash: keccak256(runtime) };
+      };
+      const posting = fresh.posting ? freshStore("PostingStore", POSTING_FAMILIES, 17) : await stored(livePosting);
+      const bitmap = fresh.bitmap ? freshStore("BitmapStore", BITMAP_FAMILIES, 4, { FAMILY_LIVE_SCOPE: familyId("live-scope") }) : await stored(liveBitmap);
+      const parts = indexParts({ ledger, decoder: decoder.address, posting, bitmap, ids, validator, liveCopy });
+      const readsAddress = at(nonce++);
+      const readsRuntime = runtimeOf("IndexReads", parts.readsImmutables(readsAddress));
+      const reads = { contract: "IndexReads", address: readsAddress, runtime: readsRuntime, runtimeCodehash: keccak256(readsRuntime) };
+      const generation = parts.generation(reads);
+      const generationRuntime = runtimeOf("RealmIndex", generation.immutables(generationAddress));
+      units.push(validator, decoder, deployer);
+      ix = {
+        generation: generationAddress, codehash: keccak256(generationRuntime), manifestHash: generation.manifestHash, reads, posting, bitmap, fresh, why, parts, replaces: liveIndex, deployer: deployer.address,
+        runData: encodeFunctionData({ abi: runAbi, functionName: "run", args: [plan] }),
+        creates: [...(fresh.posting ? [posting] : []), ...(fresh.bitmap ? [bitmap] : []), reads, { contract: "RealmIndex", address: generationAddress, runtime: generationRuntime, runtimeCodehash: keccak256(generationRuntime) }],
+      };
+    }
+    if (same(ix.generation, getAddress(before.index)) && Number(before.revision) === manifestRevision) fail("NOTHING_TO_SWAP", `the index: the artifacts give exactly the generation that is live at ${ix.generation}. Nothing was sent.`);
+    for (const s of ["posting", "bitmap"]) log(`efs-upgrade: the ${s} store is ${fresh[s] ? `FRESH, built from the whole history: the live index does not keep ${why[s].join(", ")} as this generation does (another recipe, or not from admission 1)` : `carried (${ix[s].address})`}`);
+  }
+
   // ---- the activation set: the live one with the next revision and the new components ---------------------------------
   const setJson = structuredClone(dep.activation.set);
   setJson.revision = newRevision;
@@ -304,6 +418,7 @@ export async function upgrade(opts) {
     ledgerImpl: next.ledger, ledgerImplCodehash: nextHash.ledger, registryImpl: next.registry, registryImplCodehash: nextHash.registry,
     ingress: next.ingress, ingressCodehash: nextHash.ingress, applyDelegate: next.apply, applyCodehash: nextHash.apply,
   });
+  if (ix) Object.assign(setJson.components, { index: ix.generation, indexCodehash: ix.codehash, indexManifestHash: ix.manifestHash });
   setJson.migrationScope = [];
   setJson.migration = "0x";
   setJson.expectedExecutionSet = ZERO;
@@ -365,11 +480,20 @@ export async function upgrade(opts) {
     const st = await stateOf(u, null);
     rows.push({ id: u.unit, what: `create ${u.contract}`, address: u.address, gas: first.gas ?? ref, basis: first.gas !== null ? "eth_estimateGas" : ref !== null ? `the deployment's reference (${referenceName} ${REFERENCE_STEP[u.unit]})` : "unknown", ...(st ? { stateGas: st.stateGas, stateBasis: st.basis } : {}) });
   }
+  // the generation's own steps: the deployer's run (when a store is fresh) and the build. Neither can be estimated
+  // before the contracts it calls exist, so each is estimated when it is sent; the balance this run asks for does not
+  // count them, and a step that cannot be paid stops the run at its turn (the same command then goes on from there)
+  const built = async () => ix !== null && (await codeAt(ix.generation)) !== "0x" && (await read(ix.generation, "RealmIndex", "replayReadiness")).ready;
+  const indexReady = ix === null ? true : activated || (await built());
+  if (ix && !activated) {
+    if (ix.deployer) rows.push({ id: "run", what: "IndexDeployer.run", address: ix.deployer, gas: (await codeAt(ix.generation)) !== "0x" ? 0 : null, basis: (await codeAt(ix.generation)) !== "0x" ? "already run" : "estimated when it is sent" });
+    rows.push({ id: "build", what: ix.deployer ? "build from history" : "build (moves the frontier)", address: ix.generation, gas: indexReady ? 0 : null, basis: indexReady ? "already built" : `estimated when it is sent: walks of at most ${buildFacts} facts (--build-facts)` });
+  }
   if (activated) rows.push({ id: "activate", what: `activate revision ${newRevision}`, address: controller, gas: 0, basis: "already live" });
   else {
     const call = { from: sender, to: controller, data: activateData };
-    const first = await estimate(call, Object.keys(pendingCode).length ? pendingCode : null);
-    if (first.gas === null && !Object.keys(pendingCode).length) fail("ACTIVATION_WOULD_REVERT", `the activation would revert: ${first.error}. Nothing was sent by this run.`);
+    const first = indexReady ? await estimate(call, Object.keys(pendingCode).length ? pendingCode : null) : { gas: null, error: "the generation is not built yet", cap: null };
+    if (first.gas === null && !Object.keys(pendingCode).length && indexReady) fail("ACTIVATION_WOULD_REVERT", `the activation would revert: ${first.error}. Nothing was sent by this run.`);
     const ref = reference.G20b ?? null;
     const st = await stateOf(null, Object.keys(pendingCode).length ? null : call);
     rows.push({ id: "activate", what: `activate revision ${newRevision}`, address: controller, gas: first.gas ?? ref, basis: first.gas !== null ? "eth_estimateGas" : ref !== null ? `the deployment's reference (${referenceName} G20b: an activation that replaces nothing; a swap costs a little more)` : "unknown", ...(st ? { stateGas: st.stateGas, stateBasis: st.basis } : {}) });
@@ -398,7 +522,7 @@ export async function upgrade(opts) {
   const balance = BigInt(await reach(() => rpc.call("eth_getBalance", [sender, "latest"])));
   log(`efs-upgrade: fee schedule ${feeSchedule}; gas limits: ${reservoir ? `the EIP-8037 state-gas reservoir: the ${n(txGasCap)} cap (${txGasCapSource}) bounds execution gas only; a limit may be above it, at most the block gas limit ${n(blockGasLimit)}` : `each limit is eth_estimateGas × ${gasMargin}, at most ${n(txGasCap < Number(blockGasLimit) ? txGasCap : blockGasLimit)} (${txGasCapSource}, and the block gas limit ${n(blockGasLimit)}); a step whose estimate is above it is not sent`}`);
   log(`efs-upgrade: fee ${feeLine(fee)} (tip from ${fees.tipSource})`);
-  for (const r of rows) log(`  ${r.id.padEnd(9)} ${r.what.padEnd(26)} ${r.address} ${r.gas === null ? "(no estimate)".padStart(11) : n(r.gas).padStart(11)} gas${r.gasLimit ? `, limit ${n(r.gasLimit)}` : ""} (${r.basis})`);
+  for (const r of rows) log(`  ${r.id.padEnd(9)} ${r.what.padEnd(26)} ${r.address} ${r.gas === null || r.gas === undefined ? "(no estimate)".padStart(11) : n(r.gas).padStart(11)} gas${r.gasLimit ? `, limit ${n(r.gasLimit)}` : ""} (${r.basis})`);
   log(`efs-upgrade: about ${n(totalGas)} gas, ${eth(expectedWei)} at ${fee.expected} wei per gas (${fee.mode}); the run asks for a balance of ${eth(requiredWei)}; the owner has ${eth(balance)}`);
   const wouldStop = [];
   if (overCap.length) {
@@ -414,7 +538,8 @@ export async function upgrade(opts) {
     rpc: shownRpc(o.rpc), rehearsal, client, chainId, ledger, controller, owner, factory, salt, artifacts: source.dir, artifactsMode: source.mode, releaseDigest,
     feeSchedule, gasLimitRule: reservoir ? "reservoir" : "capped", txGasCap, txGasCapSource, blockGasLimit: Number(blockGasLimit), fee: { mode: fee.mode, line: feeLine(fee), tipSource: fees.tipSource },
     fromRevision: manifestRevision, toRevision: newRevision, fromExecutionSet: dep.activation.executionSet, toExecutionSet: set.expectedExecutionSet,
-    swap: { asked: swap.asked, units: swap.units.map((u) => SWAPPABLE[u]), added: swap.added.map((a) => SWAPPABLE[a.unit]) },
+    swap: { asked: swap.asked, units: swap.units.map((u) => SWAPPABLE[u]), added: swap.added.map((a) => SWAPPABLE[a.unit]), index: swap.index },
+    index: ix === null ? null : { generation: ix.generation, runtimeCodehash: ix.codehash, manifestHash: ix.manifestHash, reads: ix.reads.address, posting: ix.posting.address, bitmap: ix.bitmap.address, fresh: ix.fresh, notCarried: ix.why, deployer: ix.deployer, replaces: ix.replaces },
     notSwappedButDifferent: ORDER.filter((u) => drift[u] && !swap.units.includes(u)).map((u) => SWAPPABLE[u]),
     units: units.map(({ runtime, data, ...u }) => u), estimate: { steps: rows, gas: totalGas, costWei: expectedWei.toString(), requiredBalanceWei: requiredWei.toString(), feePerGasWei: fee.expected.toString(), feeMode: fee.mode, reference: existsSync(referencePath) ? referenceName : null },
     balanceWei: balance.toString(), alreadyActivated: activated, wouldStop,
@@ -500,6 +625,30 @@ export async function upgrade(opts) {
       if (!same(made, u.runtime)) fail("CODE_MISMATCH", `${u.contract}: the code created at ${u.address} is not the code these artifacts give (${keccak256(made)} against ${u.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
     } else log(`efs-upgrade: ${u.contract} is already at ${u.address}`);
   }
+  // the generation: the deployer's one run (with a fresh store), then the build, until the generation says it is ready
+  if (ix && !activated) {
+    if (ix.deployer && (await codeAt(ix.generation)) === "0x") await send("run", "IndexDeployer.run: the fresh store, the reads contract and the generation", ix.deployer, ix.runData);
+    for (const c of ix.creates) {
+      const made = await codeAt(c.address);
+      if (!same(made, c.runtime)) fail("CODE_MISMATCH", `${c.contract}: the code the deployer created at ${c.address} is not the code these artifacts give (${keccak256(made)} against ${c.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
+    }
+    const frontier = async () => (await read(ix.generation, "RealmIndex", "progress"))[0];
+    let facts = buildFacts;
+    for (let walk = 1; !(await built()); walk++) {
+      const from = await frontier();
+      const data = encodeFunctionData({ abi: art("RealmIndex").abi, functionName: "build", args: [ZERO, BigInt(facts)] });
+      try {
+        await send(`build-${walk}`, `build the generation (walk ${walk}, from admission ${from}, at most ${facts} facts)`, ix.generation, data);
+      } catch (e) {
+        // a walk that cannot fit one transaction is tried again with half the facts; one fact at a time is the least
+        if (e.code !== "GAS_CAP" || facts === 1) throw e;
+        facts = Math.max(1, Math.floor(facts / 2));
+        log(`efs-upgrade: a walk of that size cannot fit one transaction: trying ${facts} facts`);
+        continue;
+      }
+      if (!(await built()) && (await frontier()) === from) fail("BUILD_STALLED", `the build of ${ix.generation} did not move past admission ${from} and the generation is not ready (its carried check may be failing: IndexReads.carriedCheck). The activation was not sent; the Realm is unchanged.`);
+    }
+  }
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
   if (o.testStopBeforeActivate && rehearsal && !activated) fail("TEST_STOP", "stopped before the activation (the tests' switch)");
   if (!activated) await send("activate", `activate revision ${newRevision}`, controller, activateData);
@@ -531,7 +680,18 @@ export async function upgrade(opts) {
   eq("registry implementation()", await read(registry, "TypeRegistry", "implementation"), next.registry);
   eq("registry ledger()", await read(registry, "TypeRegistry", "ledger"), ledger);
   // what an activation must not move
-  for (const k of ["realmId", "layoutId", "hotAbiId", "index", "indexCodehash", "indexGeneration", "indexManifestHash", "controller", "controllerCodehash", "controllerOwner", "steward", "registry", "capabilities", "acceptedChainId", "limitsProfileId", "domainSeparator", "catalogCount", "admissions", "records", "bindings", "publications"]) eq(`unchanged ${k}`, after[k], before[k]);
+  // the index: the new generation, one generation on, caught up with every admission; or untouched
+  if (ix) {
+    eq("index", after.index, ix.generation);
+    eq("indexCodehash", after.indexCodehash, ix.codehash);
+    eq("indexManifestHash", after.indexManifestHash, ix.manifestHash);
+    eq("indexGeneration", Number(after.indexGeneration), Number(dep.index.generation) + 1);
+    eq("the generation's frontier", (await read(ix.generation, "RealmIndex", "progress"))[0], after.admissions);
+    eq("the generation's reads contract", (await read(ix.generation, "RealmIndex", "readsContract"))[0], ix.reads.address);
+    eq("the generation's posting store", await read(ix.generation, "RealmIndex", "postingStore"), ix.posting.address);
+    eq("the generation's bitmap store", await read(ix.generation, "RealmIndex", "bitmapStore"), ix.bitmap.address);
+  }
+  for (const k of [...(ix ? [] : ["index", "indexCodehash", "indexGeneration", "indexManifestHash"]), "realmId", "layoutId", "hotAbiId", "controller", "controllerCodehash", "controllerOwner", "steward", "registry", "capabilities", "acceptedChainId", "limitsProfileId", "domainSeparator", "catalogCount", "admissions", "records", "bindings", "publications"]) eq(`unchanged ${k}`, after[k], before[k]);
   eq("not frozen", after.frozen, false);
   eq("idle", Number(after.phase), 0);
   eq("controller owner", await read(controller, "RealmController", "owner"), owner);
@@ -575,11 +735,21 @@ export async function upgrade(opts) {
   const manifest = structuredClone(dep);
   manifest.activation = { ...dep.activation, revision: newRevision, executionSet: set.expectedExecutionSet, txHash: tx.activate?.hash ?? null, blockNumber: tx.activate?.blockNumber ?? Number(after.revisionBlock), set: setJson };
   for (const u of units) manifest.contracts[u.contract] = { address: u.address, runtimeCodehash: u.runtimeCodehash, initcodeHash: u.initcodeHash, step: `upgrade-r${newRevision}`, salt: u.salt, replaces: u.replaces, txHash: tx[u.unit]?.hash ?? null, blockNumber: tx[u.unit]?.blockNumber ?? null };
+  if (ix) {
+    const step = `upgrade-r${newRevision}`;
+    for (const c of ix.creates) manifest.contracts[c.contract] = { address: c.address, runtimeCodehash: c.runtimeCodehash, step, createdBy: ix.deployer, txHash: tx.run?.hash ?? null, blockNumber: tx.run?.blockNumber ?? null };
+    manifest.index = {
+      ...dep.index, address: ix.generation, runtimeCodehash: ix.codehash, reads: { address: ix.reads.address, runtimeCodehash: ix.reads.runtimeCodehash }, generation: Number(after.indexGeneration), manifestHash: ix.manifestHash,
+      stores: { posting: ix.posting.address, bitmap: ix.bitmap.address }, families: JSON.parse(toJSON(ix.parts.families)), units: JSON.parse(toJSON(ix.parts.units)), digestSpecs: JSON.parse(toJSON(ix.parts.specs)), workModel: JSON.parse(toJSON(WORK_MODEL)),
+      replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]),
+    };
+  }
   Object.assign(manifest.proxies.ledger, { implementation: next.ledger, expectedImplementation: next.ledger });
   Object.assign(manifest.proxies.registry, { implementation: next.registry, expectedImplementation: next.registry });
   manifest.upgrades = [...(dep.upgrades ?? []), {
     revision: newRevision, executionSet: set.expectedExecutionSet, fromRevision: manifestRevision, fromExecutionSet: dep.activation.executionSet,
     swapped: units.map((u) => ({ contract: u.contract, address: u.address, replaces: u.replaces })), releaseDigest, txHash: tx.activate?.hash ?? null, blockNumber: manifest.activation.blockNumber,
+    ...(ix ? { index: { address: ix.generation, replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]), builtThrough: Number(after.admissions) } } : {}),
   }];
   // the manifest keeps its own schema version (a deployment written before targets stays efs-deployment/1)
   const manifestSchema = `efs-deployment-${String(manifest.schema).split("/")[1]}.schema.json`;
@@ -594,7 +764,7 @@ export async function upgrade(opts) {
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["deployment", "rpc", "chain-id", "target", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms"];
+const VALUES = ["deployment", "rpc", "chain-id", "target", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms", "build-facts"];
 const FLAGS = ["dry-run", "json", LIVE_FLAG];
 /** A flag that may be followed by a value (the deploy tool's). */
 const OPTIONAL = ["fixed-base-fee"];
@@ -602,9 +772,13 @@ const USAGE = `usage: node tools/efs-upgrade.mjs --deployment FILE --rpc URL --c
   --deployment FILE     the Realm's current manifest (efs-deployment.json of the deployment, or of the last upgrade)
   --rpc URL             the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable
   --chain-id N          the chain the manifest is on
-  --swap LIST           none, or one or more of ingress, apply, control, ledger, registry, separated by commas.
+  --swap LIST           none, or one or more of index, ingress, apply, control, ledger, registry, separated by commas.
                         A new ingress or apply delegate brings a new LedgerControl; any of the three brings a new
-                        LedgerCore. The registry stands alone.
+                        LedgerCore. The registry stands alone. index: a new index generation (the laws, the lists):
+                        it carries a store of the live index when that index keeps every family the same way, and
+                        builds a fresh store from the whole history otherwise
+  --build-facts N       the most facts one walk of the build folds (default 64); halved when a walk cannot fit one
+                        transaction
   --out DIR             where the journal, efs-upgrade.json and the new efs-deployment.json go (not the directory of
                         --deployment)
   --key-file PATH       the owner's key (mode 600, outside the repository); else the EFS_DEPLOY_KEY variable. Never
@@ -666,7 +840,7 @@ async function main() {
     delete process.env.EFS_DEPLOY_RPC;
     const result = await upgrade({
       env, rpc, deployment: o.deployment, chainId: o["chain-id"], swap: o.swap, target: o.target, salt: o.salt, keyFile: o["key-file"], artifacts: o.artifacts, out: o.out,
-      feeSchedule: o["fee-schedule"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], txGasCap: o["tx-gas-cap"], receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"],
+      feeSchedule: o["fee-schedule"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], txGasCap: o["tx-gas-cap"], receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], buildFacts: o["build-facts"],
       fixedBaseFee: o["fixed-base-fee"], dryRun: o["dry-run"], live: o[LIVE_FLAG], log,
     });
     if (json) process.stdout.write(`${JSON.stringify(result, (_, v) => (typeof v === "bigint" ? v.toString() : v))}\n`);

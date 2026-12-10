@@ -589,6 +589,45 @@ let planQueue = Promise.resolve();
 /** `artifacts` selects the artifact source for this plan (default DEFAULT_ARTIFACTS); calls are serialized, because
  *  the source is module state. The result's `local` (excluded from planDocument) carries the ABIs and the other
  *  artifact facts a consumer needs after the plan, so nothing later depends on which source is current. */
+/** A store's family set as its immutables F0.. (zero beyond the set; PostingStore has 17 slots, BitmapStore 4). */
+export const familySlots = (names, capacity) => Object.fromEntries(Array.from({ length: capacity }, (_, i) => [`F${i}`, i < names.length ? familyId(names[i]) : ZERO]));
+
+/** What genesis and a later generation share of one index generation (docs/DESIGN.md §10.1): the unit list
+ *  (FilesFinalValidator, purposeFilter FOLDER), the two Files digest specs, the family table over the two stores, and
+ *  the constructor arguments and immutables of its two contracts. `posting`, `bitmap` and `validator` are
+ *  `{ address, runtimeCodehash }`. `liveCopy` is the live index's manifest preimage (IIndexReads.liveManifestCopy):
+ *  "0x" at genesis, where the reads contract holds no data contract; otherwise the reads contract creates one first
+ *  (its nonce 1) holding one STOP byte and the copy. BUILT_HOOKS is 0: no fold hook is built from history. */
+export function indexParts({ ledger, decoder, posting, bitmap, ids, validator, liveCopy = "0x" }) {
+  const units = [{ foldHook: zeroAddress, foldCodehash: ZERO, finalHook: validator.address, finalCodehash: validator.runtimeCodehash, familyIds: [], purposeFilter: PURPOSE.FOLDER, hotAbiId: HOT_ABI_ID, identity: validatorIdentityOf(ids) }];
+  const specs = [{ typeId: ids[T.CONTENT], wordIndex: 5, algorithm: 1 }, { typeId: ids[T.EXTERNAL], wordIndex: 5, algorithm: 1 }];
+  const families = FAMILY_TABLE.map(([n, kind, universe, shape, live, s, from]) => ({
+    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: familyRecipe(kind),
+    fromAdmission: from, store: s === "posting" ? posting.address : bitmap.address, storeCodehash: s === "posting" ? posting.runtimeCodehash : bitmap.runtimeCodehash,
+  }));
+  const F = Object.fromEntries(FAMILY_TABLE.map(([n]) => [`F_${n.toUpperCase().replace(/-/g, "_")}`, familyId(n)]));
+  const topicTypes = { TOPIC_TYPE: ids[T.TOPIC], TOPIC_WORD_TYPE: ids[T.TOPIC_WORD] };
+  const readsArgs = [ledger, HOT_ABI_ID, posting.address, bitmap.address, units, specs, WORK_MODEL, topicTypes.TOPIC_TYPE, topicTypes.TOPIC_WORD_TYPE, liveCopy];
+  const copy = size(liveCopy) === 0 ? null : keccak256(concat(["0x00", liveCopy]));
+  const readsImmutables = (self) => ({
+    LEDGER: ledger, HOT_ABI_ID, POSTING: posting.address, BITMAP: bitmap.address, F_BY_RECORD: F.F_BY_RECORD, F_DIGEST: F.F_DIGEST,
+    LIVE_COPY: copy === null ? zeroAddress : createAt(self, 1), LIVE_COPY_CODEHASH: copy ?? ZERO, ...topicTypes,
+  });
+  /** The generation over a reads contract `{ address, runtimeCodehash }`: its manifest hash, arguments and immutables. */
+  const generation = (reads) => {
+    const mHash = manifestHash(families, units, specs, WORK_MODEL, reads.address, reads.runtimeCodehash);
+    const imm = { LEDGER: ledger, DECODER: decoder, POSTING: posting.address, BITMAP: bitmap.address, READS: reads.address, READS_CODEHASH: reads.runtimeCodehash, MANIFEST_HASH: mHash, BUILT_HOOKS: ZERO, TOPIC_T: topicTypes.TOPIC_TYPE, WORD_T: topicTypes.TOPIC_WORD_TYPE, ...F };
+    const referenced = new Set(immutableLayout("RealmIndex").map((l) => l.name));
+    // the index creates the data contract that serves its work model (its WORK and WORK_CODEHASH immutables)
+    const immutables = (self) => {
+      const holder = workModelHolder(self, WORK_MODEL);
+      return Object.fromEntries(Object.entries({ ...imm, WORK: holder.address, WORK_CODEHASH: holder.codehash }).filter(([k]) => referenced.has(k)));
+    };
+    return { manifestHash: mHash, args: [ledger, decoder, reads.address], immutables };
+  };
+  return { units, specs, families, readsArgs, readsImmutables, generation };
+}
+
 export function buildPlan(opts = {}) {
   const run = planQueue.then(() => {
     useArtifacts(opts.artifacts ?? DEFAULT_ARTIFACTS);
@@ -700,7 +739,6 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
 
   // G16–G17: the stores name the predicted ledger proxy, INITIAL_WRITER = 0
   // each store also holds its family set as immutables F0.. (zero padding beyond the set; PostingStore 16, BitmapStore 4)
-  const familySlots = (names, capacity) => Object.fromEntries(Array.from({ length: capacity }, (_, i) => [`F${i}`, i < names.length ? familyId(names[i]) : ZERO]));
   const posting = add("G16", "PostingStore", [ledgerProxy, zeroAddress, POSTING_FAMILIES.map(familyId)], { LEDGER: ledgerProxy, INITIAL_WRITER: zeroAddress, ...familySlots(POSTING_FAMILIES, 17) });
   const bitmap = add("G17", "BitmapStore", [ledgerProxy, zeroAddress, BITMAP_FAMILIES.map(familyId)], { LEDGER: ledgerProxy, INITIAL_WRITER: zeroAddress, FAMILY_LIVE_SCOPE: familyId("live-scope"), ...familySlots(BITMAP_FAMILIES, 4) });
 
@@ -722,29 +760,16 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
   steps.push({ id: "G18", kind: "CALL", contract: "RealmGenesis", to: G, function: "run(Limits,bytes,bytes)", args: [limits, keccak256(controllerInit), keccak256(proxyInit)], creates: created, postCheck: "genesis.controller/registryProxy/ledgerProxy == predicted; codehashes; ProxyAdmin.owner() == controller; a second run() reverts E_GENESIS(0)", data: runData });
 
   // G19: RealmIndex/1 with FilesFinalValidator pinned (purposeFilter FOLDER) and the two Files digest specs
-  const unitsList = [{ foldHook: zeroAddress, foldCodehash: ZERO, finalHook: validator.address, finalCodehash: validator.runtimeCodehash, familyIds: [], purposeFilter: PURPOSE.FOLDER, hotAbiId: HOT_ABI_ID, identity: validatorIdentity }];
-  const specs = [{ typeId: ids[T.CONTENT], wordIndex: 5, algorithm: 1 }, { typeId: ids[T.EXTERNAL], wordIndex: 5, algorithm: 1 }];
-  const families = FAMILY_TABLE.map(([n, kind, universe, shape, live, s, from]) => ({
-    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: familyRecipe(kind),
-    fromAdmission: from, store: s === "posting" ? posting.address : bitmap.address, storeCodehash: s === "posting" ? posting.runtimeCodehash : bitmap.runtimeCodehash,
-  }));
-  const F = Object.fromEntries(FAMILY_TABLE.map(([n]) => [`F_${n.toUpperCase().replace(/-/g, "_")}`, familyId(n)]));
   // G19a: the generation's IndexReads (its manifest and read side), built over the stores before the generation; genesis
   // has no live index, so its copy of the live index's manifest is empty and it holds no data contract (both zero);
   // generation 1 builds no fold hook from history, so the index's BUILT_HOOKS (IndexReads.builtHooks()) is 0
   // the topic lists walk the release's Topics Types; the validator unit is built for the same two ids (IndexProfiles.requireTopicUnit)
-  const topicTypes = { TOPIC_TYPE: ids[T.TOPIC], TOPIC_WORD_TYPE: ids[T.TOPIC_WORD] };
-  const indexReads = add("G19a", "IndexReads", [ledgerProxy, HOT_ABI_ID, posting.address, bitmap.address, unitsList, specs, WORK_MODEL, topicTypes.TOPIC_TYPE, topicTypes.TOPIC_WORD_TYPE, "0x"], { LEDGER: ledgerProxy, HOT_ABI_ID, POSTING: posting.address, BITMAP: bitmap.address, F_BY_RECORD: F.F_BY_RECORD, F_DIGEST: F.F_DIGEST, LIVE_COPY: zeroAddress, LIVE_COPY_CODEHASH: ZERO, ...topicTypes });
-  const mHash = manifestHash(families, unitsList, specs, WORK_MODEL, indexReads.address, indexReads.runtimeCodehash);
-  const indexImm = { LEDGER: ledgerProxy, DECODER: decoder.address, POSTING: posting.address, BITMAP: bitmap.address, READS: indexReads.address, READS_CODEHASH: indexReads.runtimeCodehash, MANIFEST_HASH: mHash, BUILT_HOOKS: ZERO, TOPIC_T: topicTypes.TOPIC_TYPE, WORD_T: topicTypes.TOPIC_WORD_TYPE, ...F };
-  const referenced = new Set(immutableLayout("RealmIndex").map((l) => l.name));
-  // the index creates the data contract that serves its work model (its WORK and WORK_CODEHASH immutables)
-  const indexImmOf = (self) => {
-    const holder = workModelHolder(self, WORK_MODEL);
-    const all = { ...indexImm, WORK: holder.address, WORK_CODEHASH: holder.codehash };
-    return Object.fromEntries(Object.entries(all).filter(([k]) => referenced.has(k)));
-  };
-  const index = add("G19", "RealmIndex", [ledgerProxy, decoder.address, indexReads.address], indexImmOf, { manifestHash: mHash });
+  const parts = indexParts({ ledger: ledgerProxy, decoder: decoder.address, posting, bitmap, ids, validator });
+  const { units: unitsList, specs, families } = parts;
+  const indexReads = add("G19a", "IndexReads", parts.readsArgs, parts.readsImmutables);
+  const generation = parts.generation(indexReads);
+  const mHash = generation.manifestHash;
+  const index = add("G19", "RealmIndex", generation.args, generation.immutables, { manifestHash: mHash });
 
   // G20: the genesis activation through the controller
   const components = {
