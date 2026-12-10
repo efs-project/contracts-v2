@@ -420,6 +420,18 @@ generation can check that claim itself:
 The live index folds every admission synchronously (a publication without its callbacks is not admitted), so while
 that holds and the ledger is idle, the carried families are complete through `counts().admissions`.
 
+**The recipe (places release).** "The live index keeps it" is only true if both generations file the same things
+under the family. A family's manifest entry carries a `recipe`: the hash of what the generation's code files under
+it (`IndexReads._recipe`; the first release's names the kind alone). The generation's own check also asks that the
+live index declares the family under the same recipe. A release that changes what a family holds gives it a new
+recipe, and its generation then cannot carry a store filled under the old one: the check fails, `build` refuses,
+readiness claims nothing and the kernel refuses the activation (8). The first case: the places release files the
+mark of a child place in `place` and `position-authors` (recipe 2), so on a Realm that ran an earlier release its
+generation needs a fresh posting store built from history; carried, the two lists would hold only the marks made
+after the activation and still report complete from admission 1. The kernel does not compare recipes (reason 12
+below is unchanged): a recipe is the generation's word about its own code, which the kernel cannot check, and the
+generation's check runs on a Realm whose kernel is older than the rule.
+
 So the build step does two things: it walks history for the built families, and, for a generation with no built
 family (case (a)), `build(0, maxFacts)` folds nothing and moves the frontier straight to `counts()` once the
 carried check passes. Readiness reports `completedAdmission = lastProcessed` and is ready only if the carried check

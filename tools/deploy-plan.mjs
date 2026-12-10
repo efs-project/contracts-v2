@@ -551,6 +551,12 @@ export const MANIFEST_PROFILES = {
   callback: h("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs"),
 };
 /** IndexReads' constructor `_declare` table: (name, kind, universe, shape, liveSemantics, store, fromAdmission). */
+/** What a generation files under a family of `kind` (IndexReads._recipe): the kind alone, and a version for a kind
+ *  whose rule a release changed. place (6) and position-authors (20) are at recipe 2: the mark of a child place is
+ *  filed beside TAG and FOLDER. A later generation carries a store only when the live one declares the same recipe. */
+export const familyRecipe = (kind) => [6, 20].includes(kind)
+  ? keccak256(encodePacked(["string", "uint8", "string"], ["efs/family-recipe/", kind, "/2"]))
+  : keccak256(encodePacked(["string", "uint8"], ["efs/family-recipe/", kind]));
 const FAMILY_TABLE = [
   ["by-type", 1, 1, 1, 2, "posting", 1n], ["by-author", 4, 2, 1, 2, "posting", 1n], ["backlink", 5, 4, 1, 3, "posting", 1n],
   ["history", 8, 3, 1, 1, "posting", 1n], ["scope", 10, 3, 1, 1, "bitmap", 1n], ["reference-position", 11, 1, 1, 1, "posting", 1n],
@@ -719,7 +725,7 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
   const unitsList = [{ foldHook: zeroAddress, foldCodehash: ZERO, finalHook: validator.address, finalCodehash: validator.runtimeCodehash, familyIds: [], purposeFilter: PURPOSE.FOLDER, hotAbiId: HOT_ABI_ID, identity: validatorIdentity }];
   const specs = [{ typeId: ids[T.CONTENT], wordIndex: 5, algorithm: 1 }, { typeId: ids[T.EXTERNAL], wordIndex: 5, algorithm: 1 }];
   const families = FAMILY_TABLE.map(([n, kind, universe, shape, live, s, from]) => ({
-    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: keccak256(encodePacked(["string", "uint8"], ["efs/family-recipe/", kind])),
+    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: familyRecipe(kind),
     fromAdmission: from, store: s === "posting" ? posting.address : bitmap.address, storeCodehash: s === "posting" ? posting.runtimeCodehash : bitmap.runtimeCodehash,
   }));
   const F = Object.fromEntries(FAMILY_TABLE.map(([n]) => [`F_${n.toUpperCase().replace(/-/g, "_")}`, familyId(n)]));

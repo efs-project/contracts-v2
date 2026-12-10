@@ -29,11 +29,44 @@ import {ILedger} from "../../src/interfaces/ILedger.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {ILedgerControl, ActivationSet} from "../../src/interfaces/ILedgerControl.sol";
 import {TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
-import {DigestSpec, Effect, Readiness, Unit} from "../../src/interfaces/Index.sol";
+import {DigestSpec, Effect, Readiness, Unit, WorkModel} from "../../src/interfaces/Index.sol";
 import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {IRealmIndex} from "../../src/interfaces/IRealmIndex.sol";
 import {E_BUILD, E_INDEX_NOT_READY, E_REPLAY} from "../../src/interfaces/Errors.sol";
+
+/// The reads contract of a generation that files every family under the first release's recipe (the kind alone).
+contract FirstRecipeReads is IndexReads {
+    constructor(
+        address ledger_,
+        bytes32 hotAbiId,
+        address posting,
+        address bitmap,
+        Unit[] memory units,
+        DigestSpec[] memory specs,
+        WorkModel memory work,
+        bytes32 topicTypeId,
+        bytes32 topicWordTypeId,
+        bytes memory liveManifest
+    )
+        IndexReads(
+            ledger_,
+            hotAbiId,
+            posting,
+            bitmap,
+            units,
+            specs,
+            work,
+            topicTypeId,
+            topicWordTypeId,
+            liveManifest
+        )
+    {}
+
+    function _recipe(uint8 kind) internal pure override returns (bytes32) {
+        return keccak256(abi.encodePacked("efs/family-recipe/", kind));
+    }
+}
 
 /// The carried check, answered at a generation's address by its reads contract (through the fallback).
 interface ICarried {
@@ -284,6 +317,14 @@ contract CarriedTest is Test {
         internal
         returns (IndexDeployer d, IGeneration1 ix)
     {
+        return _genReads(R, posting, bitmap, type(IndexReads).creationCode);
+    }
+
+    /// The same, with the reads contract (the manifest and its family recipes) of `readsInitcode`.
+    function _genReads(Realm storage R, address posting, address bitmap, bytes memory readsInitcode)
+        internal
+        returns (IndexDeployer d, IGeneration1 ix)
+    {
         IndexDeployer.Plan memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
@@ -293,7 +334,7 @@ contract CarriedTest is Test {
         if (bitmap == address(0)) plan.bitmapInitcode = type(BitmapStore).creationCode;
         plan.bitmapFamilies = IndexDeploy.bitmapFamilies();
         plan.bitmap = bitmap;
-        plan.readsInitcode = type(IndexReads).creationCode;
+        plan.readsInitcode = readsInitcode;
         plan.generationInitcode = type(RealmIndex).creationCode;
         plan.units = new Unit[](0);
         plan.specs = _specs();
@@ -673,6 +714,45 @@ contract CarriedTest is Test {
         // the live generation 1, replaced, has folded live: refused too
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
         a.g.index.build(bytes32(0), 64);
+    }
+
+    // =============================================================================================
+    // 5b. A family filed under another recipe is not carried (docs INDEX-BUILD §3.5, the recipe)
+    // =============================================================================================
+
+    /// A release that changes what a family holds gives it a new recipe. Its generation then cannot carry a store
+    /// the live index filled under the old one: the lists would miss what the old rule never filed and still report
+    /// complete from admission 1. Here the candidate declares `place` and `position-authors` under the first
+    /// release's recipe while the live index declares recipe 2; the check is an equality, so it is the same refusal
+    /// as a places-release generation meets on a Realm of an earlier release.
+    function testAFamilyUnderAnotherRecipeIsNotCarried() public {
+        _history(a);
+        bytes memory first = type(FirstRecipeReads).creationCode;
+        // both stores carried: every other family matches, the two posting families do not
+        (, IGeneration1 other) = _genReads(a, address(a.g.posting), address(a.g.bitmap), first);
+        assertFalse(ICarried(address(other)).carriedCheck());
+        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
+        other.build(bytes32(0), 64);
+        Readiness memory r = other.replayReadiness();
+        assertFalse(r.ready);
+        assertEq(r.completedAdmission, 0, "it claims nothing");
+        // the kernel's own comparison (family id, store, from admission 1) finds nothing wrong; the generation's
+        // readiness is what refuses it
+        _expectActivateRevert(a, address(other), 8);
+        // the bitmap store's families are under the same recipes, so carrying that one alone is no better while the
+        // posting store is carried too; with a fresh posting store the generation folds the two lists itself from
+        // history, and is carried, built and activated
+        (IndexDeployer d, IGeneration1 built) = _genReads(a, address(0), address(a.g.bitmap), first);
+        assertTrue(ICarried(address(built)).carriedCheck());
+        assertEq(built.bitmapStore(), address(a.g.bitmap), "the bitmap store is carried");
+        assertTrue(d.postingStore() != address(a.g.posting));
+        while (built.build(bytes32(0), 64) != 11) {}
+        assertTrue(built.replayReadiness().ready);
+        _activate(a, address(built));
+        assertEq(_hot(a).indexGeneration(), 2);
+        // and a generation of the live recipes can no longer carry what the first-recipe generation now fills
+        (, IGeneration1 back) = _gen(a, d.postingStore(), d.bitmapStore());
+        assertFalse(ICarried(address(back)).carriedCheck());
     }
 
     // =============================================================================================

@@ -142,6 +142,19 @@ contract IndexReads {
         codehash = data.codehash;
     }
 
+    /// What this generation's code files under a family of `kind`, as the hash a later generation compares before it
+    /// carries the family's store (`_carriedCheck`). The first release's recipe names the kind alone. A release that
+    /// changes what is filed under a kind gives the kind a new recipe here, and a generation with the new rule then
+    /// cannot carry a store an older rule filled: the entries the old rule never filed would be missing from a list
+    /// the new generation calls complete from admission 1. Such a generation needs a fresh store, built from history.
+    ///   place (6) and position-authors (20), recipe 2: the mark of a child place is filed beside TAG and FOLDER.
+    function _recipe(uint8 kind) internal pure virtual returns (bytes32) {
+        if (kind == 6 || kind == 20) {
+            return keccak256(abi.encodePacked("efs/family-recipe/", kind, "/2"));
+        }
+        return keccak256(abi.encodePacked("efs/family-recipe/", kind));
+    }
+
     function _declare(
         string memory name,
         uint8 kind,
@@ -160,7 +173,7 @@ contract IndexReads {
                 shape: shape,
                 mandatory: from == 1,
                 liveSemantics: liveSemantics,
-                recipe: keccak256(abi.encodePacked("efs/family-recipe/", kind)),
+                recipe: _recipe(kind),
                 fromAdmission: from,
                 store: store,
                 storeCodehash: store.codehash
@@ -285,7 +298,9 @@ contract IndexReads {
     /// it names the generation as `INITIAL_WRITER` and is not attached, and carried otherwise. The generation did not
     /// fold a carried store's history; the live index did. So every family it maintains in a carried store must be
     /// declared by the live index (`ledger.index()`), with the same family id, in the same store, from admission 1,
-    /// as the live index's manifest says. That manifest is read from this generation's copy of it (`_liveManifest`),
+    /// under the same recipe (`_recipe`: what a generation's code files under the family), as the live index's
+    /// manifest says. A family whose recipe differs was filled by another rule, so the store is not this
+    /// generation's to vouch for. That manifest is read from this generation's copy of it (`_liveManifest`),
     /// checked against the hash the kernel recorded when it activated the live index, never from the live index, so
     /// the check does not depend on the live index answering (docs INDEX-BUILD §3.5, §10). The live index folds every
     /// admission synchronously, so while this holds and the ledger is idle those families are complete through
@@ -324,7 +339,7 @@ contract IndexReads {
             FamilyEntry storage f = _families[i];
             if (f.fromAdmission == IndexProfiles.NOT_MAINTAINED) continue;
             if (!(f.store == POSTING ? postingCarried : bitmapCarried)) continue;
-            if (!_declaresFromOne(theirs, f.familyId, f.store)) return false;
+            if (!_declaresFromOne(theirs, f.familyId, f.store, f.recipe)) return false;
         }
         return _unitsCarried(theirUnits, !postingCarried || !bitmapCarried);
     }
@@ -393,13 +408,16 @@ contract IndexReads {
         return (!mine || attached, mine && attached);
     }
 
-    function _declaresFromOne(FamilyEntry[] memory list, bytes32 id, address store)
+    function _declaresFromOne(FamilyEntry[] memory list, bytes32 id, address store, bytes32 recipe)
         internal
         pure
         returns (bool)
     {
         for (uint256 i; i < list.length; ++i) {
-            if (list[i].familyId == id && list[i].store == store && list[i].fromAdmission == 1) {
+            if (
+                list[i].familyId == id && list[i].store == store && list[i].fromAdmission == 1
+                    && list[i].recipe == recipe
+            ) {
                 return true;
             }
         }
