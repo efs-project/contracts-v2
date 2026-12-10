@@ -282,6 +282,33 @@ Never delete `deploy-out/testnet5/` and never drop `--resume` after step 4.
 | `BASE_FEE_MOVED` | Humanode changed its base fee during the run. | Run step 5 again: it reads the new fee and prints the new cost. Check the balance still covers it. |
 | `REVERTED`, `GAS_CAP`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | A real problem, not a hiccup. | Do not retry. Send the last 30 lines to the contracts dev. What is already deployed stays valid; the run can go on from there once the cause is known. |
 
+### If the terminal dies while it runs
+
+This Mac's window system crashed twice on 2026-12-09. A crash closes every app, the terminal with it, and the run
+dies with no message. Nothing is lost: the journal is on disk, and what was sent is on the chain.
+
+1. Open a new terminal and go back to the folder:
+
+   ```bash
+   cd ~/Code/EFS/contracts-v2-humanode
+   ```
+
+2. Check `node --version` prints `v24.21.0` (if not, `fnm use`).
+3. Run step 5's command again, exactly as it is, with `--resume`.
+
+It reads the journal, asks the chain about the transaction that was on its way, and goes on from there. Near the top
+it prints one of these lines about that transaction. All of them are normal:
+
+| Line contains | It means |
+|---|---|
+| `from the earlier run was mined in block …` | It went through before or after the terminal died. It is not sent again. |
+| `from the earlier run is still pending on the node; waiting for it` | The node has it and no block took it yet. The tool waits for it. |
+| `from the earlier run is unknown to the node (dropped: its nonce … is free)` | It was signed and never reached the node. The step is sent again with the same nonce, so only one of the two can ever go through. |
+| `LOCKED: another efs-deploy (pid …) is running` | The first run is still alive, without a window. Nothing was sent by this second one. Wait a few minutes and run step 5 again. |
+
+Until the run has finished: do not delete or edit `deploy-out/testnet5/`, and do not send anything else from this
+account (from a wallet or another tool).
+
 ## What this run will show for the first time
 
 These could not be tested without sending to Testnet 5, and nobody has sent yet:
@@ -333,6 +360,13 @@ after this release"). They were run by hand on this rehearsal's chain and all fo
 A stopped run, on a second such chain the same day: step 4, then step 5 interrupted part-way (Ctrl-C after G13, 37
 transactions sent), then step 5 again. It went on from there, sent the other 41 and passed its checks: 78
 transactions and 113,682,623 gas in all, the same as the unbroken run, and nothing was sent twice.
+
+Killed hard, on a third such chain with one block a second (2026-12-10): step 5 was killed with `kill -9` four
+times in one run, and run again after each. The four points: a transaction written to the journal and not yet given
+to the node (G11.4); waiting for the receipt of the large step G19a; the node had taken the transaction and the tool
+had not yet heard so (G21.6); and just after the receipt of the first half of `big.bin`, before the next send. Each
+time step 5 went on with no fix by hand. In all: 78 transactions on the chain, none reverted, 113,682,623 gas, 733
+checks, and the read-back sent nothing. The node was given 78 transactions, each once.
 
 Earlier, on the port branch (2026-12-08): another agent, given only this runbook and fresh clones, ran it word for
 word on such a local chain. That independent run was not repeated on this release.
@@ -503,5 +537,8 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
 - anvil cannot hold a fixed base fee: `--base-fee` sets only the first block's, and it falls from there (to about
   41 gwei at block 78 in the rehearsal of 2026-12-09). A local run carries over the gas figures only, not the HMND
   paid.
+- `cast call` cannot read Humanode mainnet: its node refuses a `chainId` field inside `eth_call` (`-32602`, unknown
+  field `chainId`; the PM's finding of 2026-12-10, not checked on Testnet 5). A raw `eth_call` and viem work. No step
+  of this runbook or of the mainnet poll runbook uses `cast`.
 - Before a local run of section 8: `node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:<port>`.
   It installs a stand-in BiomapperLog at Humanode's address; without it the poll tool stops with `NO_BIOMAPPER`.
