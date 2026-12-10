@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+import {TopicListsHistory} from "./TopicListsHistory.sol";
+import {IGeneration1, IndexDeploy} from "../harness/IndexDeploy.sol";
+import {ManifestCopy} from "../harness/ManifestCopy.sol";
+import {KernelDeploy} from "../harness/KernelDeploy.sol";
+import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
+import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
+import {PostingStore} from "../../src/index/PostingStore.sol";
+import {BitmapStore} from "../../src/index/BitmapStore.sol";
+import {RealmIndex} from "../../src/index/RealmIndex.sol";
+import {IndexReads} from "../../src/index/IndexReads.sol";
+import {Keys} from "../../src/lib/Keys.sol";
+import {EfsFiles} from "../../src/lib/EfsFiles.sol";
+import {EfsTopics} from "../../src/lib/EfsTopics.sol";
+import {Action, Place, Purpose, ScopeKey} from "../../src/interfaces/Actions.sol";
+import {Unit} from "../../src/interfaces/Index.sol";
+import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
+import {E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
+import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
+
+/// @notice The mark laws (`FilesFinalValidator` codes 17, 18, 19) on a Realm with a history they never judged.
+///         Live tests of the laws are `test/readers/FolderMarks.t.sol` and `test/profiles/FilesFinalValidator.t.sol`.
+///
+///         The Realm starts with no validator (FilesFixture `withoutValidator`), as a Realm of a release before the
+///         laws is for marks: real marks and junk are admitted alike. Then a generation that pins the validator is
+///         built from that history and activated (docs INDEX-BUILD; docs/design/upgrade-map.md, "the laws"). Shown:
+///
+///         - a build never calls a validator: the built lists hold the history as it was admitted, junk included, so
+///           a reader's own check of each row stays (`test_history_is_inherited_as_admitted`);
+///         - from the activation on, each law refuses a new first statement, for every author, and admits a real
+///           one (`test_the_laws_judge_from_the_activation_on`);
+///         - "first" is the author's first statement at the position in the whole history, not the first since the
+///           activation: what an author said before the laws they can still change, hide and take back, whatever it
+///           names, and a mark whose target is not its role can be re-bound only with the target put right
+///           (`test_an_author_keeps_control_of_what_they_said_before_the_laws`);
+///         - the same holds when the generation is replayed, not built (`test_replayed_instead_of_built`).
+contract MarkLawsFromHistoryTest is TopicListsHistory {
+    bytes32 internal constant SUBFOLDER = Purpose.SUBFOLDER;
+    bytes32 internal constant ROOT = Place.ROOT;
+
+    bytes32 internal a; // /m-0
+    bytes32 internal ab; // /m-0/m-1
+    bytes32 internal abc; // /m-0/m-1/m-2
+    bytes32 internal zq; // /z-0/z-1, registered, no child of /m-0
+    bytes32 internal nowhere = keccak256("mark-laws/no such place");
+
+    function setUp() public virtual override {
+        withoutValidator = true;
+        super.setUp();
+        bytes32[] memory t = _path("m", 3);
+        (a, ab, abc) = (t[0], t[1], t[2]);
+        zq = _path("z", 2)[1];
+    }
+
+    // ---- the history no law judged ----------------------------------------------------------------------------------
+
+    /// Bob: one real mark and four statements the laws would refuse. Alice: one real mark at the root.
+    function _unjudged() internal {
+        _say(bob, EfsTopics.mark(a, ab, 0, 0)); // real
+        _say(bob, EfsTopics.mark(a, zq, 0, 0)); // 18: no child of /m-0
+        _say(bob, EfsTopics.mark(nowhere, ab, 0, 0)); // 17: the parent is no place
+        _say(bob, EfsFiles.bind(SUBFOLDER, a, abc, zq, 0)); // 18 and 19: a grandchild, and the target is not the role
+        _say(bob, EfsTopics.denyMark(ROOT, ab, 0, 0)); // 18: a first "not this" about no top-level place
+        _say(alice, EfsTopics.mark(ROOT, a, 0, EfsTopics.PINNED)); // real
+    }
+
+    /// A generation over two fresh stores with the validator as its unit, as `BuildAsOfTest._topicGeneration`.
+    function _lawGeneration() internal returns (IndexDeployer d, IGeneration1 ix) {
+        IndexDeployer.Plan memory plan;
+        plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
+        plan.decoder = address(new IndexReplayDecoder());
+        plan.postingInitcode = type(PostingStore).creationCode;
+        plan.postingFamilies = IndexDeploy.postingFamilies();
+        plan.bitmapInitcode = type(BitmapStore).creationCode;
+        plan.bitmapFamilies = IndexDeploy.bitmapFamilies();
+        plan.readsInitcode = type(IndexReads).creationCode;
+        plan.generationInitcode = type(RealmIndex).creationCode;
+        Unit[] memory units = new Unit[](1);
+        units[0] = Unit({
+            foldHook: address(0),
+            foldCodehash: 0,
+            finalHook: address(validator),
+            finalCodehash: address(validator).codehash,
+            familyIds: new bytes32[](0),
+            purposeFilter: Purpose.FOLDER,
+            hotAbiId: KernelDeploy.HOT_ABI_ID,
+            identity: validator.identity()
+        });
+        plan.units = units;
+        plan.specs = _specs();
+        plan.work = IndexDoubleDefaults.workModel();
+        plan.topicTypeId = typeIds[T_TOPIC];
+        plan.topicWordTypeId = typeIds[T_TOPIC_WORD];
+        plan.liveManifest = ManifestCopy.ofLive(address(r.ledger));
+        d = new IndexDeployer(address(r.ledger), keccak256(abi.encode(plan)));
+        ix = IGeneration1(d.run(plan));
+    }
+
+    /// The history, then the law generation caught up (built, or replayed) and activated.
+    function _upgrade(bool replay) internal returns (IBitmapStore bs) {
+        _unjudged();
+        (IndexDeployer d, IGeneration1 ix) = _lawGeneration();
+        if (replay) {
+            while (ix.replayNextPublication(64) != 0) {}
+        } else {
+            (uint64 admissions,,,) = r.hot.counts();
+            while (ix.build(bytes32(0), 64) != admissions) {}
+        }
+        this.activateNow(address(ix));
+        bs = IBitmapStore(d.bitmapStore());
+    }
+
+    function _marksAt(IBitmapStore bs, address who, bytes32 parent)
+        internal
+        view
+        returns (uint64 count, uint64 live)
+    {
+        (count, live,,,,) = bs.scopeHead(ScopeKey.wrap(Keys.scope(_pid(who), SUBFOLDER, parent)));
+    }
+
+    function _refused(address who, Action memory x, uint8 code) internal {
+        Action[] memory acts = _one(x);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_INDEX_CALL.selector,
+                abi.encodeWithSelector(E_FILES_FINAL.selector, code, uint8(0))
+            )
+        );
+        this.execFor(who, acts);
+    }
+
+    function execFor(address who, Action[] calldata acts) external {
+        require(msg.sender == address(this));
+        _execAs(who, acts, new bytes[](acts.length));
+    }
+
+    // ---- 1. a build takes no fact from a law ------------------------------------------------------------------------
+
+    function test_history_is_inherited_as_admitted() public {
+        IBitmapStore bs = _upgrade(false);
+        (uint64 count, uint64 live) = _marksAt(bs, bob, a);
+        assertEq(count, 3, "bob's list at /m-0: the real mark and two the laws would refuse");
+        assertEq(live, 3, "all three stand");
+        (count, live) = _marksAt(bs, bob, nowhere);
+        assertEq(count, 1, "a mark at no place is in the built list too");
+        (count, live) = _marksAt(bs, bob, ROOT);
+        assertEq(count, 1, "and the first 'not this' about no child");
+        assertEq(live, 0, "which is no live entry");
+    }
+
+    // ---- 2. the laws, from the activation on --------------------------------------------------------------------------
+
+    function test_the_laws_judge_from_the_activation_on() public {
+        _upgrade(false);
+        // a position bob holds from before is still a first statement for carol
+        _refused(carol, EfsTopics.mark(a, zq, 0, 0), 18);
+        _refused(carol, EfsTopics.mark(nowhere, ab, 0, 0), 17);
+        _refused(carol, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19);
+        _refused(carol, EfsTopics.denyMark(ROOT, ab, 0, 0), 18);
+        _refused(carol, EfsTopics.denyMark(nowhere, ab, 0, 0), 17);
+        // and for bob at a position he never held
+        _refused(bob, EfsTopics.mark(ab, zq, 0, 0), 18);
+        // the real ones are admitted, a yes and a first "not this"
+        _act(carol, EfsTopics.mark(a, ab, 0, EfsTopics.PINNED));
+        _act(carol, EfsTopics.mark(ab, abc, 0, 0));
+        _act(carol, EfsTopics.denyMark(ROOT, a, 0, 0));
+        _act(bob, EfsTopics.mark(ROOT, a, 0, 0));
+        assertEq(_rev(carol, SUBFOLDER, a, ab), 1, "carol's mark");
+        assertEq(_rev(bob, SUBFOLDER, ROOT, a), 1, "bob's root mark");
+    }
+
+    // ---- 3. what an author said before the laws -----------------------------------------------------------------------
+
+    function test_an_author_keeps_control_of_what_they_said_before_the_laws() public {
+        IBitmapStore bs = _upgrade(false);
+        // the mark that names no child: change its number, hide it, take it back, say it again
+        _act(bob, EfsTopics.mark(a, zq, _rev(bob, SUBFOLDER, a, zq), EfsTopics.PINNED));
+        _act(bob, EfsTopics.denyMark(a, zq, _rev(bob, SUBFOLDER, a, zq), 0));
+        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, SUBFOLDER, a, zq)));
+        _act(bob, EfsTopics.mark(a, zq, _rev(bob, SUBFOLDER, a, zq), 0));
+        // the mark at no place, and the "not this" about no child: taken back
+        _act(bob, EfsTopics.releaseMark(nowhere, ab, _rev(bob, SUBFOLDER, nowhere, ab)));
+        _act(bob, EfsTopics.releaseMark(ROOT, ab, _rev(bob, SUBFOLDER, ROOT, ab)));
+        // the mark whose target is not its role: law 19 is on every BIND, so it cannot be said again as it was
+        _refused(bob, EfsFiles.bind(SUBFOLDER, a, abc, zq, _rev(bob, SUBFOLDER, a, abc)), 19);
+        // with the target put right it is a re-bind (not a first statement), so laws 17 and 18 do not judge it
+        _act(bob, EfsTopics.mark(a, abc, _rev(bob, SUBFOLDER, a, abc), 0));
+        _act(bob, EfsTopics.releaseMark(a, abc, _rev(bob, SUBFOLDER, a, abc)));
+        (uint64 count, uint64 live) = _marksAt(bs, bob, a);
+        assertEq(count, 3, "the list is append-only");
+        assertEq(live, 2, "the real mark, and the one bob said again");
+        (count, live) = _marksAt(bs, bob, nowhere);
+        assertEq(live, 0, "nothing stands at no place");
+    }
+
+    // ---- 4. replayed, not built -------------------------------------------------------------------------------------
+
+    function test_replayed_instead_of_built() public {
+        IBitmapStore bs = _upgrade(true);
+        (uint64 count, uint64 live) = _marksAt(bs, bob, a);
+        assertEq(count, 3, "history as admitted");
+        assertEq(live, 3);
+        _refused(carol, EfsTopics.mark(a, zq, 0, 0), 18);
+        _refused(carol, EfsTopics.mark(nowhere, ab, 0, 0), 17);
+        _refused(carol, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19);
+        _act(carol, EfsTopics.mark(a, ab, 0, 0));
+        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, SUBFOLDER, a, zq)));
+    }
+}

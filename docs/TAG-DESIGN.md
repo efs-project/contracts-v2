@@ -154,12 +154,13 @@ A tag is a bind at position (TAG, topic, thing), targeting the thing.
 
 A nonzero number costs 12 gas more than zero.
 
-**The validator's laws, in plain words** (`FilesFinalValidator`, refusal codes 1 to 16). It judges only HEAD, FOLDER,
-TAG, SAME and BROADER, and only a statement that asserts something or creates a new position for its author: an
+**The validator's laws, in plain words** (`FilesFinalValidator`, refusal codes 1 to 19). It judges only HEAD, FOLDER,
+TAG, SAME, BROADER and SUBFOLDER (a folder mark), and only a statement that asserts something or creates a new position for its author: an
 author can always mask or release a binding of theirs that already exists, and no law refuses that.
 
-- **Folders.** 1: a folder entry needs a name record. 2: its parent is a folder, a home (an address) or a topic
-  registered strictly before the statement (a shared path, section 1). 3: an entry
+- **Folders.** 1: a folder entry needs a name record. 2: its parent is the root ("/", a
+  constant that is no record), a folder, a home (an address) or a topic registered strictly before the statement
+  (a shared path, section 1). 3: an entry
   cannot point at its own folder. 4: a file it names must already exist. 5: a record it names must be a folder.
   6: nothing else may be named, an address included (it would confirm and never be readable). Codes 1 and 2 apply
   to a first "not this" too, so it can only be said about an entry that could exist.
@@ -174,6 +175,13 @@ author can always mask or release a binding of theirs that already exists, and n
   or a subject admitted before it, or an address.
 - **`same` and `broader`.** 10 and 11: both ends are topics registered strictly before; 12: the two ends differ;
   13: the target is the other end.
+- **Folder marks** ([design/folder-marks.md](design/folder-marks.md)). A mark says "show this sub-folder here". 17:
+  a first statement (either sign) sits at the root or at a topic registered strictly before it. 18: it names the
+  parent's own child, registered strictly before it: a top-level place under the root, elsewhere the path record
+  whose parent is that topic. 19: a mark's target is the child it names. The number is not judged (bit 0 says the
+  mark was made on purpose; the other bits are reserved). A home has no marks: its folders are named entries.
+- **The root takes no tag** and no `same` or `broader`: it is not a topic (codes 9, 10, 11). It takes named entries,
+  settings and marks.
 
 ## 3. Addresses: homes, targets and links
 

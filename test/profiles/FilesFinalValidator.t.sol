@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
-import {ActionKind, Purpose} from "../../src/interfaces/Actions.sol";
+import {ActionKind, Place, Purpose} from "../../src/interfaces/Actions.sol";
 import {Effect} from "../../src/interfaces/Index.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {CodeScan} from "../../src/lib/CodeScan.sol";
@@ -34,6 +34,8 @@ contract FilesFinalValidatorTest is Test {
     bytes32 internal constant WORD_B = keccak256("page of b");
     bytes32 internal constant PATH_AB = keccak256("/a/b");
     bytes32 internal constant PATH_LATE = keccak256("/a/late");
+    bytes32 internal constant PATH_ABC = keccak256("/a/b/c");
+    bytes32 internal constant PATH_BA = keccak256("/b/a");
     bytes32 internal constant PARENT = keccak256("parent directory record");
     bytes32 internal constant CHILD_DIR = keccak256("child directory record");
     bytes32 internal constant FILE = keccak256("file subject");
@@ -64,6 +66,13 @@ contract FilesFinalValidatorTest is Test {
         ledger.setRecord(WORD_B, WORD_TYPE, 7, 1);
         ledger.setRecord(PATH_AB, TOPIC_TYPE, 8, 64);
         ledger.setRecord(PATH_LATE, TOPIC_TYPE, TERMINAL - 3, 64);
+        // a path record names its parent in body word 0
+        ledger.setBodyWord(PATH_AB, 0, WORD_A);
+        ledger.setBodyWord(PATH_LATE, 0, WORD_A);
+        ledger.setRecord(PATH_ABC, TOPIC_TYPE, 9, 64);
+        ledger.setBodyWord(PATH_ABC, 0, PATH_AB);
+        ledger.setRecord(PATH_BA, TOPIC_TYPE, 9, 64);
+        ledger.setBodyWord(PATH_BA, 0, WORD_B);
     }
 
     function _bind(uint8 leaf, bytes32 subject, bytes32 role, bytes32 target, uint8 targetKind)
@@ -546,6 +555,175 @@ contract FilesFinalValidatorTest is Test {
         }
     }
 
+    // ---- the root: a place for named entries and settings, never a topic -----------------------------------------
+
+    /// `Place.ROOT` is the keccak256 of its name and is no home (its top 96 bits are not zero).
+    function test_the_root_constant() public pure {
+        assertEq(Place.ROOT, keccak256("efs/place/root/1"));
+        assertEq(Place.ROOT, 0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4);
+        assertTrue(uint256(Place.ROOT) >> 160 != 0, "not address-shaped");
+        assertEq(Purpose.SUBFOLDER, keccak256("efs/purpose/subfolder/1"));
+        assertEq(
+            Purpose.SUBFOLDER, 0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018
+        );
+    }
+
+    /// A named entry at the root: admitted for a file and a directory, and as a first "not this". The name and
+    /// target laws are unchanged there.
+    function test_a_named_entry_at_the_root() public {
+        _ok(_list(_bind(0, Place.ROOT, ROLE, FILE, 2)));
+        _ok(_list(_bind(0, Place.ROOT, ROLE, CHILD_DIR, 1)));
+        Effect memory m = _stmt(Purpose.FOLDER, Place.ROOT, ROLE, ActionKind.UNBIND, 6);
+        _ok(_list(m));
+        // no name record for the role: code 1, as anywhere
+        _bad(_list(_bind(0, Place.ROOT, keccak256("no such name"), FILE, 2)), 1, 0);
+        // an address target: code 6, as anywhere
+        _bad(_list(_bind(0, Place.ROOT, ROLE, bytes32(uint256(0xBA5ED)), 3)), 6, 0);
+    }
+
+    /// The root is no topic: no tag, no "not this" tag, no `same`, no `broader`, in either slot.
+    function test_the_root_takes_no_tag_and_no_relation() public {
+        _bad(_list(_stmt(Purpose.TAG, Place.ROOT, FILE, ActionKind.BIND, 1)), 9, 0);
+        _bad(_list(_stmt(Purpose.TAG, Place.ROOT, FILE, ActionKind.UNBIND, 6)), 9, 0);
+        bytes32[2] memory rel = [Purpose.SAME, Purpose.BROADER];
+        for (uint256 i; i < 2; ++i) {
+            _bad(_list(_stmt(rel[i], Place.ROOT, WORD_A, ActionKind.BIND, 1)), 10, 0);
+            _bad(_list(_stmt(rel[i], WORD_A, Place.ROOT, ActionKind.BIND, 1)), 11, 0);
+        }
+    }
+
+    /// A setting at the root is not judged, like a setting anywhere.
+    function test_a_setting_at_the_root() public {
+        Effect memory e = _bind(0, Place.ROOT, keccak256("label:en"), FILE, 2);
+        e.purpose = Purpose.PROPERTY;
+        _ok(_list(e));
+    }
+
+    // ---- SUBFOLDER, the folder mark: codes 17, 18 and 19 -----------------------------------------------------------
+
+    /// (the root, a top-level place), (a top-level place, its child), (a path, its child): admitted as a first yes
+    /// and as a first "not this".
+    function test_mark_first_statements() public {
+        bytes32[3] memory parents = [Place.ROOT, WORD_A, PATH_AB];
+        bytes32[3] memory children = [WORD_A, PATH_AB, PATH_ABC];
+        for (uint256 i; i < 3; ++i) {
+            _ok(_list(_stmt(Purpose.SUBFOLDER, parents[i], children[i], ActionKind.BIND, 1)));
+            _ok(_list(_stmt(Purpose.SUBFOLDER, parents[i], children[i], ActionKind.UNBIND, 6)));
+        }
+    }
+
+    /// Code 17: the parent is the root or a topic registered strictly before the statement. A home, a directory, a
+    /// file, a name record and an unregistered id are no parent for a mark, for either sign.
+    function test_mark_parent_is_the_root_or_a_registered_topic() public {
+        bytes32[5] memory bad = [
+            keccak256("never registered"),
+            PARENT,
+            FILE,
+            Keys.recordFromHash(NAME_TYPE, ROLE),
+            bytes32(uint256(uint160(address(0xBEEF))))
+        ];
+        for (uint256 i; i < 5; ++i) {
+            _bad(_list(_stmt(Purpose.SUBFOLDER, bad[i], PATH_AB, ActionKind.BIND, 1)), 17, 0);
+            _bad(_list(_stmt(Purpose.SUBFOLDER, bad[i], PATH_AB, ActionKind.UNBIND, 6)), 17, 0);
+        }
+        // registered strictly before: PATH_LATE is admitted at TERMINAL - 3 and leaf 0 is at TERMINAL - 5
+        bytes32 lateChild = keccak256("/a/late/x");
+        ledger.setRecord(lateChild, TOPIC_TYPE, 9, 64); // the stub lets a child exist before its parent
+        ledger.setBodyWord(lateChild, 0, PATH_LATE);
+        Effect memory e = _stmt(Purpose.SUBFOLDER, PATH_LATE, lateChild, ActionKind.BIND, 1);
+        _bad(_list(e), 17, 0);
+        e.admission = TERMINAL - 3; // the parent's own admission is not before it
+        _bad(_list(e), 17, 0);
+        e.admission = TERMINAL - 2;
+        _ok(_list(e));
+    }
+
+    /// Code 18: the role is the parent's own child, registered strictly before the statement.
+    function test_mark_role_is_the_parents_child() public {
+        // under the root: only a top-level place (a word page)
+        bytes32[6] memory notTop = [
+            PATH_AB,
+            keccak256("never registered"),
+            PARENT,
+            FILE,
+            Place.ROOT,
+            bytes32(uint256(uint160(address(0xBEEF))))
+        ];
+        for (uint256 i; i < 6; ++i) {
+            _bad(_list(_stmt(Purpose.SUBFOLDER, Place.ROOT, notTop[i], ActionKind.BIND, 1)), 18, 0);
+            _bad(
+                _list(_stmt(Purpose.SUBFOLDER, Place.ROOT, notTop[i], ActionKind.UNBIND, 6)), 18, 0
+            );
+        }
+        // under /a: another top-level place, a child of another place, a grandchild, /a itself, the root, a
+        // directory, a file, something unregistered, a zero role
+        bytes32[9] memory notChild = [
+            WORD_B,
+            PATH_BA,
+            PATH_ABC,
+            WORD_A,
+            Place.ROOT,
+            PARENT,
+            FILE,
+            keccak256("never registered"),
+            bytes32(0)
+        ];
+        for (uint256 i; i < 9; ++i) {
+            _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, notChild[i], ActionKind.BIND, 1)), 18, 0);
+            _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, notChild[i], ActionKind.UNBIND, 6)), 18, 0);
+        }
+        // a path is the parent of its own children only
+        _bad(_list(_stmt(Purpose.SUBFOLDER, PATH_AB, PATH_BA, ActionKind.BIND, 1)), 18, 0);
+        // registered strictly before: PATH_LATE (a child of /a) is admitted at TERMINAL - 3
+        Effect memory e = _stmt(Purpose.SUBFOLDER, WORD_A, PATH_LATE, ActionKind.BIND, 1);
+        _bad(_list(e), 18, 0);
+        e.admission = TERMINAL - 3;
+        _bad(_list(e), 18, 0);
+        e.admission = TERMINAL - 2;
+        _ok(_list(e));
+        // a record of another Type whose word 0 is the parent is no child
+        bytes32 fake = keccak256("a directory whose first word is /a");
+        ledger.setRecord(fake, DIR_TYPE, 9, 64);
+        ledger.setBodyWord(fake, 0, WORD_A);
+        _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, fake, ActionKind.BIND, 1)), 18, 0);
+        // the parent law runs first
+        _bad(_list(_stmt(Purpose.SUBFOLDER, FILE, FILE, ActionKind.BIND, 1)), 17, 0);
+    }
+
+    /// Code 19: every BIND targets its own role (first bind 1, re-bind 2, restore 5).
+    function test_mark_target_must_be_the_role() public {
+        uint8[3] memory transitions = [uint8(1), 2, 5];
+        for (uint256 j; j < 3; ++j) {
+            Effect memory e =
+                _stmt(Purpose.SUBFOLDER, WORD_A, PATH_AB, ActionKind.BIND, transitions[j]);
+            _ok(_list(e));
+            e.target = PATH_ABC;
+            _bad(_list(e), 19, 0);
+            e.target = bytes32(0);
+            _bad(_list(e), 19, 0);
+        }
+        // the refusal names the offending leaf
+        Effect[] memory l = _list(_stmt(Purpose.SUBFOLDER, Place.ROOT, WORD_A, ActionKind.BIND, 1));
+        Effect[] memory two = new Effect[](3);
+        two[0] = l[0];
+        two[1] = _stmt(Purpose.SUBFOLDER, WORD_A, PATH_AB, ActionKind.BIND, 1);
+        two[1].leaf = 1;
+        two[1].admission = l[0].admission + 1;
+        two[1].target = WORD_A;
+        two[2] = l[1];
+        _bad(two, 19, 1);
+    }
+
+    /// A re-bind, a mask, a release and a restore of an existing mark are never judged by the parent and child
+    /// laws: an author can always change, hide or take back what they said, whatever it names.
+    function test_mark_later_transitions_are_never_judged() public {
+        bytes32 nowhere = keccak256("never registered");
+        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.BIND, 2)));
+        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.UNBIND, 3)));
+        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.RELEASE, 4)));
+        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.BIND, 5)));
+    }
+
     function test_property_is_not_judged() public {
         Effect memory e = _bind(0, FILE, keccak256("label:en"), bytes32(uint256(0xBA5ED)), 3);
         e.purpose = Purpose.PROPERTY;
@@ -569,7 +747,7 @@ contract FilesFinalValidatorTest is Test {
             v.identity(),
             keccak256(
                 abi.encode(
-                    keccak256("efs/unit/files-final/1"),
+                    keccak256("efs/unit/files-final/2"),
                     NAME_TYPE,
                     DIR_TYPE,
                     ROOT_TYPE,

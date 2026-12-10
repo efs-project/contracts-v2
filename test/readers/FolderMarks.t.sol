@@ -6,38 +6,43 @@ import {LensReader} from "../../src/readers/LensReader.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {Action, ActionKind, Coordinate, Native, Purpose} from "../../src/interfaces/Actions.sol";
+import {
+    Action,
+    ActionKind,
+    Coordinate,
+    Native,
+    Place,
+    Purpose
+} from "../../src/interfaces/Actions.sol";
 import {BasisCommit, Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {Cursor, Page, PlaceCount, Selection, TopicPageInfo} from "../../src/interfaces/Readers.sol";
-import {E_CAS, E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
+import {E_CAS, E_INDEX_CALL, E_TARGET_MISSING} from "../../src/interfaces/Errors.sol";
 import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 import {Head} from "../../src/interfaces/Views.sol";
 import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 
-/// @notice Folder marks (docs/design/folder-marks.md) on the CURRENT release, tests only. A mark is a statement of a
-///         purpose of its own: position (SUBFOLDER, parent place, child place), target the child place. The kernel
-///         accepts any purpose, `FilesFinalValidator` judges none it does not name, and the index keeps every author's
-///         own list for every purpose, so a mark is written, listed through a lens and hidden with no new contract.
-///         This suite puts on record:
+/// @notice Folder marks (docs/design/folder-marks.md). A mark is a statement of a purpose of its own: position
+///         (SUBFOLDER, parent place, child place), target the child place. `FilesFinalValidator` admits only a child
+///         in its own parent (codes 17, 18, 19), and the index keeps every author's own list for every purpose, so a
+///         mark is written, listed through a lens and hidden like any statement. This suite puts on record:
 ///         - the vectors (`test/vectors/folder-marks.json`) against `Keys` and `EfsTopics`;
 ///         - a walk written and listed at every level, the root (`/`) included; an earlier lens author's "not this"
 ///           hiding a mark and a release showing it again; the pinned bit;
 ///         - the walk's read: the author's raw heads. A released level is re-marked expecting its real revision, and
 ///           the same BIND expecting revision 0 (what a lens read would give) is refused `E_CAS`; the author's own
 ///           "not this" is left alone and undone only by the author's BIND;
-///         - what the release admits that a reader must ignore (a path that is no child, a made-up parent, a role
-///           that is not the target), with the reader's check; what it refuses at the root (a tag, code 9; a named
-///           entry, code 2);
+///         - the laws through the real kernel: a path that is no child, a made-up parent, a home as parent and a
+///           role that is not the target are refused, a new path and its marks fit one publication (the path first),
+///           and later statements on a mark are not judged; the root takes a named file and a setting and no tag;
 ///         - the counts that exist today (the backlink list by target, an author's live entries at a place for named
 ///           entries, tags and marks, which a "not this" does not raise) and the lists that do not (the all-authors
 ///           lists of a place);
-///         - cost: each mark statement against the same statement at PROPERTY (the gas model's rows for marks).
-///         The first lasting release adds laws that refuse the junk admitted here; the tests named `current_release`
-///         change with it.
+///         - cost: each mark statement against the same statement at PROPERTY, a purpose nothing judges.
+///         The same laws over a history they never judged: `test/integration/MarkLawsFromHistory.t.sol`.
 contract FolderMarksTest is TopicReadersBase {
-    bytes32 internal constant SUBFOLDER = keccak256("efs/purpose/subfolder/1");
-    bytes32 internal constant ROOT = keccak256("efs/place/root/1");
-    uint16 internal constant PINNED = 1;
+    bytes32 internal constant SUBFOLDER = Purpose.SUBFOLDER;
+    bytes32 internal constant ROOT = Place.ROOT;
+    uint16 internal constant PINNED = EfsTopics.PINNED;
     uint8 internal constant TARGET_RECORD = 1;
     uint8 internal constant POLICY_MASK_HIDES = 1;
 
@@ -319,50 +324,137 @@ contract FolderMarksTest is TopicReadersBase {
         assertEq(page.rows[0].selection.strength & PINNED, PINNED, "bit 0 alone says pinned");
     }
 
-    // ---- what the current release admits, and the reader's check ----------------------------------------------------
+    // ---- the laws (codes 17, 18, 19), through the real kernel ---------------------------------------------------------
 
-    /// Nothing judges a mark today. A mark that names a path which is no child, a mark at a made-up parent, a mark
-    /// whose role is not its target and a lone "not this" about a pair that never existed are all admitted and
-    /// listed. So every reader checks each row (child by id, target = role) and ignores what fails.
-    function test_current_release_admits_marks_a_reader_must_ignore() public {
-        bytes32 nowhere = keccak256("no such place");
-        Action[] memory junk = new Action[](4);
-        junk[0] = _mark(a, ab, 0); // a real sub-folder
-        junk[1] = _mark(a, zq, 0); // registered, not a child of /a
-        junk[2] = EfsFiles.bind(SUBFOLDER, a, keccak256("not a record"), zq, 0); // role is not the target
-        junk[3] = _mark(nowhere, ab, 0); // the parent is no place
-        _execAs(bob, junk, new bytes[](4));
-        _act(bob, EfsFiles.loneNegative(SUBFOLDER, nowhere, keccak256("nothing"), 0));
-
-        Page memory page = _list(_lens1(bob), a);
-        assertEq(page.rows.length, 3, "all three statements at /a are listed");
-        uint256 shown;
-        for (uint256 i; i < page.rows.length; ++i) {
-            bool ok = page.rows[i].selection.target == page.rows[i].role
-                && page.rows[i].selection.targetKind == TARGET_RECORD
-                && _isChild(a, page.rows[i].role);
-            if (ok) {
-                ++shown;
-                assertEq(page.rows[i].role, ab, "the one real sub-folder");
-            }
-        }
-        assertEq(shown, 1, "the reader's check leaves one row");
-        assertEq(_list(_lens1(bob), nowhere).rows.length, 1, "a mark at no place is listed too");
-    }
-
-    /// The tag law does not reach a mark: a TAG at the root is refused (the release has no root, code 9
-    /// through the index), a mark there is admitted.
-    function test_current_release_refuses_a_tag_at_the_root() public {
-        Action[] memory t = _one(EfsTopics.tag(ROOT, a, 0, 0));
+    function _refused(address who, Action memory x, uint8 code) internal {
+        Action[] memory acts = _one(x);
         vm.expectRevert(
             abi.encodeWithSelector(
                 E_INDEX_CALL.selector,
-                abi.encodeWithSelector(E_FILES_FINAL.selector, uint8(9), uint8(0))
+                abi.encodeWithSelector(E_FILES_FINAL.selector, code, uint8(0))
             )
         );
-        this.execFor(bob, t);
+        this.execFor(who, acts);
+    }
+
+    /// A mark can only say "this child shows in its own parent". A path that is no child, a made-up parent, a role
+    /// that is not the target and a first "not this" about a pair that is no parent and child are refused, and
+    /// nothing of the publication is admitted. So a reader's list holds only real children; the reader's own check
+    /// (child by id, target = role) stays, for a Realm without this validator.
+    function test_a_mark_that_names_no_child_is_refused() public {
+        bytes32 nowhere = keccak256("no such place");
+        _refused(bob, _mark(a, zq, 0), 18); // registered, not a child of /a
+        _refused(bob, _mark(a, abc, 0), 18); // a grandchild
+        _refused(bob, _mark(ROOT, ab, 0), 18); // not a top-level place
+        _refused(bob, _mark(a, a, 0), 18); // itself
+        _refused(bob, _mark(nowhere, ab, 0), 17); // the parent is no place
+        _refused(bob, _mark(_pid(bob), ab, 0), 17); // a home has no marks
+        _refused(bob, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19); // role is not the target
+        _refused(bob, EfsFiles.loneNegative(SUBFOLDER, a, zq, 0), 18);
+        _refused(bob, EfsFiles.loneNegative(SUBFOLDER, nowhere, keccak256("nothing"), 0), 17);
+        assertEq(_list(_lens1(bob), a).rows.length, 0, "nothing was admitted");
+
+        // one bad leaf refuses the whole publication, and the code names the leaf
+        Action[] memory two = new Action[](2);
+        two[0] = _mark(a, ab, 0);
+        two[1] = _mark(a, zq, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_INDEX_CALL.selector,
+                abi.encodeWithSelector(E_FILES_FINAL.selector, uint8(18), uint8(1))
+            )
+        );
+        this.execFor(bob, two);
+
+        // the real ones are admitted: under the root, under a top-level place, under a path
+        Action[] memory ok = new Action[](3);
+        ok[0] = _mark(ROOT, a, PINNED);
+        ok[1] = _mark(a, ab, 0);
+        ok[2] = _mark(ab, abc, 0);
+        _execAs(bob, ok, new bytes[](3));
+        Page memory page = _list(_lens1(bob), a);
+        assertEq(page.rows.length, 1, "one row at /a");
+        assertTrue(
+            page.rows[0].selection.target == page.rows[0].role
+                && page.rows[0].selection.targetKind == TARGET_RECORD
+                && _isChild(a, page.rows[0].role),
+            "and it passes the reader's check"
+        );
+    }
+
+    /// The child must be registered strictly before the mark, in an earlier publication or an earlier action of the
+    /// same one: a new path and its marks are one publication, the path first. For a yes the kernel already says so
+    /// (a BIND's target must exist, `E_TARGET_MISSING`); for a first "not this", which has no target, law 18 does.
+    function test_a_new_path_and_its_marks_in_one_publication() public {
+        bytes[] memory w = new bytes[](2);
+        (w[0], w[1]) = (bytes("new"), bytes("deep"));
+        (Action[] memory reg, bytes[] memory regBodies, bytes32 deep) =
+            EfsTopics.registerPath(_topicTypes(), w);
+        bytes32 top = EfsTopics.wordPageId(_topicTypes().word, "new");
+        uint256 n = reg.length;
+        // marks first: the children are not registered yet
+        Action[] memory acts = new Action[](n + 2);
+        bytes[] memory bodies = new bytes[](n + 2);
+        acts[0] = _mark(ROOT, top, 0);
+        acts[1] = _mark(top, deep, 0);
+        for (uint256 i; i < n; ++i) {
+            (acts[2 + i], bodies[2 + i]) = (reg[i], regBodies[i]);
+        }
+        vm.expectRevert(abi.encodeWithSelector(E_TARGET_MISSING.selector, uint8(0), top));
+        this.execWith(bob, acts, bodies);
+        // a "not this" first: no target for the kernel to miss, so the law refuses it
+        acts[0] = EfsTopics.denyMark(ROOT, top, 0, 0);
+        acts[1] = EfsTopics.denyMark(top, deep, 0, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_INDEX_CALL.selector,
+                abi.encodeWithSelector(E_FILES_FINAL.selector, uint8(18), uint8(0))
+            )
+        );
+        this.execWith(bob, acts, bodies);
+        // the path first, then its marks
+        for (uint256 i; i < n; ++i) {
+            (acts[i], bodies[i]) = (reg[i], regBodies[i]);
+        }
+        delete bodies[n];
+        delete bodies[n + 1];
+        acts[n] = _mark(top, deep, 0);
+        acts[n + 1] = _mark(ROOT, top, 0);
+        _execAs(bob, acts, bodies);
+        _assertRow(_list(_lens1(bob), top), 0, deep, bob, 0);
+        _assertRow(_list(_lens1(bob), ROOT), 0, top, bob, 0);
+    }
+
+    /// An author can always hide, change or take back a mark of theirs: the laws judge a first statement and a
+    /// BIND's target, nothing else. And the number is never judged: reserved bits are admitted.
+    function test_later_statements_on_a_mark_are_not_judged() public {
+        _act(bob, _mark(a, ab, 0));
+        _act(
+            bob,
+            EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, _rev(bob, SUBFOLDER, a, ab), 0x8001)
+        );
+        _act(bob, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
+        _act(bob, EfsFiles.release(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
+        _act(bob, _markAt(a, ab, PINNED, _rev(bob, SUBFOLDER, a, ab)));
+        _assertRow(_list(_lens1(bob), a), 0, ab, bob, PINNED);
+        // a re-bind to another target is still refused: code 19 is on every BIND
+        _refused(bob, EfsFiles.bind(SUBFOLDER, a, ab, zq, _rev(bob, SUBFOLDER, a, ab)), 19);
+    }
+
+    function _markAt(bytes32 parent, bytes32 child, uint16 strength, uint64 expected)
+        internal
+        pure
+        returns (Action memory)
+    {
+        return EfsTopics.mark(parent, child, expected, strength);
+    }
+
+    /// The root is no topic: a tag there is refused (code 9). A mark, a setting and a named entry are admitted.
+    function test_the_root_takes_no_tag() public {
+        _refused(bob, EfsTopics.tag(ROOT, a, 0, 0), 9);
         _act(bob, _mark(ROOT, a, PINNED));
         _assertRow(_list(_lens1(bob), ROOT), 0, a, bob, PINNED);
+        _act(bob, EfsTopics.property(ROOT, EfsTopics.propertyKey("sort"), a, 0));
     }
 
     function execFor(address who, Action[] calldata acts) external {
@@ -372,9 +464,9 @@ contract FolderMarksTest is TopicReadersBase {
 
     // ---- the counts that exist today --------------------------------------------------------------------------------
 
-    /// The everyone view today: `children` lists every registered child of a place, and the backlink list by
-    /// (purpose, target) counts the marks that name a child, live ones apart. It counts marks from ANY parent, junk
-    /// included, and the all-authors lists of a place (`place`, `position-authors`) are not kept for marks.
+    /// `children` lists every registered child of a place, and the backlink list by (purpose, target) counts the
+    /// marks that name a child, live ones apart. With the mark laws only a child's own parent can hold a mark that
+    /// names it, so the count is exact: it is the number of authors who mark the child.
     function test_the_everyone_view_today_is_children_and_a_backlink_count() public {
         _act(bob, _mark(a, ab, 0));
         _act(carol, _mark(a, ab, PINNED));
@@ -385,10 +477,10 @@ contract FolderMarksTest is TopicReadersBase {
         (count, live) = _head(F_BACKLINK, SUBFOLDER, ab);
         assertEq(count, 2, "the list is append-only");
         assertEq(live, 1, "one stands now");
-        // a mark from a place that is not the parent counts too: the figure is an upper bound
-        _act(alice, _mark(zq, ab, 0));
+        // a mark from a place that is not the parent is refused, so nothing else can raise the count
+        _refused(alice, _mark(zq, ab, 0), 18);
         (count, live) = _head(F_BACKLINK, SUBFOLDER, ab);
-        assertEq(live, 2, "junk included");
+        assertEq(live, 1, "only the parent's marks count");
 
         (TopicPageInfo memory info, PlaceCount[] memory kids) =
             lookup.children(a, _unbound(), "", 0);
@@ -516,21 +608,24 @@ contract FolderMarksTest is TopicReadersBase {
         _assertRow(_list(_lens1(carol), a), 0, ab, carol, PINNED);
     }
 
-    // ---- the root today, and counts -------------------------------------------------------------------------------
+    // ---- the root, and counts ----------------------------------------------------------------------------------------
 
-    /// A named entry at the root is refused today (code 2: the parent is no home, no directory record and no
-    /// registered path), as a tag there is (code 9). Only the mark is admitted, because nothing judges it.
-    function test_current_release_refuses_a_named_entry_at_the_root() public {
-        (Action[] memory fa, bytes[] memory fb,,) = EfsFiles.createFile(
+    /// A file may sit at the root: `(FOLDER, the root, keccak(name)) → file`, listed for its author like an entry at
+    /// any shared path. The name and target laws are the ones every named entry obeys.
+    function test_a_named_file_at_the_root() public {
+        (Action[] memory fa, bytes[] memory fb, bytes32 file,) = EfsFiles.createFile(
             ft, _pid(bob), ROOT, keccak256("folder-marks/root-file"), "hello.txt", "doc", true
         );
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                E_INDEX_CALL.selector,
-                abi.encodeWithSelector(E_FILES_FINAL.selector, uint8(2), uint8(fa.length - 1))
-            )
-        );
-        this.execWith(bob, fa, fb);
+        _execAs(bob, fa, fb);
+        Cursor memory c;
+        Page memory page =
+            lens.list(_lens1(bob), Purpose.FOLDER, ROOT, c, 64, POLICY_MASK_HIDES, _unbound());
+        assertEq(page.rows.length, 1, "one entry at the root");
+        assertEq(page.rows[0].role, keccak256("hello.txt"), "by its name");
+        assertEq(page.rows[0].selection.target, file, "the file");
+        (uint64 count, uint64 live) = _live(bob, Purpose.FOLDER, ROOT);
+        assertEq(count, 1);
+        assertEq(live, 1, "and it counts as bob's data at the root");
     }
 
     function execWith(address who, Action[] calldata acts, bytes[] calldata bodies) external {
@@ -614,13 +709,12 @@ contract FolderMarksTest is TopicReadersBase {
         vm.revertToState(snap);
     }
 
-    /// A mark statement costs what the same statement costs at PROPERTY, another purpose nothing judges and no
-    /// all-authors list is kept for: the same kernel floor, and the same gas within 100 (measured: 12 gas apart, a
-    /// difference that follows the bytes of the purpose word and was not traced further), for each of the nine
-    /// statements. So the gas model's PROPERTY rows price marks on the current release
-    /// (docs/design/folder-marks.md section 8). The model has no row for a lone "not this" at PROPERTY; it costs less
-    /// than a first yes, which is the bound to plan with.
-    function test_a_mark_statement_costs_what_a_property_statement_costs() public {
+    /// A mark statement against the same statement at PROPERTY, a purpose nothing judges: the same kernel floor for
+    /// each of the nine statements, and the same gas within 500 for the seven that are no first statement. The two
+    /// first statements (a first yes, a lone "not this") cost more by what laws 17 and 18 read: the parent's record
+    /// and the child's record and parent word. The gas model's rows for marks are measured from these
+    /// (docs/design/folder-marks.md section 8).
+    function test_a_mark_statement_against_a_property_statement() public {
         string[9] memory names = [
             "first yes",
             "change of number",
@@ -639,7 +733,14 @@ contract FolderMarksTest is TopicReadersBase {
             (uint256 g, uint32 f) = _cost(Purpose.PROPERTY, i);
             emit log_named_uint(string.concat("mark ", names[i], " gas"), gasOf[i]);
             emit log_named_uint(string.concat("mark ", names[i], " floor"), floorOf[i]);
-            assertApproxEqAbs(gasOf[i], g, 100, string.concat("gas as PROPERTY: ", names[i]));
+            emit log_named_uint(string.concat("same at PROPERTY ", names[i], " gas"), g);
+            if (i == 0 || i == 6) {
+                assertGt(gasOf[i], g + 5_000, string.concat("the laws' reads: ", names[i]));
+                assertLt(gasOf[i], g + 30_000, string.concat("and no more: ", names[i]));
+            } else {
+                // the validator's own branch and, on a BIND, the target check: under 500
+                assertApproxEqAbs(gasOf[i], g, 500, string.concat("gas as PROPERTY: ", names[i]));
+            }
             assertEq(floorOf[i], f, string.concat("floor as PROPERTY: ", names[i]));
         }
         assertLt(gasOf[6], gasOf[0], "a lone not-this costs less than a first yes");

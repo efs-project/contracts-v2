@@ -477,8 +477,8 @@ const RULE_ARGS = {
 export const RULE_ORDER = [T.BYTES, T.SPAN, T.CONTENT, T.EXTERNAL, T.ROOT, T.CHILD, T.DIRECTORY, T.NAME, T.NOTICE, T.ALIAS, T.TOPIC_WORD, T.TOPIC, T.TEXT];
 /** FilesFinalValidator's constructor arguments, in order (also the order of its identity). */
 export const validatorArgs = (ids) => [ids[T.NAME], ids[T.DIRECTORY], ids[T.ROOT], ids[T.CHILD], ids[T.TOPIC], ids[T.TOPIC_WORD]];
-/** FilesFinalValidator.identity(): keccak(abi.encode(keccak("efs/unit/files-final/1"), ...validatorArgs)). */
-export const validatorIdentityOf = (ids) => keccak256(enc(["bytes32", "bytes32", "bytes32", "bytes32", "bytes32", "bytes32", "bytes32"], [h("efs/unit/files-final/1"), ...validatorArgs(ids)]));
+/** FilesFinalValidator.identity(): keccak(abi.encode(keccak("efs/unit/files-final/2"), ...validatorArgs)). */
+export const validatorIdentityOf = (ids) => keccak256(enc(["bytes32", "bytes32", "bytes32", "bytes32", "bytes32", "bytes32", "bytes32"], [h("efs/unit/files-final/2"), ...validatorArgs(ids)]));
 
 /** FilesTypes.encode (TopicTypes.encode for the Topics namespace): the codec-1 bytes of a NATIVE descriptor (design
  *  §9.2 offsets). */

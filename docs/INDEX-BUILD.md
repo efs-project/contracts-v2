@@ -803,7 +803,7 @@ of that Type refuse, with its own error or `E_REPLAY(10)`; it can never make one
 are not folded; a fold hook is called from history with the same effects as live and must keep the rule itself (a
 later unit's obligation, docs §3.6; generation 1 has none); final hooks are never called from history.
 
-**The Files laws.** No fold of generation 1 takes a fact from any of `FilesFinalValidator`'s codes 1 to 16 now. Code 9
+**The Files laws.** No fold of generation 1 takes a fact from any of `FilesFinalValidator`'s codes 1 to 19 now. Code 9
 was the walk's (above). The others constrain what an effect may say (a FOLDER entry's name, parent and target, a
 HEAD's revision, a TAG target equal to its role, a SAME/BROADER pair of topics, a first "not this" naming something
 that exists); every list that those effects touch (backlink by target, place by subject, role-places by role,

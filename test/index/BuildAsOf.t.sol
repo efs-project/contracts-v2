@@ -22,7 +22,7 @@ import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
 
 /// A final hook that answers the two topic Type getters (so a generation may keep the topic lists beside it) and
-/// judges nothing: the lists are live while the profile's laws (`FilesFinalValidator` codes 1 to 16) are absent.
+/// judges nothing: the lists are live while the profile's laws (`FilesFinalValidator` codes 1 to 19) are absent.
 contract PassiveTopicHook is IIndexHook {
     bytes32 public topicTypeId;
     bytes32 public topicWordTypeId;

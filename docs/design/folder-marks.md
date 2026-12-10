@@ -8,7 +8,25 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
 - The purpose word `efs/purpose/subfolder/1` is the working word. James confirms the name.
 - The root's id is confirmed in form: a bare constant, the same on every chain, never registered.
 - The laws and lists that a lasting Realm needs are in
-  [first-lasting-release-plan.md](first-lasting-release-plan.md). None of them is built.
+  [first-lasting-release-plan.md](first-lasting-release-plan.md).
+
+**The next release (branch `fable/2026-12-10-places-release`), step by step.** Where this document says "today" or
+"the current release" it describes the release before that branch. What the branch has changed so far:
+
+- **Ruled (integration owner, 2026-12-10, reversibly by James):** the purpose word is `efs/purpose/subfolder/1`; the
+  root is one constant on every chain and the seeded root folder goes; the root holds files, marks and settings and
+  no tags; no top-level name is reserved; a tag at a path counts as data inside it.
+- **Step 1, landed: the root and the laws.** `Purpose.SUBFOLDER` and `Place.ROOT` are constants of the source
+  (`src/interfaces/Actions.sol`); `EfsTopics.mark`, `denyMark` and `releaseMark` build the statements. The
+  validator refuses a mark that is not "a child in its own parent" (codes 17, 18, 19:
+  [TAG-DESIGN.md](../TAG-DESIGN.md) section 2) and admits a named entry at the root. So on a Realm of that release:
+  - section 5's reader check never finds a bad row among marks made under the laws. It stays, for a Realm whose
+    history is older than its laws
+    ([`test/integration/MarkLawsFromHistory.t.sol`](../../test/integration/MarkLawsFromHistory.t.sol));
+  - a file may be named at the root (section 2's "Today" paragraph no longer holds);
+  - the count of marks that name a child (section 5) is exact: only the child's own parent can hold one;
+  - a first yes and a first "not this" cost about 20,000 gas more than the same statement at `PROPERTY` (the laws'
+    reads); the seven later statements cost the same within 500. Section 8's rows are remeasured in the gas step.
 
 How the choice was made (a tag at the parent, a named entry, or this) is not repeated here. The comparison and its
 reviews are with the integration owner.

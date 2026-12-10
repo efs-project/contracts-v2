@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
-import {ActionKind, Purpose} from "../interfaces/Actions.sol";
+import {ActionKind, Place, Purpose} from "../interfaces/Actions.sol";
 import {Effect} from "../interfaces/Index.sol";
 import {IIndexHook} from "../interfaces/IIndexHook.sol";
 import {IIndexReads} from "../interfaces/IIndexReads.sol";
@@ -45,7 +45,8 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           the name and parent laws only (a mask has no target), so a first "not this" can only be said about an
 ///           entry that could exist: a real name under a directory, a shared path or a home. A mask or release of
 ///           an existing binding is never judged, so anyone can still hide another author's real entry. The parent
-///           is a directory record (the seed root is one), a SHARED PATH (below), or a HOME: an address-shaped word
+///           is THE ROOT (`Place.ROOT`, "/": a constant, no record), a directory record, a SHARED PATH (below), or
+///           a HOME: an address-shaped word
 ///           (top 96 bits zero), the left-padded address `bytes32(uint256(uint160(addr)))`, which equals
 ///           `Keys.principal(addr)` for a key account. Nothing about the address is checked (no code, balance or
 ///           history needed; a precompile 0x1..0xff is an ordinary unowned home). The zero address is never a home:
@@ -85,8 +86,18 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           same); `same` between two path records joins those two places only; `same` between a word page and a
 ///           path record joins that root place and that one path and has no word-level effect. Cycles (in `same`
 ///           and in `broader`) cannot be prevented at admission and need not be: readers bound their hops.
-///         - PROPERTY and every other purpose: not judged (any subject; the value may be a record, a file subject
-///           or an address).
+///         - SUBFOLDER (a folder mark, docs/design/folder-marks.md): position (parent place, role = child place) →
+///           the child place. On a first statement (either sign) the parent is the root or a topic registered
+///           strictly before the statement (code 17), and the role is the parent's own child, registered strictly
+///           before the statement: at the root a `topic-word/1` record, elsewhere a `topic/1` record whose body
+///           word 0 (its parent) is the subject (code 18). So a mark can only ever say "this child shows in its own
+///           parent": a mark that names a place somewhere else, a file, a home or anything unregistered is refused,
+///           and a first "not this" can only be said about a real child. On every BIND the target equals the role
+///           (code 19), as for a tag. The number is not judged: bit 0 is the pin and the other bits are reserved,
+///           written zero by convention only, so a later meaning needs no new law. A home has no marks: its
+///           folders are named entries.
+///         - PROPERTY and every other purpose: not judged (any subject, the root included; the value may be a
+///           record, a file subject or an address).
 ///
 ///         The terminal admission is the last effect's; every fact read is write-once (a record header's Type and
 ///         first admission, a record's body words, a subject's creation admission), so replay re-validation agrees
@@ -99,8 +110,8 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///      manifest hash. Each pair of ids is loaded (two cold `SLOAD`s) the first time a publication needs it.
 ///      Refusal codes (`E_FILES_FINAL(code, leaf)`):
 ///       1 FOLDER: no `files-name/3` record for the role at or before the terminal admission;
-///       2 FOLDER: the parent is neither a directory record admitted by then, nor a topic registered strictly before
-///         the statement, nor an address-shaped home;
+///       2 FOLDER: the parent is neither the root, nor a directory record admitted by then, nor a topic registered
+///         strictly before the statement, nor an address-shaped home;
 ///       3 FOLDER: self-link (target == parent);
 ///       4 FOLDER: a subject target not created by then;
 ///       5 FOLDER: a record target that is not a directory record admitted by then;
@@ -116,6 +127,10 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///      15 TAG first mask: the role is zero, or neither a record first admitted nor a subject created strictly before
 ///         it, nor address-shaped.
 ///      16 HEAD first mask: the subject is not a subject created strictly before it.
+///      17 SUBFOLDER first statement: the parent is neither the root nor a topic registered strictly before it;
+///      18 SUBFOLDER first statement: the role is not the parent's child registered strictly before it (at the root
+///         a `topic-word/1` record; elsewhere a `topic/1` record whose parent word is the subject);
+///      19 SUBFOLDER BIND (first bind, re-bind or restore): the target is not the role.
 ///      Codes 1 and 2 also apply to a FOLDER first mask.
 contract FilesFinalValidator is IIndexHook {
     /// The exact Type ids of the profile (constructor state, never rewritten).
@@ -161,7 +176,7 @@ contract FilesFinalValidator is IIndexHook {
     function identity() external view returns (bytes32) {
         return keccak256(
             abi.encode(
-                keccak256("efs/unit/files-final/1"),
+                keccak256("efs/unit/files-final/2"),
                 nameTypeId,
                 directoryTypeId,
                 rootTypeId,
@@ -219,6 +234,8 @@ contract FilesFinalValidator is IIndexHook {
                 } else if (e.transitionKind == T_FIRST_MASK && !_file(l, e.subject, e.admission)) {
                     revert E_FILES_FINAL(16, e.leaf);
                 }
+            } else if (purpose == Purpose.SUBFOLDER) {
+                _mark(l, e);
             }
         }
         return IIndexHook.validate.selector;
@@ -238,6 +255,36 @@ contract FilesFinalValidator is IIndexHook {
             if (e.subject == e.role) revert E_FILES_FINAL(12, e.leaf);
         }
         if (e.kind == ActionKind.BIND && e.target != e.role) revert E_FILES_FINAL(13, e.leaf);
+    }
+
+    /// SUBFOLDER: (parent place, role = child place) → the child place. The parent and the child are judged on a
+    /// first statement of either sign, the target on every BIND; the number never.
+    function _mark(Loaded memory l, Effect calldata e) private view {
+        if (_first(e)) {
+            bytes32 parent = e.subject;
+            bool root = parent == Place.ROOT;
+            // `_topic` loads the two topic Type ids; at the root they are loaded here
+            if (root) {
+                if (l.topic == 0) {
+                    l.topic = topicTypeId;
+                    l.word = topicWordTypeId;
+                }
+            } else if (!_topic(l, parent, e.admission)) {
+                revert E_FILES_FINAL(17, e.leaf);
+            }
+            // the child: a top-level place under the root; elsewhere the path record whose parent word is the parent
+            // (`bodyWord` answers zero for a missing record, and a parent is never zero)
+            bytes32 child = e.role;
+            ILedgerHot hot = _hot(l);
+            (bytes32 t, uint64 first,,,) = hot.recordHeader(child);
+            if (
+                first == 0 || first >= e.admission
+                    || (root ? t != l.word : t != l.topic || hot.bodyWord(child, 0) != parent)
+            ) {
+                revert E_FILES_FINAL(18, e.leaf);
+            }
+        }
+        if (e.kind == ActionKind.BIND && e.target != e.role) revert E_FILES_FINAL(19, e.leaf);
     }
 
     /// HEAD: the target is a revision record naming the bind's own subject. The Type is checked first (exactly
@@ -294,9 +341,10 @@ contract FilesFinalValidator is IIndexHook {
         if (!_record(hot, Keys.recordFromHash(l.name, e.role), l.name, terminal)) {
             revert E_FILES_FINAL(1, e.leaf);
         }
-        // the parent: a home (an address-shaped word), a directory record (the seed root is one), or a shared path
-        // (a topic/1 or topic-word/1 record registered strictly before this statement, the TAG law of code 9)
-        if (uint256(e.subject) >> 160 != 0) {
+        // the parent: the root (a constant, nothing to read), a home (an address-shaped word), a directory record,
+        // or a shared path (a topic/1 or topic-word/1 record registered strictly before this statement, the TAG
+        // law of code 9)
+        if (uint256(e.subject) >> 160 != 0 && e.subject != Place.ROOT) {
             (bytes32 t, uint64 first,,,) = hot.recordHeader(e.subject);
             if (t == l.directory) {
                 if (first == 0 || first > terminal) revert E_FILES_FINAL(2, e.leaf);
