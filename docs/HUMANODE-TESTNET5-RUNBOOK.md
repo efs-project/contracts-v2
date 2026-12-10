@@ -7,12 +7,11 @@ folder and the four sample files bound in it, checked against the chain, and one
 sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bin` in chunks on this chain,
 `remote.txt` through a `web3://` link this deployment's own gateway serves, `kite.txt` on Swarm.
 
-> **Status (2026-12-09, main with targets).** This runbook was written and rehearsed on the port branch. Its commands
-> are now the ones of one build from main: the chain profile `chains/humanode-testnet5.json` (`--chain
-> humanode-testnet5`) supplies the chain id, the target, the fee schedule, the fixed base fee, the factory and the
-> 30,000,000 planning cap. The figures marked *(port)* (digests, gas, HMND, step and check counts) are the port
-> branch's: they change when the release is regenerated for both targets (tools/README.md "Regenerating a release"),
-> and the contracts dev updates them after the Testnet 5 rehearsal of that release. Until then, do not run step 4.
+> **Status (2026-12-09, main `e51cfe9`).** This is one build from main: the chain profile
+> `chains/humanode-testnet5.json` (`--chain humanode-testnet5`) supplies the chain id, the target, the fee schedule,
+> the fixed base fee, the factory and the 30,000,000 planning cap. Every figure below (the digest, gas, HMND, step
+> and check counts) is from the rehearsal of this release on 2026-12-09: steps 3 to 6 on a local chain shaped like
+> Testnet 5, from a fresh clone of main. The run was clean. See "What was rehearsed".
 
 It takes about 20 minutes. Each command below is complete: copy it whole.
 
@@ -20,7 +19,7 @@ It takes about 20 minutes. Each command below is complete: copy it whole.
 
 | You need | Detail |
 |---|---|
-| Test HMND on the deploying account | The tool will not start with less than **102,976 HMND** *(port)*. It expects to spend about **82,380 HMND** *(port)*; the rest is its safety margin and stays in the account. |
+| Test HMND on the deploying account | The tool will not start with less than **101,604 HMND**. It expects to spend about **81,283 HMND**; the rest is its safety margin and stays in the account. |
 | The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
 | A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
 
@@ -30,7 +29,7 @@ Humanode's runtime and changed three times in autumn 2026. The dry run in step 3
 Amounts are in HMND; the tools print bare numbers or eHMND for the same unit.
 
 If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
-the four sample files. It needs 78,892 HMND and spends about 63,113 *(port)*. The folder and its files can be added
+the four sample files. It needs 78,976 HMND and spends about 63,180 (73 transactions). The folder and its files can be added
 later through the client, a file at a time.
 
 The account that deploys becomes the owner of this EFS: it holds the upgrade controller and it signed the thirteen
@@ -70,9 +69,8 @@ Check that you have the build this runbook was tested with:
 shasum -a 256 release/release.json
 ```
 
-It must print `e1fea933a4bde44c094ce2639f22c7230f7aa4474c075874606d782c38c6bb81` *(port: replaced by the regenerated
-release's digest)*. If it prints anything else, stop and
-tell the contracts dev: the contracts changed after this runbook was written.
+It must print `72fb8869c32928d3e7bc6082c5ebde02be35fb9dd7d4337eeb85d81e246cf64e` and the file name. If it prints
+anything else, stop and tell the contracts dev: the contracts changed after this runbook was written.
 
 You do not need Foundry. The tool deploys the compiled contracts of the profile's target that are committed in
 `artifacts/shanghai/`, and checks each one against `release/release.json` (`targets.shanghai`) as it reads it. It
@@ -114,8 +112,8 @@ Read these lines before going on:
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
 | `efs-deploy: plan 0x…` | `79 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 78 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
-| `efs-deploy: estimate 115,216,784 gas for 78 of 78 steps` *(port: gas)* | the expected cost and the balance required, in HMND |
-| 80 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
+| `efs-deploy: estimate 113,682,719 gas for 78 of 78 steps` | the expected cost (81,283) and the balance required (101,604), in HMND |
+| 79 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
 
 If the last rows name a folder (`docs/` or `humanode/`), your copy of the code is from before the seed ruling of
@@ -165,7 +163,7 @@ efs-deploy: 78 transactions, … gas, … at 715,000 gwei a gas …
 efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
 ```
 
-The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (741 checks *(port)*). If that
+The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (733 checks). If that
 file exists, the deployment is complete and verified.
 
 ## 6. Read it back
@@ -290,8 +288,8 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
 
 - **Large transactions.** Humanode's own limit is 52 million gas per transaction by its runtime's rules, but the
   largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Three steps
-  are larger: G19a (6.1 million, about 31,200 HMND into the run), and the two halves of the 20 KB sample file
-  (12.6 and 5.9 million, about 65,600 HMND in). If a large step is not taken into a block, the run stops with
+  are larger: G19a (6.1 million, about 31,300 HMND into the run), and the two halves of the 20 KB sample file
+  (12.6 and 6.0 million, about 64,500 HMND in). If a large step is not taken into a block, the run stops with
   `NOT_MINED` and everything before it stays valid. With `--no-seed` only G19a is above 5.3 million.
 - **A new account sending at all.** Step 4 proves that for 2,991 HMND.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
@@ -301,31 +299,46 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
 
 ## What was rehearsed
 
-Everything in this section was rehearsed on the port branch *(port)*, before the targets layout and before the seed
-ruling of 2026-12-09. It is rehearsed again on the regenerated release before step 4 is run.
+On 2026-12-09, on main `e51cfe9` (release digest `72fb8869…f64e`), from a fresh clone, on a local chain shaped like
+Testnet 5 (Shanghai rules, chain id 14853, 60,000,000 gas a block, 715,000 gwei at the start):
 
-- The whole plan on a local Humanode-shaped chain, with this tool and these flags: 79 transactions, 115,216,784 gas,
-  741 checks passed (2026-12-08, with the sample folder changes below).
-- This runbook's own sequence there: the dry run, the first transaction alone, the resume to the end, the read-back
-  (which sent nothing).
-- Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-06, and again 2026-12-08):
-  the chain, the factory and the fee answered as the table in step 3 says.
-- On 2026-12-08 another agent, given only this runbook and fresh clones, ran it word for word on such a local
-  chain: 79 transactions, 114,529,748 gas, 739 checks, and the read-back sent nothing. It also pressed Ctrl-C
-  part-way (after step G11.8) and ran step 5 again: the run went on from there and nothing was sent twice. That
-  was before the sample folder changes below, which is why its figures are a little lower.
-- The sample folder was changed twice on 2026-12-08, after that run:
-  - `remote.txt` used to point at chain 31337 and the zero address, so no client could read it. It now points at
-    this deployment's own `web3://` gateway on this chain, and the check at the end of step 5 follows that link and
-    compares what comes back (two more checks, 741 in all).
-  - On the port branch the folder was `humanode/`, with a `README.md`. Since the seed ruling of 2026-12-09 there is
-    no sample folder and no README: the four files (`readme.txt`, `big.bin`, `remote.txt`, `kite.txt`) are bound at
-    the root, and what a sample pack contains, and who seeds it, is an open decision (the chain profile names the
-    pack, `samplePack`, and nothing more).
+- Step 3, the dry run: 79 steps in the plan, 78 to send, estimate 113,682,719 gas, nothing sent.
+- Step 4, the first transaction alone: G1, 4,183,075 gas, then it stopped as asked.
+- Step 5, the resume to the end: the other 77 transactions, then the tool's own check, 733 checks passed. The whole
+  run: 78 transactions, 113,682,623 gas, 81,283 HMND at 715,000 gwei. The largest is the first half of `big.bin`,
+  12,592,215 gas.
+- Step 6, the read-back: it sent nothing (the block number and the account's nonce did not move), passed the same
+  733 checks and wrote the same file. On the local chain `chain.baseFee` in the file moved, because anvil's base fee
+  falls block by block; on Humanode it is fixed.
+- Step 3's command against the real Testnet 5, with no key and nothing sent (2026-12-09, block 17,436,797): the
+  chain, the factory and the fee answered as the table in step 3 says, with the same estimate, 113,682,719 gas. That
+  figure is the tool's reference gas for each step, not Humanode's own estimate: a node cannot estimate a step whose
+  contracts do not exist yet. The tool takes Humanode's estimate just before each transaction is sent.
+- `--no-seed`, dry run only: 73 transactions, estimate 88,363,869 gas.
 
-  Three steps cost more for these: the whole run is 687,012 gas (about 491 HMND) above the earlier figure. Steps 3
-  to 6 were run again after both changes: the dry run, the first transaction alone, the resume to the end and the
-  read-back, which sent nothing.
+Against the rehearsal of 2026-12-08 on the port branch (79 transactions, 115,216,784 gas, 741 checks), this run is
+one transaction, 1,534,161 gas (1.3%, about 1,097 HMND) and 8 checks smaller. 67 of the 78 steps cost the same to
+the gas. The steps that moved by more than 1%:
+
+| Step | Port branch | Now | Why |
+|---|---:|---:|---|
+| the sample folder (`G22.folder`) | 1,336,598 | none | The seed ruling of 2026-12-09: no sample folder; the four files are bound at the root. |
+| the first sample file (`G22.file`) | 2,084,051 | 1,803,632 | It was `humanode/README.md`, 508 bytes. It is `readme.txt`, 18 bytes. |
+| `FilesFinalValidator` (`G12`) | 1,171,761 | 1,231,337 | 275 bytes more code: main has the shared-paths rule (a registered topic is a place for named entries), which the port branch was cut before. |
+
+The 8 checks: 4 fewer on the sample files, with the sample folder gone. The other 4 were the port branch's own checks that the
+ledger's lock word is zero when nothing is being saved; main's tool does not have them yet (tools/RELEASE.md, "Owed
+after this release"). They were run by hand on this rehearsal's chain and all four hold.
+
+A stopped run, on a second such chain the same day: step 4, then step 5 interrupted part-way (Ctrl-C after G13, 37
+transactions sent), then step 5 again. It went on from there, sent the other 41 and passed its checks: 78
+transactions and 113,682,623 gas in all, the same as the unbroken run, and nothing was sent twice.
+
+Earlier, on the port branch (2026-12-08): another agent, given only this runbook and fresh clones, ran it word for
+word on such a local chain. That independent run was not repeated on this release.
+
+Not rehearsed on this release: the section "Fixing the core after the deploy" below. Its figures are the port
+branch's of 2026-12-08, and the upgrade command is not cleared for a run against a network yet.
 
 ## Fixing the core after the deploy
 
@@ -480,7 +493,7 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
   then this tool with `--rpc http://127.0.0.1:<port>`, `--chain humanode-testnet5`, `--artifacts artifacts/shanghai`
   and the other flags of step 5 without the long one. The tool details are in `tools/RELEASE.md`, "The network deployer". A local run differs from the
   steps above in three ways:
-  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 102,976 a full run asks for.
+  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 101,604 a full run asks for.
   - `--artifacts artifacts/shanghai`: on a local chain with a profile the tool reads the profile target's build
     (`out/shanghai`) unless told, and stops with `ARTIFACTS: … does not exist`, exit 5, without Foundry. On a network
     it reads the committed `artifacts/shanghai/` by itself and refuses any other folder, and any set built for
@@ -488,7 +501,7 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
   - `--key-file`: a file that holds one of anvil's public test keys. Never James's key file; an agent does not read
     it.
 - anvil cannot hold a fixed base fee: `--base-fee` sets only the first block's, and it falls from there (to about
-  36 gwei by block 79 in the rehearsal of 2026-12-08). A local run carries over the gas figures only, not the HMND
+  41 gwei at block 78 in the rehearsal of 2026-12-09). A local run carries over the gas figures only, not the HMND
   paid.
 - Before a local run of section 8: `node integrations/biomapper/standin/standin.mjs --rpc http://127.0.0.1:<port>`.
   It installs a stand-in BiomapperLog at Humanode's address; without it the poll tool stops with `NO_BIOMAPPER`.

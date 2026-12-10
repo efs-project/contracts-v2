@@ -185,7 +185,8 @@ file). What a consumer must change, as one list:
 - **The poll module** (item 100). `integrations/poll/` and `integrations/biomapper/` are outside the EFS release.
   `integrations/poll/deploy.mjs` now builds its `NETWORKS` from `chains/*.json`: a chain qualifies only if it is a
   real network, has `modules.biomapper` with both `log` and `logRuntimeHash`, and has a gate in
-  `integrations/poll/artifacts/poll-artifacts.json`. Today that is chain 14853 (`humanode-testnet5`) only.
+  `integrations/poll/artifacts/poll-artifacts.json`. Today that is chain 14853 (`humanode-testnet5`) and chain 5234
+  (`humanode`, Humanode mainnet, through the Safe singleton factory: `safeFactory.byChain` in that file).
 - **Planned gas** (this release's measurement of `kernelTail`, and three known gaps in the model): the subsection
   below. A client that plans with the model's figure as its gas limit is refused on some shapes; none should.
 
@@ -261,6 +262,10 @@ prague/amsterdam treat the model's whole-gas figure as low for batches of new na
 5. **`tools/test/efs-deploy.test.mjs`**: 22 of its 31 tests skip when the plan cannot be built. In CI that must
    fail, not skip.
 6. **The reference cap of 8**: a design note for a variable tail, before any freeze ([`docs/LIMITS.md`](../docs/LIMITS.md)).
+7. **`efs-deploy` verify, the lock at rest** (found in the Testnet 5 rehearsal of 2026-12-09, not in the review). The
+   port branch's verify had four checks that main's does not: the `efs.ledger.lock` word is zero through `exttload`,
+   `extsload` and `eth_getStorageAt`, and `phase` is idle. They matter on a target that keeps the lock in storage
+   (`shanghai`). Run by hand on the rehearsal chain, all four hold. Add them to `tools/efs-fixture.mjs` verify.
 
 The refit (a memory term, the posting-word terms, a corrected name constant, the 64-name shape among the validation
 composites) is the next gas release. It changes the planner's formula, so it is a new model schema.

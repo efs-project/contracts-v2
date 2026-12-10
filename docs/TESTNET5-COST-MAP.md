@@ -16,8 +16,12 @@ section 1 are measured. One earlier figure was wrong and is corrected: a new `Le
 > changed since: the deploy uses the chain profile (`--chain humanode-testnet5`, docs/HUMANODE-TESTNET5-RUNBOOK.md),
 > and the sample seed has no folder: the four files (`readme.txt`, `big.bin`, `remote.txt`, `kite.txt`) are bound at
 > the root, so the `humanode/` and `README.md` row below becomes one small inline `readme.txt` and the plan has one
-> step fewer. The gas of the regenerated release is measured again with the shanghai/shanghai rehearsal
-> (tools/README.md "Regenerating a release") and this map is updated from it.
+> step fewer.
+>
+> **Measured again on 2026-12-09, on main `e51cfe9`** (docs/HUMANODE-TESTNET5-RUNBOOK.md "What was rehearsed"): the
+> whole deploy is 78 transactions, 113,682,623 gas, **81,283 HMND**, in place of 79, 115,216,784 and 82,380 below;
+> `--no-seed` is 73 transactions, about 63,180 HMND, in place of 63,113. 67 of the 78 steps cost the same to the gas.
+> The rows below are still the port branch's; the runbook lists the three that moved by more than 1%.
 
 ## The short version
 
