@@ -69,7 +69,9 @@ the index. Each first statement at a position then pays for two more list entrie
 entries are about 250,000 on top of about 1,300,000 (scaled from the model's FOLDER and PROPERTY rows, 1,634,521
 against 1,304,568; not measured for a general list). Every setting, label, same and broader statement would pay
 it for good, to keep a list that for most of them nobody reads. The lists that exist would not change: their keys
-hold the purpose, so TAG and FOLDER lists stay as they are.
+hold the purpose, so TAG and FOLDER lists stay as they are. Widening later, on a Realm that is kept, is not a
+switch: the two lists get a new recipe, and the new generation must build a fresh posting store from the whole
+history ([INDEX-BUILD.md](../INDEX-BUILD.md) section 3.5). So this is decided once, before the release.
 
 **Recommended: do not widen.** The rule for an app is: *tag your thing at the place where everyone should find
 it, and use your own words for structure.* A tag has every list (the place, the roll-up above it, the thing's
