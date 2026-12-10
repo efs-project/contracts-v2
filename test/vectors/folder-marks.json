@@ -1,6 +1,6 @@
 {
   "schema": "efs/vectors/folder-marks/1",
-  "status": "proposed: the purpose word and the root place id are named in docs/design/folder-marks.md and are not part of any release yet",
+  "status": "the working purpose word and the root's id of docs/design/folder-marks.md; neither is part of a release yet",
   "generator": "tools/folder-mark-vectors.mjs (viem encodeAbiParameters + keccak256; not written by tools/release.mjs)",
   "spec": "docs/design/folder-marks.md",
   "typeIds": {
@@ -14,7 +14,7 @@
   "root": {
     "name": "efs/place/root/1",
     "id": "0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4",
-    "note": "keccak256 of the name; the place of the path with no words; the parent of every one-word path"
+    "note": "keccak256 of the name; `/`, the place of the path with no words; the parent of every top-level place (a one-word path). No record leads to it: a writer or reader that climbs a path adds it after the top-level place"
   },
   "ids": {
     "mark": "position (SUBFOLDER, parent place, child place), target = the child place (target kind 1, a record)",
@@ -121,7 +121,7 @@
   ],
   "walk": {
     "for": "/a/b/c/d/",
-    "note": "one BIND per level whose head is UNSET or RELEASED, strength 0, in the save's own publication, after the path's registration",
+    "note": "one BIND per level whose head (the author's own, read raw with LedgerViews.heads, never through a lens reader) is never set or released; strength 0; expectedRevision = the head's revision (0 here: never set); in the save's own publication, after the path's registration",
     "steps": [
       {
         "shows": "/a/b/c/d/",
@@ -257,9 +257,72 @@
       }
     }
   ],
+  "pricing": {
+    "note": "which gas-model row prices each mark statement on the current release: a mark costs what the same statement costs at PROPERTY (asserted by test/readers/FolderMarks.t.sol: the same kernel floor, the same gas within 100)",
+    "rows": [
+      {
+        "statement": "a first yes (the walk, New folder)",
+        "headBefore": "never set",
+        "row": "bindPropertyFresh",
+        "first": true,
+        "honest": true
+      },
+      {
+        "statement": "a change of number (pin, unpin)",
+        "headBefore": "yes",
+        "row": "bindPropertyRebind",
+        "first": false,
+        "honest": false,
+        "why": "the row is measured on a change of target; it over-prices a change of number by about 43k on prague"
+      },
+      {
+        "statement": "not this on a yes",
+        "headBefore": "yes",
+        "row": "unbindProperty",
+        "first": false,
+        "honest": true
+      },
+      {
+        "statement": "release of a yes (the cascade)",
+        "headBefore": "yes",
+        "row": "releaseProperty",
+        "first": false,
+        "honest": true
+      },
+      {
+        "statement": "yes again after a release, or after a not-this that followed a yes",
+        "headBefore": "released or not-this, was yes once",
+        "row": "restoreProperty",
+        "first": false,
+        "honest": true
+      },
+      {
+        "statement": "a first not-this",
+        "headBefore": "never set",
+        "row": "bindPropertyFresh",
+        "first": true,
+        "honest": false,
+        "why": "the model has no row for a first not-this at PROPERTY; this row's kernel floor is the same and its planned gas covers the measured cost"
+      },
+      {
+        "statement": "yes after a first not-this",
+        "headBefore": "not-this, never yes",
+        "row": "bindPropertyAfterNo",
+        "first": false,
+        "honest": true
+      },
+      {
+        "statement": "release of a first not-this",
+        "headBefore": "not-this, never yes",
+        "row": "releaseProperty",
+        "first": false,
+        "honest": true
+      }
+    ]
+  },
   "childCheck": {
     "rule": "at the root: the role is a topic-word/1 record. Elsewhere: the role is a topic/1 record whose body word 0 is the parent. With the word known: role == place(parent path + word). Anything else is not a sub-folder and is ignored.",
-    "note": "parentPath and rolePath are the words joined by '/'; an empty parentPath is the root place",
+    "note": "parentPath and rolePath are the words joined by '/'; an empty parentPath is the root",
     "cases": [
       {
         "label": "a child path of a path",

@@ -63,9 +63,10 @@ rules, `TopicProfile`, `EfsTopics` and `Keys`; `node tools/topic-vectors.mjs` wr
 ## folder-mark-vectors.mjs
 
 Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks/1`; the spec is
-[docs/design/folder-marks.md](../docs/design/folder-marks.md)): the proposed `SUBFOLDER` purpose word and root place id,
+[docs/design/folder-marks.md](../docs/design/folder-marks.md)): the working `SUBFOLDER` purpose word and the root's id,
 the number values, the ids and keys of sample marks (a root child, `/humanode/projects/`, every level of `/a/b/c/d/`), the
-walk on a first save as planner actions, and the reader's child check on children and non-children. Computed in JS (viem)
+walk on a first save as planner actions, the reader's child check on children and non-children, and which gas-model row
+prices each mark statement. Computed in JS (viem)
 from the Type ids in `test/vectors/topics.json`, so it needs no build. **Not part of the release**: `tools/release.mjs`
 neither writes nor hashes it, and the two constants are proposals until a release names them. `node
 tools/folder-mark-vectors.mjs` writes the file and `--check` compares it; `tools/test/folder-mark-vectors.test.mjs` does

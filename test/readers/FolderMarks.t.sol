@@ -6,22 +6,32 @@ import {LensReader} from "../../src/readers/LensReader.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {Action, ActionKind, Coordinate} from "../../src/interfaces/Actions.sol";
+import {Action, ActionKind, Coordinate, Native, Purpose} from "../../src/interfaces/Actions.sol";
 import {BasisCommit, Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {Cursor, Page, PlaceCount, Selection, TopicPageInfo} from "../../src/interfaces/Readers.sol";
-import {E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
+import {E_CAS, E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
+import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
+import {Head} from "../../src/interfaces/Views.sol";
 import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 
 /// @notice Folder marks (docs/design/folder-marks.md) on the CURRENT release, tests only. A mark is a statement of a
 ///         purpose of its own: position (SUBFOLDER, parent place, child place), target the child place. The kernel
 ///         accepts any purpose, `FilesFinalValidator` judges none it does not name, and the index keeps every author's
 ///         own list for every purpose, so a mark is written, listed through a lens and hidden with no new contract.
-///         This suite puts on record: the vectors (`test/vectors/folder-marks.json`) against `Keys` and `EfsTopics`;
-///         a walk written and listed at every level, the root included; an earlier lens author's "not this" hiding a
-///         mark and a release showing it again; the pinned bit; what the release admits that a reader must ignore (a
-///         path that is not a child, a made-up parent, a role that is not the target), with the reader's check; and
-///         what counts exist today (the backlink list by target, an author's entries at a place) and which do not
-///         (the all-authors lists of a place).
+///         This suite puts on record:
+///         - the vectors (`test/vectors/folder-marks.json`) against `Keys` and `EfsTopics`;
+///         - a walk written and listed at every level, the root (`/`) included; an earlier lens author's "not this"
+///           hiding a mark and a release showing it again; the pinned bit;
+///         - the walk's read: the author's raw heads. A released level is re-marked expecting its real revision, and
+///           the same BIND expecting revision 0 (what a lens read would give) is refused `E_CAS`; the author's own
+///           "not this" is left alone and undone only by the author's BIND;
+///         - what the release admits that a reader must ignore (a path that is no child, a made-up parent, a role
+///           that is not the target), with the reader's check; what it refuses at the root (a tag, code 9; a named
+///           entry, code 2);
+///         - the counts that exist today (the backlink list by target, an author's live entries at a place for named
+///           entries, tags and marks, which a "not this" does not raise) and the lists that do not (the all-authors
+///           lists of a place);
+///         - cost: each mark statement against the same statement at PROPERTY (the gas model's rows for marks).
 ///         The first lasting release adds laws that refuse the junk admitted here; the tests named `current_release`
 ///         change with it.
 contract FolderMarksTest is TopicReadersBase {
@@ -131,9 +141,9 @@ contract FolderMarksTest is TopicReadersBase {
         tt.word = vm.parseJsonBytes32(json, '.typeIds["topic-word/1"]');
         tt.topic = vm.parseJsonBytes32(json, '.typeIds["topic/1"]');
         assertEq(vm.parseJsonBytes32(json, ".purpose.id"), SUBFOLDER, "the purpose word");
-        assertEq(vm.parseJsonBytes32(json, ".root.id"), ROOT, "the root place");
+        assertEq(vm.parseJsonBytes32(json, ".root.id"), ROOT, "the root");
         // the root is no home (an address-shaped word) and no zero subject
-        assertTrue(uint256(ROOT) >> 160 != 0, "the root place is not address-shaped");
+        assertTrue(uint256(ROOT) >> 160 != 0, "the root is not address-shaped");
         assertEq(vm.parseJsonUint(json, ".number.pinnedBit"), PINNED, "the pinned bit");
 
         string[6] memory paths = ["humanode", "humanode/projects", "a", "a/b", "a/b/c", "a/b/c/d"];
@@ -223,7 +233,7 @@ contract FolderMarksTest is TopicReadersBase {
         assertEq(yes, 2, "two of the cases are children");
     }
 
-    /// The place of a path given as words joined by '/': the root place for the empty path.
+    /// The place of a path given as words joined by '/': the root for the empty path.
     function _placeOf(EfsTopics.Types memory tt, string memory path)
         internal
         pure
@@ -340,9 +350,9 @@ contract FolderMarksTest is TopicReadersBase {
         assertEq(_list(_lens1(bob), nowhere).rows.length, 1, "a mark at no place is listed too");
     }
 
-    /// The tag law does not reach a mark: a TAG at the root place is refused (no root place in the release, code 9
+    /// The tag law does not reach a mark: a TAG at the root is refused (the release has no root, code 9
     /// through the index), a mark there is admitted.
-    function test_current_release_has_no_root_place_for_tags() public {
+    function test_current_release_refuses_a_tag_at_the_root() public {
         Action[] memory t = _one(EfsTopics.tag(ROOT, a, 0, 0));
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -412,5 +422,228 @@ contract FolderMarksTest is TopicReadersBase {
         (,, count, live) = lookup.entryCount(_pid(bob), SUBFOLDER, abc, false, _unbound());
         assertEq(count, 1, "the entry stays");
         assertEq(live, 0, "and no longer stands");
+    }
+
+    // ---- the walk reads raw heads -----------------------------------------------------------------------------------
+
+    /// The author's own heads over the chain of /a/b/c/d/, the folder first: the raw rows (state and revision), which
+    /// is what the walk on save decides from (docs/design/folder-marks.md 7.2).
+    function _chainHeads(address who) internal view returns (Head[] memory hs) {
+        bytes32[4] memory parents = [abc, ab, a, ROOT];
+        bytes32[4] memory children = [abcd, abc, ab, a];
+        bytes32[] memory keys = new bytes32[](4);
+        for (uint256 i; i < 4; ++i) {
+            keys[i] = Keys.binding(_pid(who), Keys.position(SUBFOLDER, parents[i], children[i]));
+        }
+        (hs,) = views.heads(address(r.ledger), keys);
+    }
+
+    /// The walk on a save at /a/b/c/d/, from the author's raw heads: a BIND of strength 0 at every level whose head
+    /// was never set (state 0) or is released (state 3), expecting the head's revision; nothing where the head is
+    /// yes (1) or the author's own "not this" (2).
+    function _walkFrom(Head[] memory hs) internal view returns (Action[] memory w) {
+        bytes32[4] memory parents = [abc, ab, a, ROOT];
+        bytes32[4] memory children = [abcd, abc, ab, a];
+        uint256 n;
+        for (uint256 i; i < 4; ++i) {
+            if (hs[i].state == 0 || hs[i].state == 3) ++n;
+        }
+        w = new Action[](n);
+        uint256 k;
+        for (uint256 i; i < 4; ++i) {
+            if (hs[i].state == 0 || hs[i].state == 3) {
+                w[k++] = EfsFiles.bindWithStrength(
+                    SUBFOLDER, parents[i], children[i], children[i], hs[i].revision, 0
+                );
+            }
+        }
+    }
+
+    /// A save after a release. The lens reader passes over a RELEASED head as it does one never set and gives no
+    /// revision, so a walk that read it there would expect revision 0 and the whole save would revert `E_CAS`. The
+    /// walk reads the raw heads: the released level is re-marked expecting its real revision, the other levels are
+    /// left alone.
+    function test_the_walk_re_marks_a_released_level_from_raw_heads() public {
+        _execAs(bob, _walkFrom(_chainHeads(bob)), new bytes[](4));
+        _act(bob, EfsFiles.release(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
+        assertEq(_list(_lens1(bob), a).rows.length, 0, "released: /a/b no longer shows in /a");
+
+        // through the lens the released head reads as nothing said, with no revision
+        Selection memory viaLens = _resolve(_lens1(bob), a, ab);
+        assertEq(uint8(viaLens.status), uint8(Status.ABSENT_PROVEN), "the lens passes over it");
+        // the raw head says released, at a revision above zero
+        Head[] memory hs = _chainHeads(bob);
+        assertEq(hs[2].state, 3, "RELEASED");
+        assertEq(hs[2].revision, 2, "after a yes and a release");
+        assertEq(hs[0].state, 1, "the other levels still stand");
+        assertEq(hs[1].state, 1);
+        assertEq(hs[3].state, 1);
+
+        // the walk as a lens read would write it: expected revision 0, refused
+        Action[] memory wrong = _one(_mark(a, ab, 0));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_CAS.selector,
+                Keys.binding(_pid(bob), Keys.position(SUBFOLDER, a, ab)),
+                uint64(0),
+                uint64(2)
+            )
+        );
+        this.execFor(bob, wrong);
+
+        // the walk from raw heads: one BIND, at the released level, expecting revision 2
+        Action[] memory w = _walkFrom(hs);
+        assertEq(w.length, 1, "one level to re-mark");
+        assertEq(w[0].subject, a);
+        assertEq(w[0].role, ab);
+        assertEq(w[0].expectedRevision, 2);
+        _execAs(bob, w, new bytes[](1));
+        _assertRow(_list(_lens1(bob), a), 0, ab, bob, 0);
+        assertEq(_walkFrom(_chainHeads(bob)).length, 0, "nothing left to mark");
+    }
+
+    /// The author's own "not this" is not the walk's to undo: the walk writes nothing at that level. Showing the
+    /// folder again is the author's BIND at the same position, expecting the head's revision.
+    function test_showing_again_after_the_authors_own_not_this() public {
+        _execAs(carol, _walkFrom(_chainHeads(carol)), new bytes[](4));
+        _act(carol, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(carol, SUBFOLDER, a, ab)));
+        assertEq(_list(_lens1(carol), a).rows.length, 0, "hidden for her own readers");
+        Head[] memory hs = _chainHeads(carol);
+        assertEq(hs[2].state, 2, "MASKED");
+        assertEq(_walkFrom(hs).length, 0, "the walk leaves her not-this alone");
+
+        _act(carol, EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, hs[2].revision, PINNED));
+        _assertRow(_list(_lens1(carol), a), 0, ab, carol, PINNED);
+    }
+
+    // ---- the root today, and counts -------------------------------------------------------------------------------
+
+    /// A named entry at the root is refused today (code 2: the parent is no home, no directory record and no
+    /// registered path), as a tag there is (code 9). Only the mark is admitted, because nothing judges it.
+    function test_current_release_refuses_a_named_entry_at_the_root() public {
+        (Action[] memory fa, bytes[] memory fb,,) = EfsFiles.createFile(
+            ft, _pid(bob), ROOT, keccak256("folder-marks/root-file"), "hello.txt", "doc", true
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_INDEX_CALL.selector,
+                abi.encodeWithSelector(E_FILES_FINAL.selector, uint8(2), uint8(fa.length - 1))
+            )
+        );
+        this.execWith(bob, fa, fb);
+    }
+
+    function execWith(address who, Action[] calldata acts, bytes[] calldata bodies) external {
+        require(msg.sender == address(this));
+        _execAs(who, acts, bodies);
+    }
+
+    function _live(address who, bytes32 purpose, bytes32 place)
+        internal
+        view
+        returns (uint64 count, uint64 live)
+    {
+        Qualified memory q;
+        Coverage c;
+        (q, c, count, live) = lookup.entryCount(_pid(who), purpose, place, false, _unbound());
+        assertEq(uint8(q.status), uint8(Status.PRESENT), "count status");
+        assertEq(uint8(c), uint8(Coverage.COMPLETE), "count coverage");
+    }
+
+    /// The tag count of "data at a place", and what a "not this" does to a count: a lone "not this" adds an entry
+    /// and leaves `live` alone; a "not this" on the author's own yes lowers it. The same for marks.
+    function test_live_counts_tags_and_ignores_not_this() public {
+        bytes32[] memory xs = _things(2);
+        _act(bob, EfsTopics.tag(abcd, xs[0], 0, 0));
+        (uint64 count, uint64 live) = _live(bob, Purpose.TAG, abcd);
+        assertEq(count, 1, "one tag at /a/b/c/d");
+        assertEq(live, 1, "and it stands");
+        _act(bob, EfsFiles.loneNegative(Purpose.TAG, abcd, xs[1], 0));
+        (count, live) = _live(bob, Purpose.TAG, abcd);
+        assertEq(count, 2, "a lone not-this is an entry");
+        assertEq(live, 1, "and no data");
+        _act(bob, EfsFiles.unbind(Purpose.TAG, abcd, xs[0], _rev(bob, Purpose.TAG, abcd, xs[0])));
+        (count, live) = _live(bob, Purpose.TAG, abcd);
+        assertEq(live, 0, "a not-this on his own tag: nothing stands");
+
+        _act(bob, EfsFiles.loneNegative(SUBFOLDER, abc, abcd, 0));
+        (count, live) = _live(bob, SUBFOLDER, abc);
+        assertEq(count, 1, "a lone not-this mark is an entry");
+        assertEq(live, 0, "and no data");
+    }
+
+    // ---- cost -------------------------------------------------------------------------------------------------------
+
+    /// One statement of each kind at (purpose, /a, /a/b), measured from the same state with the accounts cooled:
+    /// 0 a first yes, 1 a change of number, 2 a "not this" on a yes, 3 a release of a yes, 4 a yes again after a
+    /// release, 5 a yes again after a "not this", 6 a lone "not this", 7 a yes after a lone "not this", 8 a release
+    /// of a lone "not this".
+    /// Returns the gas of the `execute` frame (no intrinsic gas and no calldata charge, which differs by the zero
+    /// bytes of the purpose word) and the kernel's index floor for the statement.
+    function _cost(bytes32 purpose, uint8 which) internal returns (uint256 gasUsed, uint32 floor) {
+        uint256 snap = vm.snapshotState();
+        bytes32 principal = _pid(carol);
+        if (which >= 1 && which <= 5) {
+            _act(carol, EfsFiles.bindWithStrength(purpose, a, ab, ab, 0, 0));
+        }
+        if (which == 4) _act(carol, EfsFiles.release(purpose, a, ab, 1));
+        if (which == 5) _act(carol, EfsFiles.unbind(purpose, a, ab, 1));
+        if (which >= 7) _act(carol, EfsFiles.loneNegative(purpose, a, ab, 0));
+        Action memory x;
+        if (which == 0) x = EfsFiles.bindWithStrength(purpose, a, ab, ab, 0, 0);
+        else if (which == 1) x = EfsFiles.bindWithStrength(purpose, a, ab, ab, 1, PINNED);
+        else if (which == 2) x = EfsFiles.unbind(purpose, a, ab, 1);
+        else if (which == 3) x = EfsFiles.release(purpose, a, ab, 1);
+        else if (which == 4 || which == 5) x = EfsFiles.bindWithStrength(purpose, a, ab, ab, 2, 0);
+        else if (which == 6) x = EfsFiles.loneNegative(purpose, a, ab, 0);
+        else if (which == 7) x = EfsFiles.bindWithStrength(purpose, a, ab, ab, 1, 0);
+        else x = EfsFiles.release(purpose, a, ab, 1);
+        Action[] memory acts = _one(x);
+        Native memory c;
+        (c.nonce,) = r.hot.nonceOf(principal);
+        c.expectedExecutionSet = r.hot.executionSet();
+        ILedgerCommitments ingress = ILedgerCommitments(r.hot.ingress());
+        c.expectedAcceptanceProfile = ingress.acceptanceProfileOf(address(r.ledger), acts);
+        uint32 reserve;
+        (floor, reserve,,) = ingress.indexFloor(address(r.ledger), acts);
+        floor += reserve;
+        _cool();
+        vm.prank(carol, carol);
+        r.ledger.execute(acts, new bytes[](1), c, "");
+        gasUsed = vm.lastFrameGas().gasTotalUsed;
+        vm.revertToState(snap);
+    }
+
+    /// A mark statement costs what the same statement costs at PROPERTY, another purpose nothing judges and no
+    /// all-authors list is kept for: the same kernel floor, and the same gas within 100 (measured: 12 gas apart, a
+    /// difference that follows the bytes of the purpose word and was not traced further), for each of the nine
+    /// statements. So the gas model's PROPERTY rows price marks on the current release
+    /// (docs/design/folder-marks.md section 8). The model has no row for a lone "not this" at PROPERTY; it costs less
+    /// than a first yes, which is the bound to plan with.
+    function test_a_mark_statement_costs_what_a_property_statement_costs() public {
+        string[9] memory names = [
+            "first yes",
+            "change of number",
+            "not this on a yes",
+            "release of a yes",
+            "yes again after a release",
+            "yes again after a not-this",
+            "lone not-this",
+            "yes after a lone not-this",
+            "release of a lone not-this"
+        ];
+        uint256[9] memory gasOf;
+        uint32[9] memory floorOf;
+        for (uint8 i; i < 9; ++i) {
+            (gasOf[i], floorOf[i]) = _cost(SUBFOLDER, i);
+            (uint256 g, uint32 f) = _cost(Purpose.PROPERTY, i);
+            emit log_named_uint(string.concat("mark ", names[i], " gas"), gasOf[i]);
+            emit log_named_uint(string.concat("mark ", names[i], " floor"), floorOf[i]);
+            assertApproxEqAbs(gasOf[i], g, 100, string.concat("gas as PROPERTY: ", names[i]));
+            assertEq(floorOf[i], f, string.concat("floor as PROPERTY: ", names[i]));
+        }
+        assertLt(gasOf[6], gasOf[0], "a lone not-this costs less than a first yes");
+        assertLe(floorOf[6], floorOf[0], "and its floor is no higher");
+        assertLt(gasOf[8], gasOf[3], "a release of a not-this costs less than a release of a yes");
     }
 }

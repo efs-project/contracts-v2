@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Folder-mark vectors (docs/design/folder-marks.md; `efs/vectors/folder-marks/1`): the SUBFOLDER purpose word, the root
-// place id, the number values, the ids and keys of sample marks (a root child, /humanode/projects, every level of
+// Folder-mark vectors (docs/design/folder-marks.md; `efs/vectors/folder-marks/1`): the SUBFOLDER purpose word, the
+// root's id, the number values, the ids and keys of sample marks (a root child, /humanode/projects, every level of
 // /a/b/c/d), the walk on a first save at /a/b/c/d as planner actions, and the reader's child check on real children and
 // on a path that is not a child. Computed here in JS (viem's ABI encoder and keccak256, the formulas of `Keys` and
 // `EfsTopics`); `test/readers/FolderMarks.t.sol` asserts every vector against `Keys` and `EfsTopics`, so the file
@@ -37,7 +37,7 @@ export function vectors() {
   const record = (typeId, body) => keccak256(enc(DOM.record, typeId, keccak256(body)));
   const wordPage = (word) => record(wordType, stringToHex(word));
   const child = (parent, word) => record(topicType, enc(parent, wordPage(word)));
-  /** The place of a path: the root place for no words, the word page for one, else the `topic/1` record. */
+  /** The place of a path: the root for no words, the word page for one (a top-level place), else the `topic/1` record. */
   const place = (words) => words.reduce((id, w, i) => (i === 0 ? wordPage(w) : child(id, w)), ROOT);
   const position = (subject, role) => keccak256(enc(DOM.position, SUBFOLDER, subject, role));
   // the sample author: the fixture declaration key's principal (a key account's principal is its address, left-padded)
@@ -98,12 +98,12 @@ export function vectors() {
 
   return {
     schema: "efs/vectors/folder-marks/1",
-    status: "proposed: the purpose word and the root place id are named in docs/design/folder-marks.md and are not part of any release yet",
+    status: "the working purpose word and the root's id of docs/design/folder-marks.md; neither is part of a release yet",
     generator: "tools/folder-mark-vectors.mjs (viem encodeAbiParameters + keccak256; not written by tools/release.mjs)",
     spec: "docs/design/folder-marks.md",
     typeIds: { "topic-word/1": wordType, "topic/1": topicType },
     purpose: { name: PURPOSE_NAME, id: SUBFOLDER },
-    root: { name: ROOT_NAME, id: ROOT, note: "keccak256 of the name; the place of the path with no words; the parent of every one-word path" },
+    root: { name: ROOT_NAME, id: ROOT, note: "keccak256 of the name; `/`, the place of the path with no words; the parent of every top-level place (a one-word path). No record leads to it: a writer or reader that climbs a path adds it after the top-level place" },
     ids: {
       mark: "position (SUBFOLDER, parent place, child place), target = the child place (target kind 1, a record)",
       position: "Keys.position(SUBFOLDER, parent, child) = keccak256(abi.encode(keccak256(\"efs/position/1\"), SUBFOLDER, parent, child))",
@@ -122,7 +122,7 @@ export function vectors() {
     },
     author,
     marks: samples,
-    walk: { for: "/a/b/c/d/", note: "one BIND per level whose head is UNSET or RELEASED, strength 0, in the save's own publication, after the path's registration", steps: walk },
+    walk: { for: "/a/b/c/d/", note: "one BIND per level whose head (the author's own, read raw with LedgerViews.heads, never through a lens reader) is never set or released; strength 0; expectedRevision = the head's revision (0 here: never set); in the save's own publication, after the path's registration", steps: walk },
     statements: [
       { label: "pin /a/b/c/d/ in /a/b/c/", action: action(KIND.BIND, deep.parent, deep.child, PINNED) },
       { label: "unpin it while the author still has data inside (a number change)", action: action(KIND.BIND, deep.parent, deep.child, 0) },
@@ -130,9 +130,22 @@ export function vectors() {
       { label: "not this: hide /a/b/c/d/ in /a/b/c/", action: action(KIND.UNBIND, deep.parent, deep.child, 0) },
       { label: "pin the top-level folder /a/ at the root", action: action(KIND.BIND, ROOT, place(["a"]), PINNED) },
     ],
+    pricing: {
+      note: "which gas-model row prices each mark statement on the current release: a mark costs what the same statement costs at PROPERTY (asserted by test/readers/FolderMarks.t.sol: the same kernel floor, the same gas within 100)",
+      rows: [
+        { statement: "a first yes (the walk, New folder)", headBefore: "never set", row: "bindPropertyFresh", first: true, honest: true },
+        { statement: "a change of number (pin, unpin)", headBefore: "yes", row: "bindPropertyRebind", first: false, honest: false, why: "the row is measured on a change of target; it over-prices a change of number by about 43k on prague" },
+        { statement: "not this on a yes", headBefore: "yes", row: "unbindProperty", first: false, honest: true },
+        { statement: "release of a yes (the cascade)", headBefore: "yes", row: "releaseProperty", first: false, honest: true },
+        { statement: "yes again after a release, or after a not-this that followed a yes", headBefore: "released or not-this, was yes once", row: "restoreProperty", first: false, honest: true },
+        { statement: "a first not-this", headBefore: "never set", row: "bindPropertyFresh", first: true, honest: false, why: "the model has no row for a first not-this at PROPERTY; this row's kernel floor is the same and its planned gas covers the measured cost" },
+        { statement: "yes after a first not-this", headBefore: "not-this, never yes", row: "bindPropertyAfterNo", first: false, honest: true },
+        { statement: "release of a first not-this", headBefore: "not-this, never yes", row: "releaseProperty", first: false, honest: true },
+      ],
+    },
     childCheck: {
       rule: "at the root: the role is a topic-word/1 record. Elsewhere: the role is a topic/1 record whose body word 0 is the parent. With the word known: role == place(parent path + word). Anything else is not a sub-folder and is ignored.",
-      note: "parentPath and rolePath are the words joined by '/'; an empty parentPath is the root place",
+      note: "parentPath and rolePath are the words joined by '/'; an empty parentPath is the root",
       cases: checks,
     },
     flat: {

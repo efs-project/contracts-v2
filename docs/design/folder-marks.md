@@ -3,12 +3,15 @@
 **Status (2026-12-10).** The integration owner ruled, reversibly by James: a folder mark is a statement of a purpose
 of its own. This document is the spec of that statement. Everything in it works on the current release with no
 contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMarks.t.sol) runs it, and
-[`test/vectors/folder-marks.json`](../../test/vectors/folder-marks.json) holds the ids for the SDK. The purpose word
-and the root place id are proposals until the integration owner confirms them. The laws and lists that a lasting
-Realm needs are in [first-lasting-release-plan.md](first-lasting-release-plan.md); none of them is built.
+[`test/vectors/folder-marks.json`](../../test/vectors/folder-marks.json) holds the ids for the SDK.
+
+- The purpose word `efs/purpose/subfolder/1` is the working word. James confirms the name.
+- The root's id is confirmed in form: a bare constant, the same on every chain, never registered.
+- The laws and lists that a lasting Realm needs are in
+  [first-lasting-release-plan.md](first-lasting-release-plan.md). None of them is built.
 
 How the choice was made (a tag at the parent, a named entry, or this) is not repeated here. The comparison and its
-independent review are with the integration owner.
+reviews are with the integration owner.
 
 ## In plain words
 
@@ -20,8 +23,17 @@ independent review are with the integration owner.
   inside it; a pinned folder shows even when empty; every folder shows only in the everyone view. The chain does not
   work out "has data inside". The client writes the marks: one when a person makes a folder, and one per level on a
   save, up to the root. This is what v1 settled on (ADR-0038), on v2's records.
-- **A mark costs about 0.63M gas at any depth** (2.23M on Glamsterdam). A first save into a new depth-5 folder adds
-  about 1.3M to 1.7M for its marks.
+- **A first mark costs about 0.63M gas at any depth** by the gas model (2.23M on Glamsterdam). A first save into a
+  new depth-5 folder adds about 1.3M to 1.7M for its marks.
+
+## Words used here
+
+- **The root** is `/`, the place above every one-word path. It is a constant (section 2).
+- **A top-level place** is a one-word path such as `/humanode/`. Its id is the page of its word.
+- Older text in this repository says "root place", "root-level topic" or "root word" for a top-level place
+  (`DESIGN.md` section 12.5, `Readers.sol`, `EfsTopics.sol`, `FilesFinalValidator.sol`). That wording predates the
+  root. This document never uses it for `/`. The plan lists the renames.
+- **A place** is the root, a top-level place, or a longer path (a `topic/1` record).
 
 ## 1. The statement
 
@@ -33,8 +45,7 @@ independent review are with the integration owner.
 | Target | the child place again (a record, target kind 1) |
 | Number | bit 0 says "pinned" (section 3) |
 
-- **A place** is the root place (section 2), the page of a word (a one-word path such as `/humanode/`), or a
-  `topic/1` record (a longer path). Ids are in `EfsTopics`: `wordPageId`, `childId`, `pathId`.
+- Ids are in `EfsTopics`: `wordPageId` (a top-level place), `childId` and `pathId` (a longer path).
 - **The position** is `Keys.position(SUBFOLDER, parent, child)`. Each author has one head there: never said, yes,
   "not this", or "I say nothing".
 - **Homes and created folders have no marks.** An address's home has no parent path. A created folder
@@ -44,21 +55,21 @@ independent review are with the integration owner.
 
 | Word | For | Against |
 |---|---|---|
-| `efs/purpose/subfolder/1` (my pick) | Says what a place's list of these holds: its sub-folders. Sits beside `folder`, the purpose of a place's named entries. | A place can be shown as something other than a folder (an album). `folder` already has that flaw. |
+| `efs/purpose/subfolder/1` (the working word) | Says what a place's list of these holds: its sub-folders. Sits beside `folder`, the purpose of a place's named entries. | A place can be shown as something other than a folder (an album). `folder` already has that flaw. |
 | `efs/purpose/shown/1` | Says what the author states. | Says nothing about what is shown, or where. |
 | `efs/purpose/child/1` | Short. | Child-ness is a fact of the ids, not what the author states. `files-child/1` already uses the word for something else. |
 
 Not `pin`: this repository uses "pin" for code hashes and SDK versions, and v1 used PIN for placing a file.
 
-## 2. The root place
+## 2. The root
 
 `ROOT = keccak256("efs/place/root/1")` =
 `0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4`
 
 - **It is derived from its name and nothing else**: no Type id, no Realm, no chain. A path's id does not depend on
   the chain, and neither does the place above every path.
-- **It is the parent of every one-word path.** A top-level folder `/humanode/` is marked at
-  (`SUBFOLDER`, `ROOT`, page of `humanode`).
+- **It is the parent of every top-level place.** `/humanode/` is marked at (`SUBFOLDER`, `ROOT`, page of
+  `humanode`).
 - **It needs no registration.** It is a constant, so it always exists.
 - **It cannot be mistaken for anything else.** Its top 96 bits are not zero, so it is not an address's home (the
   test asserts it). A record id and a created subject's id are hashes of longer, differently shaped input.
@@ -70,8 +81,12 @@ Not `pin`: this repository uses "pin" for code hashes and SDK versions, and v1 u
   plan.
 - **Registration means nothing at the root.** Every word ever used has a page, so `tesla` has one because
   `/cars/tesla/` exists. Only a mark says a word is a top-level folder.
+- **No walk up a path reaches the root.** A path's records end at its first word: `RealmIndex._walk` and every
+  reader that climbs a path stop at the top-level place. So every read that should include `/` adds the root
+  itself, as one more level after the top-level place. That covers the walk on save (section 7.2), a setting
+  resolved nearest folder first, and a breadcrumb.
 - **Today** a mark at the root is admitted, because nothing judges marks. A tag at the root and a named file at the
-  root are refused: the release has no root place (codes 9 and 2). The plan gives files and marks the same root id.
+  root are refused (codes 9 and 2; both tested). The plan gives files and marks the same root id.
 
 ## 3. The number
 
@@ -89,6 +104,8 @@ A BIND carries a strength from 0 to 65,535, and the number is the strength. An U
 - **A reader shows a mark whatever its strength.** It reads bit 0 and ignores the rest, so a later meaning for
   another bit never hides old marks.
 - **A writer that changes the number changes bit 0 only** and carries the other bits over as it found them.
+- **Only a mark whose strength is exactly 0 is the walk's to take back.** A mark with any other strength was made
+  by a person, or by a client that knows a bit this one does not. The cascade leaves it (section 7.5).
 - **Why one bit and not a second for "has data inside".** Whether the author has data inside is a fact the chain
   already holds (section 7.1). A stored copy would go stale the first time another client removed a file.
 - **Why it must be set from the first mark.** If every mark were written 0, a folder made on purpose and a folder
@@ -102,7 +119,8 @@ A BIND carries a strength from 0 to 65,535, and the number is the strength. An U
 - **"I say nothing" is a RELEASE.** The lens then falls through to the next author.
 - **An author takes back their own mark with a RELEASE, never an UNBIND.** Released, the folder still shows when a
   later lens author marks it. Masked, it would not.
-- **Showing again** is a BIND at the same position, with the head's revision as the expected revision.
+- **Showing again** is a BIND at the same position. It expects the revision of the author's own head, read raw
+  (section 7.1). A lens read gives no revision for a released head.
 - Every change is one admission with its own history entry, as for any statement.
 
 ## 5. What every reader checks
@@ -144,9 +162,9 @@ extra, because a reader reads the child's record anyway to show its name.
 - The all-authors lists of a place are not kept for marks.
 - **At the root there is no good source today.** The only public list is every word ever registered.
 
-**With the lists of the first lasting release:** the marks at one parent across all authors, and for each (parent,
-child) an exact count of who says yes now. The everyone view then shows the folders somebody marks, with the count,
-unless a lens author says "not this".
+**With the lists of the first lasting release** (ruled: the same two lists as named entries): the marks at one
+parent across all authors, and for each (parent, child) an exact count of who says yes now. The everyone view then
+shows the folders somebody marks, with the count, unless a lens author says "not this".
 
 ## 7. The rules the SDK implements
 
@@ -155,51 +173,89 @@ on another writer having followed them.
 
 ### 7.1 Definitions
 
-- **parent(X)** of a path X: the path one word shorter, or the root place when X has one word.
-- **The chain of X**: the positions (parent(X), X), (parent(parent(X)), parent(X)) and so on, ending at
-  (`ROOT`, the first word).
+- **parent(X)** of a path X: the path one word shorter, or the root when X is a top-level place.
+- **The chain of X**: the positions (parent(X), X), (parent(parent(X)), parent(X)) and so on. The last one is
+  (`ROOT`, the top-level place). The writer adds it; no record leads there.
+- **The author's own head** at a position is read raw: `LedgerViews.heads(ledger, keys)` with
+  `key = Keys.binding(author, position)`. It gives the state (0 never set, 1 yes, 2 "not this", 3 released), the
+  revision and the strength. A state above 3 is unknown to this spec: stop and write nothing.
+  - One call takes at most `limits.maxReadIds` keys (64 today; read the limit, do not assume it). A longer chain is
+    read in several calls.
+  - **Never read the author's own head through a lens reader.** `LensReader.resolveManyAt` passes over a released
+    head as it does one never set and gives no revision. A BIND written from that read expects revision 0, and the
+    kernel refuses the whole publication (`E_CAS`). Tested:
+    `test_the_walk_re_marks_a_released_level_from_raw_heads`.
 - **The author has data at X** when at least one of the author's own lists at X has a live entry:
   named entries (`FOLDER`), tags (`TAG`), marks (`SUBFOLDER`). Each is one count:
-  `TopicLookupReader.entryCount(author, purpose, X, false, basis)`, field `live`. A folder deep inside counts through
-  the mark of the level in between, so the test is local to X.
+  `TopicLookupReader.entryCount(author, purpose, X, false, basis)`, field `live`.
+  - `live` counts yes heads only. A "not this" and a released entry are entries and are not data (tested).
+  - A folder deep inside counts through the mark of the level in between, so the test is local to X.
+  - **A count is usable only when its status is PRESENT and its coverage is COMPLETE.** Anything else means
+    "unknown", and unknown is treated as "has data".
+  - Whether a tag counts as data inside is with James. Until he answers, it does.
 
 ### 7.2 The walk on save
 
 When a publication puts the author's data at a path P (a named entry at P, or a tag at P):
 
-1. Read the author's own head at every position of P's chain, in one call (`LensReader.resolveManyAt` with the
-   author as the only lens entry).
-2. Never said, or released: add a BIND of strength 0, with the head's revision as expected.
+1. Read the author's own head at every position of P's chain, the root's included, raw and in batches (7.1).
+2. Never set, or released: add a BIND of strength 0, expecting the head's revision.
 3. Yes already: add nothing, whatever its number.
 4. "Not this" by the author: add nothing, and tell the caller which level is hidden. Only the person may unhide.
 5. Put the marks in the save's own publication, after the path's registration.
+6. When the marks and the save do not fit one publication, the marks go first, from the top level down, and the
+   data last. A run that stops halfway then leaves marked folders with nothing in them yet, never data in a folder
+   that does not show.
 
-The walk does not stop at the first level that is already marked. All levels come from one read, and a level above
-may be missing even when a level below is present.
+The walk does not stop at the first level that is already marked. A level above may be missing even when a level
+below is present.
+
+**The walk also repairs.** A client that finds the author's own live data at a place whose chain has an unmarked
+level (never set, or released) runs the walk for that place. It need not wait for a save.
 
 ### 7.3 New folder
 
 1. Register the path's missing records, earlier in the same publication.
 2. BIND the mark (parent(X), X) with bit 0 set. If the author's mark is there with bit 0 clear, this is a change of
-   number.
+   number: the other bits are carried over.
 3. Run the walk for the levels above X.
 
 ### 7.4 Unpin
 
-- The author has data at X: BIND with bit 0 cleared (a change of number). The folder stays shown.
-- Otherwise: RELEASE, then run the cascade from parent(X).
+Let `s` be the mark's strength with bit 0 cleared.
+
+- The author has data at X, or `s` is not 0: BIND with strength `s` (a change of number). The folder stays shown.
+- Otherwise (`s` is 0 and the author has no data at X): RELEASE, then run the cascade from parent(X).
 
 ### 7.5 The cascade when data is removed
 
 When a publication makes one of the author's statements at a path P stop standing (a named entry or tag removed or
-moved away), then, counting the publication's own actions:
+moved away), the same publication carries the cascade:
 
 1. X = P.
-2. X is the root, or the author still has data at X: stop.
-3. The author's mark (parent(X), X) is yes with bit 0 clear: RELEASE it, set X = parent(X), go to 2.
-4. Anything else (pinned, hidden, or no mark): stop.
+2. X is the root, or the author has data at X (7.1, counting this publication's own actions): stop.
+3. The author's mark (parent(X), X) is yes with strength exactly 0: add a RELEASE expecting its revision, set
+   X = parent(X), go to 2.
+4. Anything else (any other strength, hidden, released, never set, or a state this spec does not know): stop.
+
+Rules on the reads:
+
+- The counts and heads are read at the latest admission, immediately before the publication is built. Never from an
+  older cached basis.
+- A count that is not PRESENT and COMPLETE stops the cascade (7.1): never release on unknown.
+- The releases ride in the same publication as the removal. A cascade is never sent on its own later, from counts
+  read earlier.
 
 So an emptied folder nobody pinned stops showing for that author, level by level, and a pinned one stays.
+
+**What can still go wrong, and what it costs.** The RELEASE is guarded by the mark's own revision, not by the
+counts. One author with two clients: client 1 saves a new file into `/a/b/` (the mark is already yes, so it writes
+none) in the moment between client 2's reads and client 2's publication, which removes the last old file and
+releases the mark of `/a/b/`. Both are admitted. The new file then sits in a folder that does not show for its own
+author. Nothing on the chain can refuse this today. The damage is one missing mark: no data is lost, the file is
+still reachable by its path, and the author's next save at or below that folder, or any client that runs the
+repair in 7.2, restores it. The rules above keep the window as short as the time between a client's reads and its
+publication.
 
 ### 7.6 Removing a folder
 
@@ -207,9 +263,10 @@ Two different acts. The client names them differently.
 
 - **Hide it:** UNBIND (parent(X), X). Nothing inside is touched. A RELEASE takes it back.
 - **Remove what is mine in it:** release the author's own entries, tags and marks inside X, deepest first, found
-  through the author's own lists. Release the author's mark of X **last**, pinned or not. Then run the cascade from
-  parent(X). It may take several publications. Because X's own mark goes last, a run that stops halfway leaves X
-  shown with what remains, never data inside a folder that no longer shows.
+  through the author's own lists. Release the author's mark of X **last**, whatever its strength: this is the
+  person's own act. Then run the cascade from parent(X). It may take several publications. Because X's own mark
+  goes last, a run that stops halfway leaves X shown with what remains, never data inside a folder that no longer
+  shows.
 - Neither touches another author's statements.
 
 ### 7.7 Order inside a publication
@@ -217,30 +274,68 @@ Two different acts. The client names them differently.
 Registrations first, then the statements. The first lasting release will refuse a mark whose child was not
 registered strictly before it, as a tag's topic is refused today.
 
-## 8. Cost
+## 8. Cost on the current release
 
-From the gas model; a mark is priced with the constant `bindPropertyFresh`, which it matches exactly on the current
-release (690,206 gas both, measured in one harness).
+**A mark statement costs what the same statement costs at `PROPERTY`.** Both are purposes nothing judges and no
+all-authors list is kept for. `test_a_mark_statement_costs_what_a_property_statement_costs` asserts it for each
+statement below: the same kernel floor, and the same gas within 100 (measured 12 apart). So the SDK prices a mark
+with the gas model's `PROPERTY` rows. The vectors carry this table (`pricing`).
 
-| | Today | Glamsterdam, all gas |
+| Statement | The author's head before | Planner row | Model, prague | Measured, prague |
+|---|---|---|---:|---:|
+| A first yes (the walk, New folder) | never set | `bindPropertyFresh`, `first: true` | 630,027 | 706,726 |
+| A change of number (pin, unpin) | yes | `bindPropertyRebind` | 481,357 | 438,554 |
+| "Not this" on a yes | yes | `unbindProperty` | 428,997 | 428,465 |
+| Release of a yes (the cascade) | yes | `releaseProperty` | 427,763 | 427,195 |
+| Yes again (after a release, or after a "not this" that followed a yes) | released or "not this", was yes once | `restoreProperty` | 460,437 | 456,940 |
+| A first "not this" | never set | **no row**: use `bindPropertyFresh`, `first: true` | 630,027 | 640,139 |
+| Yes after a first "not this" | "not this", never yes | `bindPropertyAfterNo` | 494,610 | 488,740 |
+| Release of a first "not this" | "not this", never yes | `releaseProperty` | 427,763 | 409,856 |
+
+- "Model" is the planner's execution gas for a publication of that one statement
+  (`tools/gas-plan.mjs` over `gas/model.json`; later statements with one entry at the place). "Measured" is the
+  `execute` frame's gas in the test, every account cooled. The test logs it and does not assert the figure. The
+  first-statement rows' author had never written before.
+- **Two statements have no honest row today.**
+  - **A change of number.** `bindPropertyRebind` is measured on a change of target, which a change of number is
+    not. It over-prices by about 43k. Safe to use; the refit adds a row.
+  - **A first "not this".** No `PROPERTY` row exists. `bindPropertyFresh` is the row to use: the kernel floor is
+    the same (asserted), and the planned gas of 843,396 covers the measured 640,139.
+- **First statements run above the model.** The first yes measures 11% above the model's execution gas and the
+  first "not this" 1.6% above; every later statement is within 1% or below. The planner's planned gas (843,396 for
+  a first yes) covers both. The refit owes the explanation (the plan, item 5).
+- On Glamsterdam and Shanghai the same rows apply. By the model a first yes is 2.23M all gas on Glamsterdam and
+  0.66M on the Shanghai target.
+
+| Walks, by the model | Today | Glamsterdam, all gas |
 |---|---:|---:|
-| One first mark alone, any depth | 0.63M | 2.23M |
-| Four marks added to a save (a file in a depth-4 folder, nothing marked) | 1.34M | 5.32M |
-| Five marks alone | 1.95M | 7.45M |
+| Four first marks added to a save (a file in a depth-4 folder, nothing marked) | 1.34M | 5.32M |
+| Five first marks alone | 1.95M | 7.45M |
 
 With the all-authors lists of the first lasting release a first mark costs more: about 80k today and about 330k
-on Glamsterdam, if it keeps the same two lists as a named entry (the plan, item 3; to be measured).
+on Glamsterdam (a named entry's figures; to be measured).
 
 ## 9. Not decided
 
-- **The purpose word and the root place id**: proposed here; the integration owner confirms.
+- **The name of the purpose word**: James confirms. The working word is `efs/purpose/subfolder/1`.
+- **Whether a tag at a place counts as data inside it** (tag a photo "cats" and `/cats/` shows as a folder in your
+  view): with James. Here it does.
 - **Whether a setting at a place counts as data inside it.** Here it does not.
+- **Whether a reader should hide a strength-0 mark whose author has no data at the child.** The stated meaning of
+  0 is "shown while the author has data inside", and a walk that stopped halfway (7.2 rule 6) or a missed cascade
+  leaves such marks. It needs no chain change. It costs a reader three counts per strength-0 row, for the author
+  who decided the row. It does not catch a chain of stale marks: each stale mark is live data at the level above
+  it, so only the deepest one fails the test. Catching the rest means walking down to the bottom of every row.
 - **Lists of "this place and below" for marks** (an author's whole folder tree in one list). They would cost about
   35k per level on every first mark. They can only be decided at genesis. The plan recommends against.
-- **Whether a law should refuse the reserved bits of the number.** The plan recommends against.
 - **Aliases.** A mark does not follow `same` between two places: a child's id fixes its parent.
 - **A mark that names a path which is not a child.** Readers ignore it today. Whether it should ever mean a
   shortcut is open, and the first lasting release refuses it.
 - **The order of sub-folders** beyond "by name".
 - **The gateway's folder listing** for a shared path.
-- **For James:** whether top-level names are ever reserved for other data; whether tags are allowed at the root.
+- **For James:** what may sit at the root, and whether top-level names are ever kept for other data (the plan,
+  item 1).
+
+Decided since the first draft (integration owner, reversible by James): the root's id is a bare constant; the
+first lasting release keeps the same two all-authors lists for marks as for named entries; its law does not judge
+the number.

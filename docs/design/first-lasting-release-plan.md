@@ -7,7 +7,7 @@ unchanged by it.
 ## The answer first
 
 - **Six items change the laws or the lists of a Realm, so they ship together, in the release that creates the first
-  lasting Realm.** They are: a root place, the mark laws, the mark lists, the name characters, the gas refit, and the
+  lasting Realm.** They are: the root, the mark laws, the mark lists, the name characters, the gas refit, and the
   small items already owed.
 - **Two design notes await James** (posting keys and copied authorship; Type versions and families). They gate the
   freeze. Whether they also gate the first lasting Realm is his decision.
@@ -20,9 +20,12 @@ unchanged by it.
 Sizes: **S** is one or two source files and their tests. **M** is several files, a reader or vectors, and a
 gas-model row. **L** needs a design round before code.
 
-## 1. A root place (M)
+Ruled by the integration owner on 2026-12-10, reversible by James: the root's id is a bare constant; marks keep the
+same two all-authors lists as named entries (item 3, option A); the mark law does not judge the number.
 
-The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs/place/root/1")`.
+## 1. The root (M)
+
+The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs/place/root/1")`, the place `/`.
 
 **What changes**
 
@@ -30,22 +33,50 @@ The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs
 - The files law, code 2: a named entry's parent may be `ROOT`. This is James's ruling of 2026-12-08, "Files may
   sit at the root".
 - The mark laws accept `ROOT` as a parent (item 2).
+- **No walk up a path reaches the root**, in the index or in any reader: a path's records end at its first word.
+  That stays. Each read that should include `/` adds it as one more level: the walk on save, a setting resolved
+  nearest folder first, a breadcrumb. The readers that resolve settings get a test that `/` is the last level.
 - Lists of "this place and below" do not get a root level. Every tag in the Realm is below the root, so every tag
   would pay for one more entry and nobody could page the result.
 - The gateway does not serve shared paths today (it answers 501 for them). Serving `/` and shared paths, with
   named entries as files and marks as folders, is a piece of work of its own (M) that this item makes possible.
 - The gas model: no new row. A named entry at the root prices as one at a path.
 
+**What may sit at the root**
+
+| Statement at `/` | Today | Recommended | Who decides |
+|---|---|---|---|
+| A named entry (a file) | refused, code 2 | yes | James ruled yes, 2026-12-08 |
+| A mark (a top-level folder) | admitted, unjudged | yes | integration owner: yes |
+| A setting (a `PROPERTY` whose subject is the root) | admitted, unjudged | yes. James ruled settings nearest folder first, and `/` is the last folder | integration owner: yes |
+| A tag | refused, code 9 | no. It would mean "this thing is about everything". Refusing costs nothing and can be relaxed in a later Realm | James |
+
+**The renames.** "Root" today names a top-level place in comments and documents. After this item "the root" means
+`/` only, and a one-word path is "a top-level place".
+
+- Comments only, no bytes of any id: `src/lib/EfsTopics.sol` (lines 9, 53, 106, 214), `src/index/RealmIndex.sol`
+  (583, "a root word"), `src/profiles/FilesFinalValidator.sol` (84 to 86), `src/interfaces/Readers.sol` (255, 433),
+  `src/readers/TopicLookupReader.sol` (67, 344, "root row"), `src/profiles/TopicWordRule.sol` (9),
+  `src/profiles/TopicProfile.sol` (12, 145), `src/profiles/TopicTypes.sol` (110).
+- Documents: `docs/DESIGN.md` section 12.5 (lines 1453, 1536, 1547, 1600, 1601) and `docs/TAG-DESIGN.md`
+  (56, 86, 401).
+- **One rename moves an id.** The description of `topic-word/1` reads "a word's page and the root-level topic
+  /<word>" (`src/profiles/TopicTypes.sol` line 63 and `tools/deploy-plan.mjs`). A Type's description is inside its
+  id. Changing it gives `topic-word/1` a new id, and with it `topic/1` and every path id. It is free only in a
+  release that creates a new Realm, which this one is. Decide it with the release: reword, or keep the old wording
+  in that one string.
+- Not renamed: `files-root/1` (a file's root record), `EfsFiles.rootSeed` and the gateway's `ROOT_DIRECTORY`
+  (the seed folder, decision 1 below).
+
 **Decisions**
 
 1. **One root or two (James).** Today each Realm is seeded with its own root folder, a created folder whose id
    holds the seeder's address and a salt. The gateway and the deployment record point at it. With `ROOT`, `/` is one
    place with one id on every chain. My recommendation: `ROOT` is `/`. The seeded folder is no longer created, and
-   the gateway's `ROOT_DIRECTORY` setting and the deployment record's `root` go away. The alternative keeps the seeded
-   folder as `/` and leaves shared paths with no root. Then a top-level folder cannot be marked, and the root's id
-   differs per chain.
-2. **Tags at the root (James).** Recommend no. A tag at the root would mean "this thing is about everything".
-   Refusing it costs nothing and can be relaxed in a later Realm.
+   the gateway's `ROOT_DIRECTORY` setting and the deployment record's `root` go away. The alternative keeps the
+   seeded folder as `/` and leaves shared paths with nothing above them. Then a top-level folder cannot be marked,
+   and the root's id differs per chain.
+2. **Tags at the root (James).** Recommend no (the table above).
 3. **Top-level names kept for other data (James's own open point, 2026-12-08).** Nothing in this plan reserves a
    name. If `/addresses/`, `/ens/` or `/blocks/` are ever to show other data, the list of reserved words belongs in
    the word rule before the first lasting Realm, or those names can be taken first by anyone.
@@ -64,23 +95,26 @@ New codes in `FilesFinalValidator`, for purpose `SUBFOLDER`. Codes 1 to 16 are i
   yes.
 - A position never changes, so 17 and 18 are checked once per author and position. A later re-bind pays for code
   19 only.
+- Code 17 is implied by code 18 everywhere but at the root (a `topic/1` child's parent is registered before it).
+  It is kept as a code of its own so a refusal names the reason.
 - Cost: two record reads on a first statement, a few thousand gas. No new storage.
 - Tests: each code refused and admitted, live and from history, in the style of `HeadLaw.t.sol`. The
   `current_release` tests of `FolderMarks.t.sol` flip from "admitted" to "refused".
 - The SDK's reader checks stay (folder-marks.md section 5). A reader may be pointed at a Realm without the laws.
+- **The law does not judge the number** (ruled). A law that refused the reserved bits would have to be replaced, in
+  a new Realm, to give any bit a meaning later. Unjudged, the bits stay usable; the spec makes readers ignore them
+  and writers carry them over.
 
-**Decision (integration owner):** the law does not judge the number. Recommended. A law that refused the reserved
-bits would have to be replaced, in a new Realm, to give any bit a meaning later. Leaving the bits unjudged keeps
-them usable; the spec already makes readers ignore them.
-
-## 3. The mark lists at genesis (S for my pick, M for the alternative)
+## 3. The mark lists at genesis (S)
 
 Kept for marks today, as for every purpose: each author's own list at a place, the history of each head, and the
 backlink list by (purpose, target). Not kept: the two all-authors lists of a place.
 
+**Ruled: option A.**
+
 | Option | What a first mark also writes | Cost per first mark | What the everyone view gets |
 |---|---|---|---|
-| **A (my pick): the same two lists as named entries** | `place` and `position-authors` | about +80k today, about +330k on Glamsterdam (a named entry's figures; to be measured) | Marked children of a place, in order, with an exact count of who says yes. The existing readers, with one purpose gate widened. |
+| **A (ruled): the same two lists as named entries** | `place` and `position-authors` | about +80k today, about +330k on Glamsterdam (a named entry's figures; to be measured) | Marked children of a place, in order, with an exact count of who says yes. The existing readers, with one purpose gate widened. |
 | B: `place` only | `place`, with a filing rule of its own | roughly half of A (one list, not two; to be measured) | The same list. The count comes from the backlink list, which is exact only because code 18 holds. |
 | C: none | nothing | 0 | Below the root: every registered child plus the backlink count. At the root: nothing usable. |
 
@@ -99,20 +133,20 @@ backlink list by (purpose, target). Not kept: the two all-authors lists of a pla
 - Also in this item: `TopicEveryoneReader` accepts the purpose for an exact place; a gas-model row for a first mark;
   the vectors.
 
-**Decision (integration owner, before genesis):** A, B or C.
-
 ## 4. The name characters (S to build, a decision first)
 
 - Refused today by `files-name/3`: `/ \ # ? % < > " | : * ;`, a trailing `.`, and the `~efs` prefix.
 - The integration owner's reading of James's link ruling (2026-12-08) adds `@ $ ! = ( ) [ ] ' , & +` and a leading
   `~`, so every character a link reserves stays free as a delimiter. James marked the list "to be revisited before
   the freeze".
-- A change is a new name Type (`files-name/4`): a new Type id, so new ids for every name, and a new validator
-  pin. Topic words (`topic-word/1`) need the same decision, because a folder at a shared path is named by its word.
+- **Folder words already refuse all of these.** A word (`topic-word/1`) allows only `a` to `z`, `0` to `9`, `-`,
+  `_` and `.` of ASCII (ruled 2026-11-26; QUESTIONS-FOR-JAMES 51). So the open list is about file names only. A
+  folder's display name with capitals or spaces is a label, not its word.
+- A change is a new name Type (`files-name/4`): a new Type id, so new ids for every name, and a new validator pin.
 - Build: the rule, its vectors, the SDK's copy of the grammar.
 
-**Decisions (James):** the final refused list; whether words and names share one list (recommend yes); what a
-person sees when a name they type is refused (the ruling says a plain id plus a display name).
+**Decisions (James):** the final refused list for file names; what a person sees when a name they type is refused
+(the ruling says a plain id plus a display name).
 
 ## 5. The gas refit (L)
 
@@ -122,11 +156,17 @@ checked on a chain, and `kernelTail`.
 
 Added by this work:
 
-- **A lone statement measures 6 to 12% above the model.** One tag alone: 789,228 gas measured in the repository's
-  harness against 705,775 modelled. The client's live run of one mark was about 60k above the model and inside the
-  planned gas. Not explained yet. The refit must explain it or add a term.
-- A row for a first mark with the lists of item 3.
-- A row for the cascade's release.
+- **First statements measure above the model; later statements do not.** For a mark (priced as a `PROPERTY`
+  statement) a first yes measures 706,726 against a modelled 630,027 (11% above), and a first "not this" 640,139
+  against 630,027. Every later statement is within 1% or below the model (folder-marks.md section 8). A lone tag
+  shows the same gap (789,228 against 705,775). So the missing term is in what a first statement does, not in the
+  publication's fixed part. The planned gas covers it today. The refit must explain it or add a term.
+- **Rows that do not exist:** a change of number at `PROPERTY` (the re-bind row over-prices it by about 43k), and a
+  first "not this" at `PROPERTY`. Marks need both, under their own purpose once item 3 gives them lists.
+- A row for a first mark with the lists of item 3, and for the cascade's release.
+- **`LensReader.list` has no row** (found by the SDK dev). Its cost per entry grows with the lens. Their figures on
+  the fixture: about 74k per entry at 1 author, 163k at 8, 566k at 32, 1.26M at 64. They ask for
+  `reads.recommended` per lens size. These figures are theirs; the refit measures its own.
 
 No decision needed. It is a new model schema and an SDK re-vendor.
 
@@ -157,19 +197,19 @@ CI; the lock-at-rest checks in `efs-deploy` verify. No decision.
 2. May a thing be tagged at the root? Recommended: no.
 3. Are any top-level names kept for other data (`/addresses/`, `/ens/`, `/blocks/`)? If yes, which, before the
    first lasting Realm.
-4. The final list of characters a name refuses, and whether folder words follow the same list.
+4. The final list of characters a file name refuses.
 5. Does the first lasting Realm wait for the two design notes?
 6. Is the Testnet 5 Realm kept? The integration owner has asked. If it is kept, items 1 to 3 must ship before it
    is created.
+7. The name of the mark's purpose word (working word: `efs/purpose/subfolder/1`).
+8. Does tagging a thing at a path count as data inside it, so the path shows as a folder in the tagger's view?
+   The spec says yes until he answers.
 
-## What the integration owner decides
-
-- The purpose word and the root place id (folder-marks.md sections 1 and 2).
-- The lists option (item 3) and that the law leaves the number unjudged (item 2).
+These are also in [QUESTIONS-FOR-JAMES.md](../QUESTIONS-FOR-JAMES.md), 55 to 58.
 
 ## Order of work once decided
 
-1. The root place and the mark laws, with their tests (items 1 and 2).
+1. The root and the mark laws, with their tests and the renames (items 1 and 2).
 2. The lists and the reader gate (item 3).
 3. The name Type, if the list changes (item 4).
 4. The gas refit over the result (item 5), then the release and the SDK re-vendor.
