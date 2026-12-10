@@ -349,6 +349,8 @@ export async function upgrade(opts) {
     // the validator and the decoder are code-addressed at salt 0: the same code is the contract that is already there
     const validator = await create2Unit("validator", "FilesFinalValidator", validatorArgs(ids), {}, ZERO, dep.contracts.FilesFinalValidator?.address ?? null);
     const decoder = await create2Unit("decoder", "IndexReplayDecoder", [], { LAYOUT_ID: layoutId }, ZERO, dep.contracts.IndexReplayDecoder?.address ?? null);
+    // one that is the contract the manifest already names is no step of this run and keeps its manifest entry
+    const changed = (u) => !u.replaces || !same(u.address, u.replaces);
     // which stores can be carried: the families this generation keeps in each, against the live manifest
     const name = Object.fromEntries([...POSTING_FAMILIES, ...BITMAP_FAMILIES].map((f) => [familyId(f).toLowerCase(), f]));
     const shape = indexParts({ ledger, decoder: decoder.address, posting: { address: livePosting, runtimeCodehash: ZERO }, bitmap: { address: liveBitmap, runtimeCodehash: ZERO }, ids, validator, liveCopy });
@@ -369,7 +371,7 @@ export async function upgrade(opts) {
       const readsUnit = await create2Unit("reads", "IndexReads", parts.readsArgs, parts.readsImmutables, salt, liveReads);
       const generation = parts.generation(readsUnit);
       const indexUnit = await create2Unit("index", "RealmIndex", generation.args, generation.immutables, salt, liveIndex);
-      units.push(validator, decoder, readsUnit, indexUnit);
+      units.push(...[validator, decoder].filter(changed), readsUnit, indexUnit);
       ix = { generation: indexUnit.address, codehash: indexUnit.runtimeCodehash, manifestHash: generation.manifestHash, reads: readsUnit, posting, bitmap, fresh, why, parts, replaces: liveIndex, deployer: null, creates: [] };
     } else {
       const count = (fresh.posting ? 1 : 0) + (fresh.bitmap ? 1 : 0);
@@ -400,7 +402,7 @@ export async function upgrade(opts) {
       const reads = { contract: "IndexReads", address: readsAddress, runtime: readsRuntime, runtimeCodehash: keccak256(readsRuntime) };
       const generation = parts.generation(reads);
       const generationRuntime = runtimeOf("RealmIndex", generation.immutables(generationAddress));
-      units.push(validator, decoder, deployer);
+      units.push(...[validator, decoder].filter(changed), deployer);
       ix = {
         generation: generationAddress, codehash: keccak256(generationRuntime), manifestHash: generation.manifestHash, reads, posting, bitmap, fresh, why, parts, replaces: liveIndex, deployer: deployer.address,
         runData: encodeFunctionData({ abi: runAbi, functionName: "run", args: [plan] }),
