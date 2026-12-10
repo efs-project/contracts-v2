@@ -60,6 +60,17 @@ derivation, the purposes, and the ABI encodings (`actionsHash`, `bodiesHash`) of
 `pnpm release:check` compares it byte for byte, and `test/profiles/TopicVectors.t.sol` asserts every vector against the
 rules, `TopicProfile`, `EfsTopics` and `Keys`; `node tools/topic-vectors.mjs` writes it alone from the current build.
 
+## folder-mark-vectors.mjs
+
+Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks/1`; the spec is
+[docs/design/folder-marks.md](../docs/design/folder-marks.md)): the proposed `SUBFOLDER` purpose word and root place id,
+the number values, the ids and keys of sample marks (a root child, `/humanode/projects/`, every level of `/a/b/c/d/`), the
+walk on a first save as planner actions, and the reader's child check on children and non-children. Computed in JS (viem)
+from the Type ids in `test/vectors/topics.json`, so it needs no build. **Not part of the release**: `tools/release.mjs`
+neither writes nor hashes it, and the two constants are proposals until a release names them. `node
+tools/folder-mark-vectors.mjs` writes the file and `--check` compares it; `tools/test/folder-mark-vectors.test.mjs` does
+the same in `pnpm test:tools`, and `test/readers/FolderMarks.t.sol` asserts every id against `Keys` and `EfsTopics`.
+
 ## name-vectors.mjs
 
 File name vectors (`test/vectors/names.json`, `efs/vectors/names/1`): the `files-name/3` grammar's verdict on about
