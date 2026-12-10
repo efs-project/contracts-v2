@@ -66,7 +66,9 @@ error E_FILES_STATUS(uint8 status); // none
 ///         before the next candidate; `gasReserve` must cover one row and the return encoding). `listingCoverage`
 ///         is the listing's: COMPLETE only when `completeFromOrigin` (origin-started, exhausted, every scope's
 ///         live-scope coverage COMPLETE); a page from a continuation is at most PARTIAL; UNKNOWN when any scope's
-///         coverage is. `frontier` is the least coverage `through` of the scopes; `scanned` the scope-list
+///         coverage is. `scopesComplete` says on every served page, a continued one included, whether every scope's
+///         coverage is COMPLETE (the index's word, which paging does not change). `frontier` is the least coverage
+///         `through` of the scopes; `scanned` the scope-list
 ///         entries the cursor advanced over on this page (so the pages of an exhausted listing sum to
 ///         `rawTotal`); `selectedSoFar` the rows returned so far in the listing; `inventoryPin` commits to the
 ///         query, the origin and every scope's `(count, lastMutation)`. The continuation (`next`, empty when
@@ -298,6 +300,7 @@ contract FilesPageReader is IFilesPageReader {
         page.selectedSoFar = uint64(r.selected);
         page.inventoryPin = pin;
         page.frontier = frontier;
+        page.scopesComplete = cov == Coverage.COMPLETE;
         page.completeFromOrigin =
             page.startsAtOrigin && scan == SCAN_EXHAUSTED && cov == Coverage.COMPLETE;
         page.listingCoverage = page.completeFromOrigin

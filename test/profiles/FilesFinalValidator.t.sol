@@ -8,7 +8,7 @@ import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {CodeScan} from "../../src/lib/CodeScan.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 import {FilesFinalValidator} from "../../src/profiles/FilesFinalValidator.sol";
-import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
+import {E_FILES_FINAL, FilesProfile} from "../../src/profiles/FilesProfile.sol";
 import {FilesIndexStub, FilesLedgerStub} from "../harness/doubles/FilesDoubles.sol";
 
 /// @notice `FilesFinalValidator.validate` against a stub ledger, called as a stub index (its `ledger()` is the
@@ -701,6 +701,13 @@ contract FilesFinalValidatorTest is Test {
             _bad(_list(e), 19, 0);
             e.target = bytes32(0);
             _bad(_list(e), 19, 0);
+            // the target is the role but is no record: a created subject, an address-shaped word, or no kind
+            e.target = e.role;
+            for (uint8 kind = 0; kind < 4; ++kind) {
+                e.targetKind = kind;
+                if (kind == FilesProfile.TARGET_RECORD) _ok(_list(e));
+                else _bad(_list(e), 19, 0);
+            }
         }
         // the refusal names the offending leaf
         Effect[] memory l = _list(_stmt(Purpose.SUBFOLDER, Place.ROOT, WORD_A, ActionKind.BIND, 1));

@@ -321,7 +321,8 @@ contract LensReader is ILensReader {
     ///      ones included, CQ-9) must have `lastMutation ≤ origin`, which REBIND and RESTORE also move; else
     ///      BASIS_STALE. `listingCoverage` is COMPLETE only for an origin-started, exhausted page over scopes the
     ///      index reports COMPLETE from admission 1 through the high water; any other page is PARTIAL; a scope
-    ///      whose coverage is UNKNOWN makes the page UNKNOWN with no rows. `inventoryPin` is 0 (the
+    ///      whose coverage is UNKNOWN makes the page UNKNOWN with no rows. `scopesComplete` says, on every served
+    ///      page, whether the index reports every scope COMPLETE so (a continued page included). `inventoryPin` is 0 (the
     ///      current-inventory profile). UNSUPPORTED when the ledger has no index or the live generation's
     ///      profiles are not the ones `supportedProfiles()` lists.
     function list(
@@ -376,6 +377,7 @@ contract LensReader is ILensReader {
             delete p.next;
             return p;
         }
+        p.scopesComplete = sc.complete;
         p.completeFromOrigin = p.startsAtOrigin && p.scanStatus == SCAN_EXHAUSTED && sc.complete;
         p.listingCoverage = p.completeFromOrigin ? Coverage.COMPLETE : Coverage.PARTIAL;
     }

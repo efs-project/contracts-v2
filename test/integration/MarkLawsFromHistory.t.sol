@@ -37,6 +37,8 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///           activation: what an author said before the laws they can still change, hide and take back, whatever it
 ///           names, and a mark whose target is not its role can be re-bound only with the target put right
 ///           (`test_an_author_keeps_control_of_what_they_said_before_the_laws`);
+///         - a mark from before the laws whose target is no record (a subject, an address) can be hidden and taken
+///           back and never said again (`test_a_mark_whose_target_is_no_record_cannot_be_said_again`);
 ///         - the same holds when the generation is replayed, not built (`test_replayed_instead_of_built`).
 ///         The all-authors lists of marks (`place`, `position-authors`) are built from the same history under the
 ///         same rule, and the live fold goes on in them after the activation.
@@ -241,6 +243,54 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         assertEq(live, 2, "the real mark, and the one bob said again");
         (count, live) = _marksAt(bs, bob, nowhere);
         assertEq(live, 0, "nothing stands at no place");
+    }
+
+    // ---- 3b. a mark whose target is no record ----------------------------------------------------------------------
+
+    /// Law 19 also asks that the target be a record. An author never chooses the kind: the kernel derives it from
+    /// what the 32 bytes are (a record, else a created subject, else an address-shaped word). Under laws 17 and 18
+    /// the role is a registered record, so the kind is always RECORD. At a position older than the laws the role
+    /// may be a subject or an address: such a mark can be hidden and taken back, and never said again.
+    function test_a_mark_whose_target_is_no_record_cannot_be_said_again() public {
+        bytes32 home = bytes32(uint256(uint160(carol)));
+        bytes32 salt = keccak256("mark-laws/a subject");
+        bytes32 subject = Keys.subject(_pid(carol), salt);
+        _act(carol, EfsFiles.create(salt));
+        _say(carol, EfsFiles.bind(SUBFOLDER, ab, home, home, 0));
+        _say(carol, EfsFiles.bind(SUBFOLDER, ab, subject, subject, 0));
+        _upgrade(false);
+        assertEq(_kind(carol, ab, home), 3, "inherited as admitted: an ADDRESS target");
+        assertEq(_kind(carol, ab, subject), 2, "inherited as admitted: a SUBJECT target");
+        // target == role, and still refused: neither is a record
+        _refused(
+            carol, EfsFiles.bind(SUBFOLDER, ab, home, home, _rev(carol, SUBFOLDER, ab, home)), 19
+        );
+        _refused(
+            carol,
+            EfsFiles.bind(SUBFOLDER, ab, subject, subject, _rev(carol, SUBFOLDER, ab, subject)),
+            19
+        );
+        // hidden, then taken back; a restore is a BIND, refused the same way
+        _act(carol, EfsTopics.denyMark(ab, home, _rev(carol, SUBFOLDER, ab, home), 0));
+        _refused(
+            carol, EfsFiles.bind(SUBFOLDER, ab, home, home, _rev(carol, SUBFOLDER, ab, home)), 19
+        );
+        _act(carol, EfsTopics.releaseMark(ab, home, _rev(carol, SUBFOLDER, ab, home)));
+        _act(carol, EfsTopics.releaseMark(ab, subject, _rev(carol, SUBFOLDER, ab, subject)));
+        _refused(
+            carol,
+            EfsFiles.bind(SUBFOLDER, ab, subject, subject, _rev(carol, SUBFOLDER, ab, subject)),
+            19
+        );
+        // a mark made under the laws names a record, whoever makes it
+        _act(carol, EfsTopics.mark(ab, abc, 0, 0));
+        assertEq(_kind(carol, ab, abc), 1, "a RECORD target");
+        assertEq(_kind(bob, a, ab), 1, "and so does a real mark from before the laws");
+    }
+
+    function _kind(address who, bytes32 parent, bytes32 child) internal view returns (uint8 kind) {
+        (,,, kind,,,,) =
+            r.hot.head(Keys.binding(_pid(who), Keys.position(SUBFOLDER, parent, child)));
     }
 
     // ---- 4. replayed, not built -------------------------------------------------------------------------------------

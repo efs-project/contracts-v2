@@ -365,6 +365,7 @@ contract FilesPageReaderTest is FilesPageHarness {
             assertEq(pg.startsAtOrigin, i == 0);
             assertFalse(pg.completeFromOrigin);
             assertEq(uint8(pg.listingCoverage), uint8(Coverage.PARTIAL), "never COMPLETE in pieces");
+            assertTrue(pg.scopesComplete, "every page says the index vouches for the list");
             assertEq(pg.selectedSoFar, i + 1);
             assertEq(pg.scanStatus, i + 1 == n ? SCAN_EXHAUSTED : SCAN_LIMIT);
             assertEq(uint8(pg.q.status), uint8(Status.PRESENT));
@@ -398,6 +399,7 @@ contract FilesPageReaderTest is FilesPageHarness {
             assertEq(pages[i].scanStatus, i + 1 == n ? SCAN_EXHAUSTED : SCAN_GAS);
             assertFalse(pages[i].completeFromOrigin);
             assertEq(uint8(pages[i].listingCoverage), uint8(Coverage.PARTIAL));
+            assertTrue(pages[i].scopesComplete);
         }
         assertEq(pages[0].next.length, 9 * 32);
         emit log_named_uint("gas-reserve pages over 6 rows", n);

@@ -1,8 +1,8 @@
 # The first lasting release: a scoped plan
 
 **Status (2026-12-10): being built on the branch `fable/2026-12-10-places-release`.** Landed there so far: item 1's
-root constant and the named entry at the root, item 2 (the mark laws, codes 17 to 19) and item 3's two all-authors
-lists for marks. The integration owner
+root constant and the named entry at the root, item 2 (the mark laws, codes 17 to 19) and item 3 (the two
+all-authors lists for marks, and the everyone view of them). The integration owner
 ruled the open points of items 1 to 3 on the recommendations (reversibly by James); item 4 (names) waits. It lists what must be in the release that creates the first
 Realm whose data is kept, with a size for each item and the decisions each one needs. The current release is
 unchanged by it.

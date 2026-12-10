@@ -38,6 +38,26 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
     floor's first-statement row covers a first mark at 1.03 or better (`FloorSplit.t.sol`); the laws' reads run at
     1.76 times the final reserve for 64 first marks at one parent, which the planner's gas covers, as for a first
     "not this" about a file (`IndexFloor.t.sol`).
+- **Step 3, landed: the readers.**
+  - Law 19 also asks that the target be a record, on every BIND. An author never chooses a target's kind: the
+    kernel derives it from what the 32 bytes are (a record, else a created subject, else an address-shaped word).
+    Under laws 17 and 18 a mark's role is a registered record, so the kind was already always 1; the added check
+    closes the one other case, a position older than the laws whose role is a subject or an address
+    (`test_a_mark_whose_target_is_no_record_cannot_be_said_again`). So section 5's check 2 holds for every mark
+    stated after the laws are active, with no condition.
+  - A yes about a child that is not registered yet never reaches the validator: the kernel refuses it first with
+    `E_TARGET_MISSING(leaf, target)`, because a BIND's target must exist. Law 18's "registered strictly before"
+    is what refuses a first "not this" (which has no target) about such a child, with code 18. A child registered
+    earlier in the same publication is registered before the mark: registrations first (section 7.7) always
+    works.
+  - `TopicEveryoneReader.everyone` serves a place's marks (`purpose = SUBFOLDER`, no `below`): one row a child, with
+    who marked it and who says yes now, the lens deciding each row as for a named entry. At `ROOT` it lists every
+    top-level place anyone marked. `TopicLookupReader.placeCount`, `authorCount` and `byName` answer for marks with
+    no change.
+  - Every page of `LensReader.list` and of `FilesPageReader.listDirectory` carries `scopesComplete`: the index
+    vouches for every lens author's list. A listing paged from the origin to an EXHAUSTED last page, every page
+    saying so, is whole; no other read is needed to learn it. Both page structs grew by this one field at the end,
+    so their ABI changed.
 
 How the choice was made (a tag at the parent, a named entry, or this) is not repeated here. The comparison and its
 reviews are with the integration owner.
@@ -301,7 +321,9 @@ Two different acts. The client names them differently.
 ### 7.7 Order inside a publication
 
 Registrations first, then the statements. The first lasting release will refuse a mark whose child was not
-registered strictly before it, as a tag's topic is refused today.
+registered strictly before it, as a tag's topic is refused today. Which error an SDK sees (places release): a yes
+about a child that is not registered yet is the kernel's `E_TARGET_MISSING(leaf, target)`, raised before any law
+runs; a first "not this" about one is `E_FILES_FINAL(18, leaf)`.
 
 ## 8. Cost on the current release
 

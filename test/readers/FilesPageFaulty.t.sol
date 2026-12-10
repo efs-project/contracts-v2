@@ -200,6 +200,21 @@ contract FilesPageFaultyTest is FilesPageHarness {
         _reply();
     }
 
+    /// Not a fault: an index that covers the scope only in part is an honest answer. The page is served, PARTIAL,
+    /// and says the index does not vouch for the list; the faithful page says it does.
+    function test_partial_coverage_is_served_and_says_so() public {
+        assertTrue(faithful.scopesComplete, "the faithful page");
+        assertTrue(faithful.completeFromOrigin);
+        _set(fi, IIndexReads.coverage.selector, M_SET_WORD, 0, uint256(Coverage.PARTIAL));
+        IFilesPageReader.DirectoryPage memory page = _page();
+        assertEq(uint8(page.q.status), uint8(Status.PRESENT));
+        assertEq(page.rows.length, faithful.rows.length, "the rows are real");
+        assertEq(page.scanStatus, 1, "EXHAUSTED");
+        assertFalse(page.scopesComplete, "the index does not vouch for the list");
+        assertFalse(page.completeFromOrigin);
+        assertEq(uint8(page.listingCoverage), uint8(Coverage.PARTIAL));
+    }
+
     function test_m21_unlisted_index_profile_is_unsupported_as_data() public {
         _set(fi, bytes4(keccak256("PHYSICAL_PROFILE()")), M_SET_WORD, 0, 1);
         _refusedAsData(Status.UNSUPPORTED);

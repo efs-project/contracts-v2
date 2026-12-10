@@ -93,7 +93,7 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           word 0 (its parent) is the subject (code 18). So a mark can only ever say "this child shows in its own
 ///           parent": a mark that names a place somewhere else, a file, a home or anything unregistered is refused,
 ///           and a first "not this" can only be said about a real child. On every BIND the target equals the role
-///           (code 19), as for a tag. The number is not judged: bit 0 is the pin and the other bits are reserved,
+///           and is a record (code 19): a mark's yes always names a record, at a position older than the laws too. The number is not judged: bit 0 is the pin and the other bits are reserved,
 ///           written zero by convention only, so a later meaning needs no new law. A home has no marks: its
 ///           folders are named entries.
 ///         - PROPERTY and every other purpose: not judged (any subject, the root included; the value may be a
@@ -130,7 +130,7 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///      17 SUBFOLDER first statement: the parent is neither the root nor a topic registered strictly before it;
 ///      18 SUBFOLDER first statement: the role is not the parent's child registered strictly before it (at the root
 ///         a `topic-word/1` record; elsewhere a `topic/1` record whose parent word is the subject);
-///      19 SUBFOLDER BIND (first bind, re-bind or restore): the target is not the role.
+///      19 SUBFOLDER BIND (first bind, re-bind or restore): the target is not the role, or is not a record.
 ///      Codes 1 and 2 also apply to a FOLDER first mask.
 contract FilesFinalValidator is IIndexHook {
     /// The exact Type ids of the profile (constructor state, never rewritten).
@@ -284,7 +284,15 @@ contract FilesFinalValidator is IIndexHook {
                 revert E_FILES_FINAL(18, e.leaf);
             }
         }
-        if (e.kind == ActionKind.BIND && e.target != e.role) revert E_FILES_FINAL(19, e.leaf);
+        // every BIND: the target is the role, and it is a record. The kernel derives the kind from what the 32
+        // bytes are (a record, else a created subject, else an address-shaped word), so under laws 17 and 18 it is
+        // always a record; the check matters at a position older than the laws, whose role may be anything
+        if (
+            e.kind == ActionKind.BIND
+                && (e.target != e.role || e.targetKind != FilesProfile.TARGET_RECORD)
+        ) {
+            revert E_FILES_FINAL(19, e.leaf);
+        }
     }
 
     /// HEAD: the target is a revision record naming the bind's own subject. The Type is checked first (exactly

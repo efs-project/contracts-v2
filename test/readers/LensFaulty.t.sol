@@ -272,9 +272,11 @@ contract LensFaultyTest is LensFixture {
             uint8(p.listingCoverage), uint8(Coverage.PARTIAL), "PARTIAL coverage is never COMPLETE"
         );
         assertFalse(p.completeFromOrigin);
+        assertFalse(p.scopesComplete, "the index does not vouch for the list");
         _arm(fi, IIndexReads.coverage.selector, ADD_WORD, 2, 1); // COMPLETE through the wrong admission
         p = _page();
         assertEq(uint8(p.listingCoverage), uint8(Coverage.PARTIAL));
+        assertFalse(p.scopesComplete, "nor when it is complete through another admission");
         fi.clear(IIndexReads.coverage.selector);
 
         // the profiles follow the work model inline in the manifest's head (header, three offsets, WorkModel)

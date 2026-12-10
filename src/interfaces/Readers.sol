@@ -10,7 +10,10 @@ import {RecordHeader} from "./Views.sol";
 // they list in `supportedProfiles()` and return UNSUPPORTED otherwise; they pin layoutId through
 // `BasisCommit.executionSet` and return BASIS_STALE/UNSUPPORTED as data. Listing-coverage law: a paged reader's
 // coverage is the listing's, COMPLETE only when `completeFromOrigin`; a page produced from a continuation is at
-// most PARTIAL. `scanStatus` (both page structs, and `TopicPageInfo`): 1 EXHAUSTED (the scope list ended) 2 LIMIT (row
+// most PARTIAL. `scopesComplete` (both page structs) is the index's own word, the same on every page of a listing:
+// true when it reports every principal's scope list COMPLETE from admission 1 through the page's basis. So a caller
+// who paged a listing from the origin to an EXHAUSTED last page, with every page saying `scopesComplete`, holds the
+// whole listing, and needs no other read to learn it. `scanStatus` (both page structs, and `TopicPageInfo`): 1 EXHAUSTED (the scope list ended) 2 LIMIT (row
 // limit reached; for the topic views, entry limit) 3 GAS (gasReserve early stop) 4 ROWS (the topic views' `maxRows`
 // reached); 0 and 5..255 reserved.
 
@@ -59,6 +62,8 @@ struct Page {
     bool startsAtOrigin;
     bool completeFromOrigin;
     Coverage listingCoverage;
+    /// The index vouches for every principal's list (see the listing-coverage law above); false on a refusal.
+    bool scopesComplete;
 }
 
 /// @title IReader — the surface every reader listed in the directory implements (design §5.13)
@@ -165,6 +170,8 @@ interface IFilesPageReader is IReader {
         uint8 scanStatus;
         bool startsAtOrigin;
         bool completeFromOrigin;
+        /// The index vouches for every principal's list (see the listing-coverage law above); false on a refusal.
+        bool scopesComplete;
     }
 
     function listDirectory(
@@ -362,8 +369,8 @@ interface ITopicMineReader is IReader {
 
 /// @title ITopicEveryoneReader — the public views of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
 interface ITopicEveryoneReader is IReader {
-    /// `everyone` / `raw` query: the place list at `purpose` (TAG or FOLDER), or with `below` (TAG only) the
-    /// roll-up; `raw` skips the lens; `sample` newest authors are sampled per row (0: none).
+    /// `everyone` / `raw` query: the place list at `purpose` (TAG, FOLDER or SUBFOLDER), or with `below` (TAG only)
+    /// the roll-up; `raw` skips the lens; `sample` newest authors are sampled per row (0: none).
     struct PlaceQuery {
         bytes32 purpose;
         bytes32 place;

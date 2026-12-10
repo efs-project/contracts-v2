@@ -15,7 +15,16 @@ import {
     Purpose
 } from "../../src/interfaces/Actions.sol";
 import {BasisCommit, Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
-import {Cursor, Page, PlaceCount, Selection, TopicPageInfo} from "../../src/interfaces/Readers.sol";
+import {
+    AuthorRow,
+    Cursor,
+    ITopicEveryoneReader,
+    Page,
+    PlaceCount,
+    PlaceRow,
+    Selection,
+    TopicPageInfo
+} from "../../src/interfaces/Readers.sol";
 import {E_CAS, E_INDEX_CALL, E_TARGET_MISSING} from "../../src/interfaces/Errors.sol";
 import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 import {Head} from "../../src/interfaces/Views.sol";
@@ -536,6 +545,119 @@ contract FolderMarksTest is TopicReadersBase {
         // and the lists of other purposes at the same place are untouched
         assertEq(_place(Purpose.FOLDER, a).length, 0);
         assertEq(_place(Purpose.TAG, a).length, 0);
+    }
+
+    /// The everyone view of a place's sub-folders: `TopicEveryoneReader.everyone` over the marks at a parent, one row
+    /// a child, with who marked it (`statements`) and who says yes now (`yes`); the lens decides a row as it does
+    /// for a named entry. `placeCount` and `authorCount` give the same figures without a page, and `byName` the
+    /// authors of one child's marks. At the root it lists every top-level place anyone marked. No roll-up: `below`
+    /// is INVALID, as for named entries.
+    function test_the_everyone_view_of_a_places_sub_folders() public {
+        _act(bob, _mark(a, ab, 0));
+        _act(carol, _mark(a, ab, PINNED));
+        _act(alice, EfsFiles.loneNegative(SUBFOLDER, a, ab, 0));
+        _act(bob, _mark(ab, abc, 0));
+        _act(bob, _mark(ROOT, a, 0));
+        _act(carol, _mark(ROOT, EfsTopics.wordPageId(_topicTypes().word, "z"), 0));
+
+        (TopicPageInfo memory info, PlaceRow[] memory rows) =
+            _marksOfEveryone(a, false, new bytes32[](0));
+        _ok(info);
+        assertEq(rows.length, 1, "one child of /a is marked");
+        assertEq(rows[0].position, Keys.position(SUBFOLDER, a, ab));
+        assertEq(rows[0].thing, ab, "the child");
+        assertEq(rows[0].statements, 3, "three authors said something");
+        assertEq(rows[0].yes, 2, "two say yes");
+        assertEq(rows[0].decider, 255, "no lens: someone's yes shows it");
+
+        // alice's "not this" first in the lens hides the row; bob first shows it, decided by bob
+        (info, rows) = _marksOfEveryone(a, false, _lens2(alice, bob));
+        _ok(info);
+        assertEq(rows.length, 0, "an earlier lens author's 'not this' hides the child");
+        (info, rows) = _marksOfEveryone(a, false, _lens2(bob, alice));
+        assertEq(rows.length, 1);
+        assertEq(rows[0].decider, 0, "bob decides");
+
+        // the root: every top-level place anyone marked
+        (info, rows) = _marksOfEveryone(ROOT, false, new bytes32[](0));
+        _ok(info);
+        assertEq(rows.length, 2, "two top-level places");
+        assertEq(rows[1].thing, a, "newest first: /z, then /a");
+
+        // the counts without a page, and the authors of one child's marks
+        (Qualified memory q,, uint64 positionsEver, uint64 filings) =
+            lookup.placeCount(SUBFOLDER, a, false, _unbound());
+        assertEq(uint8(q.status), uint8(Status.PRESENT));
+        assertEq(positionsEver, 1, "one child ever stated at /a");
+        assertEq(filings, 2, "bob's first statement and carol's first yes");
+        uint64 statements;
+        uint64 yes;
+        (q,, statements, yes) = lookup.authorCount(Keys.position(SUBFOLDER, a, ab), _unbound());
+        assertEq(statements, 3);
+        assertEq(yes, 2);
+        AuthorRow[] memory who;
+        (info, who) = lookup.byName(Keys.position(SUBFOLDER, a, ab), _unbound(), "", 0);
+        _ok(info);
+        assertEq(who.length, 3, "everyone who marked or refused /a/b, newest first");
+        assertEq(who[0].principalId, _pid(alice));
+        assertEq(uint8(who[0].status), uint8(Status.MASKED), "alice's 'not this'");
+        assertEq(who[1].principalId, _pid(carol));
+        assertEq(who[2].principalId, _pid(bob));
+        assertEq(who[2].target, ab);
+
+        // no roll-up for marks
+        (info,) = _marksOfEveryone(a, true, new bytes32[](0));
+        assertEq(uint8(info.q.status), uint8(Status.INVALID), "below is for tags only");
+        // and a purpose with no all-authors list is still refused
+        (info,) = pager.everyone(
+            ITopicEveryoneReader.PlaceQuery(Purpose.PROPERTY, a, false, false, 0),
+            new bytes32[](0),
+            _unbound(),
+            "",
+            0,
+            0,
+            0
+        );
+        assertEq(uint8(info.q.status), uint8(Status.INVALID), "no everyone view of settings");
+    }
+
+    function _marksOfEveryone(bytes32 parent, bool below, bytes32[] memory l)
+        internal
+        view
+        returns (TopicPageInfo memory, PlaceRow[] memory)
+    {
+        return pager.everyone(
+            ITopicEveryoneReader.PlaceQuery(SUBFOLDER, parent, below, false, 0),
+            l,
+            _unbound(),
+            "",
+            0,
+            0,
+            0
+        );
+    }
+
+    /// The files page and the lens listing say on every page whether the index vouches for every author's list, so a
+    /// listing paged to its end needs no other read to be known whole (the mark listing here; the same field is on
+    /// `FilesPageReader`'s page).
+    function test_a_paged_mark_listing_says_whether_the_index_vouches() public {
+        _act(bob, _mark(a, ab, 0));
+        (Action[] memory x, bytes[] memory y, bytes32 ax) =
+            EfsTopics.registerChild(_topicTypes(), a, "x", true);
+        _execAs(address(this), x, y);
+        _act(bob, _mark(a, ax, 0));
+        Cursor memory c;
+        Page memory p1 = lens.list(_lens1(bob), SUBFOLDER, a, c, 1, POLICY_MASK_HIDES, _unbound());
+        assertEq(p1.rows.length, 1);
+        assertFalse(p1.completeFromOrigin, "stopped at its limit");
+        assertTrue(p1.scopesComplete, "the index vouches for bob's list");
+        Page memory p2 =
+            lens.list(_lens1(bob), SUBFOLDER, a, p1.next, 8, POLICY_MASK_HIDES, _unbound());
+        assertEq(uint8(p2.q.status), uint8(Status.PRESENT));
+        assertEq(p2.rows.length, 1);
+        assertEq(p2.scanStatus, 1, "EXHAUSTED");
+        assertFalse(p2.completeFromOrigin, "a continued page never says COMPLETE");
+        assertTrue(p2.scopesComplete, "and still says the index vouches: the listing is whole");
     }
 
     /// "Does this author still have anything here" is three counts, one per purpose: the author's live entries at the

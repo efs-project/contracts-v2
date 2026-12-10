@@ -82,6 +82,9 @@ contract LensListTest is LensFixture {
         assertEq(p1.scanStatus, 2, "LIMIT");
         assertEq(uint8(p1.listingCoverage), uint8(Coverage.PARTIAL));
         assertFalse(p1.completeFromOrigin);
+        assertTrue(
+            p1.scopesComplete, "the index vouches for both lists, on a first page that stops early"
+        );
         assertEq(p1.next.rawIndex, 2);
         assertEq(
             ScopeKey.unwrap(p1.next.scope), Keys.scope(pA, FOLDER, S), "cursor names its scope"
@@ -93,6 +96,7 @@ contract LensListTest is LensFixture {
         assertEq(p2.next.lensIndex, 1);
         assertEq(p2.selectedSoFar, 4);
         assertFalse(p2.startsAtOrigin);
+        assertTrue(p2.scopesComplete, "on a continued page");
         Page memory p3 = _list(_lens(pA, pB), p2.next, 2, MASK | STRICT);
         assertEq(p3.rows.length, 1);
         _assertRow(p3, 0, Z, pB, rB);
@@ -102,6 +106,12 @@ contract LensListTest is LensFixture {
             uint8(p3.listingCoverage), uint8(Coverage.PARTIAL), "never COMPLETE from a continuation"
         );
         assertEq(p3.selectedSoFar, 5);
+        // the paged listing is whole: it began at the origin, its last page is EXHAUSTED, and every page says the
+        // index vouches for every author's list. No other read is needed to learn it.
+        assertTrue(p3.scopesComplete, "on the last page");
+        assertTrue(
+            p1.startsAtOrigin && p3.scanStatus == 1 && p1.scopesComplete && p2.scopesComplete
+        );
     }
 
     function test_strict_basis_stale_relaxed_accepted_when_no_selected_scope_mutated() public {

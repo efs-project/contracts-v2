@@ -178,7 +178,8 @@ author can always mask or release a binding of theirs that already exists, and n
 - **Folder marks** ([design/folder-marks.md](design/folder-marks.md)). A mark says "show this sub-folder here". 17:
   a first statement (either sign) sits at the root or at a topic registered strictly before it. 18: it names the
   parent's own child, registered strictly before it: a top-level place under the root, elsewhere the path record
-  whose parent is that topic. 19: a mark's target is the child it names. The number is not judged (bit 0 says the
+  whose parent is that topic. 19: a mark's target is the child it names, and it is a record (on every yes,
+  at a position older than the laws too). The number is not judged (bit 0 says the
   mark was made on purpose; the other bits are reserved). A home has no marks: its folders are named entries.
 - **The root takes no tag** and no `same` or `broader`: it is not a topic (codes 9, 10, 11). It takes named entries,
   settings and marks.
