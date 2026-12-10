@@ -330,13 +330,36 @@ and the Type registry. What sits behind them can change only through one call, `
 the controller's owner (design §8.3). This command makes that call.
 
 **What it can replace.** `--swap` names one or more of `ingress` (LedgerIngress), `apply` (LedgerApply), `control`
-(LedgerControl), `ledger` (LedgerCore) and `registry` (TypeRegistry), or `none`. Some parts hold the address of
+(LedgerControl), `ledger` (LedgerCore), `registry` (TypeRegistry) and `index` (a new index generation, below), or
+`none`. Some parts hold the address of
 others, so the command adds what must come along and says so: a new ingress or apply delegate needs a new
 LedgerControl, and any of those three needs a new LedgerCore. The registry stands alone. `none` sends only the
 activation: the same code, the next revision.
 
-**What it never touches.** The two proxies, the index, the Types, the readers and the `web3://` gateway keep their
-addresses. Everything already written stays readable.
+**A new index generation: `--swap index`.** The index holds the laws (FilesFinalValidator) and the lists. It is not
+behind a proxy: a new generation is a new contract, and the activation points the ledger at it. The command builds
+the generation for the Realm's own Types and decides store by store what happens to the lists:
+
+- **Carried.** The live index keeps every list of the store the same way the new generation does: the same family,
+  from the first admission, under the same recipe (what the generation's code files under it;
+  [INDEX-BUILD.md](../docs/INDEX-BUILD.md) §3.5). Then the new generation writes on in the same store. With both
+  stores carried the run is two creations, one `build` call that moves the generation's frontier, and the
+  activation. This is the case for a release that changes only laws.
+- **Fresh, built from history.** Some list is kept another way (the places release files marks in `place` and
+  `position-authors`). The store cannot be carried: old entries of the new kind would be missing from lists that
+  say they are complete. One `IndexDeployer.run` creates the fresh store, the reads contract and the generation, and
+  `build` then folds every publication since the first into the fresh store, one transaction per walk of at most
+  `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
+  old index meanwhile; the activation is sent once the generation has caught up.
+
+The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
+carries a store it may not carry never reports ready, and the activation is refused. The gas of the deployer's run
+and of the walks is estimated when each is sent, so the balance the run asks for at the start does not include
+them; a run that stops for funds goes on from where it stopped. `index` can be combined with the other units.
+
+**What it never touches.** The two proxies, the Types, the readers and the `web3://` gateway keep their addresses,
+and so does the index unless `--swap index` is given. Everything already written stays readable. Readers that a new
+release adds or changes are deployed and listed on their own; this command does not do it.
 
 **How it works.** It reads the Realm's current manifest (`efs-deployment.json` from `efs-deploy.mjs`, or from the last
 upgrade) and checks the chain against it. It creates each new contract through the deployment's CREATE2 factory, from
