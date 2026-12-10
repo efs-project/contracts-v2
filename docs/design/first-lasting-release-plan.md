@@ -60,11 +60,13 @@ The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs
   `src/profiles/TopicProfile.sol` (12, 145), `src/profiles/TopicTypes.sol` (110).
 - Documents: `docs/DESIGN.md` section 12.5 (lines 1453, 1536, 1547, 1600, 1601) and `docs/TAG-DESIGN.md`
   (56, 86, 401).
-- **One rename moves an id.** The description of `topic-word/1` reads "a word's page and the root-level topic
-  /<word>" (`src/profiles/TopicTypes.sol` line 63 and `tools/deploy-plan.mjs`). A Type's description is inside its
-  id. Changing it gives `topic-word/1` a new id, and with it `topic/1` and every path id. It is free only in a
-  release that creates a new Realm, which this one is. Decide it with the release: reword, or keep the old wording
-  in that one string.
+- **One rename would move an id, and is not made** (ruled by the integration owner, 2026-12-10). The description
+  of `topic-word/1` reads "a word's page and the root-level topic /<word>" (`src/profiles/TopicTypes.sol` line 63
+  and `tools/deploy-plan.mjs`). A Type's description is inside its id. Changing it would give `topic-word/1` a new
+  id, and with it `topic/1` and every word, path, tag and mark, so the same path would have a different id from one
+  Realm to the next and an existing Realm could not follow. The string stays as it is. It is also not wrong under
+  the new words: a topic at the root level is a top-level place. The renames are comments and documents only; no
+  id moves.
 - Not renamed: `files-root/1` (a file's root record), `EfsFiles.rootSeed` and the gateway's `ROOT_DIRECTORY`
   (the seed folder, decision 1 below).
 

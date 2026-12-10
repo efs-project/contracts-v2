@@ -51,7 +51,7 @@ holds little worth keeping.
 | Marks in the two all-authors lists | A fresh store for those two lists, built from the whole history. Or a reset |
 | The seed's root folder dropped | New Realms only. An existing Realm keeps the record; nothing reads it once the gateway is replaced |
 | Renaming "root place" in comments and docs | Free |
-| **Rewording the `topic-word/1` description** | **Not in place.** It moves that Type's id, so every word, path, tag and mark gets a new id. On an existing Realm: skip the rewording, or reset |
+| **Rewording the `topic-word/1` description** | **Not made** (ruled 2026-12-10). It is the one item that could not reach an existing Realm in place: it moves that Type's id, so every word, path, tag and mark would get a new id. The description stays; the renames are comments and documents only |
 | The `TopicEveryoneReader` gate; `LensReader.list` reporting coverage | In place: new readers |
 | Gas rows for marks | Off chain |
 
