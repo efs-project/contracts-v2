@@ -15,9 +15,10 @@ import {IndexReads} from "../../src/index/IndexReads.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
-import {Action, Place, Purpose, ScopeKey} from "../../src/interfaces/Actions.sol";
+import {Action, Place, PostingKey, Purpose, ScopeKey} from "../../src/interfaces/Actions.sol";
 import {Unit} from "../../src/interfaces/Index.sol";
 import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
+import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {E_INDEX_CALL} from "../../src/interfaces/Errors.sol";
 import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 
@@ -37,6 +38,8 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///           names, and a mark whose target is not its role can be re-bound only with the target put right
 ///           (`test_an_author_keeps_control_of_what_they_said_before_the_laws`);
 ///         - the same holds when the generation is replayed, not built (`test_replayed_instead_of_built`).
+///         The all-authors lists of marks (`place`, `position-authors`) are built from the same history under the
+///         same rule, and the live fold goes on in them after the activation.
 contract MarkLawsFromHistoryTest is TopicListsHistory {
     bytes32 internal constant SUBFOLDER = Purpose.SUBFOLDER;
     bytes32 internal constant ROOT = Place.ROOT;
@@ -99,6 +102,8 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         ix = IGeneration1(d.run(plan));
     }
 
+    IPostingStore internal built; // the law generation's posting store
+
     /// The history, then the law generation caught up (built, or replayed) and activated.
     function _upgrade(bool replay) internal returns (IBitmapStore bs) {
         _unjudged();
@@ -111,6 +116,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         }
         this.activateNow(address(ix));
         bs = IBitmapStore(d.bitmapStore());
+        built = IPostingStore(d.postingStore());
     }
 
     function _marksAt(IBitmapStore bs, address who, bytes32 parent)
@@ -119,6 +125,23 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         returns (uint64 count, uint64 live)
     {
         (count, live,,,,) = bs.scopeHead(ScopeKey.wrap(Keys.scope(_pid(who), SUBFOLDER, parent)));
+    }
+
+    /// Everyone's marks at `parent` (the `place` list): filings, and distinct children ever stated there.
+    function _everyoneAt(bytes32 parent) internal view returns (uint64 filings, uint64 children) {
+        (filings, children,,) =
+            built.postingHead(PostingKey.wrap(Keys.placeList(SUBFOLDER, parent)));
+    }
+
+    /// Everyone who marked or refused `child` at `parent` (`position-authors`): authors, and those who say yes now.
+    function _authorsOf(bytes32 parent, bytes32 child)
+        internal
+        view
+        returns (uint64 authors, uint64 yes)
+    {
+        (authors, yes,,) = built.postingHead(
+            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(SUBFOLDER, parent, child)))
+        );
     }
 
     function _refused(address who, Action memory x, uint8 code) internal {
@@ -149,6 +172,20 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         (count, live) = _marksAt(bs, bob, ROOT);
         assertEq(count, 1, "and the first 'not this' about no child");
         assertEq(live, 0, "which is no live entry");
+        // the all-authors lists are built from the same history, by the same rule: no law is asked
+        (uint64 filings, uint64 children) = _everyoneAt(a);
+        assertEq(filings, 3, "everyone's marks at /m-0: three filings");
+        assertEq(children, 3, "three children stated there, two of them no children at all");
+        (uint64 authors, uint64 yes) = _authorsOf(a, zq);
+        assertEq(authors, 1, "bob marked a path that is no child");
+        assertEq(yes, 1);
+        (filings, children) = _everyoneAt(ROOT);
+        assertEq(filings, 2, "the root: alice's mark and bob's 'not this' about no top-level place");
+        (authors, yes) = _authorsOf(ROOT, ab);
+        assertEq(authors, 1);
+        assertEq(yes, 0, "nobody says yes");
+        (filings,) = _everyoneAt(nowhere);
+        assertEq(filings, 1, "and a list at no place");
     }
 
     // ---- 2. the laws, from the activation on --------------------------------------------------------------------------
@@ -170,6 +207,16 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         _act(bob, EfsTopics.mark(ROOT, a, 0, 0));
         assertEq(_rev(carol, SUBFOLDER, a, ab), 1, "carol's mark");
         assertEq(_rev(bob, SUBFOLDER, ROOT, a), 1, "bob's root mark");
+        // the live fold goes on in the built lists
+        (uint64 authors, uint64 yes) = _authorsOf(a, ab);
+        assertEq(authors, 2, "bob from history, carol live");
+        assertEq(yes, 2);
+        (uint64 filings, uint64 children) = _everyoneAt(a);
+        assertEq(filings, 4, "three from history and carol's first yes");
+        assertEq(children, 3, "no new child");
+        (authors, yes) = _authorsOf(ROOT, a);
+        assertEq(authors, 3, "alice from history; carol's 'not this' and bob's yes live");
+        assertEq(yes, 2);
     }
 
     // ---- 3. what an author said before the laws -----------------------------------------------------------------------

@@ -251,6 +251,45 @@ contract IndexFloorTest is FloorBase {
         assertGe(reserve, fin, "the final reserve covers first tags on distinct topics");
     }
 
+    /// 64 first folder marks of 64 children of one topic (codes 17 and 18): the validator reads the parent's record
+    /// header (cold once), then each child's record header and its parent word.
+    function test_floor_final_marks_at_one_parent() public {
+        Action[] memory a = new Action[](64);
+        for (uint256 i; i < 64; ++i) {
+            (Action[] memory x, bytes[] memory y, bytes32 kid) = EfsTopics.registerChild(
+                tt, topic, bytes(string.concat("kid-", vm.toString(i))), true
+            );
+            _execAs(address(this), x, y);
+            a[i] = EfsTopics.mark(topic, kid, 0, 0);
+        }
+        (uint256 fin, uint256 reserve) = _final("64 first marks at one parent", a, new bytes[](64));
+        emit log_named_uint(
+            "floor 64 first marks at one parent final phase per mille of reserve",
+            fin * 1000 / reserve
+        );
+        // two cold ledger reads a mark against a reserve set for one (see the subjects row): above the reserve, which
+        // only the planner's E covers, and within twice it
+        assertGt(fin, reserve);
+        assertLe(fin, 2 * reserve, "within twice the reserve");
+    }
+
+    /// 64 first marks at the root, of 64 top-level places: no parent to read, one cold record header each.
+    function test_floor_final_marks_at_the_root() public {
+        (Action[] memory w, bytes[] memory wb) = _wordPages(64, "top-");
+        _execAs(address(this), w, wb);
+        Action[] memory a = new Action[](64);
+        for (uint256 i; i < 64; ++i) {
+            a[i] = EfsTopics.mark(EfsTopics.ROOT, _id(T_TOPIC_WORD, wb[i]), 0, 0);
+        }
+        (uint256 fin, uint256 reserve) = _final("64 first marks at the root", a, new bytes[](64));
+        emit log_named_uint(
+            "floor 64 first marks at the root final phase per mille of reserve",
+            fin * 1000 / reserve
+        );
+        assertGt(fin, 0);
+        assertLe(fin, 2 * reserve, "within twice the reserve");
+    }
+
     /// The common case: 64 lone negatives about addresses on one topic.
     function test_floor_final_lone_negatives() public {
         (Action[] memory a, bytes[] memory b) = _loneNegatives(64, 7);

@@ -400,6 +400,55 @@ contract FloorSplitTest is FloorBase {
         _row("folder later restore", LATER, a, new bytes[](N));
     }
 
+    // ---- SUBFOLDER (a folder mark): the two all-authors lists of a named entry, and no more -------------------------
+
+    /// N children of `split-topic`, registered (each its word page and its path record).
+    function _children(string memory pre) internal returns (bytes32[] memory kids) {
+        kids = new bytes32[](N);
+        for (uint256 i; i < N; ++i) {
+            (Action[] memory a, bytes[] memory b, bytes32 id) = EfsTopics.registerChild(
+                tt, topic, bytes(string.concat(pre, "-", vm.toString(i))), true
+            );
+            _execAs(address(this), a, b);
+            kids[i] = id;
+        }
+    }
+
+    function _marks(bytes32[] memory kids, bool yes) internal view returns (Action[] memory a) {
+        a = new Action[](N);
+        for (uint256 i; i < N; ++i) {
+            a[i] = yes
+                ? EfsTopics.mark(topic, kids[i], 0, 0)
+                : EfsTopics.denyMark(topic, kids[i], 0, 0);
+        }
+    }
+
+    /// A first mark files in `position-authors` and `place`, as a named entry does: the first-statement row covers it.
+    function test_split_mark_first_yes() public {
+        _row("mark first yes", FIRST, _marks(_children("my"), true), new bytes[](N));
+    }
+
+    function test_split_mark_first_lone_negative() public {
+        _row("mark first lone negative", FIRST, _marks(_children("mn"), false), new bytes[](N));
+    }
+
+    function test_split_mark_second_author_first_yes() public {
+        bytes32[] memory kids = _children("ms");
+        _execAs(bob, _marks(kids, true), new bytes[](N));
+        _row("mark second author first yes", FIRST, _marks(kids, true), new bytes[](N));
+    }
+
+    /// A later statement on a mark moves counters and files nothing: the later row.
+    function test_split_mark_later_mask() public {
+        bytes32[] memory kids = _children("mm");
+        _execAs(address(this), _marks(kids, true), new bytes[](N));
+        Action[] memory a = new Action[](N);
+        for (uint256 i; i < N; ++i) {
+            a[i] = EfsTopics.denyMark(topic, kids[i], 1, 0);
+        }
+        _row("mark later mask", LATER, a, new bytes[](N));
+    }
+
     // ---- HEAD --------------------------------------------------------------------------------------------------------
 
     function test_split_head_first_second_author() public {

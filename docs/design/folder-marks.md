@@ -27,6 +27,17 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
   - the count of marks that name a child (section 5) is exact: only the child's own parent can hold one;
   - a first yes and a first "not this" cost about 20,000 gas more than the same statement at `PROPERTY` (the laws'
     reads); the seven later statements cost the same within 500. Section 8's rows are remeasured in the gas step.
+- **Step 2, landed: everyone's marks.** The index keeps for marks the two all-authors lists it keeps for named
+  entries, from genesis: `place` at `(SUBFOLDER, parent)` (everyone's marks at a parent, each child once and again
+  for each later author's first yes) and `position-authors` at the `(SUBFOLDER, parent, child)` position (everyone
+  who marked or refused that child, with the yes-count). No roll-up above the parent and no list by role. So:
+  - section 5's "at the root there is no good source" no longer holds: `place` at `(SUBFOLDER, ROOT)` lists every
+    top-level place anyone marked;
+  - a first mark costs about 72,000 gas more than the same statement at `PROPERTY` (20,000 for the laws, 52,000 for
+    the two lists), and a later statement that changes who says yes about 14,500 more (one counter). The kernel
+    floor's first-statement row covers a first mark at 1.03 or better (`FloorSplit.t.sol`); the laws' reads run at
+    1.76 times the final reserve for 64 first marks at one parent, which the planner's gas covers, as for a first
+    "not this" about a file (`IndexFloor.t.sol`).
 
 How the choice was made (a tag at the parent, a named entry, or this) is not repeated here. The comparison and its
 reviews are with the integration owner.

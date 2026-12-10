@@ -223,8 +223,8 @@ itself.
 |---|---|---|---|
 | Per author, exact | (author, purpose, place) | the author's first statement at a position | all |
 | Per author, this topic and below | (author, TAG, ancestor) | the author's first statement, once per proper ancestor | TAG |
-| All authors, a place's filings | (purpose, place) | the first statement by anyone at a (place, item), and every later author's first yes there | TAG, FOLDER |
-| All authors, who said it | the (place, item) position | every author's first statement there | TAG, FOLDER |
+| All authors, a place's filings | (purpose, place) | the first statement by anyone at a (place, item), and every later author's first yes there | TAG, FOLDER, SUBFOLDER |
+| All authors, who said it | the (place, item) position | every author's first statement there | TAG, FOLDER, SUBFOLDER |
 | All authors, this topic and below | (TAG, ancestor) | as the place's filings, once per proper ancestor | TAG |
 | All authors, where a thing is filed | (TAG, thing) | the first statement by anyone at that (place, thing) | TAG |
 

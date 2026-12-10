@@ -34,9 +34,9 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///         - the laws through the real kernel: a path that is no child, a made-up parent, a home as parent and a
 ///           role that is not the target are refused, a new path and its marks fit one publication (the path first),
 ///           and later statements on a mark are not judged; the root takes a named file and a setting and no tag;
-///         - the counts that exist today (the backlink list by target, an author's live entries at a place for named
-///           entries, tags and marks, which a "not this" does not raise) and the lists that do not (the all-authors
-///           lists of a place);
+///         - the counts (the backlink list by target, an author's live entries at a place for named entries, tags
+///           and marks, which a "not this" does not raise) and everyone's marks at a place (the `place` and
+///           `position-authors` lists, kept as for named entries);
 ///         - cost: each mark statement against the same statement at PROPERTY, a purpose nothing judges.
 ///         The same laws over a history they never judged: `test/integration/MarkLawsFromHistory.t.sol`.
 contract FolderMarksTest is TopicReadersBase {
@@ -465,7 +465,7 @@ contract FolderMarksTest is TopicReadersBase {
     // ---- the counts that exist today --------------------------------------------------------------------------------
 
     /// `children` lists every registered child of a place, and the backlink list by (purpose, target) counts the
-    /// marks that name a child, live ones apart. With the mark laws only a child's own parent can hold a mark that
+    /// marks that name a child, live ones apart (the same figures as the child's `position-authors` head). With the mark laws only a child's own parent can hold a mark that
     /// names it, so the count is exact: it is the number of authors who mark the child.
     function test_the_everyone_view_today_is_children_and_a_backlink_count() public {
         _act(bob, _mark(a, ab, 0));
@@ -487,10 +487,55 @@ contract FolderMarksTest is TopicReadersBase {
         assertEq(uint8(info.q.status), uint8(Status.PRESENT), "children");
         assertEq(kids.length, 1, "/a has one registered child");
         assertEq(kids[0].place, ab, "/a/b");
+    }
 
-        // no all-authors list of a place for marks in this release
-        assertEq(_place(SUBFOLDER, a).length, 0, "no place filings for marks");
-        assertEq(_authors(SUBFOLDER, a, ab).length, 0, "no position authors for marks");
+    /// Everyone's marks at a place, kept as for named entries: `place` (key (SUBFOLDER, parent)) lists the marks at
+    /// the parent, every child once and again for each later author's first yes; `position-authors` lists everyone
+    /// who marked or refused one child. Each author files once per child, whatever they say later. No roll-up above
+    /// the parent and no `role-places` list.
+    function test_everyones_marks_at_a_place() public {
+        _act(bob, _mark(a, ab, 0)); // the child's first statement: a counted filing
+        _act(carol, _mark(a, ab, PINNED)); // a later author's first yes: filed, not counted as a new child
+        _act(alice, EfsFiles.loneNegative(SUBFOLDER, a, ab, 0)); // a later author's first no: no filing
+        (uint64 count, uint64 live) = _head(F_PLACE, SUBFOLDER, a);
+        assertEq(count, 2, "two filings at /a");
+        assertEq(live, 1, "one child");
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, a, ab));
+        assertEq(count, 3, "three authors said something about /a/b");
+        assertEq(live, 2, "two say yes");
+
+        // later statements move the yes-count and file nothing
+        _act(carol, EfsFiles.release(SUBFOLDER, a, ab, _rev(carol, SUBFOLDER, a, ab)));
+        _act(bob, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
+        _act(alice, _markAt(a, ab, 0, _rev(alice, SUBFOLDER, a, ab)));
+        (count, live) = _head(F_PLACE, SUBFOLDER, a);
+        assertEq(count, 2, "no new filing");
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, a, ab));
+        assertEq(count, 3, "the same three authors");
+        assertEq(live, 1, "alice alone says yes now");
+
+        // a first "not this" about a child nobody marked is a filing: the child was stated at the place
+        _act(bob, EfsFiles.loneNegative(SUBFOLDER, ab, abc, 0));
+        (count, live) = _head(F_PLACE, SUBFOLDER, ab);
+        assertEq(count, 1, "filed");
+        assertEq(live, 1, "one child stated at /a/b");
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, ab, abc));
+        assertEq(count, 1);
+        assertEq(live, 0, "nobody says yes");
+
+        // the root: everyone's top-level marks are one list, which no read gave before
+        _act(bob, _mark(ROOT, a, 0));
+        _act(carol, _mark(ROOT, EfsTopics.wordPageId(_topicTypes().word, "z"), PINNED));
+        (count, live) = _head(F_PLACE, SUBFOLDER, ROOT);
+        assertEq(count, 2, "two top-level places marked");
+        assertEq(live, 2);
+
+        // nothing above the parent, nothing by role
+        assertEq(_placeBelow(a).length, 0, "no roll-up");
+        assertEq(_rolePlaces(SUBFOLDER, ab).length, 0, "no role-places list for marks");
+        // and the lists of other purposes at the same place are untouched
+        assertEq(_place(Purpose.FOLDER, a).length, 0);
+        assertEq(_place(Purpose.TAG, a).length, 0);
     }
 
     /// "Does this author still have anything here" is three counts, one per purpose: the author's live entries at the
@@ -709,11 +754,14 @@ contract FolderMarksTest is TopicReadersBase {
         vm.revertToState(snap);
     }
 
-    /// A mark statement against the same statement at PROPERTY, a purpose nothing judges: the same kernel floor for
-    /// each of the nine statements, and the same gas within 500 for the seven that are no first statement. The two
-    /// first statements (a first yes, a lone "not this") cost more by what laws 17 and 18 read: the parent's record
-    /// and the child's record and parent word. The gas model's rows for marks are measured from these
-    /// (docs/design/folder-marks.md section 8).
+    /// A mark statement against the same statement at PROPERTY, a purpose nothing judges and no all-authors list is
+    /// kept for: the same kernel floor for each of the nine statements. Of the seven that are no first statement, the
+    /// two that leave the yes-count alone cost the same within 500, and the five that move it (a "not this" or a
+    /// release of a yes, and every yes again) cost about 14,500 more: one counter of the child's authors list. The two
+    /// first statements (a first yes, a lone "not this") cost more by what laws 17 and 18 read (the parent's record,
+    /// the child's record and parent word: about 20,000) and by the two all-authors lists a mark files in, as a
+    /// named entry does (about 52,000 here, where the child's list is new and the place's list is new). The gas
+    /// model's rows for marks are measured from these (docs/design/folder-marks.md section 8).
     function test_a_mark_statement_against_a_property_statement() public {
         string[9] memory names = [
             "first yes",
@@ -735,11 +783,19 @@ contract FolderMarksTest is TopicReadersBase {
             emit log_named_uint(string.concat("mark ", names[i], " floor"), floorOf[i]);
             emit log_named_uint(string.concat("same at PROPERTY ", names[i], " gas"), g);
             if (i == 0 || i == 6) {
-                assertGt(gasOf[i], g + 5_000, string.concat("the laws' reads: ", names[i]));
-                assertLt(gasOf[i], g + 30_000, string.concat("and no more: ", names[i]));
-            } else {
-                // the validator's own branch and, on a BIND, the target check: under 500
+                assertGt(
+                    gasOf[i],
+                    g + 40_000,
+                    string.concat("the laws' reads and the two lists: ", names[i])
+                );
+                assertLt(gasOf[i], g + 110_000, string.concat("and no more: ", names[i]));
+            } else if (i == 1 || i == 8) {
+                // the yes-count does not move: the validator's own branch and, on a BIND, the target check
                 assertApproxEqAbs(gasOf[i], g, 500, string.concat("gas as PROPERTY: ", names[i]));
+            } else {
+                // the yes-count of the child's authors list moves: one counter
+                assertGt(gasOf[i], g + 5_000, string.concat("the yes-count: ", names[i]));
+                assertLt(gasOf[i], g + 25_000, string.concat("and no more: ", names[i]));
             }
             assertEq(floorOf[i], f, string.concat("floor as PROPERTY: ", names[i]));
         }
