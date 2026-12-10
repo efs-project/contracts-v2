@@ -283,27 +283,33 @@ with the gas model's `PROPERTY` rows. The vectors carry this table (`pricing`).
 
 | Statement | The author's head before | Planner row | Model, prague | Measured, prague |
 |---|---|---|---:|---:|
-| A first yes (the walk, New folder) | never set | `bindPropertyFresh`, `first: true` | 630,027 | 706,726 |
+| A first yes (the walk, New folder) | never set | `bindPropertyFresh`, `first: true` | 630,027 | 629,459 |
 | A change of number (pin, unpin) | yes | `bindPropertyRebind` | 481,357 | 438,554 |
 | "Not this" on a yes | yes | `unbindProperty` | 428,997 | 428,465 |
 | Release of a yes (the cascade) | yes | `releaseProperty` | 427,763 | 427,195 |
 | Yes again (after a release, or after a "not this" that followed a yes) | released or "not this", was yes once | `restoreProperty` | 460,437 | 456,940 |
-| A first "not this" | never set | **no row**: use `bindPropertyFresh`, `first: true` | 630,027 | 640,139 |
+| A first "not this" | never set | **no row**: use `bindPropertyFresh`, `first: true` | 630,027 | 562,872 |
 | Yes after a first "not this" | "not this", never yes | `bindPropertyAfterNo` | 494,610 | 488,740 |
 | Release of a first "not this" | "not this", never yes | `releaseProperty` | 427,763 | 409,856 |
 
 - "Model" is the planner's execution gas for a publication of that one statement
   (`tools/gas-plan.mjs` over `gas/model.json`; later statements with one entry at the place). "Measured" is the
-  `execute` frame's gas in the test, every account cooled. The test logs it and does not assert the figure. The
-  first-statement rows' author had never written before.
+  `execute` frame's gas, every account cooled, logged and not asserted. The two first-statement rows are for an
+  author that has published, in a Realm that already holds a statement
+  (`test/readers/FirstStatementCost.t.sol`); the other rows are from the test named above.
 - **Two statements have no honest row today.**
   - **A change of number.** `bindPropertyRebind` is measured on a change of target, which a change of number is
     not. It over-prices by about 43k. Safe to use; the refit adds a row.
   - **A first "not this".** No `PROPERTY` row exists. `bindPropertyFresh` is the row to use: the kernel floor is
-    the same (asserted), and the planned gas of 843,396 covers the measured 640,139.
-- **First statements run above the model.** The first yes measures 11% above the model's execution gas and the
-  first "not this" 1.6% above; every later statement is within 1% or below. The planner's planned gas (843,396 for
-  a first yes) covers both. The refit owes the explanation (the plan, item 5).
+    the same (asserted). It over-prices by about 67k.
+- **Two things add to a first statement, each once.** An author's first publication ever adds 17,088 (the
+  planner's `firstWrite`, which carries 11,786 of it). The Realm's first statement, whoever makes it, adds 60,179:
+  the index's bitmap store attaches. The test named above measures its first rows in exactly that state, so it
+  logs 706,726 and 640,139 for them. An earlier version of this section read that as first statements running
+  11% above the model. They do not: [first-statement-cost.md](first-statement-cost.md) takes it apart. The
+  planned gas (843,396 for a first yes) covers both additions.
+- **A mark's cost moves with how many marks the author has at the parent.** The row is measured on none. With
+  two to five it is about 11k less; with exactly one, 5k more; with six, 8k more.
 - On Glamsterdam and Shanghai the same rows apply. By the model a first yes is 2.23M all gas on Glamsterdam and
   0.66M on the Shanghai target.
 
