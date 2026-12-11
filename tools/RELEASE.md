@@ -107,7 +107,7 @@ file). What a consumer must change, as one list:
   | `deploy/plan.json` | `deploy/<t>/plan.json` |
   | `release/efs-deployment.json`, `release/expected.json` | `release/<t>/efs-deployment.json`, `release/<t>/expected.json` |
   | `deploy/gas-amsterdam.json` | the same path; new beside it: `deploy/gas-shanghai.json` (the table of `shanghai/shanghai`) |
-  | `schemas/efs-gas-model-2.schema.json` | `schemas/efs-gas-model-3.schema.json` (the `-2` file is gone) |
+  | `schemas/efs-gas-model-2.schema.json` | `schemas/efs-gas-model-4.schema.json` (the `-2` and `-3` files are gone) |
 
   New schemas: `efs-contracts-release-2`, `efs-deployment-2`, `efs-fixture-expected-2` and `efs-fixture-lease-2`.
   The `-1` files of the release, the deployment, `expected` and the lease are kept so that documents written before
@@ -145,7 +145,8 @@ file). What a consumer must change, as one list:
 - **`gas/model.json` is `efs-gas-model/4`** (`schemas/efs-gas-model-4.schema.json`; the `-3` file is gone; the name
   is written once, `GAS_MODEL_SCHEMA` in `tools/gas-plan.mjs`). New and required: the folder-mark rows, `constants.lists`
   with the top-level `lists` rule, `constants.wordRule` with the top-level `wordRule`, `method.lists`,
-  `method.wordRule`, `profiles.<pair>.wideWords`. Gone: the top-level `tagLists` (its rule is `lists.rollUps`, and it
+  `method.wordRule`, `profiles.<pair>.wideWords`. `release.json` `gasModel` carries `lists` and `wordRule` where it
+  carried `tagLists`. Gone: the top-level `tagLists` (its rule is `lists.rollUps`, and it
   changed: below). "The planning model" below has the terms ("Lists", "A topic word's bytes"). **Constants whose
   definition moved** (a planner must not carry the old reading over):
   - `bindTagFresh`, `unbindTagLone`, `bindFolderFreshFile`, `bindFolderFreshDirectory`, `bindTagSecondAuthor` and their
