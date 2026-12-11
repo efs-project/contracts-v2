@@ -289,8 +289,10 @@ library EfsRead {
     /// `length` bytes of the revision record `revision` from byte `offset`, wherever on chain they are: in the
     /// record itself, or in the chunks of a `files-content/1` descriptor (one chunk, or a span tree descended by its
     /// lengths, as the web3 gateway does: docs/LARGE-FILES.md). `maxNodes` is the caller's bound on the record reads
-    /// in the tree: every chunk the range touches costs the reads from the root down to it, so a canonical tree of
-    /// `n` chunks costs about `log2(n) + 1` per chunk touched (a range inside one chunk of a 1 GiB file: 18 levels).
+    /// in the tree (record headers; a span's words are read with its header and not counted): each chunk the range
+    /// touches costs, from the root down, one read for the root, one for every left child (to learn its length),
+    /// and one more for every right child the path takes. So a chunk at depth `d` costs from `d + 1` (all left)
+    /// to `2d + 1` (all right) reads; a canonical tree of `n` chunks has `d = ceil(log2(n))` (18 for 1 GiB).
     /// More reverts `E_EFS_TOO_MANY_NODES`. Every node's Type and length is checked against what its parent says
     /// it covers; a tree that breaks that reverts `E_EFS_READ(WHAT_BYTES, INVALID)` (the Types' rules make it
     /// impossible on chain). The chunks were verified at admission and a span's id commits to every chunk below
@@ -624,8 +626,9 @@ library EfsRead {
         view
         returns (bytes32, uint256 base, uint256)
     {
+        // the node's header; a left child's header, read to learn its length, is carried down when it is next
+        (bytes32 typeId, uint32 len) = _node(w, node);
         for (bool top = true;; top = false) {
-            (bytes32 typeId, uint32 len) = _node(w, node);
             if (typeId == w.t.bytes_ && !(top && span)) {
                 if (len < 32 || len - 32 != size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
                 return (node, base, size);
@@ -635,19 +638,25 @@ library EfsRead {
             }
             bytes32[] memory lr = _words(w.r, node, 0, 3); // [left, right, length]
             if (uint256(lr[2]) != size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
-            uint256 left = _childLength(w, lr[0]);
+            (bytes32 lt, uint32 ll) = _node(w, lr[0]);
+            uint256 left = _length(w, lr[0], lt, ll);
             if (left == 0 || left >= size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
             if (offset < left) {
-                (node, size) = (lr[0], left);
+                (node, size, typeId, len) = (lr[0], left, lt, ll);
             } else {
                 (node, offset, base, size) = (lr[1], offset - left, base + left, size - left);
+                (typeId, len) = _node(w, node);
             }
         }
     }
 
-    /// The payload length a tree child covers; 0 when it is neither a chunk nor a span.
-    function _childLength(Walk memory w, bytes32 child) private view returns (uint256) {
-        (bytes32 typeId, uint32 len) = _node(w, child);
+    /// The payload length a tree child covers, from its header (and a span's length word); 0 when it is neither a
+    /// chunk nor a span.
+    function _length(Walk memory w, bytes32 child, bytes32 typeId, uint32 len)
+        private
+        view
+        returns (uint256)
+    {
         if (typeId == w.t.bytes_) return len < 32 ? 0 : len - 32;
         if (typeId == w.t.span && len == 96) return uint256(_words(w.r, child, 2, 1)[0]);
         return 0;

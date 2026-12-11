@@ -17,6 +17,7 @@ import {
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {
     EfsFolders,
+    E_FOLDERS_NO_WORDS,
     E_FOLDERS_NOT_A_PLACE,
     E_FOLDERS_NOT_STATED,
     E_FOLDERS_ROOT,
@@ -498,6 +499,8 @@ contract OnchainFoldersTest is OnchainFoldersBase {
         bytes32 nowhere = keccak256("no such place");
         vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_NOT_A_PLACE.selector, nowhere));
         reader.parentOf(nowhere);
+        vm.expectRevert(E_FOLDERS_NO_WORDS.selector);
+        writer.newFolder(c, new bytes[](0), MAX);
         // New folder deeper than the caller allows
         vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_TOO_DEEP.selector, c, uint256(4)));
         writer.newFolder(c, _w("e"), 4);

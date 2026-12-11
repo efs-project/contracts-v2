@@ -11,6 +11,8 @@ import {Keys} from "./Keys.sol";
 
 /// `place` is neither the root nor a registered shared place (a `topic-word/1` or `topic/1` record).
 error E_FOLDERS_NOT_A_PLACE(bytes32 place); // none
+/// New folder was given no words.
+error E_FOLDERS_NO_WORDS(); // none
 /// The root has no parent and no mark of its own.
 error E_FOLDERS_ROOT(); // none
 /// Reaching the answer needs more levels than the caller allowed: nothing is returned in its place.
@@ -215,7 +217,7 @@ library EfsFolders {
         view
         returns (Action[] memory a, bytes[] memory b, bytes32 place, Hidden[] memory hidden)
     {
-        require(words.length != 0, "EfsFolders: no words");
+        if (words.length == 0) revert E_FOLDERS_NO_WORDS();
         bytes32[] memory above = chainOf(f, base, maxLevels);
         uint256 depth = above.length + words.length;
         if (depth > maxLevels) revert E_FOLDERS_TOO_DEEP(base, maxLevels);
