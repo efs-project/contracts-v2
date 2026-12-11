@@ -59,7 +59,7 @@ import { formatEther, getAddress, keccak256, size } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
 import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
-import { clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
+import { TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 import { probeCode } from "./state-gas-probe.mjs";
 import { DEFAULT_TARGET, PAIRS, TARGETS, artifactTargetOf, artifactsDirOf, outOf, pairKey } from "./targets.mjs";
@@ -498,10 +498,19 @@ export async function simulatedStateGas(rpc, call, schedule = GAS_SCHEDULES.amst
   return countStateGas(t, schedule, "simulated (debug_traceCall prestateTracer)");
 }
 
-/** A lower bound on a step's state gas from the plan alone: a creation's account and code deposit. */
+/** The contracts a creation step creates besides its own, which the plan's `runtimeBytes` does not hold. One today:
+ *  TopicWordRule's constructor creates its context table (tools/efs-fixture.mjs TOPIC_CONTEXT_TABLE), a second
+ *  account with its own code deposit. A step with no `contract` (efs-upgrade's units) has none. */
+export const nestedCreations = (step) => (step.kind === "CREATE2" && step.contract === TOPIC_CONTEXT_TABLE.creator ? [{ what: "its context table", runtimeBytes: TOPIC_CONTEXT_TABLE.runtimeBytes }] : []);
+
+/** A lower bound on a step's state gas from the plan alone: a creation's account and code deposit, and the same
+ *  for every contract its constructor creates (nestedCreations). For TopicWordRule that is the whole of what a
+ *  measured run draws (deploy/gas-amsterdam.json G10.10: 2 accounts, 29,006 code bytes). */
 export function staticStateGas(step, schedule = GAS_SCHEDULES.amsterdam) {
   if (step.kind !== "CREATE2") return { stateGas: 0, basis: "no static bound for a call" };
-  return { stateGas: schedule.newAccount.stateGas + step.runtimeBytes * schedule.codeDepositPerByte.stateGas, basis: "the plan: one account and its code deposit" };
+  const nested = nestedCreations(step);
+  const bytes = step.runtimeBytes + nested.reduce((a, x) => a + x.runtimeBytes, 0);
+  return { stateGas: (1 + nested.length) * schedule.newAccount.stateGas + bytes * schedule.codeDepositPerByte.stateGas, basis: nested.length ? `the plan: its account and code deposit, and ${nested.map((x) => x.what).join(", ")}` : "the plan: one account and its code deposit" };
 }
 
 function countStateGas(t, schedule, basis) {
@@ -530,15 +539,16 @@ export async function stateGasOf(rpc, hash, schedule = GAS_SCHEDULES.amsterdam) 
 // ---- gas: the estimate before anything is sent ---------------------------------------------------------------------
 
 /** What a step cannot cost less than: the intrinsic gas of its calldata and, for a CREATE2, the creation and the code
- *  deposit at the schedule's price. Used only for a step the reference has no measurement for. */
-function lowerBound(step, like) {
+ *  deposit at the schedule's price, its own and those of the contracts its constructor creates (nestedCreations).
+ *  Used only for a step the reference has no measurement for. */
+export function lowerBound(step, like) {
   if (!step.data) return 21000;
   const bytes = Buffer.from(step.data.slice(2), "hex");
   let gas = 21000;
   for (const b of bytes) gas += b === 0 ? 4 : 16;
   if (step.kind === "CREATE2") {
     const s = GAS_SCHEDULES[like];
-    gas += 32000 + s.newAccount.stateGas + step.runtimeBytes * (s.codeDepositPerByte.executionGas + s.codeDepositPerByte.stateGas);
+    for (const made of [step, ...nestedCreations(step)]) gas += 32000 + s.newAccount.stateGas + made.runtimeBytes * (s.codeDepositPerByte.executionGas + s.codeDepositPerByte.stateGas);
   }
   return gas;
 }
