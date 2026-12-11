@@ -4234,6 +4234,21 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   number, each read in one batch with the factory's code at that block: `NODE_LACKS_BLOCK` when the node does not
   show it (no check is passed), `REORG` when the block's hash changed before the checks ended. After any of these,
   run again with `--resume`: nothing is sent twice.
+- **A step is done only when its block is final** (the same note). The chain's profile states the rule
+  (`finality` in `chains/<name>.json`; a profile without one does not load). `final` (the two Humanode chains):
+  after its receipt a step is `mined` in the journal, and `done` only when the node's `finalized` block is at or past
+  the receipt's block and the receipt, read again, names the same block. One wait lasts at most the profile's
+  `waitSeconds` (600), or `--finality-wait SECONDS`; then `NOT_FINAL`, nothing further is sent, and `--resume` checks
+  the same thing before it goes on. A node that does not answer the tag: `NO_FINALITY_TAG`. `depth` N: the same with
+  "the head is N blocks past the receipt's block"; depth 0 (`chains/local.json`, which every rehearsal runs by)
+  waits for nothing. `undecided` (Sepolia, until its depth is written in the profile): every run that would send is
+  refused (`FINALITY_UNDECIDED`); `--dry-run` and a rehearsal on a local fork are not. A transaction the journal
+  held as mined that is no longer in its block was dropped by a reorganisation: `DROPPED_BY_REORG`; the journal
+  holds it as pending again, and `--resume` judges the step afresh from the chain and sends it again only if the
+  chain does not show it. Before the manifest, on every chain, every receipt of the journal is read again and must
+  name the block the journal holds (`RECEIPTS_UNREAD` when the node cannot confirm it), after one wait for the last
+  of them to be final. And no transaction is sent to an address that does not hold the planned code
+  (`TARGET_CODE`): a call to an address with no code is mined and does nothing.
 - **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
   used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
   say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
@@ -4249,7 +4264,8 @@ check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--js
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
 `GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `CALL_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
-`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`, `NODE_BEHIND`, `NODE_LACKS_BLOCK`, `REORG`.
+`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`, `NODE_BEHIND`, `NODE_LACKS_BLOCK`, `REORG`,
+`FINALITY_UNDECIDED`, `NOT_FINAL`, `NO_FINALITY_TAG`, `DROPPED_BY_REORG`, `RECEIPTS_UNREAD`, `TARGET_CODE`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
 an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`). `shanghai` has
