@@ -86,6 +86,79 @@ One cold call, two listed authors, `prague` (logged by the test, not asserted):
 Each further language is one more call to the lens reader, about 67,000 gas at two authors. A path with no label is
 three such calls at one language.
 
+## What a write costs
+
+`test/consumer/TypedNameWrite.t.sol` measures the write the way the measuring suites do (`TagListsMeasure.t.sol`):
+one publication through the ledger, every account cooled first, native lane, by an author that has written before.
+Run it with `forge test --match-path test/consumer/TypedNameWrite.t.sol -vv` under `FOUNDRY_PROFILE=ci`, `shanghai`
+and `amsterdam`; it prints every figure below (`tw ...`) and asserts only that `displayName` then answers the typed
+form, and the one-transaction rule at one word. Gas is the frame's gas: execution gas, and on amsterdam the EIP-8037
+state gas apart. "Added" is the publication less the same publication without the typed form, from the same state.
+
+The baseline is one first tag of a file at the word page of `café` (the word exists, the author's own list and the
+shared list there already hold seven tags), the shape `bindTagFresh` models. On prague it is 705,204 gas, and a second
+tag in it adds 393,075 (the model: 705,796 and 393,105). Shanghai 734,130 and 399,961. Amsterdam 565,394 execution
+and 1,860,480 state, and 264,065 and 1,272,960 for a second tag.
+
+The typed form is "Café" (5 bytes) on that page. Rewrites are to "CAFÉ" (5 bytes).
+
+| Typed form in the save of a first tag, gas added | prague | shanghai | amsterdam execution | amsterdam state |
+|---|---:|---:|---:|---:|
+| (a) first: new `text/1` and a fresh `und` bind | 585,059 | 598,621 | 459,927 | 1,664,640 |
+| (b) the text is on chain (another author wrote it), fresh bind only | 288,687 | 295,415 | 206,589 | 881,280 |
+| (b') the same, the text published again | 497,650 | 511,212 | 412,218 | 1,272,960 |
+| (c) rewrite to a new text | 453,458 | 467,020 | 426,714 | 979,200 |
+| (d) rewrite to a text on chain, rebind only | 204,273 | 211,001 | 207,763 | 391,680 |
+
+| The typed form alone, its own publication | prague | shanghai | amsterdam execution | amsterdam state |
+|---|---:|---:|---:|---:|
+| (a) first | 866,998 | 902,600 | 702,300 | 2,252,160 |
+| (b) fresh bind to a text on chain | 570,523 | 599,303 | 448,837 | 1,468,800 |
+| (c) rewrite to a new text | 735,397 | 770,999 | 669,087 | 1,566,720 |
+| (d) rewrite to a text on chain | 486,109 | 514,889 | 450,011 | 979,200 |
+
+- In the save of a tag a first typed form costs about 282,000 gas less on prague than its own save: the second save
+  pays a publication's fixed cost again.
+- Publishing a text that is already on chain is never free: it is a new occurrence and adds 208,963 gas on prague
+  over the bind alone (row b' against b). A writer reads first and publishes only when the chain lacks the text.
+- An ASCII form ("Paris" on `paris`) costs 1,118 gas less on prague than "Café" (case a: 583,941).
+- Length: a 69-byte first typed form alone costs 54,443 gas more than the 5-byte one on prague (about 850 gas a
+  byte; 54,567 on shanghai; 34,407 execution and 195,840 state on amsterdam). The text's words and its check grow
+  with it.
+
+**How many typed forms fit beside a tag.** A typed form sits on a word's page, so it costs the same at any depth.
+What grows with depth is how many forms one save carries: a tag on a path of D words where every word was typed
+with a capital writes D typed forms (D new texts, D fresh `und` binds, one on each word's page) and the tag. The
+test sends it from a contract in one call (it reads its own `und` head on each page first). Words are `level-<i>`,
+typed `Level-<i>` (7 to 8 bytes). The tag is the contract's first statement under the path, so every roll-up list is
+new. The rule is (21,000 + calldata + execution gas) × 21 ≤ 2^24 × 20, that is 15,978,300; amsterdam state gas is
+reported and not held to it. The kernel refuses more than 64 actions (`E_BATCH_SHAPE`), before gas.
+
+| Words and path on chain (2D + 1 actions) | prague | shanghai | amsterdam execution | amsterdam state |
+|---|---:|---:|---:|---:|
+| D = 1 | 1,408,495 | 1,451,762 | 1,071,393 | 3,818,880 |
+| D = 4 | 3,315,074 | 3,400,683 | 2,402,168 | 9,498,240 |
+| D = 16 | 10,901,218 | 11,156,195 | 7,745,296 | 31,628,160 |
+| D = 31 (the last D the action limit admits) | 20,559,874 | 21,026,561 | 14,605,132 | 59,241,600 |
+| each further word | 638,379 | 652,493 | 451,124 | 1,847,424 |
+| largest D that fits one transaction | 23 | 23 | 31 (the action limit) | |
+
+| Path new in the same save | prague | shanghai | amsterdam |
+|---|---:|---:|---:|
+| the D − 1 path records new (3D actions): largest D | 16 | 15 | 21 (the action limit) |
+| every page and record new (4D actions): largest D | 13 | 12 | 16 (the action limit) |
+
+These figures are execution gas with 21,000 and the calldata. D = 32 and more is refused by the action limit on every
+schedule, so D = 64 cannot be one save in any shape.
+
+**Against the SDK's receipts** (prague fixture: 553,193 for a first typed form, 458,194 for a rewrite). With 21,000
+and calldata counted as a receipt does, the added transaction gas here is 590,391 for (a) and 458,814 for (c). The
+rewrite agrees to 620 gas. The first typed form is 37,198 gas (6.3%) above the receipt, and this test does not account
+for it. A save that already holds a PUBLISH does not pay the first PUBLISH's 15,562 again, and a receipt has refunds
+taken off; either would lower the receipt. A text Type whose lists open a new word would raise it (34,158 here when
+the measured text was the second of its Type). The gas model's constants predict 587,486 for (a), 2,427 above this
+measure, so the measure and the model agree and the receipt's state differs.
+
 ## Vectors
 
 A = alice, B = bob, C = carol (principal ids). Subjects: `apps` = the word page of "apps"; `market` = the path
