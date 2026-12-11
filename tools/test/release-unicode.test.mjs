@@ -89,7 +89,7 @@ test("the release's fold data is the generator's, byte for byte, and the committ
   assert.equal(d.extendedPictographic.length, 156);
   assert.equal(d.joiningType.length, 528);
   assert.ok(d.joiningType.every((r) => r.length === 3 && r[0] <= r[1] && ["D", "L", "R", "T"].includes(r[2])));
-  assert.equal(d.emojiKept.length, 22);
+  assert.equal(d.emojiKept.length, 31);
   assert.match(d.notes, /wordContext: .*three exceptions \(docs\/design\/emoji-ids\.md/);
 });
 
@@ -100,7 +100,7 @@ test("the release's emoji vector file is the generator's, byte for byte, and the
   assert.equal(read(EMOJI_VECTORS.to), doc, "test/vectors/emoji.json is not tools/unicode/out/emoji-vectors.json: regenerate the release (tools/README.md)");
   const v = JSON.parse(doc);
   assert.equal(v.unicode, "18.0.0");
-  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "keycapsRefused", "symbolsRefused"]);
+  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "keycapsRefused"]);
   // the lists a Solidity test reads with vm.parseJsonBytesArray: flat arrays of 0x hex, sorted, no word twice
   const hex = /^0x([0-9a-f]{2})+$/;
   for (const k of ["admitted", "refused15", "refused7", "mixed15", "mixed7", "foldRefuses"]) {

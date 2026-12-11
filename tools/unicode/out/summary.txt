@@ -1,27 +1,27 @@
 Unicode 18.0.0: the generator's figures (tools/unicode-tables.mjs).
-chain-table.txt: 1192 ranges, 157245 scalars
-chain-table-without-fold.txt: 494 ranges, 151923 scalars
-option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1452 ranges, 955133 scalars
+chain-table.txt: 1194 ranges, 157236 scalars
+chain-table-without-fold.txt: 496 ranges, 151914 scalars
+option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1454 ranges, 955124 scalars
 text-table.txt: 19 ranges, 98 scalars (a subset of chain-table.txt: checked)
-table-vectors.txt: 3493 vectors
-RefusedTable (option (i)): 1201 entries, 8407 bytes, at most 11 probes, keccak256 0x5fd1be50c00b6e3b9c71656dd0fa03656e21ae26444698343aebfcbb917f90ac
-WordTable (option (i)): 683 rows (1192 ranges, step rows flagged), 4098 bytes, at most 10 probes, keccak256 0x72f08270a777713cc25dca442be9acf04c55ab5aba4850887f21b0c2872298e5
+table-vectors.txt: 3501 vectors
+RefusedTable (option (i)): 1203 entries, 8421 bytes, at most 11 probes, keccak256 0xc61d5649fe4683fcacdc81823ab826fa8343bf1241623052f9c92d3e8378b297
+WordTable (option (i)): 685 rows (1194 ranges, step rows flagged), 4110 bytes, at most 10 probes, keccak256 0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e
 TextTable: 19 entries, 114 bytes, at most 5 probes, keccak256 0x3992636d6632df2e3942ebf56ca332d369e268b02998cbae608216634a6447e6
-the SDK's definition of 2026-11-26 (not emitted): 1183 ranges, 157267 scalars; the word table admits 22 of them, the kept emoji: U+203C U+2049 U+2122 U+2139 U+24C2 U+3297 U+3299 U+1F201 U+1F202 U+1F21A U+1F22F U+1F232 U+1F233 U+1F234 U+1F235 U+1F236 U+1F237 U+1F238 U+1F239 U+1F23A U+1F250 U+1F251
-emoji the word table refuses (Emoji=Yes; rule 5 alone, for the general category): 9: U+2194 Sm, U+25FB Sm, U+25FC Sm, U+25FD Sm, U+25FE Sm, U+2934 Sm, U+2935 Sm, U+3030 Pd, U+303D Po; if a word admitted every emoji (not ruled, not emitted): WordTable 685 rows (1194 ranges), 4110 bytes, keccak256 0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e
+the SDK's definition of 2026-11-26 (not emitted): 1183 ranges, 157267 scalars; the word table admits 31 of them, the kept emoji (every scalar above U+007F with Emoji=Yes that the SDK's definition refused; in brackets the rule that refused it): U+203C (rules 5 and 6), U+2049 (rules 5 and 6), U+2122 (rule 6), U+2139 (rule 6), U+2194 (rule 5, Sm), U+24C2 (rule 6), U+25FB (rule 5, Sm), U+25FC (rule 5, Sm), U+25FD (rule 5, Sm), U+25FE (rule 5, Sm), U+2934 (rule 5, Sm), U+2935 (rule 5, Sm), U+3030 (rule 5, Pd), U+303D (rule 5, Po), U+3297 (rule 6), U+3299 (rule 6), U+1F201 (rule 6), U+1F202 (rule 6), U+1F21A (rule 6), U+1F22F (rule 6), U+1F232 (rule 6), U+1F233 (rule 6), U+1F234 (rule 6), U+1F235 (rule 6), U+1F236 (rule 6), U+1F237 (rule 6), U+1F238 (rule 6), U+1F239 (rule 6), U+1F23A (rule 6), U+1F250 (rule 6), U+1F251 (rule 6)
+emoji the word table refuses (Emoji=Yes above U+007F): none (checked: the generator stops and names one if a rule other than 5 or 6 refuses it)
 TopicContextTables PICTOGRAPH: 156 rows, 936 bytes, at most 8 probes, keccak256 0x9af73f3e24e6de0ddad1ba711676c066f894898e13d2ecad74719400465cd24a
 TopicContextTables JOINING: 528 rows, 3696 bytes, at most 10 probes, keccak256 0x2229aa727d7ee8aa5e3bab5105fdfe089e81473a56bec46c6c2a608624183001
 the context table contract's code (0x00, PICTOGRAPH, JOINING): 4633 bytes, keccak256 0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009
-emoji-vectors.json: {"sequences":2358,"zwjSequences":1614,"rgi":3972,"test":5244,"typed":5244,"rgiAdmitted":3960,"rgiKeycaps":2,"rgiSymbols":10,"mergedGroups":1180,"mergedPairs":1410,"rgiMergedPairs":0,"admitted":4531,"refused15":285,"refused7":257,"mixed15":123,"mixed7":121,"folds":5551,"foldRefuses":107,"keycapsRefused":2,"symbolsRefused":10,"symbolScalars":9,"named":180,"random":{"admitted":250,"refused15":250,"refused7":250,"mixed15":120,"mixed7":120,"folds":300,"foldRefuses":100},"bytes":552290}
+emoji-vectors.json: {"sequences":2358,"zwjSequences":1614,"rgi":3972,"test":5244,"typed":5244,"rgiAdmitted":3970,"rgiKeycaps":2,"mergedGroups":1180,"mergedPairs":1410,"rgiMergedPairs":0,"admitted":4539,"refused15":285,"refused7":257,"mixed15":123,"mixed7":121,"folds":5571,"foldRefuses":107,"keycapsRefused":2,"named":212,"random":{"admitted":250,"refused15":250,"refused7":250,"mixed15":120,"mixed7":120,"folds":300,"foldRefuses":100},"bytes":552527}
 curated vectors of vectors.json whose fold changed (CURATED_OVERRIDES): 6: "Persian with ZWNJ (the fold removes it)", "ZWJ sequence (the fold removes the joiners)", "trade mark (folds to tm)", "Scotland flag (tag characters: refused)", "England flag (tag characters: refused)", "Wales flag (tag characters: refused)"
-fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites, 156 Extended_Pictographic ranges, 528 Joining_Type rows, 22 kept emoji
+fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites, 156 Extended_Pictographic ranges, 528 Joining_Type rows, 31 kept emoji
 fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples
 scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):
   rule 1 (nonchar): 66 scalars
   rule 2 (ignorable): 4174 scalars
   rule 3 (never): 139666 scalars
   rule 4 (cosmetic): 15 scalars
-  rule 5 (class): 147806 scalars
+  rule 5 (class): 147797 scalars
   rule 6 (fold): 6854 scalars
 nfc-check.json: {"nfcQcNo":1120,"nfcQcNoAdmitted":0,"nfcQcMaybe":132,"nfcQcMaybeAdmitted":130,"cccEntriesStrict":420,"cccEntries":413,"cccBytes":2891,"cccProbes":9,"pairs":499,"pairsAll":961,"pairsWhoseCompositeTheTableRefuses":0,"pairBytesAt6":2994,"pairBytesAt8":3992,"pairProbes":9,"tcccEntries":440,"tcccBytesAt4":1760,"tcccProbes":9,"startsWithMaybe":12,"propertyEntries":642,"propertyBytesAt9":5778,"propertyProbes":10,"fallbackEntries":452,"fallbackDecompositionBytes":4835}
 NfcTables PROPS: 646 entries, 5814 bytes, at most 10 probes, keccak256 0x521d05d4ea2c8c38974d013b19045a4feda2fa02e13d7031b03385cbc8a58e26

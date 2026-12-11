@@ -40,20 +40,15 @@ const RANDOM_TRIES = 100_000;
 /** `n` elements of `list`, evenly spaced, the first always among them. */
 const spread = (list, n) => (list.length <= n ? list.slice() : Array.from({ length: n }, (_, k) => list[Math.floor((k * list.length) / n)]));
 
-/** Whether `c` is a kept emoji: Emoji=Yes, and NFKC_Casefold would change it. */
-const keptOf = (d, c) => {
-  const f = d.nfkcCf.get(c);
-  return d.emoji[c] === 1 && f !== undefined && !(f.length === 1 && f[0] === c);
-};
-
 /** The pool the random searches draw from: [{ name, weight, tight, scalars }]. Built to hurt the context rule and
- *  the fold: pictographs (assigned, reserved, and one the word table refuses), skin tones, both joiners, both
+ *  the fold: pictographs (assigned, reserved, and one the word table refuses if the data has one), skin tones, both joiners, both
  *  emoji variation selectors, tag characters of every kind, regional indicators, every virama, letters of each
  *  joining class, Transparent marks (admitted ones, and some the table refuses), Latin letters and the rest of a
  *  word's ASCII, combining marks that compose, the kept emoji, capitals, compatibility characters, Hangul jamo, and
  *  scalars no word may hold. `tight` marks the categories a word can be made of: a draw from those alone gives
- *  admitted words often enough to fill a vector file. A category with no scalar in the data is left out. */
-export function hurtPool(d, word) {
+ *  admitted words often enough to fill a vector file. A category with no scalar in the data is left out. `kept` is
+ *  the generator's list of kept emoji (fold.json's emojiKept). */
+export function hurtPool(d, word, kept) {
   const admitted = (c) => c < 0x80 || !word(c);
   const all = (pred) => {
     const out = [];
@@ -62,9 +57,11 @@ export function hurtPool(d, word) {
   };
   const joining = (k) => all((c) => d.joiningType[c] === k && d.gc[c] !== GC.Cn);
   const transparent = joining(4);
-  const kept = all((c) => keptOf(d, c));
+  // a pictograph the word table refuses, when the data has one (at 18.0.0 there is none: every assigned pictograph
+  // is a word character)
+  const refusedPictograph = all((c) => d.extPict[c] === 1 && d.gc[c] !== GC.Cn && word(c)).slice(0, 1);
   const pool = [
-    { name: "pictographs", weight: 14, tight: true, scalars: [0xa9, 0x2620, 0x2640, 0x2764, 0x1f308, 0x1f3f3, 0x1f466, 0x1f467, 0x1f468, 0x1f469, 0x1f525, 0x1f600, 0x1f9d1, 0x1fc00, 0x2194] },
+    { name: "pictographs", weight: 14, tight: true, scalars: [0xa9, 0x2620, 0x2640, 0x2764, 0x1f308, 0x1f3f3, 0x1f466, 0x1f467, 0x1f468, 0x1f469, 0x1f525, 0x1f600, 0x1f9d1, 0x1fc00, 0x2194, ...refusedPictograph] },
     { name: "the black flag", weight: 4, tight: true, scalars: [BLACK_FLAG] },
     { name: "skin tones", weight: 5, tight: true, scalars: range(0x1f3fb, 0x1f3ff) },
     { name: "U+200D", weight: 12, tight: true, scalars: [ZWJ] },
@@ -167,19 +164,29 @@ export const viramasOf = (d) => {
 };
 
 /** emoji-facts.txt: what the context rule and the fold rest on, stated from the pinned data. */
-export function emojiFacts(d, { UNICODE, nameOf, word, kept, foldOf, vectors }) {
+export function emojiFacts(d, { UNICODE, nameOf, word, kept, keptBy, foldOf, vectors }) {
   const lines = [`Unicode ${UNICODE}: the facts the word rule's joiner, flag and emoji handling rests on (tools/unicode-tables.mjs;`, "docs/design/emoji-ids.md section 4). Generated; do not edit.", ""];
   const count = (rs) => rs.reduce((n, [a, b]) => n + b - a + 1, 0);
   const list = (rs) => rs.map(([a, b]) => `  ${U(a)}${a === b ? "" : `..${U(b)}`} (${b - a + 1})`);
   const viramas = viramasOf(d);
   lines.push(`Viramas (canonical combining class 9): ${viramas.length} scalars. Each is admitted by the word table and reads as class 9 from`, "NfcTables.PROPS, where the chain looks for one before a joiner (checked):");
   for (const c of viramas) lines.push(`  ${U(c)} ${nameOf(c)}`);
-  lines.push("", `Kept emoji (Emoji=Yes, and NFKC_Casefold would change it): ${kept.length} scalars. The fold maps each to itself and the`, "word table admits each:");
-  for (const c of kept) lines.push(`  ${U(c)} ${nameOf(c)} (NFKC_Casefold: ${Us(foldOf(c)) || "removed"})`);
+  lines.push(
+    "",
+    `Kept emoji: ${kept.length} scalars. An emoji of a word is a scalar above U+007F with Emoji=Yes; the word table admits every`,
+    "one, and the fold maps every one to itself. These are the ones the word table's definition would refuse without",
+    "that rule, by rule 6 (NFKC_Casefold would change it) or by rule 5 (its general category is punctuation or a math",
+    "symbol). After each, the rule, and what NFKC_Casefold would make of it where it would change it:",
+  );
+  for (const c of kept) {
+    const f = foldOf(c);
+    const changed = !(f.length === 1 && f[0] === c);
+    lines.push(`  ${U(c)} ${nameOf(c)} (${keptBy(c)}${changed ? `; NFKC_Casefold: ${Us(f) || "removed"}` : ""})`);
+  }
   const refusedEmoji = [];
   for (let c = 0x80; c <= 0x10ffff; c++) if (d.emoji[c] === 1 && word(c)) refusedEmoji.push(c);
-  lines.push("", `Emoji the word table refuses (Emoji=Yes from U+0080, refused by rule 5 for its general category): ${refusedEmoji.length} scalars.`, "A sequence holding one is not a word:");
-  for (const c of refusedEmoji) lines.push(`  ${U(c)} ${nameOf(c)}`);
+  if (refusedEmoji.length !== 0) throw new Error(`emoji facts: the word table refuses the emoji ${refusedEmoji.map(U).join(" ")}`);
+  lines.push("", "Emoji the word table refuses (Emoji=Yes above U+007F): none (checked).");
   const pictUnassigned = rangesOf((c) => d.extPict[c] === 1 && d.gc[c] === GC.Cn, 0, 0x10ffff);
   const pictAll = rangesOf((c) => d.extPict[c] === 1, 0, 0x10ffff);
   lines.push(
@@ -206,8 +213,8 @@ export function emojiFacts(d, { UNICODE, nameOf, word, kept, foldOf, vectors }) 
     lines.push(
       "",
       `The emoji files: ${c.rgi} RGI sequences (emoji-sequences.txt ${c.sequences}, emoji-zwj-sequences.txt ${c.zwjSequences}) and ${c.test} lines of`,
-      `emoji-test.txt; ${c.typed} distinct typed forms in all. ${c.rgiAdmitted} of the RGI sequences fold to an admitted word;`,
-      `${c.rgiKeycaps} are the keycaps of # and * (ASCII a word refuses) and ${c.rgiSymbols} hold an emoji the word table refuses.`,
+      `emoji-test.txt; ${c.typed} distinct typed forms in all. ${c.rgiAdmitted} of the RGI sequences fold to an admitted word; the`,
+      `other ${c.rgiKeycaps} are the keycaps of # and * (ASCII a word refuses: code 3).`,
       `Two different RGI sequences that fold to one word: ${c.rgiMergedPairs} pairs. Typed forms of emoji-test.txt that fold to the word of`,
       `another typed form: ${c.mergedPairs} pairs in ${c.mergedGroups} words, every pair differing only by U+FE0F (checked).`,
     );
@@ -218,7 +225,7 @@ export function emojiFacts(d, { UNICODE, nameOf, word, kept, foldOf, vectors }) 
 /** emoji-vectors.json. `chain` is the twin (makeChainWord), `F` the reference fold (makeWordFold), `word(c)` the
  *  word table. Every verdict on a stored word is the twin's, every fold the reference's, and each named case also
  *  states its answer by hand: a difference stops the generator. `opts.maxBytes` replaces the size limit (tests). */
-export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
+export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
   const lists = { admitted: new Set(), refused15: new Set(), refused7: new Set(), mixed15: new Set(), mixed7: new Set(), foldRefuses: new Set() };
   const folds = new Map(); // typed hex -> folded hex
   const assigned = (cps) => cps.every((c) => c < 0x80 || d.gc[c] !== GC.Cn);
@@ -267,12 +274,9 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
   const typedForms = new Map(); // key -> { cps, rgi: bool }
   for (const s of rgi) typedForms.set(s.cps.join(" "), { cps: s.cps, rgi: true });
   for (const s of d.emojiTest) if (!typedForms.has(s.cps.join(" "))) typedForms.set(s.cps.join(" "), { cps: s.cps, rgi: false });
-  const symbols = new Set();
-  for (let c = 0x80; c <= 0x10ffff; c++) if ((d.emoji[c] === 1 || d.extPict[c] === 1) && word(c)) symbols.add(c);
   const keycaps = { words: new Set(), typed: [] };
-  const symbolsRefused = { words: new Set(), typed: [], scalars: new Set() };
   const byFold = new Map(); // folded hex -> [{ cps, rgi }]
-  const counts = { sequences: d.sequences.length, zwjSequences: d.zwjSequences.length, rgi: rgi.length, test: d.emojiTest.length, typed: typedForms.size, rgiAdmitted: 0, rgiKeycaps: 0, rgiSymbols: 0 };
+  const counts = { sequences: d.sequences.length, zwjSequences: d.zwjSequences.length, rgi: rgi.length, test: d.emojiTest.length, typed: typedForms.size, rgiAdmitted: 0, rgiKeycaps: 0 };
   for (const t of typedForms.values()) {
     const r = foldOf(t.cps);
     const pair = () => [hexOf(t.cps), hexOf(r.word)];
@@ -282,11 +286,6 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
       keycaps.words.add(hexOf(r.word));
       keycaps.typed.push(pair());
       if (t.rgi) counts.rgiKeycaps++;
-    } else if (!r.ok && r.rule === "refused-character" && symbols.has(r.char)) {
-      symbolsRefused.words.add(hexOf(r.word));
-      symbolsRefused.typed.push(pair());
-      symbolsRefused.scalars.add(r.char);
-      if (t.rgi) counts.rgiSymbols++;
     } else {
       stop(`${Us(t.cps)} of the emoji files does not fold to an admitted word: ${r.ok ? `its fold ${Us(r.word)} is refused with code ${r.code}` : `the fold refuses it (${r.rule}, ${U(r.char)})`}. That is a hole in the rule (docs/design/emoji-ids.md section 6)`);
     }
@@ -489,9 +488,8 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
   typed([0x628, ZWJ, 0x628], [0x628, 0x628], "U+200D between two Arabic letters, typed");
   typed([0x627, ZWNJ, 0x628], [0x627, 0x628], "U+200C after a Right_Joining letter, typed");
   // the fold's exceptions
-  const isKept = (c) => keptOf(d, c);
-  for (let c = 0x80; c <= 0x10ffff; c++) {
-    if (!isKept(c)) continue;
+  const isKept = (c) => kept.includes(c);
+  for (const c of kept) {
     typed([c], [c], `the kept emoji ${U(c)}, typed (the fold does not map it)`);
     typed([c, VS16], [c], `the kept emoji ${U(c)} with U+FE0F, typed`);
     stored([c], 0, `the kept emoji ${U(c)}`);
@@ -499,11 +497,19 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
   if (isKept(0x2122)) typed([0x61, 0x2122], [0x61, 0x2122], "the trade mark sign after a letter, typed (it stays an emoji; it does not become tm)");
   if (isKept(0x2139)) typed([0x2139, VS16], [0x2139], "the information sign with U+FE0F, typed (it does not become i)");
   if (isKept(0x1f202)) typed([0x1f202, VS16], [0x1f202], "a squared katakana with U+FE0F, typed (it does not become plain katakana)");
+  // an emoji whose general category is a math symbol: a word character, alone and joined
+  if (isKept(0x2194)) {
+    typed([0x1f642, ZWJ, 0x2194, VS16], [0x1f642, ZWJ, 0x2194], "head shaking horizontally, typed (a face, U+200D, the left right arrow, U+FE0F)");
+    stored([0x1f642, ZWJ, 0x2194], 0, "head shaking horizontally");
+    stored([0x2194, ZWJ, 0x1f642], 0, "the left right arrow joined to a face (the arrow is a pictograph)");
+    stored([0x61, 0x2194, 0x62], 0, "the left right arrow between two Latin letters");
+  }
+  if (isKept(0x3030)) stored([0x3030], 0, "the wavy dash, an emoji whose general category is dash punctuation");
   typed([0x915, 0x301, ZWJ, 0x94d, ZWJ], [0x915, 0x94d, 0x301], "a fold that needs two passes: the first joiner goes, NFC then moves the virama away from the second, and it goes too");
   typed([0x41, ZWJ, 0x301], [0xe1], "a joiner between a letter and its accent, typed (the joiner goes and the two compose)");
 
   // ---- seeded random words and folds, verdicts from the twin and the reference
-  const pool = hurtPool(d, word);
+  const pool = hurtPool(d, word, kept);
   const rng = mulberry32(EMOJI_VECTORS_SEED);
   const want = { admitted: 250, refused15: 250, refused7: 250, mixed15: 120, mixed7: 120 };
   const interesting = (cps) => cps.some((c) => c === ZWJ || c === ZWNJ || isFlagTag(c) || c === TAG_END);
@@ -560,9 +566,8 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
     "pairs of the word fold (section 3; no white-space step), each folded form admitted and its own fold. foldRefuses: " +
     "typed words the fold refuses before it maps anything (a tag character outside a flag, a bidi control, an invisible " +
     "character). keycapsRefused: the keycaps of # and *, whose fold starts with an ASCII character no word holds " +
-    "(code 3). symbolsRefused: sequences of the emoji files that hold an emoji the word table refuses for its general " +
-    "category (code 7); their `scalars` are those emoji. In each of the last two, `words` are the folded forms and " +
-    "`typed` the [typed, folded] pairs. " +
+    "(code 3): `words` are the folded forms and `typed` the [typed, folded] pairs. They are the only sequences of the " +
+    "emoji files that are not words. " +
     `Contents: every sequence of emoji-sequences.txt (${counts.sequences}) and emoji-zwj-sequences.txt (${counts.zwjSequences}) and every line of ` +
     `emoji-test.txt (${counts.test}), ${counts.typed} distinct typed forms; ${named.length} named cases (tools/unicode/emoji.mjs states each answer by ` +
     `hand); and seeded random words and folds (mulberry32, seed 0x${EMOJI_VECTORS_SEED.toString(16)}, 1 to 10 scalars from the pool of ` +
@@ -582,8 +587,7 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
     `  "mixed7": ${arr(sorted(lists.mixed7))},`,
     `  "folds": ${arr(pairs)},`,
     `  "foldRefuses": ${arr(sorted(lists.foldRefuses))},`,
-    `  "keycapsRefused": ${special(keycaps, "the fold of the keycap of # or * starts with that ASCII character, which no word holds: # is the URI fragment delimiter", 3)},`,
-    `  "symbolsRefused": ${special(symbolsRefused, "the sequence holds an emoji whose general category is punctuation or a math symbol, which rule 5 of the word table refuses", 7, { scalars: [...symbolsRefused.scalars].sort((a, b) => a - b) })}`,
+    `  "keycapsRefused": ${special(keycaps, "the fold of the keycap of # or * starts with that ASCII character, which no word holds: # is the URI fragment delimiter", 3)}`,
     "}",
     "",
   ].join("\n");
@@ -593,7 +597,7 @@ export function emojiVectors(d, { UNICODE, chain, F, word }, opts = {}) {
   Object.assign(counts, {
     admitted: lists.admitted.size, refused15: lists.refused15.size, refused7: lists.refused7.size, mixed15: lists.mixed15.size,
     mixed7: lists.mixed7.size, folds: folds.size, foldRefuses: lists.foldRefuses.size, keycapsRefused: keycaps.words.size,
-    symbolsRefused: symbolsRefused.words.size, symbolScalars: symbolsRefused.scalars.size, named: named.length, random, bytes,
+    named: named.length, random, bytes,
   });
-  return { body, counts, named, symbols: [...symbolsRefused.scalars].sort((a, b) => a - b) };
+  return { body, counts, named };
 }

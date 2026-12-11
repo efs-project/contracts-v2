@@ -1419,10 +1419,10 @@
 61e2868b 7 U+218B first or last of 2189-218B
 61e28688 0 U+2188 beside 2189-218B
 61e2868c 0 U+218C beside 2189-218B
-61e28690 7 U+2190 first or last of 2190-2194
-61e28694 7 U+2194 first or last of 2190-2194
-61e2868f 0 U+218F beside 2190-2194
-61e28695 0 U+2195 beside 2190-2194
+61e28690 7 U+2190 first or last of 2190-2193
+61e28693 7 U+2193 first or last of 2190-2193
+61e2868f 0 U+218F beside 2190-2193
+61e28694 0 U+2194 beside 2190-2193
 61e2869a 7 U+219A first or last of 219A-21A8
 61e286a8 7 U+21A8 first or last of 219A-21A8
 61e28699 0 U+2199 beside 219A-21A8
@@ -1474,9 +1474,12 @@
 61e296b7 7 U+25B7 first or last of 25B7-25BF
 61e296bf 7 U+25BF first or last of 25B7-25BF
 61e29780 0 U+25C0 beside 25B7-25BF
-61e29781 7 U+25C1 first or last of 25C1-25FF
-61e297bf 7 U+25FF first or last of 25C1-25FF
-61e29880 0 U+2600 beside 25C1-25FF
+61e29781 7 U+25C1 first or last of 25C1-25FA
+61e297ba 7 U+25FA first or last of 25C1-25FA
+61e297bb 0 U+25FB beside 25C1-25FA
+61e297bf 7 U+25FF first or last of 25FF-25FF
+61e297be 0 U+25FE beside 25FF-25FF
+61e29880 0 U+2600 beside 25FF-25FF
 61e29885 7 U+2605 first or last of 2605-260D
 61e2988d 7 U+260D first or last of 2605-260D
 61e29884 0 U+2604 beside 2605-260D
@@ -1669,9 +1672,13 @@
 61e29eb1 7 U+27B1 first or last of 27B1-27BE
 61e29ebe 7 U+27BE first or last of 27B1-27BE
 61e29ebf 0 U+27BF beside 27B1-27BE
-61e29f80 7 U+27C0 first or last of 27C0-2B04
-61e2ac84 7 U+2B04 first or last of 27C0-2B04
-61e2ac85 0 U+2B05 beside 27C0-2B04
+61e29f80 7 U+27C0 first or last of 27C0-2933
+61e2a4b3 7 U+2933 first or last of 27C0-2933
+61e2a4b4 0 U+2934 beside 27C0-2933
+61e2a4b6 7 U+2936 first or last of 2936-2B04
+61e2ac84 7 U+2B04 first or last of 2936-2B04
+61e2a4b5 0 U+2935 beside 2936-2B04
+61e2ac85 0 U+2B05 beside 2936-2B04
 61e2ac88 7 U+2B08 first or last of 2B08-2B1A
 61e2ac9a 7 U+2B1A first or last of 2B08-2B1A
 61e2ac87 0 U+2B07 beside 2B08-2B1A
@@ -1863,13 +1870,14 @@
 61e380a0 7 U+3020 first or last of 3008-3020
 61e38087 0 U+3007 beside 3008-3020
 61e380a1 0 U+3021 beside 3008-3020
-61e380b0 7 U+3030 first or last of 3030-303B
-61e380bb 7 U+303B first or last of 3030-303B
-61e380af 0 U+302F beside 3030-303B
-61e380bc 0 U+303C beside 3030-303B
-61e380bd 7 U+303D first or last of 303D-303F
-61e380bf 7 U+303F first or last of 303D-303F
-61e38180 0 U+3040 beside 303D-303F
+61e380b1 7 U+3031 first or last of 3031-303B
+61e380bb 7 U+303B first or last of 3031-303B
+61e380b0 0 U+3030 beside 3031-303B
+61e380bc 0 U+303C beside 3031-303B
+61e380be 7 U+303E first or last of 303E-303F
+61e380bf 7 U+303F first or last of 303E-303F
+61e380bd 0 U+303D beside 303E-303F
+61e38180 0 U+3040 beside 303E-303F
 61e3829b 7 U+309B first or last of 309B-309C
 61e3829c 7 U+309C first or last of 309B-309C
 61e3829a 0 U+309A beside 309B-309C
@@ -3458,8 +3466,8 @@ f09f87baf09f87b8 0 folded: flag (regional indicators)
 31efb88fe283a3 7 typed: keycap (U+FE0F)
 c2a9 0 folded: copyright sign
 e284a2 0 folded: trade mark (an emoji: the fold keeps it)
-e380b0 7 folded: wavy dash U+3030 (emoji, Pd) (U+3030)
-e28694 7 folded: left right arrow U+2194 (emoji, Sm) (U+2194)
+e380b0 0 folded: wavy dash U+3030 (emoji, Pd)
+e28694 0 folded: left right arrow U+2194 (emoji, Sm)
 f09f8fb4 0 folded: black flag
 6ee28b8568 0 folded: Occitan interior dot U+22C5 (Sm)
 73c2b76369c3a0766f 0 folded: Venetian, U+00B7 between s and c

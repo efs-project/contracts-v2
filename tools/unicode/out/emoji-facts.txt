@@ -73,42 +73,43 @@ NfcTables.PROPS, where the chain looks for one before a joiner (checked):
   U+11F42 KAWI CONJOINER
   U+1612F GURUNG KHEMA SIGN THOLHOMA
 
-Kept emoji (Emoji=Yes, and NFKC_Casefold would change it): 22 scalars. The fold maps each to itself and the
-word table admits each:
-  U+203C DOUBLE EXCLAMATION MARK (NFKC_Casefold: U+0021 U+0021)
-  U+2049 EXCLAMATION QUESTION MARK (NFKC_Casefold: U+0021 U+003F)
-  U+2122 TRADE MARK SIGN (NFKC_Casefold: U+0074 U+006D)
-  U+2139 INFORMATION SOURCE (NFKC_Casefold: U+0069)
-  U+24C2 CIRCLED LATIN CAPITAL LETTER M (NFKC_Casefold: U+006D)
-  U+3297 CIRCLED IDEOGRAPH CONGRATULATION (NFKC_Casefold: U+795D)
-  U+3299 CIRCLED IDEOGRAPH SECRET (NFKC_Casefold: U+79D8)
-  U+1F201 SQUARED KATAKANA KOKO (NFKC_Casefold: U+30B3 U+30B3)
-  U+1F202 SQUARED KATAKANA SA (NFKC_Casefold: U+30B5)
-  U+1F21A SQUARED CJK UNIFIED IDEOGRAPH-7121 (NFKC_Casefold: U+7121)
-  U+1F22F SQUARED CJK UNIFIED IDEOGRAPH-6307 (NFKC_Casefold: U+6307)
-  U+1F232 SQUARED CJK UNIFIED IDEOGRAPH-7981 (NFKC_Casefold: U+7981)
-  U+1F233 SQUARED CJK UNIFIED IDEOGRAPH-7A7A (NFKC_Casefold: U+7A7A)
-  U+1F234 SQUARED CJK UNIFIED IDEOGRAPH-5408 (NFKC_Casefold: U+5408)
-  U+1F235 SQUARED CJK UNIFIED IDEOGRAPH-6E80 (NFKC_Casefold: U+6E80)
-  U+1F236 SQUARED CJK UNIFIED IDEOGRAPH-6709 (NFKC_Casefold: U+6709)
-  U+1F237 SQUARED CJK UNIFIED IDEOGRAPH-6708 (NFKC_Casefold: U+6708)
-  U+1F238 SQUARED CJK UNIFIED IDEOGRAPH-7533 (NFKC_Casefold: U+7533)
-  U+1F239 SQUARED CJK UNIFIED IDEOGRAPH-5272 (NFKC_Casefold: U+5272)
-  U+1F23A SQUARED CJK UNIFIED IDEOGRAPH-55B6 (NFKC_Casefold: U+55B6)
-  U+1F250 CIRCLED IDEOGRAPH ADVANTAGE (NFKC_Casefold: U+5F97)
-  U+1F251 CIRCLED IDEOGRAPH ACCEPT (NFKC_Casefold: U+53EF)
+Kept emoji: 31 scalars. An emoji of a word is a scalar above U+007F with Emoji=Yes; the word table admits every
+one, and the fold maps every one to itself. These are the ones the word table's definition would refuse without
+that rule, by rule 6 (NFKC_Casefold would change it) or by rule 5 (its general category is punctuation or a math
+symbol). After each, the rule, and what NFKC_Casefold would make of it where it would change it:
+  U+203C DOUBLE EXCLAMATION MARK (rules 5 and 6; NFKC_Casefold: U+0021 U+0021)
+  U+2049 EXCLAMATION QUESTION MARK (rules 5 and 6; NFKC_Casefold: U+0021 U+003F)
+  U+2122 TRADE MARK SIGN (rule 6; NFKC_Casefold: U+0074 U+006D)
+  U+2139 INFORMATION SOURCE (rule 6; NFKC_Casefold: U+0069)
+  U+2194 LEFT RIGHT ARROW (rule 5, Sm)
+  U+24C2 CIRCLED LATIN CAPITAL LETTER M (rule 6; NFKC_Casefold: U+006D)
+  U+25FB WHITE MEDIUM SQUARE (rule 5, Sm)
+  U+25FC BLACK MEDIUM SQUARE (rule 5, Sm)
+  U+25FD WHITE MEDIUM SMALL SQUARE (rule 5, Sm)
+  U+25FE BLACK MEDIUM SMALL SQUARE (rule 5, Sm)
+  U+2934 ARROW POINTING RIGHTWARDS THEN CURVING UPWARDS (rule 5, Sm)
+  U+2935 ARROW POINTING RIGHTWARDS THEN CURVING DOWNWARDS (rule 5, Sm)
+  U+3030 WAVY DASH (rule 5, Pd)
+  U+303D PART ALTERNATION MARK (rule 5, Po)
+  U+3297 CIRCLED IDEOGRAPH CONGRATULATION (rule 6; NFKC_Casefold: U+795D)
+  U+3299 CIRCLED IDEOGRAPH SECRET (rule 6; NFKC_Casefold: U+79D8)
+  U+1F201 SQUARED KATAKANA KOKO (rule 6; NFKC_Casefold: U+30B3 U+30B3)
+  U+1F202 SQUARED KATAKANA SA (rule 6; NFKC_Casefold: U+30B5)
+  U+1F21A SQUARED CJK UNIFIED IDEOGRAPH-7121 (rule 6; NFKC_Casefold: U+7121)
+  U+1F22F SQUARED CJK UNIFIED IDEOGRAPH-6307 (rule 6; NFKC_Casefold: U+6307)
+  U+1F232 SQUARED CJK UNIFIED IDEOGRAPH-7981 (rule 6; NFKC_Casefold: U+7981)
+  U+1F233 SQUARED CJK UNIFIED IDEOGRAPH-7A7A (rule 6; NFKC_Casefold: U+7A7A)
+  U+1F234 SQUARED CJK UNIFIED IDEOGRAPH-5408 (rule 6; NFKC_Casefold: U+5408)
+  U+1F235 SQUARED CJK UNIFIED IDEOGRAPH-6E80 (rule 6; NFKC_Casefold: U+6E80)
+  U+1F236 SQUARED CJK UNIFIED IDEOGRAPH-6709 (rule 6; NFKC_Casefold: U+6709)
+  U+1F237 SQUARED CJK UNIFIED IDEOGRAPH-6708 (rule 6; NFKC_Casefold: U+6708)
+  U+1F238 SQUARED CJK UNIFIED IDEOGRAPH-7533 (rule 6; NFKC_Casefold: U+7533)
+  U+1F239 SQUARED CJK UNIFIED IDEOGRAPH-5272 (rule 6; NFKC_Casefold: U+5272)
+  U+1F23A SQUARED CJK UNIFIED IDEOGRAPH-55B6 (rule 6; NFKC_Casefold: U+55B6)
+  U+1F250 CIRCLED IDEOGRAPH ADVANTAGE (rule 6; NFKC_Casefold: U+5F97)
+  U+1F251 CIRCLED IDEOGRAPH ACCEPT (rule 6; NFKC_Casefold: U+53EF)
 
-Emoji the word table refuses (Emoji=Yes from U+0080, refused by rule 5 for its general category): 9 scalars.
-A sequence holding one is not a word:
-  U+2194 LEFT RIGHT ARROW
-  U+25FB WHITE MEDIUM SQUARE
-  U+25FC BLACK MEDIUM SQUARE
-  U+25FD WHITE MEDIUM SMALL SQUARE
-  U+25FE BLACK MEDIUM SMALL SQUARE
-  U+2934 ARROW POINTING RIGHTWARDS THEN CURVING UPWARDS
-  U+2935 ARROW POINTING RIGHTWARDS THEN CURVING DOWNWARDS
-  U+3030 WAVY DASH
-  U+303D PART ALTERNATION MARK
+Emoji the word table refuses (Emoji=Yes above U+007F): none (checked).
 
 (i) Extended_Pictographic: 2830 code points in 156 ranges (the PICTOGRAPH table). Of them 1426 are unassigned
 (General_Category Cn), in 34 ranges. The word table admits an unassigned code point, and the context rule reads
@@ -161,7 +162,7 @@ stored word holds one, and "a word equals its own fold" holds for them as for ev
   U+E01F0..U+E0FFF (3600)
 
 The emoji files: 3972 RGI sequences (emoji-sequences.txt 2358, emoji-zwj-sequences.txt 1614) and 5244 lines of
-emoji-test.txt; 5244 distinct typed forms in all. 3960 of the RGI sequences fold to an admitted word;
-2 are the keycaps of # and * (ASCII a word refuses) and 10 hold an emoji the word table refuses.
+emoji-test.txt; 5244 distinct typed forms in all. 3970 of the RGI sequences fold to an admitted word; the
+other 2 are the keycaps of # and * (ASCII a word refuses: code 3).
 Two different RGI sequences that fold to one word: 0 pairs. Typed forms of emoji-test.txt that fold to the word of
 another typed form: 1410 pairs in 1180 words, every pair differing only by U+FE0F (checked).

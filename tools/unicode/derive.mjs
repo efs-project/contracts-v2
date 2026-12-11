@@ -173,19 +173,24 @@ const changesFold = (d, c) => {
   return f !== undefined && !(f.length === 1 && f[0] === c);
 };
 
-/** The emoji the fold keeps (docs/design/emoji-ids.md section 3, exception 1): a scalar with Emoji=Yes that NFKC_CF
- *  would change. The fold maps it to itself, so rules 5 and 6 do not refuse it. */
-export const isEmojiKept = (d, c) => d.emoji[c] === 1 && changesFold(d, c);
+/** An emoji of a word (docs/design/emoji-ids.md section 3, exception 1): a scalar above U+007F with Emoji=Yes in the
+ *  pinned emoji-data.txt. Rules 5 and 6 do not refuse it, and the fold maps it to itself. The rule is the property,
+ *  not a list. (ASCII has Emoji=Yes scalars too, the digits, `#` and `*`: they are the byte rule's.) */
+export const isWordEmoji = (d, c) => c > 0x7f && d.emoji[c] === 1;
 
-/** The 22 kept emoji at Unicode 18.0.0. The generator derives the list and the real-data test compares it with this
- *  one. */
+/** The kept emoji at Unicode 18.0.0: the 31 scalars the rule above admits and the SDK's definition of 2026-11-26
+ *  refused, by rule 6 (NFKC_CF would change it: the first 22, two of which rule 5 refused as well) or by rule 5
+ *  alone (general category Sm, Pd or Po: the last nine, listed apart below). Not the rule: a tripwire. The generator
+ *  derives the set from the data and stops when it is not this one, so a change of data is seen. A fixture smaller
+ *  than Unicode (one that does not assign all 31) passes when its set holds nothing but scalars of this list. */
+export const EMOJI_KEPT_BY_CATEGORY_18 = [0x2194, 0x25fb, 0x25fc, 0x25fd, 0x25fe, 0x2934, 0x2935, 0x3030, 0x303d];
 export const EMOJI_KEPT_18 = [
   0x203c, 0x2049, 0x2122, 0x2139, 0x24c2, 0x3297, 0x3299, 0x1f201, 0x1f202, 0x1f21a, 0x1f22f, ...range(0x1f232, 0x1f23a),
-  0x1f250, 0x1f251,
-];
+  0x1f250, 0x1f251, ...EMOJI_KEPT_BY_CATEGORY_18,
+].sort((a, b) => a - b);
 
 /** The mask of RULE bits that refuse `c` (c >= U+0080). `opts.sdk` gives the SDK's definition as agreed on
- *  2026-11-26, without the kept emoji: the generator computes that table only to show it still reproduces the SDK's
+ *  2026-11-26, in which rules 5 and 6 refuse an emoji as they refuse any scalar: the generator computes that table only to show it still reproduces the SDK's
  *  files byte for byte. */
 export function rulesOf(d, c, opts = {}) {
   let m = 0;
@@ -198,7 +203,7 @@ export function rulesOf(d, c, opts = {}) {
     if (g === GC.Cc || g === GC.Co || g === GC.Cs || BIDI.has(c) || INVISIBLE.has(c) || TAGS.has(c)) m |= RULE.NEVER;
     if (COSMETIC.has(c)) m |= RULE.COSMETIC;
     const first = GC_NAMES[g][0];
-    const kept = !opts.sdk && isEmojiKept(d, c);
+    const kept = !opts.sdk && isWordEmoji(d, c);
     if (first !== "L" && first !== "M" && first !== "N" && !isEmoji(d, c) && !d.leftToSdk.has(c) && !kept) m |= RULE.CLASS;
     if (changesFold(d, c) && !kept) m |= RULE.FOLD;
   }
@@ -780,18 +785,39 @@ export function generate(d, sources) {
     sdkMasks[c] = rulesOf(d, c, { sdk: true });
   }
   const NO_FOLD = RULE.NONCHAR | RULE.IGNORABLE | RULE.NEVER | RULE.COSMETIC | RULE.CLASS;
-  // the kept emoji: exactly the scalars the SDK's definition refuses and this one admits; each is its own NFC
+  // every emoji above U+007F is a word character: none is left in the table by a rule that the emoji exception
+  // does not lift (a noncharacter, a default-ignorable, rule 3 or rule 4). The kept emoji are the ones the SDK's
+  // definition refused: exactly the scalars on which the two definitions differ
+  const ruleNames = (m) => Object.entries(RULE).filter(([, bit]) => (m & bit) !== 0).map(([name]) => name).join(", ");
   const emojiKept = [];
   for (let c = 0x80; c < SIZE; c++) {
-    if (isEmojiKept(d, c)) emojiKept.push(c);
-    check((sdkMasks[c] !== 0 && masks[c] === 0) === isEmojiKept(d, c), `${U(c)}: the word table and the SDK's definition differ on it, and it is not a kept emoji (or it is one and they agree)`);
+    if (isWordEmoji(d, c)) {
+      check(masks[c] === 0, `${U(c)} has Emoji=Yes and the word table still refuses it, by a rule the emoji exception does not lift (${ruleNames(masks[c])}): every emoji is to be a word character (docs/design/emoji-ids.md section 3)`);
+      if (sdkMasks[c] !== 0) {
+        check((sdkMasks[c] & ~(RULE.CLASS | RULE.FOLD)) === 0, `${U(c)} has Emoji=Yes and the SDK's definition refuses it by another rule than 5 or 6 (${ruleNames(sdkMasks[c])})`);
+        emojiKept.push(c);
+      }
+    }
+    check((sdkMasks[c] !== 0 && masks[c] === 0) === emojiKept.includes(c), `${U(c)}: the word table and the SDK's definition differ on it, and it is not a kept emoji (or it is one and they agree)`);
     check(masks[c] === 0 || sdkMasks[c] !== 0, `${U(c)}: refused now, admitted by the SDK's definition`);
   }
+  // the tripwire: at this pin the kept emoji are the 31 of EMOJI_KEPT_18
+  for (const c of emojiKept) check(EMOJI_KEPT_18.includes(c), `the kept emoji ${U(c)} is not one of the ${EMOJI_KEPT_18.length} of Unicode ${UNICODE} (EMOJI_KEPT_18): the data changed, or the rule did`);
+  if (EMOJI_KEPT_18.every((c) => d.gc[c] !== GC.Cn)) {
+    for (const c of EMOJI_KEPT_18) check(emojiKept.includes(c), `${U(c)} is one of the ${EMOJI_KEPT_18.length} kept emoji of Unicode ${UNICODE} (EMOJI_KEPT_18) and the data does not make it one: the data changed, or the rule did`);
+  }
   {
-    const inComposition = new Set(compositions(d).flat());
+    // each kept emoji is its own NFC in every word: it has no canonical decomposition and no combining class, and
+    // where it is half of a composition the other half is a scalar no word holds (U+2194 with the overlay U+0338)
+    const pairs = compositions(d);
     for (const c of emojiKept) {
       const dec = d.decomposition.get(c);
-      check(!(dec && dec.tag === null) && d.ccc[c] === 0 && !inComposition.has(c), `the kept emoji ${U(c)} is not its own NFC in every context`);
+      check(!(dec && dec.tag === null) && d.ccc[c] === 0, `the kept emoji ${U(c)} is not its own NFC`);
+      for (const [first, second, composite] of pairs) {
+        check(composite !== c, `the kept emoji ${U(c)} is a composite`);
+        if (first === c) check(masks[second] !== 0, `the kept emoji ${U(c)} composes with ${U(second)}, which a word admits`);
+        if (second === c) check(masks[first] !== 0, `the kept emoji ${U(c)} composes after ${U(first)}, which a word admits`);
+      }
     }
   }
   const word = (c) => masks[c] !== 0;
@@ -819,14 +845,7 @@ export function generate(d, sources) {
   }
   const wordT = rangeTable(d, wordRows, "REFUSED_WORD", "the word table, rules 1-6, unassigned code points admitted (option (i), the working default)");
   const textT = rangeTable(d, textTable, "REFUSED_TEXT", "the text rule's refused set: the C1 controls and the noncharacters");
-  // not ruled and not emitted, computed so that a ruling has its figures: the emoji the word table still refuses
-  // (Emoji=Yes; rule 5 refuses each for its general category, and the fold does not change it), and the table
-  // there would be if a word admitted every emoji
-  const refusedEmoji = [];
-  for (let c = 0x80; c < SIZE; c++) if (d.emoji[c] === 1 && word(c)) refusedEmoji.push(c);
-  for (const c of refusedEmoji) check(masks[c] === RULE.CLASS, `the emoji ${U(c)} is refused by another rule than rule 5 alone`);
-  const tableAllEmoji = rangesOf((c) => word(c) && d.emoji[c] !== 1);
-  const wordAllEmoji = rangeTable(d, stepRows(tableAllEmoji), "REFUSED_WORD", "every emoji admitted (not ruled)").json;
+  const keptBy = (c) => ((sdkMasks[c] & RULE.FOLD) !== 0 ? ((sdkMasks[c] & RULE.CLASS) !== 0 ? "rules 5 and 6" : "rule 6") : `rule 5, ${GC_NAMES[d.gc[c]]}`);
   const left = [...d.leftToSdk.keys()].sort((a, b) => a - b);
   // the SDK's definition (2026-11-26), computed to compare with the SDK's files and not emitted
   const sdk = {
@@ -868,8 +887,8 @@ export function generate(d, sources) {
       "option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned " +
       "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3). " +
       "wordContext: the fold of a typed word is toNFKC_Casefold with three exceptions (docs/design/emoji-ids.md " +
-      "section 3). One: a scalar of emojiKept (Emoji=Yes, and nfkcCasefold would change it) maps to itself, so the " +
-      "trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, " +
+      "section 3). One: an emoji maps to itself, an emoji being a scalar above U+007F with Emoji=Yes; emojiKept lists " +
+      "the ones for which that changes anything, so the trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, " +
       "then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a tag character anywhere else refuses " +
       "the word. Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged " +
       "where it stands, the ones that fail are removed, and NFC and the judging repeat until none fails. U+200D " +
@@ -878,8 +897,9 @@ export function generate(d, sources) {
       "U+200C stay directly after a scalar whose ccc is 9. U+200C stays where, passing joiningType T scalars only, an " +
       "L or D scalar stands before it and an R or D scalar after it. nfkcCasefold stays Unicode's own mapping: the " +
       "exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. joiningType: " +
-      "[lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the scalars " +
-      "of exception one.",
+      "[lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the emoji " +
+      "that rule 5 or rule 6 of the word table's definition would refuse (nfkcCasefold would change it, or its general " +
+      "category is punctuation or a math symbol); the word table admits each, and the fold maps each to itself.",
     sources,
     nfkcCasefold: foldRows(d),
     decomposition: fullDecompositions(d),
@@ -939,7 +959,7 @@ export function generate(d, sources) {
   contextChecks(d, { word, chain, F, emojiKept });
   const { curated, applied: curatedApplied } = curatedNow(d.curated, F);
   const vectors = tableVectors(table, word, left, curated, { context: true });
-  const emojiV = emojiVectors(d, { UNICODE, chain, F, word });
+  const emojiV = emojiVectors(d, { UNICODE, chain, F, word, kept: emojiKept });
   const files = new Map([
     ["chain-table.txt", tableText(table)],
     ["chain-table-without-fold.txt", tableText(tableWithoutFold)],
@@ -953,7 +973,7 @@ export function generate(d, sources) {
     ["TopicTables.sol", topicTablesSol(d, wordRows, textTable, wordT.json, textT.json)],
     ["TopicContextTables.sol", contextT.sol],
     ["emoji-vectors.json", emojiV.body],
-    ["emoji-facts.txt", emojiFacts(d, { UNICODE, nameOf: (c) => nameOf(d, c), word, kept: emojiKept, foldOf: (c) => foldOf(d, c), vectors: emojiV })],
+    ["emoji-facts.txt", emojiFacts(d, { UNICODE, nameOf: (c) => nameOf(d, c), word, kept: emojiKept, keptBy, foldOf: (c) => foldOf(d, c), vectors: emojiV })],
     ["fold.json", stableJson(fold)],
     ["fold-vectors.json", stableJson(foldVectors)],
   ]);
@@ -967,8 +987,8 @@ export function generate(d, sources) {
     `RefusedTable (option (i)): ${combined.entries.length} entries, ${combined.bytes.length} bytes, at most ${combined.depth} probes, keccak256 ${combined.hash}`,
     `WordTable (option (i)): ${wordT.json.count} rows (${wordT.json.ranges} ranges, step rows flagged), ${wordT.json.bytes} bytes, at most ${wordT.json.probes} probes, keccak256 ${wordT.json.keccak256}`,
     `TextTable: ${textT.json.count} entries, ${textT.json.bytes} bytes, at most ${textT.json.probes} probes, keccak256 ${textT.json.keccak256}`,
-    `the SDK's definition of 2026-11-26 (not emitted): ${sdk.table.length} ranges, ${sum(sdk.table)} scalars; the word table admits ${emojiKept.length} of them, the kept emoji: ${emojiKept.map(U).join(" ")}`,
-    `emoji the word table refuses (Emoji=Yes; rule 5 alone, for the general category): ${refusedEmoji.length}: ${refusedEmoji.map((c) => `${U(c)} ${GC_NAMES[d.gc[c]]}`).join(", ")}; if a word admitted every emoji (not ruled, not emitted): WordTable ${wordAllEmoji.count} rows (${tableAllEmoji.length} ranges), ${wordAllEmoji.bytes} bytes, keccak256 ${wordAllEmoji.keccak256}`,
+    `the SDK's definition of 2026-11-26 (not emitted): ${sdk.table.length} ranges, ${sum(sdk.table)} scalars; the word table admits ${emojiKept.length} of them, the kept emoji (every scalar above U+007F with Emoji=Yes that the SDK's definition refused; in brackets the rule that refused it): ${emojiKept.map((c) => `${U(c)} (${keptBy(c)})`).join(", ")}`,
+    `emoji the word table refuses (Emoji=Yes above U+007F): none (checked: the generator stops and names one if a rule other than 5 or 6 refuses it)`,
     `TopicContextTables PICTOGRAPH: ${contextT.json.pictograph.count} rows, ${contextT.json.pictograph.bytes} bytes, at most ${contextT.json.pictograph.probes} probes, keccak256 ${contextT.json.pictograph.keccak256}`,
     `TopicContextTables JOINING: ${contextT.json.joining.count} rows, ${contextT.json.joining.bytes} bytes, at most ${contextT.json.joining.probes} probes, keccak256 ${contextT.json.joining.keccak256}`,
     `the context table contract's code (0x00, PICTOGRAPH, JOINING): ${contextT.json.code.bytes} bytes, keccak256 ${contextT.json.code.keccak256}`,

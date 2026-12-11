@@ -34,12 +34,30 @@ beside it). This generator reaches the same tables from the UCD text files: comp
 on 18.0.0 is byte-identical to the SDK's `chain-table.txt`, `chain-table-without-fold.txt`,
 `chain-table-refuse-unassigned.txt` and `table-vectors.txt`.
 
-Since 2026-12-11 the word table differs from that definition in one way (`docs/design/emoji-ids.md` section 3): **a
-kept emoji is admitted**. A kept emoji is a scalar with `Emoji=Yes` that `NFKC_CF` would change; rules 5 and 6 do
-not refuse it, and the fold maps it to itself. At 18.0.0 these are 22 scalars (`EMOJI_KEPT_18`, `fold.json`
-`emojiKept`, listed in `out/emoji-facts.txt`). So the four SDK files are compared with tables computed in memory
-from the SDK's definition (`rulesOf(d, c, { sdk: true })`), which are not emitted, and the generator stops unless
-the emitted table is that one less exactly the kept emoji. `chain-table.txt`, `chain-table-without-fold.txt` and
+Since 2026-12-11 the word table differs from that definition in one way (`docs/design/emoji-ids.md` section 3,
+ruled that day): **every emoji is a word character**. An emoji here is a scalar above U+007F with `Emoji=Yes` in
+the pinned `emoji-data.txt` (`isWordEmoji`): the property, not a list. Rules 5 and 6 do not refuse it, and the fold
+maps it to itself. The *kept emoji* are the ones for which that changes anything, the scalars the SDK's definition
+refused: 31 at 18.0.0 (`fold.json` `emojiKept`, listed with the rule that refused each in `out/emoji-facts.txt`
+and `out/summary.txt`). 22 of them `NFKC_CF` would change (rule 6). Nine have a general category of `Sm`, `Pd` or
+`Po` and are changed by no mapping (rule 5): U+2194, U+25FB–U+25FE, U+2934, U+2935, U+3030, U+303D.
+
+The reason for the nine: the acceptance ruled for the word rule is "every RGI sequence folds to an admitted word",
+with the keycaps of `#` and `*` as the only named exceptions (they are ASCII delimiters); and U+203C and U+2049,
+punctuation among the 22, had already shown that general category does not keep an emoji out.
+
+The generator derives the kept emoji from the data and stops when:
+- the set is not exactly the 31 of `EMOJI_KEPT_18` (a tripwire, so a change of data is seen; a fixture that does
+  not assign all 31 passes when its set holds nothing else);
+- any scalar above U+007F with `Emoji=Yes` is still refused, which can only be by a rule the exception does not
+  lift (a noncharacter, a default-ignorable, rule 3 or rule 4); it names the scalar and the rules. At 18.0.0 there
+  is none;
+- a kept emoji is not its own NFC in every word (it has a canonical decomposition or a combining class, or it
+  composes with a scalar a word admits; U+2194 composes only with the overlay U+0338, which rule 4 refuses);
+- the emitted table is not the SDK's definition less exactly the kept emoji.
+
+So the four SDK files are compared with tables computed in memory from the SDK's definition
+(`rulesOf(d, c, { sdk: true })`), which are not emitted. `chain-table.txt`, `chain-table-without-fold.txt` and
 `table-vectors.txt` in `out/` are today's and no longer equal the SDK's copies.
 
 The word table refuses a scalar `c` in U+0080–U+10FFFF when any of these rules holds. ASCII is the byte rule's.
@@ -54,21 +72,17 @@ The word table refuses a scalar `c` in U+0080–U+10FFFF when any of these rules
 4. **Cosmetic letters and delimiter overlays.** These apply to assigned code points:
    - U+0640, U+07FA, U+3031–U+3035 and U+303B;
    - U+0337, U+0338, U+20D2, U+20D3, U+20E5, U+20E6 and U+20EB.
-5. **The classes.** Assigned, general category none of `L*`, `M*`, `N*`, not an emoji, not a kept emoji, and not one
-   of the 93 admitted punctuation marks and symbols.
-   - An **emoji** is any of: `Extended_Pictographic` with a category outside `P*`, `Sm`, `Sc` and `Z*`;
+5. **The classes.** Assigned, general category none of `L*`, `M*`, `N*`, not an emoji in either sense below, and not
+   one of the 93 admitted punctuation marks and symbols.
+   - An **emoji**, since 2026-12-11, is any scalar above U+007F with `Emoji=Yes`.
+   - An **emoji** of the SDK's definition, which still applies beside it, is any of: `Extended_Pictographic` with a
+     category outside `P*`, `Sm`, `Sc` and `Z*`;
      `Regional_Indicator`; or `Emoji_Modifier`.
    - **The 93 admitted** are `left-to-sdk.json`. The file's name, and the key `leftToSdk` of `fold.json`, are kept
      from an earlier plan in which the SDK would hold a context rule for them. No such rule is in use: the chain
      admits them, the SDK writes them, a reader shows the word (docs/DESIGN.md §12.5). The name stays because the
      file is a byte-for-byte copy and the key is read by the SDK's loader.
-6. **The fold:** assigned, `NFKC_CF(c)` is not `c`, and `c` is not a kept emoji.
-
-Rule 5's "emoji" is older than the kept emoji and narrower than `Emoji=Yes`: nine scalars with `Emoji=Yes` have a
-category of `Sm`, `Pd` or `Po`, are not changed by the fold, and are refused by rule 5 (U+2194, U+25FB–U+25FE,
-U+2934, U+2935, U+3030, U+303D). The sequences of the emoji files that hold one are not words; `emoji-vectors.json`
-lists them under `symbolsRefused` and `summary.txt` gives the table there would be if they were admitted. That is
-a question for a ruling, not a choice the generator makes.
+6. **The fold:** assigned, `NFKC_CF(c)` is not `c`, and `c` is not an emoji (above U+007F with `Emoji=Yes`).
 
 U+200C, U+200D, the variation selectors and every tag character stay rows of the word table. The chain asks its
 context rule first for U+200C, U+200D and a flag's tag characters (U+E0030–U+E0039, U+E0061–U+E007A, U+E007F), and
@@ -157,7 +171,7 @@ A new version is a new table, and so new Type ids.
 
 | File | What | Consumer |
 | --- | --- | --- |
-| `chain-table.txt` | Word table, rules 1–6, option (i): one `lo hi` pair per line | The SDK, at its next re-vendor (it differs from the SDK's copy by the 22 kept emoji) |
+| `chain-table.txt` | Word table, rules 1–6, option (i): one `lo hi` pair per line | The SDK, at its next re-vendor (it differs from the SDK's copy by the 31 kept emoji) |
 | `chain-table-without-fold.txt` | Rules 1–5 | Same |
 | `table-vectors.txt` | The word table's vectors, in the SDK's format: 7 a scalar of the table, 0 none of it. It holds no word with U+200C, U+200D or a flag's tag character, because the table alone does not say what the chain does with one | Solidity and SDK tests |
 | `text-table.txt` | The text rule's refused set | Review |
@@ -169,7 +183,7 @@ A new version is a new table, and so new Type ids.
 | `TopicContextTables.sol` | A complete Solidity source: library `TopicContextTables` with `PICTOGRAPH` (six-byte rows `lo (3) \| hi (3)`: `Extended_Pictographic`), `JOINING` (seven-byte rows `lo (3) \| hi (3) \| class (1)`, class 1 D, 2 L, 3 R, 4 T: `Joining_Type`) and their byte lengths. Same emit rules as `TopicTables.sol`. Its header states each table's rows, bytes and keccak256, and the keccak256 of the table contract's code, `0x00 \| PICTOGRAPH \| JOINING` | Copied unchanged to `src/profiles/TopicContextTables.sol`; `--check` compares that copy when it exists |
 | `tables.json` | `{ word, text, nfc: { props, pairs, byComposite }, context: { pictograph, joining, code } }`, each `{ count, bytes, probes, keccak256, packed }`; `word` adds `ranges`, and its `count` is rows; `context.code` is `{ bytes, keccak256 }` of the table contract's code | The Solidity test, the vector tool and the chain's twin |
 | `emoji-vectors.json` | Stored words and typed words for the joiner, flag and emoji rules (see "Joiners, flags and emoji in a word") | The Solidity test, the JS twin, the SDK's fold; a release carries it as `test/vectors/emoji.json` |
-| `emoji-facts.txt` | The facts those rules rest on, stated from the data: the 69 viramas, the 22 kept emoji, the 9 emoji the table refuses, the unassigned ranges that are pictographs, the unassigned ranges that are default-ignorable | Review; `docs/design/emoji-ids.md` section 4 quotes it |
+| `emoji-facts.txt` | The facts those rules rest on, stated from the data: the 69 viramas, the 31 kept emoji with the rule that would refuse each, that the table refuses no emoji, the unassigned ranges that are pictographs, the unassigned ranges that are default-ignorable | Review; `docs/design/emoji-ids.md` section 4 quotes it |
 | `nfc-vectors.json` | Words split into `nfc` and `notNfc` (see "The NFC check") | The Solidity NFC test and the JS twin |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples. Unicode's own answers: the word fold's three exceptions are not in it (its `nfkcCf` sample of U+2122 is `tm`); the word fold's vectors are `emoji-vectors.json` `folds` | The SDK's NFC and fold tests |
@@ -183,7 +197,7 @@ bit 23 of a row's `lo` field (0x800000) is a flag: set means the row refuses eve
 ranges in ascending order: a maximal run of two or more consecutive single-scalar ranges exactly two apart becomes one
 step row, and every other range stays a plain row. Rows are sorted by `lo` with the flag masked and their spans do not
 overlap. The chain's test: take the last row whose masked `lo` is <= s; s is refused when s <= hi and either the flag is
-clear or `s - lo` is even. At 18.0.0: 1,192 ranges become 683 rows (4,098 bytes, at most 10 probes; before the kept
+clear or `s - lo` is even. At 18.0.0: 1,194 ranges become 685 rows (4,110 bytes, at most 10 probes; before the kept
 emoji, 1,183 ranges and 674 rows of 4,044 bytes). The tests expand
 the rows back to the ranges and sweep every scalar from U+0080 to U+10FFFF both ways. `REFUSED_TEXT` has no step rows.
 
@@ -215,11 +229,12 @@ and the header gives the entry count, the byte size, the binary-search depth and
 - `extendedPictographic`: `Extended_Pictographic` as ranges `[lo, hi]` from U+0000 (the `PICTOGRAPH` table's rows).
 - `joiningType`: rows `[lo, hi, "D" | "L" | "R" | "T"]` (the `JOINING` table's rows); a code point in no row is none
   of them.
-- `emojiKept`: the 22 scalars the word fold maps to themselves.
+- `emojiKept`: the 31 kept emoji. The word fold maps each to itself (as it maps every emoji; for 22 of these that
+  differs from `nfkcCasefold`), and the word table admits each.
 
 `nfkcCasefold` stays Unicode's own mapping (U+2122 maps to `tm` in it): the word fold's three exceptions are the
 algorithm's, and `notes` states them under `wordContext`. `refusedWord` is today's word table, so it no longer
-holds the 22 kept emoji.
+holds the 31 kept emoji.
 
 Hangul syllables are algorithmic and have no rows.
 
@@ -301,7 +316,8 @@ and reorder, and on every entry of `nfc-vectors.json`.
 `nfc-vectors.json` is `{ unicode, note, nfc, notNfc }`, each entry `0x` + UTF-8 hex of a word that passes the word
 rule, each list de-duplicated and sorted by hex. At 18.0.0 it holds 33,813 words (17,698 `nfc`, 16,115 `notNfc`):
 - the 30,785 distinct NormalizationTest c1..c5 strings that pass the word rule (22 more than before the kept emoji:
-  each kept emoji is a string of Part 1, and is its own NFC);
+  each of the 22 that the fold would change is a string of Part 1, and is its own NFC; the nine others have no
+  decomposition, so the file has no string made of one);
 - the 58 named cases below, 30 of which are also conformance strings;
 - 3,000 seeded random words (1,500 of each answer), none of them a conformance string or a named case.
 
@@ -365,8 +381,8 @@ a word the chain admits unless its length (1), its ASCII (3) or a shape rule (4,
                               refused scalar in scan order
   "folds":       [["0x typed", "0x folded"]],   the word fold; every folded form is in "admitted"
   "foldRefuses": ["0x typed"],                  typed words the fold refuses before it maps anything
-  "keycapsRefused": { reason, code: 3, words, typed },          the keycaps of # and *
-  "symbolsRefused": { reason, code: 7, scalars, words, typed }  sequences holding an emoji the table refuses
+  "keycapsRefused": { reason, code: 3, words, typed }   the keycaps of # and *: the only sequences of the
+                                                        emoji files that are not words
 }
 ```
 
@@ -379,11 +395,11 @@ places it there, and the scan meets the small letters first). Three words of `mi
 UTF-8: a joiner whose look-ahead meets a malformed byte is refused with 15 before the byte is refused with 2.
 
 Its contents: every sequence of `emoji-sequences.txt` and `emoji-zwj-sequences.txt` and every line of
-`emoji-test.txt`, as typed and as folded; about 180 named cases, each with its answer stated by hand in `emoji.mjs`
+`emoji-test.txt`, as typed and as folded; about 210 named cases, each with its answer stated by hand in `emoji.mjs`
 (the generator stops when the twin or the fold gives another); and seeded random words and folds from `hurtPool`.
 The generator also stops when:
-- a sequence of the emoji files does not fold to an admitted word, unless it is a keycap of `#` or `*` or holds
-  one of the emoji the table refuses;
+- a sequence of the emoji files does not fold to an admitted word, unless it is a keycap of `#` or `*` (3,970 of
+  the 3,972 RGI sequences are words at 18.0.0);
 - the fold takes anything but U+FE0F from a sequence of the emoji files (so every joiner of every RGI sequence is
   one rule R1 admits);
 - an element of an RGI zwj sequence does not start with a pictograph, or holds anything after it but a skin tone,
@@ -397,7 +413,7 @@ The generator also stops when:
 - the fold of a curated vector of `vectors.json` differs from the file's and `CURATED_OVERRIDES` does not list it
   with exactly the old and the new fold (`vectors.json` is a byte-for-byte copy and is never edited; six vectors
   are listed: the Persian word with U+200C, the family, the trade mark sign and the three flags);
-- `emoji-vectors.json` would pass 1,500,000 bytes (`EMOJI_VECTORS_MAX_BYTES`; it is about 552,000 at 18.0.0).
+- `emoji-vectors.json` would pass 1,500,000 bytes (`EMOJI_VECTORS_MAX_BYTES`; it is about 553,000 at 18.0.0).
 
 `tools/test/unicode-word.test.mjs` states the acceptance list of the specification item by item, checks every
 entry of the vector file with a twin and a fold it builds itself from `tables.json` and `fold.json`, and searches

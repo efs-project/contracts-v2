@@ -135,8 +135,10 @@ a person: admitted, as before. None makes a second spelling of an id.
 
 ### 2.7 The refusal code
 
-A joiner or a tag character outside the contexts of §2.1 to §2.3 is refused with code **15** (new). Code 7 stays
-"a scalar of the word table". U+FE0F is code 7, as before.
+Code **15** (new) is given for exactly these scalars, when one stands outside the contexts of §2.1 to §2.3: U+200C,
+U+200D, and the tag characters a flag can hold, which are U+E0030..U+E0039, U+E0061..U+E007A and U+E007F. For no
+other scalar. Code 7 stays "a scalar of the word table", and every other tag character is code 7: a capital tag
+letter (U+E0041..U+E005A), U+E0001, U+E0020..U+E002F, and the rest of the block. U+FE0F is code 7, as before.
 
 Decided while building (2026-12-11), each bound by a vector:
 
@@ -158,10 +160,25 @@ The fold is NFKC_Casefold then NFC, as before, with three exceptions that make e
 the result (a word must equal its own fold); the fold itself runs off chain (`fold.json` is its data; the SDK and
 `tools/unicode/` each implement it; the vectors bind them).
 
-1. **Emoji are not folded as text.** A scalar with Emoji=Yes that NFKC_Casefold would change maps to itself. At
-   18.0.0 these are 22 scalars: U+203C, U+2049, U+2122 (trade mark, which would become `tm`), U+2139, U+24C2,
-   U+3297, U+3299, U+1F201, U+1F202, U+1F21A, U+1F22F, U+1F232 to U+1F23A, U+1F250, U+1F251 (the squared
-   ideographs, which would become plain ideographs). The word table admits them.
+1. **Every emoji is a word character, and is not folded as text** (ruled 2026-12-11). An emoji here is a scalar
+   above U+007F with Emoji=Yes in the pinned `emoji-data.txt`: the property, not a list. The word table admits
+   every one, and the fold maps every one to itself. For most emoji that changes nothing. It changes 31 scalars at
+   18.0.0, the *kept emoji* (`emojiKept` in `fold.json`), which the word table's definition would otherwise refuse
+   by one of two rules:
+   - 22 that NFKC_Casefold would change (rule 6): U+203C, U+2049, U+2122 (trade mark, which would become `tm`),
+     U+2139, U+24C2, U+3297, U+3299, U+1F201, U+1F202, U+1F21A, U+1F22F, U+1F232 to U+1F23A, U+1F250, U+1F251
+     (the squared ideographs, which would become plain ideographs);
+   - nine whose general category is a math symbol or punctuation (rule 5), and which no mapping changes: U+2194,
+     U+25FB, U+25FC, U+25FD, U+25FE, U+2934, U+2935 (`Sm`), U+3030 (`Pd`), U+303D (`Po`).
+
+   The reason: the acceptance the integration owner ruled is "every RGI sequence folds to an admitted word", with
+   the keycaps of `#` and `*` as the only named exceptions (they are ASCII delimiters). Without the nine, ten RGI
+   sequences were not words (the nine as basic emoji, and head shaking horizontally, U+1F642 U+200D U+2194 U+FE0F).
+   And U+203C and U+2049, punctuation among the 22, had already shown that general category does not keep an emoji
+   out. The generator computes the set from the data, stops if it is not exactly these 31 at 18.0.0, and stops,
+   naming the scalar, if any emoji above U+007F is still refused by a rule other than those two (a noncharacter, a
+   default-ignorable, rule 3 or rule 4). At 18.0.0 none is. The ASCII scalars with Emoji=Yes (the digits, `#`, `*`)
+   are the byte rule's, as before.
 2. **A flag keeps its tag characters.** A sequence of the shape of §2.3 in the typed word is kept whole. A tag
    character outside such a sequence refuses the input, as before (`never`).
 3. **A joiner is kept where it shows.** U+200D and U+200C are not removed by the NFKC_Casefold step. After that
@@ -182,9 +199,13 @@ Decided while building (2026-12-11), each bound by a vector:
 - **A doubled joiner loses both.** Between two pictographs, U+200D U+200D folds to nothing between them: neither
   joiner has a pictograph on both sides.
 - **U+FE0F after a kept emoji is removed like any other**: U+2122 U+FE0F folds to U+2122.
-- **The fold does not cure a scalar the word table refuses and no mapping changes** (private use, a symbol outside
-  the admitted set). The reference fold in `tools/unicode/` reports it (`refused-character`); the chain's answer
-  for the word is code 7.
+- **The fold does not cure a scalar the word table refuses and no mapping changes** (private use, a symbol that
+  is not an emoji and is outside the admitted set). The reference fold in `tools/unicode/` reports it
+  (`refused-character`); the chain's answer for the word is code 7.
+- **An unassigned default-ignorable code point is deleted from a typed word without a refusal, while an assigned
+  invisible character refuses the input. Left as it was before this note.** NFKC_Casefold itself removes every
+  default-ignorable code point, so that removal is Unicode's mapping at work. The fold refuses only what it would
+  otherwise have to clean by a rule of its own: the `never` groups, which hold assigned code points only.
 
 The fold must be idempotent (`fold(fold(x)) = fold(x)`), and the chain must admit `fold(x)` unless a shape rule,
 the length or an ASCII rule refuses it. Both are tested on the vectors and by a random search.
@@ -213,8 +234,8 @@ first made by hand:
 | JOINING | 528 | 3,696 | `0x2229aa727d7ee8aa5e3bab5105fdfe089e81473a56bec46c6c2a608624183001` |
 | the table contract's code, `0x00` then both | | 4,633 | `0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009` |
 
-The word table changes by the 22 kept emoji of §3 and by nothing else (checked): 1,192 ranges in 683 rows, 4,098
-bytes, keccak256 `0x72f08270a777713cc25dca442be9acf04c55ab5aba4850887f21b0c2872298e5` (before: 1,183 ranges in
+The word table changes by the 31 kept emoji of §3 and by nothing else (checked): 1,194 ranges in 685 rows, 4,110
+bytes, keccak256 `0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e` (before: 1,183 ranges in
 674 rows, 4,044 bytes). U+200C, U+200D, the variation selectors and every tag character are still rows of it. The
 text table and the three NFC tables are the same bytes as before.
 
@@ -236,21 +257,16 @@ the definition: every default-ignorable, assigned or not; code 7). So no stored 
 its own fold" holds for them as for every other code point. They are the one kind of unassigned code point a word
 does not admit, with the noncharacters.
 
-**(iii) Nine emoji the word table still refuses. Open: needs a ruling.** Nine scalars have Emoji=Yes, are not
-changed by NFKC_Casefold (so exception 1 of §3 does not reach them), and are refused by the word table for their
-general category (`Sm`, `Pd`, `Po`): U+2194, U+25FB, U+25FC, U+25FD, U+25FE, U+2934, U+2935, U+3030, U+303D. So ten
-RGI sequences do not fold to an admitted word, besides the two keycaps: those nine as basic emoji, and the zwj
-sequence U+1F642 U+200D U+2194 U+FE0F (head shaking horizontally). The first item of §6 does not hold for them.
-The vectors list them under `symbolsRefused`, with code 7, so a change of rule shows as a changed vector. Admitting
-every Emoji=Yes scalar would move 31 scalars out of the word table in place of 22 (685 rows, 4,110 bytes, keccak256
-`0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e`; computed, not emitted). The other 3,960 RGI
-sequences fold to an admitted word, and no two of them fold to one word; typed forms that fold to one word differ
-only by U+FE0F (1,410 pairs among the 5,244 lines of `emoji-test.txt`).
+**(iii) The emoji files.** 3,970 of the 3,972 RGI sequences fold to an admitted word; the two that do not are the
+keycaps of `#` and `*` (§3). No two RGI sequences fold to one word; typed forms that fold to one word differ only
+by U+FE0F (1,410 pairs among the 5,244 lines of `emoji-test.txt`). No scalar above U+007F with Emoji=Yes is a row of
+the word table (1,435 scalars), and no assigned pictograph is.
 
 Checked by the generator on every run, because the rules above rely on it: each of the 69 viramas is admitted by
 the word table and reads as class 9 from the NFC table; U+200C and U+200D are in no JOINING row; no skin tone and
 no regional indicator is in PICTOGRAPH, and U+1F3F4 is; every element of every RGI zwj sequence starts with a
-pictograph, and the fold takes nothing from any sequence of the emoji files but U+FE0F.
+pictograph, and the fold takes nothing from any sequence of the emoji files but U+FE0F; each kept emoji is its own
+NFC in every word (U+2194 composes only with the overlay U+0338, which no word holds).
 
 ## 5. Where the tables live on chain
 

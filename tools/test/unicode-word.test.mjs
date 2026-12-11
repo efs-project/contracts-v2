@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../unicode-tables.mjs";
-import { CURATED_OVERRIDES, curatedNow } from "../unicode/derive.mjs";
+import { CURATED_OVERRIDES, EMOJI_KEPT_18, EMOJI_KEPT_BY_CATEGORY_18, curatedNow } from "../unicode/derive.mjs";
 import { CAPITAL_FLAG, EMOJI_VECTORS_MAX_BYTES, EMOJI_VECTORS_SEED, emojiVectors, flag, hurtPool, randomHurt, randomShaped, viramasOf } from "../unicode/emoji.mjs";
 import { keccak256 } from "../keccak.mjs";
 import { mulberry32, utf8Hex } from "../unicode/ranges.mjs";
@@ -192,8 +192,12 @@ test("what the context rule relies on: 69 viramas in the NFC table, the joiners 
   const facts = gen.files.get("emoji-facts.txt");
   assert.match(facts, /^Viramas \(canonical combining class 9\): 69 scalars\./m);
   assert.match(facts, /^ {2}U\+094D DEVANAGARI SIGN VIRAMA$/m);
-  assert.match(facts, /^Kept emoji \(Emoji=Yes, and NFKC_Casefold would change it\): 22 scalars\./m);
-  assert.match(facts, /^ {2}U\+2122 TRADE MARK SIGN \(NFKC_Casefold: U\+0074 U\+006D\)$/m);
+  assert.match(facts, /^Kept emoji: 31 scalars\./m);
+  assert.match(facts, /^ {2}U\+2122 TRADE MARK SIGN \(rule 6; NFKC_Casefold: U\+0074 U\+006D\)$/m);
+  assert.match(facts, /^ {2}U\+203C DOUBLE EXCLAMATION MARK \(rules 5 and 6; NFKC_Casefold: U\+0021 U\+0021\)$/m);
+  assert.match(facts, /^ {2}U\+2194 LEFT RIGHT ARROW \(rule 5, Sm\)$/m);
+  assert.match(facts, /^ {2}U\+3030 WAVY DASH \(rule 5, Pd\)$/m);
+  assert.match(facts, /^Emoji the word table refuses \(Emoji=Yes above U\+007F\): none \(checked\)\.$/m);
 });
 
 test("the two data facts of section 4: 34 unassigned ranges are pictographs; 6 unassigned ranges are default-ignorable and refused", { skip }, () => {
@@ -231,12 +235,24 @@ test("the two data facts of section 4: 34 unassigned ranges are pictographs; 6 u
 
 // ---- the word table and the kept emoji
 
-test("the 22 kept emoji: admitted by the chain, kept by the fold; an emoji the fold would not change is untouched", { skip }, () => {
-  assert.equal(foldData.emojiKept.length, 22);
+test("every emoji above U+007F is a word character; the 31 kept emoji are admitted by the chain and kept by the fold", { skip }, () => {
+  assert.deepEqual(foldData.emojiKept, EMOJI_KEPT_18);
+  assert.equal(foldData.emojiKept.length, 31);
   for (const c of foldData.emojiKept) {
     admitted([c], "a kept emoji");
     foldsTo([c, VS16], [c], "a kept emoji with U+FE0F");
   }
+  // the rule is the property, computed from the pinned emoji-data.txt: no scalar above U+007F with Emoji=Yes is a
+  // row of the word table, and the chain admits each as a word of one scalar
+  let emoji = 0;
+  for (let c = 0x80; c <= 0x10ffff; c++) {
+    if (d.emoji[c] !== 1) continue;
+    emoji++;
+    if (gen.word(c)) assert.fail(`U+${c.toString(16)} has Emoji=Yes and is a row of the word table`);
+    if (code([c]) !== 0) assert.fail(`U+${c.toString(16)} has Emoji=Yes and the chain refuses it`);
+    if (!same(F.fold([c]).word, [c])) assert.fail(`U+${c.toString(16)} has Emoji=Yes and the fold changes it`);
+  }
+  assert.ok(emoji > 1000, `${emoji} emoji`);
   // the three the note names: without the exception they become text
   assert.deepEqual(F.mapped(0x2122), [0x74, 0x6d], "NFKC_Casefold itself is unchanged: fold.json keeps Unicode's mapping");
   assert.deepEqual(F.fold([0x2122]).word, [0x2122], "the trade mark sign does not become tm");
@@ -246,39 +262,43 @@ test("the 22 kept emoji: admitted by the chain, kept by the fold; an emoji the f
   // not an emoji: folded as before
   assert.deepEqual(F.fold([0x2120]).word, [0x73, 0x6d], "the service mark is not an emoji: it folds to sm");
   assert.equal(code([0x2120]), 7);
+  // not an emoji, and its general category is a math symbol: refused as before
+  assert.equal(d.emoji[0x2190], 0);
+  assert.equal(code([0x2190]), 7, "the leftwards arrow is not an emoji");
 });
 
-test("the emoji the word table refuses are these 9, and the sequences that hold one are listed apart", { skip }, () => {
-  const SYMBOLS = [0x2194, 0x25fb, 0x25fc, 0x25fd, 0x25fe, 0x2934, 0x2935, 0x3030, 0x303d];
-  const refusedEmoji = [];
-  for (let c = 0x80; c <= 0x10ffff; c++) if (d.emoji[c] === 1 && gen.word(c)) refusedEmoji.push(c);
-  assert.deepEqual(refusedEmoji, SYMBOLS, "Emoji=Yes and a row of the word table");
-  assert.deepEqual(V.symbolsRefused.scalars, SYMBOLS);
-  assert.equal(V.symbolsRefused.code, 7);
-  for (const c of SYMBOLS) {
-    assert.equal(code([c]), 7, `U+${c.toString(16)} alone`);
-    assert.ok(V.symbolsRefused.words.includes(hex([c])));
-    assert.deepEqual(F.mapped(c), [c], "the fold does not change it: rule 5 refuses it for its general category alone");
+test("the nine emoji whose general category is punctuation or a math symbol are word characters, alone and joined", { skip }, () => {
+  assert.deepEqual(EMOJI_KEPT_BY_CATEGORY_18, [0x2194, 0x25fb, 0x25fc, 0x25fd, 0x25fe, 0x2934, 0x2935, 0x3030, 0x303d]);
+  for (const c of EMOJI_KEPT_BY_CATEGORY_18) {
+    assert.ok(foldData.emojiKept.includes(c));
+    assert.deepEqual(F.mapped(c), [c], "NFKC_Casefold does not change it: only rule 5 refused it");
+    admitted([c], `U+${c.toString(16)} alone`);
+    assert.ok(sets.admitted.has(hex([c])), `U+${c.toString(16)} is in admitted`);
+    assert.equal(folds.get(hex([c, VS16])), hex([c]), `U+${c.toString(16)} with U+FE0F is in folds`);
   }
   // the one RGI zwj sequence among them: head shaking horizontally
-  assert.ok(V.symbolsRefused.words.includes(hex([0x1f642, ZWJ, 0x2194])));
-  assert.equal(code([0x1f642, ZWJ, 0x2194]), 7, "the joiner is in context; the arrow is a scalar of the word table");
-  assert.equal(V.symbolsRefused.words.length, 10);
-  for (const w of V.symbolsRefused.words) assert.ok(!sets.admitted.has(w));
-  for (const [typed, folded] of V.symbolsRefused.typed) {
-    const r = F.fold(scalarsOf(typed));
-    assert.ok(!r.ok && r.rule === "refused-character" && hex(r.word) === folded && SYMBOLS.includes(r.char), typed);
-  }
+  admitted([0x1f642, ZWJ, 0x2194], "head shaking horizontally");
+  foldsTo([0x1f642, ZWJ, 0x2194, VS16], [0x1f642, ZWJ, 0x2194], "head shaking horizontally, typed");
+  assert.ok(sets.admitted.has(hex([0x1f642, ZWJ, 0x2194])));
+  assert.equal(folds.get(hex([0x1f642, ZWJ, 0x2194, VS16])), hex([0x1f642, ZWJ, 0x2194]));
+  // the arrow is a pictograph, so it joins on either side; between letters it is a plain word character
+  admitted([0x2194, ZWJ, 0x1f642], "the arrow joined to a face");
+  admitted([0x61, 0x2194, 0x62], "the arrow between two letters");
+  // U+2194 with the overlay U+0338 is the one composition a kept emoji is half of: no word holds the overlay
+  assert.equal(code([0x2194, 0x338]), 7, "the overlay is a scalar of the word table");
+  assert.equal(code([0x21ae]), 7, "the composite is a math symbol and not an emoji");
+  assert.deepEqual(F.fold([0x2194, 0x338]), { ok: false, rule: "refused-character", at: 0, char: 0x21ae, word: [0x21ae] });
+  assert.equal("symbolsRefused" in V, false, "no sequence of the emoji files is listed apart but the two keycaps");
 });
 
 // ---- the acceptance list (docs/design/emoji-ids.md section 6), item by item
 
-test("acceptance: every RGI sequence folds to an admitted word, except the keycaps of # and * and the sequences holding a refused emoji", { skip }, () => {
+test("acceptance: 3,970 of the 3,972 RGI sequences are words; the two that are not are keycap # and keycap *", { skip }, () => {
   const rgi = [...d.sequences, ...d.zwjSequences];
   assert.equal(d.sequences.length, 2358);
   assert.equal(d.zwjSequences.length, 1614);
   let ok = 0;
-  const keycaps = [], symbols = [];
+  const keycaps = [];
   for (const s of rgi) {
     const r = F.fold(s.cps);
     const c = r.ok ? code(r.word) : null;
@@ -287,23 +307,20 @@ test("acceptance: every RGI sequence folds to an admitted word, except the keyca
       assert.equal(folds.get(hex(s.cps)), hex(r.word), `${U(s.cps)} is in folds`);
       assert.ok(sets.admitted.has(hex(r.word)), `the fold of ${U(s.cps)} is in admitted`);
     } else if (r.ok && c === 3) keycaps.push(s.cps);
-    else {
-      assert.ok(!r.ok && r.rule === "refused-character", `${U(s.cps)}: ${JSON.stringify(r)}`);
-      symbols.push(s.cps);
-    }
+    else assert.fail(`${U(s.cps)} is not a word: ${JSON.stringify(r)}, code ${c}`);
   }
+  assert.equal(rgi.length, 3972);
   assert.deepEqual(keycaps, [[0x23, VS16, KEYCAP], [0x2a, VS16, KEYCAP]]);
   assert.deepEqual(V.keycapsRefused.words, [hex([0x23, KEYCAP]), hex([0x2a, KEYCAP])]);
   assert.equal(V.keycapsRefused.code, 3);
   assert.equal(code([0x23, KEYCAP]), 3);
-  assert.equal(symbols.length, 10);
-  assert.equal(ok, 3960);
+  assert.equal(ok, 3970);
   // every line of emoji-test.txt as well: 5,244 typed forms, the RGI sequences among them
   assert.equal(d.emojiTest.length, 5244);
   for (const s of d.emojiTest) {
     const r = F.fold(s.cps);
     if (r.ok && code(r.word) === 0) assert.equal(folds.get(hex(s.cps)), hex(r.word), U(s.cps));
-    else assert.ok(V.keycapsRefused.typed.some((p) => p[0] === hex(s.cps)) || V.symbolsRefused.typed.some((p) => p[0] === hex(s.cps)), U(s.cps));
+    else assert.ok(V.keycapsRefused.typed.some((p) => p[0] === hex(s.cps)), U(s.cps));
   }
 });
 
@@ -510,7 +527,10 @@ test("the scan stops at the first scalar that fails; the look-ahead reads nothin
   assert.equal(code([ZWJ, 0x23]), 15);
   assert.equal(code([VS16, ZWJ]), 7);
   assert.equal(code([ZWJ, VS16]), 15);
-  assert.equal(code([MAN, ZWJ, 0x2194]), 7, "the joiner is in context (the arrow is a pictograph); the arrow is a scalar of the word table");
+  assert.equal(code([MAN, ZWJ, WOMAN, 0x2190]), 7, "the joiner is in context; the arrow after it is a scalar of the word table (not an emoji)");
+  // no assigned pictograph is a row of the word table any more, so a joiner before a pictograph is never followed
+  // by a refusal of that pictograph
+  for (let c = 0x80; c <= 0x10ffff; c++) if (d.extPict[c] === 1 && d.gc[c] !== 0 && gen.word(c)) assert.fail(`the pictograph U+${c.toString(16)} is refused`);
   assert.equal(code([0x65, 0x301, ZWJ]), 15, "the scan refuses before the NFC check is asked");
   assert.equal(code([MAN, ZWJ, WOMAN, 0x65, 0x301]), 14, "a word of joiners is still checked for NFC");
   assert.equal(code([MAN, ZWJ, WOMAN, 0x2e]), 4);
@@ -531,7 +551,7 @@ test("the fold: what it refuses, what it removes, and a word that needs two pass
   assert.deepEqual(F.fold([...ENGLAND, 0xe0067]), { ok: false, rule: "tag-character", at: 7, char: 0xe0067 }, "a tag character after a whole flag");
   // a scalar the fold cannot cure: it says so, and gives the word it reached
   assert.deepEqual(F.fold([0x41, 0xe000]), { ok: false, rule: "refused-character", at: 1, char: 0xe000, word: [0x61, 0xe000] });
-  assert.deepEqual(F.fold([0x41, 0x2194]), { ok: false, rule: "refused-character", at: 1, char: 0x2194, word: [0x61, 0x2194] });
+  assert.deepEqual(F.fold([0x41, 0x2190]), { ok: false, rule: "refused-character", at: 1, char: 0x2190, word: [0x61, 0x2190] });
   assert.deepEqual(F.fold([0x41, 0x42]).word, [0x61, 0x62]);
   assert.deepEqual(F.fold([0x41, ZWJ, 0x301]).word, [0xe1], "the joiner goes and the letter composes with its accent");
   // two passes: the first joiner fails and goes; NFC then moves the virama before the accent, away from the
@@ -582,7 +602,7 @@ test("emoji-vectors.json: every entry by the twin and by the fold, both built he
   assert.match(V.note, new RegExp(`seed 0x${EMOJI_VECTORS_SEED.toString(16)}`));
   assert.equal(gen.emojiV.counts.rgiMergedPairs, 0);
   assert.ok(gen.emojiV.counts.bytes <= EMOJI_VECTORS_MAX_BYTES && gen.emojiV.counts.bytes === Buffer.byteLength(gen.files.get("emoji-vectors.json")));
-  assert.throws(() => emojiVectors(d, { UNICODE: "18.0.0", chain, F, word: gen.word }, { maxBytes: 10_000 }), /over the limit of 10000 \(EMOJI_VECTORS_MAX_BYTES\); nothing is written/);
+  assert.throws(() => emojiVectors(d, { UNICODE: "18.0.0", chain, F, word: gen.word, kept: gen.emojiKept }, { maxBytes: 10_000 }), /over the limit of 10000 \(EMOJI_VECTORS_MAX_BYTES\); nothing is written/);
 });
 
 // ---- the two implementations held to each other, and the fold's promises
@@ -591,7 +611,7 @@ const SEARCH_SEED = 0x57524421; // "WRD!"
 const SEARCH = 200_000;
 
 test(`the twin's forward scan and the fold's pattern match judge every joiner and tag character alike: ${SEARCH} seeded random strings and every vector`, { skip }, (t) => {
-  const pool = hurtPool(d, gen.word);
+  const pool = hurtPool(d, gen.word, gen.emojiKept);
   assert.ok(pool.length >= 24, "every category of the pool has scalars");
   /** The first index of `s` out of context, the fold's way: joinerOk for a joiner, flagTags for a tag character. */
   const firstBad = (s) => {
@@ -625,7 +645,7 @@ test(`the twin's forward scan and the fold's pattern match judge every joiner an
 });
 
 test(`the fold is idempotent and the chain admits what it gives, unless the length, an ASCII rule or a shape rule refuses it: every vector and ${SEARCH} seeded random strings that reach the mapping`, { skip }, (t) => {
-  const pool = hurtPool(d, gen.word);
+  const pool = hurtPool(d, gen.word, gen.emojiKept);
   const seenCodes = new Map();
   let refusedBefore = 0, cannotCure = 0, changed = 0, keptJoiner = 0, lostJoiner = 0;
   /** The two promises on one typed word. */
@@ -655,7 +675,7 @@ test(`the fold is idempotent and the chain admits what it gives, unless the leng
     return true;
   };
   for (const k of ["admitted", "refused15", "refused7", "mixed7", "foldRefuses"]) for (const h of V[k]) check(scalarsOf(h));
-  for (const k of ["keycapsRefused", "symbolsRefused"]) for (const p of V[k].typed) for (const h of p) check(scalarsOf(h));
+  for (const p of V.keycapsRefused.typed) for (const h of p) check(scalarsOf(h));
   for (const h of V.mixed15) if (wellFormed(h)) check(scalarsOf(h)); // three named words end in bytes that are not UTF-8
   for (const [typed, folded] of V.folds) {
     check(scalarsOf(typed));
@@ -701,7 +721,7 @@ test("a joiner-free word: the twin's code is the plain rule's (length, ASCII, th
     if (text.startsWith("-")) return 9;
     return /^0x[0-9a-f]{40}$/.test(text) ? 6 : 0;
   };
-  const pool = hurtPool(d, gen.word).filter((p) => !p.scalars.some(needsContext));
+  const pool = hurtPool(d, gen.word, gen.emojiKept).filter((p) => !p.scalars.some(needsContext));
   const rng = mulberry32(SEARCH_SEED + 1);
   const seen = new Set();
   for (let n = 0; n < 60_000; n++) {
@@ -781,7 +801,9 @@ test("the generator stops when the data breaks what the context rule relies on (
   const joining = (dir) => join(dir, "extracted", "DerivedJoiningType.txt");
   stops((dir) => replaceIn(joining(dir), "200D ; C # x\n", "200C..200D ; T # x\n"), /U\+200C is in a JOINING row/);
   stops((dir) => replaceIn(data(dir), "1F600 ; Extended_Pictographic # x\n", "1F3FB ; Extended_Pictographic # x\n1F600 ; Extended_Pictographic # x\n"), /the skin tone U\+1F3FB is in PICTOGRAPH/);
-  stops((dir) => replaceIn(data(dir), "1F3F4 ; Extended_Pictographic # x\n", ""), /U\+1F3F4 is not in PICTOGRAPH/);
+  // the black flag out of PICTOGRAPH: it is then an emoji that only the emoji exception admits, which the
+  // tripwire names before the context checks reach it
+  stops((dir) => replaceIn(data(dir), "1F3F4 ; Extended_Pictographic # x\n", ""), /the kept emoji U\+1F3F4 is not one of the 31 of Unicode 18\.0\.0 \(EMOJI_KEPT_18\)/);
   stops((dir) => replaceIn(data(dir), "1F600 ; Extended_Pictographic # x\n", "1F1E6 ; Extended_Pictographic # x\n1F600 ; Extended_Pictographic # x\n"), /the regional indicator U\+1F1E6 is in PICTOGRAPH/);
   // a virama the word table refuses (here: one that NFKC_Casefold would change)
   stops((dir) => replaceIn(join(dir, "DerivedNormalizationProps.txt"), "0958 ; NFKC_CF; 0915 093C # x\n", "094D ; NFKC_CF; # x\n0958 ; NFKC_CF; 0915 093C # x\n"), /the virama U\+094D is refused by the word table/);
@@ -789,6 +811,12 @@ test("the generator stops when the data breaks what the context rule relies on (
   // skin tone (the fold would remove such a joiner, and the generator says so instead of writing the vectors)
   stops((dir) => replaceIn(join(dir, "emoji", "emoji-zwj-sequences.txt"), "1F600 200D 1F600 ;", "0628 200D 1F600 ;"), /U\+0628 U\+200D U\+1F600 of the emoji files folds to U\+0628 U\+1F600: the fold took more than U\+FE0F from it, so rule R1 does not admit one of its joiners: a hole in the rule/);
   stops((dir) => replaceIn(join(dir, "emoji", "emoji-zwj-sequences.txt"), "1F600 200D 1F600 ;", "1F600 200D 1F3FB ;"), /U\+1F600 U\+200D U\+1F3FB of the emoji files folds to U\+1F600 U\+1F3FB: .* a hole in the rule/);
+  // every emoji is a word character: an emoji a rule other than 5 or 6 refuses stops the generator, by name
+  stops((dir) => replaceIn(data(dir), "00A9 ; Emoji # x\n", "00A9 ; Emoji # x\n200B ; Emoji # x\n"), /U\+200B has Emoji=Yes and the word table still refuses it, by a rule the emoji exception does not lift \(IGNORABLE, NEVER\)/);
+  // the tripwire: a kept emoji that is not one of the 31 of this pin (here the hyphen U+2010, made an emoji)
+  stops((dir) => replaceIn(data(dir), "00A9 ; Emoji # x\n", "00A9 ; Emoji # x\n2010 ; Emoji # x\n"), /the kept emoji U\+2010 is not one of the 31 of Unicode 18\.0\.0 \(EMOJI_KEPT_18\): the data changed, or the rule did/);
+  // a sequence of the emoji files that is not a word, and is not a keycap of # or *
+  stops((dir) => replaceIn(join(dir, "emoji", "emoji-sequences.txt"), "2194 FE0F ; Basic_Emoji ; x # x\n", "2194 FE0F ; Basic_Emoji ; x # x\n2010 FE0F ; Basic_Emoji ; x # x\n"), /U\+2010 U\+FE0F of the emoji files does not fold to an admitted word: the fold refuses it \(refused-character, U\+2010\)\. That is a hole in the rule/);
   // a parser's refusals
   stops((dir) => replaceIn(joining(dir), "0627 ; R # x\n", "0627 ; Q # x\n"), /DerivedJoiningType\.txt.*expected one value of/);
   stops((dir) => replaceIn(joining(dir), "# @missing: 0000..10FFFF; Non_Joining\n", ""), /DerivedJoiningType\.txt.*@missing/);
@@ -797,12 +825,13 @@ test("the generator stops when the data breaks what the context rule relies on (
   stops((dir) => replaceIn(join(dir, "emoji", "emoji-test.txt"), "00A9 ; unqualified # x\n", "00A9 ; half-qualified # x\n"), /emoji-test\.txt/);
 });
 
-test("the mini data: the twin and the fold from its tables; one kept emoji, one flag, a symbol sequence listed apart", () => {
+test("the mini data: the twin and the fold from its tables; two kept emoji, one flag, one keycap listed apart", () => {
   const mini = run(MINI).gen;
   const v = JSON.parse(mini.files.get("emoji-vectors.json"));
-  assert.deepEqual(mini.emojiKept, [0x24c2]);
+  assert.deepEqual(mini.emojiKept, [0x2194, 0x24c2]);
   assert.ok(v.admitted.includes(hex([0x24c2])) && v.admitted.includes(hex(ENGLAND)) && v.admitted.includes(hex([FACE, ZWJ, FACE])));
-  assert.deepEqual(v.symbolsRefused.scalars, [0x2194]);
+  assert.ok(v.admitted.includes(hex([0x2194])) && v.admitted.includes(hex([FACE, ZWJ, 0x2194])), "an emoji whose category is a math symbol, alone and joined");
+  assert.equal("symbolsRefused" in v, false);
   assert.deepEqual(v.keycapsRefused.words, [hex([0x23, KEYCAP])]);
   assert.ok(v.folds.some(([t, f]) => t === hex([0x24c2, VS16]) && f === hex([0x24c2])));
   assert.ok(v.refused15.includes(hex([0x61, ZWJ, 0x62])) && v.refused7.includes(hex([0x61, VS16, 0x62])));

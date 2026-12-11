@@ -4,6 +4,7 @@
 # @missing: 0000..10FFFF  ; Extended_Pictographic ; No
 
 00A9 ; Emoji # x
+2194 ; Emoji # x
 24C2 ; Emoji # x
 1F3F4 ; Emoji # x
 1F600 ; Emoji # x

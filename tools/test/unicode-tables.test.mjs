@@ -5,7 +5,7 @@
 // "already NFC" check built only from nfc-check.json (tools/test/unicode-nfc-ref.mjs). When the real Unicode 18.0.0
 // files are pinned (tools/unicode/18.0.0/SOURCES.json), the SDK's definition of the table (computed, not emitted) must
 // reproduce the SDK's three table files and table-vectors.txt byte for byte, the emitted word table must differ from
-// it by the 22 kept emoji and nothing else, and the references must pass every NormalizationTest.txt row. The joiner,
+// it by the 31 kept emoji and nothing else, and the references must pass every NormalizationTest.txt row. The joiner,
 // flag and emoji rules have their own file: tools/test/unicode-word.test.mjs.
 //
 // The real-data tests need the pinned Unicode files (tools/unicode/18.0.0/). When they are absent the tests FAIL: a
@@ -20,9 +20,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EMOJI_BASE, LICENSE_FILE, LICENSE_URL, UCD_BASE, pin, readInputs, run, urlOf } from "../unicode-tables.mjs";
-import { ASCII_OK, BIDI, CURATED_OVERRIDES, EMOJI_DIR_FILES, EMOJI_KEPT_18, INVISIBLE, TAGS, UCD_FILES, whitespaceStep } from "../unicode/derive.mjs";
+import { ASCII_OK, BIDI, CURATED_OVERRIDES, EMOJI_DIR_FILES, EMOJI_KEPT_18, EMOJI_KEPT_BY_CATEGORY_18, INVISIBLE, TAGS, UCD_FILES, whitespaceStep } from "../unicode/derive.mjs";
 import { rangesOf, tableText, valueRuns } from "../unicode/ranges.mjs";
-import { binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
+import { GC_NAMES, binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
 import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -119,8 +119,8 @@ test("the word table, its variants and the text set, on chosen code points", () 
     [0x2028, true, false, "line separator: a text admits it"],
     [0x2065, true, false, "an unassigned default-ignorable: a text admits it"],
     [0x2122, true, false, "the fold changes it, and the mini data does not call it an emoji (rule 6)"],
-    [0x2194, true, false, "Extended_Pictographic but Sm: refused"],
-    [0x24c2, false, false, "a kept emoji: the fold would change it, it is Emoji=Yes, so rules 5 and 6 leave it"],
+    [0x2194, false, false, "a kept emoji: its category is Sm, it is Emoji=Yes, so rule 5 leaves it"],
+    [0x24c2, false, false, "a kept emoji: the fold would change it, it is Emoji=Yes, so rule 6 leaves it"],
     [0x4e03, false, false, "inside a First/Last range"],
     [0xac01, false, false, "a Hangul syllable"],
     [0xd800, true, false, "a surrogate"],
@@ -150,11 +150,11 @@ test("the word table, its variants and the text set, on chosen code points", () 
     const nonchar = (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) === 0xfffe;
     if (text(c) !== (c <= 0x9f || nonchar)) assert.fail(`text U+${c.toString(16)}`);
   }
-  // the kept emoji of the mini data: the one scalar the SDK's definition refuses and the word table admits
-  assert.deepEqual(mini.gen.emojiKept, [0x24c2]);
-  assert.deepEqual(miniFold.emojiKept, [0x24c2]);
+  // the kept emoji of the mini data: the two scalars the SDK's definition refuses and the word table admits
+  assert.deepEqual(mini.gen.emojiKept, [0x2194, 0x24c2]);
+  assert.deepEqual(miniFold.emojiKept, [0x2194, 0x24c2]);
   const sdkRefuses = (c) => mini.gen.sdk.table.some(([a, b]) => a <= c && c <= b);
-  for (let c = 0x80; c <= 0x10ffff; c++) if (sdkRefuses(c) !== (word(c) || c === 0x24c2)) assert.fail(`SDK definition U+${c.toString(16)}`);
+  for (let c = 0x80; c <= 0x10ffff; c++) if (sdkRefuses(c) !== (word(c) || c === 0x2194 || c === 0x24c2)) assert.fail(`SDK definition U+${c.toString(16)}`);
 });
 
 test("range merging and the flags split", () => {
@@ -616,14 +616,14 @@ test("real data: SOURCES.json says where each file came from and when; Unicode's
   assert.match(notice.toString("utf8"), /Permission is hereby granted, free of charge, to any person obtaining a\ncopy of data files/);
 });
 
-test("real data: the SDK's three tables and table-vectors.txt, byte for byte, from the SDK's definition; the word table differs by the 22 kept emoji; committed outputs are current", { skip }, () => {
+test("real data: the SDK's three tables and table-vectors.txt, byte for byte, from the SDK's definition; the word table differs by the 31 kept emoji; committed outputs are current", { skip }, () => {
   const real = run(REAL);
   // the SDK's files were made before emoji were kept: the generator computes that definition beside today's
   const sdk = real.gen.sdk;
   const out = { "chain-table.txt": tableText(sdk.table), "chain-table-without-fold.txt": tableText(sdk.tableWithoutFold), "chain-table-refuse-unassigned.txt": tableText(sdk.tableRefuseUnassigned), "table-vectors.txt": sdk.vectors };
   for (const [name, want] of Object.entries(SDK)) assert.equal(sha(out[name]), want, name);
   assert.equal(real.gen.files.has("chain-table-refuse-unassigned.txt"), false, "option (ii) is ruled out: not emitted");
-  // today's word table: the SDK's, less the 22 kept emoji, and nothing else moved
+  // today's word table: the SDK's, less the 31 kept emoji, and nothing else moved
   const scalars = (ranges) => {
     const set = new Set();
     for (const [a, b] of ranges) for (let c = a; c <= b; c++) set.add(c);
@@ -633,11 +633,24 @@ test("real data: the SDK's three tables and table-vectors.txt, byte for byte, fr
   assert.deepEqual([...was].filter((c) => !now.has(c)), EMOJI_KEPT_18, "the scalars that left the table");
   assert.deepEqual([...now].filter((c) => !was.has(c)), [], "no scalar entered the table");
   assert.deepEqual(real.gen.emojiKept, EMOJI_KEPT_18);
-  assert.equal(EMOJI_KEPT_18.length, 22);
+  assert.equal(EMOJI_KEPT_18.length, 31);
   assert.equal(sdk.table.length, 1183);
   assert.equal(was.size, 157267);
-  assert.equal(now.size, 157245);
-  for (const c of EMOJI_KEPT_18) assert.ok(real.d.emoji[c] === 1 && real.d.nfkcCf.has(c), `U+${c.toString(16)} is an emoji the fold would change`);
+  assert.equal(now.size, 157236);
+  // the rule is the property: every scalar above U+007F with Emoji=Yes is admitted, and the 31 are the ones the
+  // SDK's definition refused: 22 that the fold would change, and nine by general category alone
+  let emojiAbove = 0;
+  for (let c = 0x80; c <= 0x10ffff; c++) {
+    if (real.d.emoji[c] !== 1) continue;
+    emojiAbove++;
+    assert.equal(real.gen.word(c), false, `U+${c.toString(16)} has Emoji=Yes and is refused`);
+    assert.equal(was.has(c), EMOJI_KEPT_18.includes(c), `U+${c.toString(16)}`);
+  }
+  assert.equal(emojiAbove, 1435, "Emoji=Yes above U+007F at 18.0.0");
+  const changed = (c) => real.d.nfkcCf.has(c);
+  assert.equal(EMOJI_KEPT_18.filter(changed).length, 22);
+  assert.deepEqual(EMOJI_KEPT_18.filter((c) => !changed(c)), EMOJI_KEPT_BY_CATEGORY_18);
+  assert.deepEqual(EMOJI_KEPT_BY_CATEGORY_18.map((c) => GC_NAMES[real.d.gc[c]]), ["Sm", "Sm", "Sm", "Sm", "Sm", "Sm", "Sm", "Pd", "Po"]);
   // table-vectors.txt holds no word the context rule is asked about first
   for (const line of real.gen.files.get("table-vectors.txt").split("\n").slice(1, -1)) {
     assert.ok(!/e2808[cd]|f3a08[01]/.test(line.split(" ")[0]), `a joiner or a tag character in table-vectors.txt: ${line}`);
@@ -645,10 +658,10 @@ test("real data: the SDK's three tables and table-vectors.txt, byte for byte, fr
   const p = parseTopicTables(real.gen.files.get("TopicTables.sol"));
   const t = JSON.parse(real.gen.files.get("tables.json"));
   const rows = checkWordRows(real.gen, t);
-  assert.equal(t.word.ranges, 1192);
-  assert.equal(rows.length, 683);
-  assert.equal(t.word.bytes, 4098);
-  assert.equal(t.word.keccak256, "0x72f08270a777713cc25dca442be9acf04c55ab5aba4850887f21b0c2872298e5");
+  assert.equal(t.word.ranges, 1194);
+  assert.equal(rows.length, 685);
+  assert.equal(t.word.bytes, 4110);
+  assert.equal(t.word.keccak256, "0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e");
   // the text table and the NFC tables did not move with the kept emoji
   assert.equal(t.text.keccak256, "0x3992636d6632df2e3942ebf56ca332d369e268b02998cbae608216634a6447e6");
   assert.equal(t.nfc.props.keccak256, "0x521d05d4ea2c8c38974d013b19045a4feda2fa02e13d7031b03385cbc8a58e26");

@@ -1,6 +1,6 @@
 {
   "unicode": "18.0.0",
-  "notes": "nfkcCasefold: NFKC_CF from DerivedNormalizationProps.txt, ascending by lo, the code points of two rows never overlap, and a code point in no row maps to itself. Two row forms: [lo, hi, [mapped...]] maps every code point lo..hi to the same list (an empty list means removed); [lo, hi, [first], step] (step >= 1) is a run covering lo, lo+step, lo+2*step, ... up to hi, where code point c maps to the single scalar first + (c - lo); with step 2 the code points in between are not in the row. decomposition: canonical mappings from UnicodeData.txt, recursively expanded, not reordered; ccc: non-zero canonical combining classes; composition: primary composites (two-scalar canonical mappings minus Full_Composition_Exclusion). Hangul syllables U+AC00-D7A3 are algorithmic (Unicode chapter 3.12): no rows for them in decomposition or composition. toNFKC_Casefold(X) = NFC(each scalar of X, as typed, mapped through nfkcCasefold) (UAX #44; not NFD first). refusedWord: the chain's word table (rules 1-6, unassigned admitted); refusedText: the text rule's refused set (the C1 controls and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3). wordContext: the fold of a typed word is toNFKC_Casefold with three exceptions (docs/design/emoji-ids.md section 3). One: a scalar of emojiKept (Emoji=Yes, and nfkcCasefold would change it) maps to itself, so the trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a tag character anywhere else refuses the word. Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged where it stands, the ones that fail are removed, and NFC and the judging repeat until none fails. U+200D stays when the scalar after it is in extendedPictographic and before it stands a scalar of extendedPictographic, or a skin tone U+1F3FB-1F3FF directly after one, or the end tag of a flag. U+200D and U+200C stay directly after a scalar whose ccc is 9. U+200C stays where, passing joiningType T scalars only, an L or D scalar stands before it and an R or D scalar after it. nfkcCasefold stays Unicode's own mapping: the exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. joiningType: [lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the scalars of exception one.",
+  "notes": "nfkcCasefold: NFKC_CF from DerivedNormalizationProps.txt, ascending by lo, the code points of two rows never overlap, and a code point in no row maps to itself. Two row forms: [lo, hi, [mapped...]] maps every code point lo..hi to the same list (an empty list means removed); [lo, hi, [first], step] (step >= 1) is a run covering lo, lo+step, lo+2*step, ... up to hi, where code point c maps to the single scalar first + (c - lo); with step 2 the code points in between are not in the row. decomposition: canonical mappings from UnicodeData.txt, recursively expanded, not reordered; ccc: non-zero canonical combining classes; composition: primary composites (two-scalar canonical mappings minus Full_Composition_Exclusion). Hangul syllables U+AC00-D7A3 are algorithmic (Unicode chapter 3.12): no rows for them in decomposition or composition. toNFKC_Casefold(X) = NFC(each scalar of X, as typed, mapped through nfkcCasefold) (UAX #44; not NFD first). refusedWord: the chain's word table (rules 1-6, unassigned admitted); refusedText: the text rule's refused set (the C1 controls and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3). wordContext: the fold of a typed word is toNFKC_Casefold with three exceptions (docs/design/emoji-ids.md section 3). One: an emoji maps to itself, an emoji being a scalar above U+007F with Emoji=Yes; emojiKept lists the ones for which that changes anything, so the trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a tag character anywhere else refuses the word. Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged where it stands, the ones that fail are removed, and NFC and the judging repeat until none fails. U+200D stays when the scalar after it is in extendedPictographic and before it stands a scalar of extendedPictographic, or a skin tone U+1F3FB-1F3FF directly after one, or the end tag of a flag. U+200D and U+200C stay directly after a scalar whose ccc is 9. U+200C stays where, passing joiningType T scalars only, an L or D scalar stands before it and an R or D scalar after it. nfkcCasefold stays Unicode's own mapping: the exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. joiningType: [lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the emoji that rule 5 or rule 6 of the word table's definition would refuse (nfkcCasefold would change it, or its general category is punctuation or a math symbol); the word table admits each, and the fold maps each to itself.",
   "sources": [
     {"file":"18.0.0/UnicodeData.txt","sha256":"0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950"},
     {"file":"18.0.0/DerivedCoreProperties.txt","sha256":"09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9"},
@@ -7724,7 +7724,7 @@
     [8527,8575],
     [8579,8579],
     [8585,8587],
-    [8592,8596],
+    [8592,8595],
     [8602,8616],
     [8619,8900],
     [8902,8985],
@@ -7739,7 +7739,8 @@
     [9472,9641],
     [9644,9653],
     [9655,9663],
-    [9665,9727],
+    [9665,9722],
+    [9727,9727],
     [9733,9741],
     [9743,9744],
     [9746,9747],
@@ -7800,7 +7801,8 @@
     [10136,10144],
     [10146,10159],
     [10161,10174],
-    [10176,11012],
+    [10176,10547],
+    [10550,11012],
     [11016,11034],
     [11037,11087],
     [11089,11092],
@@ -7878,8 +7880,8 @@
     [12032,12245],
     [12272,12292],
     [12296,12320],
-    [12336,12347],
-    [12349,12351],
+    [12337,12347],
+    [12350,12351],
     [12443,12444],
     [12447,12448],
     [12543,12543],
@@ -9800,5 +9802,5 @@
     [917536,917631,"T"],
     [917760,917999,"T"]
   ],
-  "emojiKept": [8252,8265,8482,8505,9410,12951,12953,127489,127490,127514,127535,127538,127539,127540,127541,127542,127543,127544,127545,127546,127568,127569]
+  "emojiKept": [8252,8265,8482,8505,8596,9410,9723,9724,9725,9726,10548,10549,12336,12349,12951,12953,127489,127490,127514,127535,127538,127539,127540,127541,127542,127543,127544,127545,127546,127568,127569]
 }
