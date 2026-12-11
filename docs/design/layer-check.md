@@ -270,6 +270,153 @@ None of these breaks a law. All five are the same shape: a wrong list reads as a
 refuses a principal with no publication on this Realm would turn the first three into an error; it costs one read
 per author and is not built.
 
+## 9a. Properties from a contract
+
+A property is `BIND(PROPERTY, subject, key → value)`. A display name is the property whose key is the label key
+and whose value is a `text/1` record. What a contract can ask today, all from lists kept since admission 1:
+
+| Question | How | Kept list | Reader |
+| --- | --- | --- | --- |
+| One property, under authors I name | `LensReader.resolve(authors, (PROPERTY, subject, key))` | none needed: the authors' heads | yes |
+| A subject's keys, set by an author I name | `LensReader.list([author], PROPERTY, subject, …)`; each row's position cell gives the key | `scope` + `live-scope` | yes (generic) |
+| Every subject where author A set key K | the list `role-scope(A, PROPERTY, K)` | `role-scope` | raw index read |
+| Every subject whose value is V, by anyone | the list `backlink(PROPERTY, V)`, with a live count | `backlink` | raw index read |
+| A subject's keys, set by **anyone** | not kept | — | — |
+| **Everyone** who set key K on a subject | not kept | — | — |
+
+The last two are the all-authors lists by place and by position. The index keeps them for TAG, FOLDER and the
+folder mark, and for HEAD by position. For PROPERTY they would be the same two lists at the price in section 3
+(about 60,000 gas more per first statement on prague, measured as a folder mark against a setting). They can be
+added later by a new index generation that builds them from history (section 3.1), so nothing here is lost by
+waiting; the price of waiting is the build walk over the history written meanwhile.
+
+## 9b. The ten genesis questions (G1 to G10)
+
+For each: **built** (works now, with its test), **reserved** (a place is kept, and how it is added later), or
+**decide now** (cannot be added later without regenerating, backfilling or losing something).
+
+**G1. All-authors lists beyond tags, entries and file versions: reserved, priced.** The integration owner's reading
+of the fold is right with one update: the folder mark is now filed in `place` and `position-authors` beside TAG and
+FOLDER (`RealmIndex._firstStatementLists`, `_authorsList`; `test/readers/FolderMarks.t.sol`,
+`test_everyones_marks_at_a_place`). For PROPERTY, SAME, BROADER and an app's own word the two lists are not kept;
+the list by target (`backlink`) is kept for every purpose and every target kind from admission 1. Adding the two
+lists later is a new index generation with another recipe and a fresh posting store built from history: possible
+at any time before a freeze, at a cost that grows with history (section 3.1). The prices for (a) PROPERTY, (b)
+SAME and BROADER, (c) every purpose are in `docs/design/all-authors-prices.md` (figures follow from the prices
+run).
+
+**G2. Lists as the curator's statements: figures follow** (one test for the three reads, from the prices run).
+
+**G3. Expiry on a statement: reserved, with two limits to accept.** Every head has a 32-bit `notAfter` field that
+nothing writes (`LedgerStorage.HeadRow`). Turning it on is a new writing delegate and ingress by activation (the
+strength word's free upper bits can carry it, so no action encoding changes) and new readers. Two things it can
+never give without a layout change: the history of an expiry per step (the admission row has no spare bits), and
+live counts that follow an expiry (a count moves only when a statement is admitted, and time passing admits
+nothing). One reader, `LensReader`, already treats a nonzero `notAfter` as a corrupt head and answers UNKNOWN; the
+Files and topic readers do not look at it. So all readers are replaced together when it is turned on. Today an app
+that needs expiry puts the date in its record or in a property and its reader checks it.
+
+**G4. Acceptance rules that change state: reserved.** A Type's rule is called read-only and only when a record is
+published or reused (`LedgerIngress._accept`, STATICCALL; `test/unit/ingress/Acceptors.t.sol`). A descriptor byte
+(`ruleMode` 2) and a capability bit (4) are reserved for rules that may write, and both are refused today. Adding
+them is a new registry codec and ingress by activation; a writing rule is a new Type with a new id, so nothing
+existing moves. What works today: the app's own contract checks, takes payment and then writes as itself, and its
+Type's rule admits only that contract as author (`examples/NativeApp.sol`, `examples/Reviews.sol`). The limit that
+stays: no app rule judges a statement (section 4).
+
+**G5. Authorship: built for keys, contracts and delegated accounts; the rest reserved.** A key is the same author on
+every Realm; a contract is an author of one Realm; an account with EIP-7702 code writes as its key
+(`test/consumer/Attribution.t.sol`). The signed lane (a typed signature anyone may submit) is built and tested
+and is **off** in the deploy plan, waiting on the session-key question. Reserved and refused today, each a
+capability bit plus a new ingress by activation, none changing an existing id: ERC-1271 wallets signing, passkeys
+(P-256), consent routed through another contract, and key history (the signed intent already carries
+`authorityId` and `authEpoch`, refused when nonzero). A session key today lives inside a delegated account's or a
+wallet contract's own code, and the chain does not record which key acted.
+
+**G6. Cross-chain copy that keeps the author: reserved, and one thing to decide now.** The import entry point is a
+stub behind a capability bit. Record ids and key authors are the same on every chain, so they carry; a contract
+author does not (its id names its Realm). The decision: **only a publication made on the signed lane keeps a proof
+of its author in state.** An ordinary transaction (the native lane, which every contract write and every plain
+wallet write uses) stores no signature. Such history can later be copied with its author only by proving the
+source chain's state to the destination (a bridge or light client), never by a signature that stands on its own.
+That is true from the first write and cannot be repaired afterwards. So if copies that prove their author by
+signature matter, two things must be true before real content is written: the signed lane is on, and the SDK
+writes travelling content through it. Turning the lane on has one known blocker (`tools/RELEASE.md` K-1: a Realm
+with the signed lane cannot be frozen with the canary the design names) and the open session-key question.
+*Recommendation: keep it off for Testnet 5; rule on it before the first Realm meant to last.*
+
+**G7. Coverage of the kept lists.**
+- Backlinks to an address or a file subject: **built** (`test/integration/AddressTargets.t.sol`,
+  `test/integration/FilesRecipes.t.sol`). An address key is the plain address, which equals a key author's id and
+  not a contract author's.
+- Hash to file: **half built, the other half to decide now.** From a sha-256 the `digest` list finds every content
+  descriptor that claims those bytes (`files-content/1` and `files-external/1`; bytes stored inline have no
+  entry). From the descriptor to the revision and the file there is no list: a revision names its descriptor in a
+  body word the kernel does not check. Two ways to close it. A later index generation can add a list and build it
+  from history (no id changes; costs a build). Or the revision Types declare that word as a checked reference, and
+  the existing `reference-position` list then answers it from admission 1 with no new list: that changes the two
+  revision Type ids, so it is free only before the regeneration. *I will price the second and bring it.*
+- Everything an author stated: **built** on the ledger itself, one read per publication (`nonceOf`, then
+  `publication(author, n)`). No test pages a whole history that way yet; one is owed.
+
+**G8. Storage locations as statements: built as data, no reader yet.** A descriptor holds one location. More
+locations need no Type change: anyone publishes another `files-external/1` with the same sha-256 and the `digest`
+list groups them, by anyone, from admission 1; or a statement under a purpose word points a location at the
+content and the list by target collects them. A reader for either can ship at any time.
+
+**G9. Names: built; three open points are permanent once a Realm is kept.** The word rule and the file-name rule
+are constants of their Types' code. A refusal can be loosened only by a new Type, and a refusal added later does
+not remove names already admitted. Open: (1) whether the chain admits code points Unicode has not assigned yet
+(asked 2026-11-26; working default: admit); (2) the file-name refused list still owed by the owner; (3) new
+tonight: the word rule judges one character at a time, so it cannot see a sequence that is not in normal form
+(section 9c). No list of reserved top-level names exists; room is kept structurally (`~` can never be in a word,
+the gateway keeps every first segment that starts with `~` for the system, file names refuse the `~efs` prefix,
+and a word shaped like an address is refused).
+
+**G10. Replaceable in place: built.** Every reader, the gateway and the content server are plain deployments that
+hold only addresses and Type ids; a new one is deployed and listed, and nothing on the Realm changes
+(`docs/design/upgrade-map.md`). Old links name the old gateway and keep its behaviour. What they all rely on and
+what therefore cannot change on a Realm: the key derivations, family ids and kinds, the layout id, the kernel's
+hot reads, the meaning of a head and an admission row, the purpose words, and the body shapes of the release
+Types.
+
+**Corrections to the matrix (sections 3 and 4).**
+1. Folder marks are in the two all-authors lists now (above).
+2. `by-type` and `by-author` file every publication of a record, repeats included, and lose a live entry on a
+   withdrawal; only `unique-by-type`, `reference-position` and `digest` are limited to fresh records. The section
+   leaves out `digest`, `by-record`, `unique-by-type` and the ledger's own per-author publication index.
+3. "By anyone works for anything that points at a known target" is right and wider than the examples: it covers a
+   property's value, same-as and broader, and a mark's child.
+4. The everyone view is TAG, FOLDER and the folder mark, and the code checks no kind of place: a FOLDER list at a
+   directory record is a real list too.
+5. Two count reads answered a confident zero for purposes whose lists are never filed (`placeCount`,
+   `authorCount`). Fixed on the branch: they refuse those purposes, and `authorCount` answers a file's HEAD
+   position from its own list (`test_counts_refuse_a_purpose_whose_list_is_not_kept`).
+
+## 9c. Are names checked on chain?
+
+Yes. The chain never trusts the client for a name. A file name is checked by `files-name/3` and a place's word by
+`topic-word/1`, in the kernel's path, for every writer.
+
+The Unicode table is the chain's own check, not a client aid. The chain cannot afford to run Unicode's folding
+algorithms, so the work is split. The SDK folds what a person types into one canonical spelling. The chain holds a
+table of refused code points, generated from the Unicode data files, that contains every character the fold would
+have changed (capitals, width and compatibility forms and the like) together with controls, invisible characters,
+direction overrides, punctuation and symbols. A client that skips the fold and sends `Tesla` or a full-width
+`ｔesla` is refused by the chain, character by character.
+
+One gap remains, and it is the reason for this section. The table judges one code point at a time. A word can be
+made only of admitted characters and still not be in normal form: `é` typed as `e` followed by a combining accent
+is two admitted characters, and the single precomposed `é` is one. An honest client always sends the second. A
+client that bypasses the SDK could register the first as a different word that looks identical. Closing it on
+chain means the rule also checks that the word is already in normal form (NFC), which needs two more tables (the
+combining class of each mark, and the pairs that compose). The generator is producing those tables and their
+sizes from the same Unicode files so the cost can be put beside the risk; the figures follow. A word's id is
+permanent, so this is a decide-before-regeneration point.
+
+File names are different by ruling: they are byte-exact (case matters, as on a real file system), and the chain
+refuses controls, delimiters, invisible characters and direction overrides but does not fold.
+
 ## 10. Sizes, in my hours
 
 | Piece | Hours |
