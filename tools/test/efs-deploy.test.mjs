@@ -14,6 +14,10 @@
 //   - the gas limit rule: capped (prague, shanghai) and the EIP-8037 reservoir (amsterdam), as arithmetic;
 //   - the same deployment killed (SIGKILL) at seven points and resumed each time, ending in the same verified state;
 //   - the receipt wait: an unreachable node and an unmined transaction are two different failures;
+//   - the node guard (docs/design/node-guard.md) on a real EVM: a lost journal dates the genesis call from the chain,
+//     equal to the transaction's receipt; every state read of a run is guarded; a node that does not hold the
+//     verifier's block, a block whose hash changes and a node that is behind are refused, and nothing is sent on
+//     their answers (the same guards against a fake node: node-guard.test.mjs);
 //   - what the tool knows about Humanode: the Safe factory by default, the gas ceiling, the fixed base fee.
 //
 // The signing key is the public fixture key (tools/deploy-plan.mjs FIXTURE_KEY), handed over in the environment.
@@ -29,6 +33,8 @@ import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
 import { loadChain } from "../chains.mjs";
+import { GUARD_RETRIES, UNPINNED } from "../efs-fixture.mjs";
+import { UPGRADED_TOPIC, absenceProbe } from "../efs-deploy.mjs";
 import { EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, networkRefusal, probeOpcodes, probeTarget, opcodeProbe, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
@@ -370,6 +376,20 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   const fromChain = JSON.parse(readFileSync(elsewhere.manifest, "utf8"));
   assert.deepEqual([fromChain.genesis.blockNumber, fromChain.genesis.blockHash, fromChain.genesis.txHash], [dep.genesis.blockNumber, dep.genesis.blockHash, null]);
   assert.equal(fromChain.activation.blockNumber, dep.activation.blockNumber);
+  // and that is the block of the genesis transaction itself: the number and the hash in its receipt
+  const g18Receipt = await rpc("eth_getTransactionReceipt", [journal.steps.G18.transactions[0].hash]);
+  assert.deepEqual([fromChain.genesis.blockNumber, fromChain.genesis.blockHash], [Number(g18Receipt.blockNumber), g18Receipt.blockHash]);
+  // the creation event the proof asks for is in that receipt: the ledger proxy's ERC-1967 Upgraded
+  assert.ok(g18Receipt.logs.some((l) => l.address.toLowerCase() === dep.ledger.toLowerCase() && l.topics[0] === UPGRADED_TOPIC), "the ledger proxy emits Upgraded in the transaction that creates it");
+  // the single-request proof of absence, run by the EVM: the factory answers the address expected only at the block
+  // asked, and only while the proxy's address is empty there
+  const created = Number(g18Receipt.blockNumber);
+  const blockHex = (b) => `0x${b.toString(16)}`;
+  const absent = absenceProbe(FACTORIES.arachnid.address, dep.ledger, created - 1);
+  assert.equal(await rpc("eth_call", [{ to: FACTORIES.arachnid.address, data: absent.data }, blockHex(created - 1)]), absent.expected.toLowerCase());
+  await assert.rejects(rpc("eth_call", [{ to: FACTORIES.arachnid.address, data: absent.data }, blockHex(created - 2)]), /revert/, "another block's number");
+  await assert.rejects(rpc("eth_call", [{ to: FACTORIES.arachnid.address, data: absent.data }, "latest"]), /revert/, "the head");
+  await assert.rejects(rpc("eth_call", [{ to: FACTORIES.arachnid.address, data: absenceProbe(FACTORIES.arachnid.address, dep.ledger, created).data }, blockHex(created)]), /revert/, "the address holds code");
   // a lagging node called G18's transaction unknown (marked dropped) and the step was then found done: the receipt is
   // asked for again, and the manifest has the transaction
   const lag = join(tmp, "whole-lag");
@@ -406,6 +426,206 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   } finally {
     assert.equal(await rpc("evm_revert", [snap]), true);
   }
+});
+
+/** A fetch that records every JSON-RPC envelope sent to the local anvil, and can answer a call itself: `answers` has
+ *  a function per method, of the call and its envelope, that returns {result} or {error}, or nothing for the anvil's
+ *  own answer. Transactions go through. `ask` asks the anvil directly, unrecorded. */
+function watchFetch({ answers = {} } = {}) {
+  const real = globalThis.fetch;
+  const envelopes = [];
+  const post = async (body) => (await real(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+  const ask = async (method, params = []) => (await post({ jsonrpc: "2.0", id: 1, method, params })).result;
+  globalThis.fetch = async (to, init) => {
+    if (String(to) !== url) return real(to, init);
+    const body = JSON.parse(init.body);
+    const calls = Array.isArray(body) ? body : [body];
+    envelopes.push(calls.map((c) => ({ method: c.method, params: c.params ?? [] })));
+    if (!calls.some((c) => answers[c.method])) return real(to, init);
+    const replies = [];
+    for (const c of calls) {
+      const a = answers[c.method] ? await answers[c.method](c, calls) : undefined;
+      replies.push(a ? { jsonrpc: "2.0", id: c.id, ...a } : await post(c));
+    }
+    return new Response(JSON.stringify(Array.isArray(body) ? replies : replies[0]), { headers: { "content-type": "application/json" } });
+  };
+  return { envelopes, ask, sends: () => envelopes.flat().filter((c) => c.method === "eth_sendRawTransaction").length, restore: () => { globalThis.fetch = real; } };
+}
+/** Where each method that reads a block's state names its block. */
+const STATE_READS = { eth_call: 1, eth_estimateGas: 1, eth_getCode: 1, eth_getBalance: 1, eth_getTransactionCount: 1, eth_getStorageAt: 2, eth_getBlockByNumber: 0, debug_traceCall: 1 };
+
+test("the node guard on the whole deployment: every state read is guarded; a node without the block, a changed block and a node behind are refused", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  if (!whole) return t.skip("the whole deployment did not finish");
+  // the chain is as the test above left it: the whole deployment, and its journal in <tmp>/whole
+  const head = Number(await rpc("eth_blockNumber"));
+  const at = `0x${head.toString(16)}`;
+  const factory = FACTORIES.arachnid.address;
+  const journal = JSON.parse(readFileSync(join(tmp, "whole", "journal.json"), "utf8"));
+  const genesisBlock = journal.steps.G18.transactions[0].blockNumber;
+  const ledger = JSON.parse(readFileSync(join(tmp, "whole", "efs-deployment.json"), "utf8")).ledger;
+  const run = { txGasCap: 16_777_216, fixedBaseFee: true };
+  const copyOf = (name) => { const d = join(tmp, name); cpSync(join(tmp, "whole"), d, { recursive: true }); return d; };
+
+  // 1. a run without the journal: the steps are looked for at the head, the genesis block is proved from the chain,
+  // and the checks are made at one block. Every state read that reaches the node is of one of these shapes
+  let w = watchFetch();
+  let r;
+  try { r = await deploy(options({ out: join(tmp, "guard-lost"), ...run })); } finally { w.restore(); }
+  assert.deepEqual([r.sent, r.verified.ok, r.verified.block.number, w.sends()], [0, true, head, 0]);
+  assert.equal(r.verified.block.hash, (await rpc("eth_getBlockByNumber", [at, false])).hash);
+  const pinned = {};
+  const shapes = { head: 0, pinned: 0, probe: 0, absence: 0, choosesBlock: 0 };
+  for (const e of w.envelopes) {
+    const state = e.filter((c) => c.method in STATE_READS);
+    if (state.length === 0) continue;
+    const blocks = state.map((c) => c.params[STATE_READS[c.method]]);
+    const text = JSON.stringify(e).slice(0, 400);
+    if (blocks.every((b) => b === undefined || b === "latest" || b === "pending")) {
+      // the read that chooses the verifier's block is the one read at the head that travels alone
+      if (e.length === 1 && e[0].method === "eth_getBlockByNumber") { shapes.choosesBlock++; continue; }
+      assert.equal(e[0].method, "eth_blockNumber", `a read at the head without eth_blockNumber before it: ${text}`);
+      shapes.head++;
+      continue;
+    }
+    assert.ok(blocks.every((b) => /^0x[0-9a-f]+$/.test(b) && b === blocks[0]), `one batch, several blocks: ${text}`);
+    const b = blocks[0];
+    if (e.length === 3 && e.map((c) => c.method).join() === "eth_getCode,eth_getCode,eth_getBlockByNumber" && e[1].params[0] === factory) { shapes.probe++; continue; }
+    if (e.length === 1 && e[0].method === "eth_call" && e[0].params[0].to === factory) { shapes.absence++; assert.equal(Number(b), genesisBlock - 1); continue; }
+    // the verifier's: at the pinned block, the factory's code first
+    assert.ok(e.length >= 2 && e[0].method === "eth_getCode" && e[0].params[0] === factory && e[0].params[1] === at, `a state read at a block number without the factory's code before it: ${text}`);
+    assert.equal(b, at, `a verifier read at another block: ${text}`);
+    for (const c of e.slice(1)) {
+      if (c.method in STATE_READS) pinned[c.method] = (pinned[c.method] ?? 0) + 1;
+      else assert.ok(c.method in UNPINNED, `${c.method} in a pinned batch`);
+    }
+    shapes.pinned++;
+  }
+  // the verifier counted the same reads as reached the node: none went another way
+  assert.deepEqual(pinned, r.verified.guard.pinned);
+  assert.deepEqual([shapes.pinned, shapes.choosesBlock, shapes.absence, r.verified.guard.askedAgain], [r.verified.guard.batches, 1, 1, 0]);
+  assert.ok(shapes.head > 70 && shapes.probe > 3, JSON.stringify(shapes));
+  // every other request is one that names no block's state; the log proof asks for the genesis block alone
+  const others = [...new Set(w.envelopes.flat().filter((c) => !(c.method in STATE_READS)).map((c) => c.method))].sort();
+  assert.deepEqual(others.filter((m) => !["eth_blockNumber", "eth_chainId", "eth_accounts", "web3_clientVersion", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_getLogs", "eth_getTransactionReceipt", "eth_getTransactionByHash"].includes(m)), []);
+  const logs = w.envelopes.flat().filter((c) => c.method === "eth_getLogs");
+  assert.deepEqual(logs.map((c) => [Number(c.params[0].fromBlock), Number(c.params[0].toBlock), c.params[0].address]), [[genesisBlock, genesisBlock, ledger]]);
+
+  // 2. the checks land on a backend that does not hold the block: at block `head` it answers empty for everything,
+  // the factory too, and reports no error
+  const empty32 = `0x${"00".repeat(32)}`;
+  const lacks = copyOf("guard-lacks");
+  w = watchFetch({ answers: {
+    eth_getCode: (c) => (c.params[1] === at ? { result: "0x" } : undefined),
+    eth_call: (c) => (c.params[1] === at ? { result: "0x" } : undefined),
+    eth_getStorageAt: (c) => (c.params[2] === at ? { result: empty32 } : undefined),
+  } });
+  let e;
+  try { e = await refused(deploy(options({ out: lacks, ...run, resume: true })), "NODE_LACKS_BLOCK"); } finally { w.restore(); }
+  assert.match(e.message, new RegExp(`the node did not hold block ${head}: asked ${GUARD_RETRIES + 1} times`));
+  assert.deepEqual(e.details, { block: head, witness: factory, answered: "no code for the factory", attempts: GUARD_RETRIES + 1 });
+  // asked, and asked again; then nothing more at that block, and no manifest has its name
+  assert.equal(w.envelopes.filter((x) => x.length > 1 && x[0].method === "eth_getCode" && x[0].params[1] === at).length, GUARD_RETRIES + 1);
+  assert.deepEqual(["efs-deployment.json", "expected.json"].map((f) => existsSync(join(lacks, f))), [false, false]);
+  assert.equal(JSON.parse(readFileSync(join(lacks, "journal.json"), "utf8")).runs.at(-1).outcome, "NODE_LACKS_BLOCK");
+  assert.equal(w.sends(), 0);
+
+  // 3. the block the checks are made at is another block by the end: its hash changed
+  const reorg = copyOf("guard-reorg");
+  let asked = 0;
+  w = watchFetch({ answers: { eth_getBlockByNumber: async (c) => (c.params[0] === at && ++asked >= 3 ? { result: { ...(await w.ask("eth_getBlockByNumber", c.params)), hash: `0x${"5e".repeat(32)}` } } : undefined) } });
+  try { e = await refused(deploy(options({ out: reorg, ...run, resume: true })), "REORG"); } finally { w.restore(); }
+  assert.match(e.message, new RegExp(`block ${head} had the hash 0x[0-9a-f]{64} when the checks began and has 0x5e5e`));
+  assert.equal(asked, 3, "the last read of the checks is the block again");
+  assert.deepEqual(["efs-deployment.json", "expected.json"].map((f) => existsSync(join(reorg, f))), [false, false]);
+
+  // 4. the verifier's first read lands on a backend that is behind the journal's last receipt
+  const behind = copyOf("guard-verify-behind");
+  w = watchFetch({ answers: { eth_getBlockByNumber: async (c, calls) => (calls.length === 1 && c.params[0] === "latest" ? { result: await w.ask("eth_getBlockByNumber", [`0x${(head - 3).toString(16)}`, false]) } : undefined) } });
+  try { e = await refused(deploy(options({ out: behind, ...run, resume: true })), "NODE_BEHIND"); } finally { w.restore(); }
+  assert.match(e.message, new RegExp(`its head is block ${head - 3}, and the deployment being verified has a receipt from block ${head}`));
+  assert.equal(w.sends(), 0);
+
+  // the same directories against the node as it is: verified, and the manifest is the whole deployment's
+  for (const dir of [lacks, reorg, behind]) {
+    const ok = await deploy(options({ out: dir, ...run, resume: true }));
+    assert.deepEqual([ok.sent, ok.verified.ok], [0, true]);
+    assert.deepEqual(stable(JSON.parse(readFileSync(ok.manifest, "utf8"))), whole);
+  }
+});
+
+test("a node that is behind a receipt of the run is not believed: NODE_BEHIND before the step is sent, and the run goes on once it has caught up", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const plan = await buildPlan();
+  const addressOf = (id) => plan.steps.find((s) => s.id === id).address;
+  const blockHex = (b) => `0x${b.toString(16)}`;
+  const out = join(tmp, "behind");
+  const run = { out, txGasCap: 16_777_216, fixedBaseFee: true };
+  // the step's own read of its address: one eth_getCode at the head, behind eth_blockNumber (not the batch of every
+  // creation's code at the start of a run)
+  const readsCodeOf = (calls, id) => calls.length === 2 && calls[1].method === "eth_getCode" && calls[1].params[0].toLowerCase() === addressOf(id).toLowerCase() && calls[1].params[1] === "latest";
+  /** The endpoint puts a backend that is `by` blocks behind in front of the read of step `id`'s address, `times` times
+   *  (for ever when not given): its head, and the state it answers from, are that much older. */
+  const behindAt = (id, { by = 2, times = Infinity, after = () => true } = {}) => {
+    let left = times;
+    const lagging = (calls) => readsCodeOf(calls, id) && after() && left > 0;
+    return {
+      eth_blockNumber: async (c, calls) => (lagging(calls) ? { result: blockHex(Number(await w.ask("eth_blockNumber")) - by) } : undefined),
+      eth_getCode: async (c, calls) => {
+        if (!lagging(calls)) return undefined;
+        left--;
+        return { result: await w.ask("eth_getCode", [c.params[0], blockHex(Number(await w.ask("eth_blockNumber")) - by)]) };
+      },
+    };
+  };
+
+  // 1. G1, G2 and G2c are mined (blocks 1 to 3). The read that decides whether G3 is sent lands on a backend at block 1
+  let w = watchFetch({ answers: behindAt("G3") });
+  let e;
+  try { e = await refused(deploy(options({ ...run, stopAfter: "G5" })), "NODE_BEHIND"); } finally { w.restore(); }
+  assert.match(e.message, /the node is behind: its head is block 1, and this run holds a receipt from block 3\. Asked 6 times for eth_getCode at the head/);
+  assert.match(e.message, /This was a read of step G3, before its transaction was built\. Nothing was sent for this step\. Run again with --resume/);
+  assert.deepEqual(e.details, { head: 1, mark: 3, attempts: GUARD_RETRIES + 1, methods: ["eth_getCode"], step: "G3", sentForStep: false });
+  // three transactions went out, none for G3, and none after the refused read
+  assert.deepEqual([w.sends(), await nonce(), Number(await rpc("eth_blockNumber"))], [3, 3, 3]);
+  const refusedAt = w.envelopes.findLastIndex((x) => readsCodeOf(x, "G3"));
+  assert.equal(w.envelopes.slice(refusedAt).flat().some((c) => c.method === "eth_sendRawTransaction"), false);
+  let journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  assert.deepEqual([Object.keys(journal.steps).filter((k) => journal.steps[k].transactions.length > 0), journal.runs.at(-1).outcome], [["G1", "G2", "G2c"], "NODE_BEHIND"]);
+
+  // 2. resumed against the same backend: the journal's receipts are the mark, and the first read at the head is refused
+  w = watchFetch({ answers: { eth_blockNumber: () => ({ result: "0x1" }) } });
+  try {
+    e = await refused(deploy(options({ ...run, stopAfter: "G5", resume: true })), "NODE_BEHIND");
+    // without --resume the directory is refused as it always was, whatever the node says
+    await refused(deploy(options({ ...run, stopAfter: "G5" })), "JOURNAL_EXISTS");
+  } finally { w.restore(); }
+  assert.match(e.message, /its head is block 1, and this run holds a receipt from block 3/);
+  assert.match(e.message, /Nothing was sent\. Run again with --resume once the node has caught up, or against another node of chain 3133710\. \(A local chain that was started again has lost the journal's transactions for good: use another --out\.\)$/);
+  assert.deepEqual([w.sends(), await nonce()], [0, 3]);
+
+  // 3. the read after a send (the created code, read back) lands on the backend behind: the transaction is in the
+  // journal, nothing follows it, and the resumed run finds the step done
+  let sentG3 = false;
+  w = watchFetch({ answers: { ...behindAt("G3", { after: () => sentG3 }), eth_sendRawTransaction: () => { sentG3 = true; return undefined; } } });
+  try { e = await refused(deploy(options({ ...run, stopAfter: "G5", resume: true })), "NODE_BEHIND"); } finally { w.restore(); }
+  assert.deepEqual([e.details.step, e.details.sentForStep, e.details.mark, e.details.head], ["G3", true, 4, 2]);
+  assert.match(e.message, /This was a read after step G3's transaction 0x[0-9a-f]{64} had been sent; that transaction is in the journal, and nothing was sent after it/);
+  assert.deepEqual([w.sends(), await nonce()], [1, 4]);
+  journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  assert.deepEqual([journal.steps.G3.transactions.length, journal.steps.G3.transactions[0].hash, journal.steps.G3.transactions[0].blockNumber], [1, e.details.hash, 4]);
+
+  // 4. behind twice at G4's read, then caught up: asked again, believed, and the run goes on to the end
+  w = watchFetch({ answers: behindAt("G4", { times: 2 }) });
+  let r;
+  const lines = [];
+  try { r = await deploy(options({ ...run, stopAfter: "G5", resume: true, log: (l) => lines.push(l) })); } finally { w.restore(); }
+  // G3 was found on the chain, G4 and G5 were sent: each step once
+  assert.deepEqual([r.ok, r.partial, r.stoppedAfter, r.sent, w.sends(), await nonce()], [true, true, "G5", 2, 2, 6]);
+  assert.equal(w.envelopes.filter((x) => readsCodeOf(x, "G4") && x[0].method === "eth_blockNumber").length >= 3, true, "G4's address was asked for three times before the answer was used");
+  journal = JSON.parse(readFileSync(join(out, "journal.json"), "utf8"));
+  assert.ok(["G1", "G2", "G2c", "G3", "G4", "G5"].every((k) => journal.steps[k].state === "done" && journal.steps[k].transactions.filter((x) => x.status === "success").length === 1));
 });
 
 test("killed at seven points and resumed each time, the deployment ends in the same verified state", { timeout: 600_000 }, async (t) => {
