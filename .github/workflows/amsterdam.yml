@@ -6,7 +6,10 @@
 # numbers change), a change to this file, or by hand; never on pull requests, never on a schedule, and not on
 # ordinary code pushes. What that leaves uncovered, on purpose: a test-only or tools-only change that breaks only on
 # amsterdam is seen at the next release step, not at once (a `src/` change that moves bytecode must regenerate the
-# release, so it always triggers this). The prague job in check.yml still runs on every push and pull request. A
+# release, so it always triggers this). A release itself is covered before it reaches main: its branch gets one run
+# of this workflow by hand (workflow_dispatch) before the fast-forward (tools/README.md, "Regenerating a release",
+# step 10), because a failure first seen in the run after the push is already on main (06c8d97 was).
+# The prague job in check.yml still runs on every push and pull request. A
 # workflow of its own because GitHub's `paths` filter applies to a whole workflow: put on check.yml it would also skip
 # the prague job.
 name: amsterdam

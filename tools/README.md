@@ -367,6 +367,11 @@ For both targets, in this order. Each step reads what the one before wrote; none
    built, as each CI job runs it; with `--target`, `EFS_AST_DIR` may name the build that carries the ASTs, which is
    how CI's shanghai job checks from its one build), `node tools/gas-model.mjs --check 1` (every pair) and `pnpm test:tools`: all pass
    with nothing skipped for want of a regenerated file.
+10. Before the release branch is fast-forwarded to `main`: one run of the `amsterdam` workflow on the branch, read to
+    its end (`gh workflow run amsterdam.yml --ref <branch>`, then the run's jobs). A pull request never runs that
+    workflow and the steps above run no test under `FOUNDRY_PROFILE=amsterdam`, so without this run a test that
+    fails only on the amsterdam schedule is first seen on `main` (it was, on `06c8d97`: tools/RELEASE.md §15, "The
+    amsterdam run of a release branch"). `main`'s own run after the fast-forward is still read.
 
 ## efs-upgrade.mjs
 

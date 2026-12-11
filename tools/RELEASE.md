@@ -1192,6 +1192,14 @@ unhelpful arguments.
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
+  **The amsterdam run of a release branch (2026-12-11).** The raw-text release went to `main` green on its pull
+  request and red on `main`'s amsterdam run (48753038345, `06c8d97`): `test/index/IndexDeployer.t.sol`, a test new in
+  that release, held each deployer step's whole gas under 8,000,000, and on the amsterdam profile that sum holds the
+  state gas of the code deposit (1,530 gas a byte; 12.3 million for the first step's 6.7 KiB). Nothing in `src/` was
+  wrong: the test now holds each step's execution gas to the single-send rule and logs state gas apart. The gap was
+  in the process: `amsterdam.yml` never runs on a pull request, and the regeneration runs no test on that profile.
+  The rule since (tools/README.md, "Regenerating a release", step 10): a release branch gets one `amsterdam` run
+  by `workflow_dispatch` before it is fast-forwarded, which costs one run a release, not one a pull request.
   **Split, 2026-12-10 (no test dropped).** Measured on main's run 48660958326: the three gas suites
   (`FloorSplit.t.sol`, `GasModel.t.sol`, `LoneNoGas.t.sol`) were about 94% of the test time. A plain `forge test` now
   leaves them out (foundry.toml `no_match_contract`), and `pnpm test:gas` runs them: in CI as the `gas` jobs, on every
