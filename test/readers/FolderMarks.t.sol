@@ -25,7 +25,7 @@ import {
     Selection,
     TopicPageInfo
 } from "../../src/interfaces/Readers.sol";
-import {E_CAS, E_INDEX_CALL, E_TARGET_MISSING} from "../../src/interfaces/Errors.sol";
+import {E_CAS, E_INDEX_CALL, E_NOT_LIVE, E_TARGET_MISSING} from "../../src/interfaces/Errors.sol";
 import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 import {Head} from "../../src/interfaces/Views.sol";
 import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
@@ -477,8 +477,10 @@ contract FolderMarksTest is TopicReadersBase {
     // ---- the counts that exist today --------------------------------------------------------------------------------
 
     /// `children` lists every registered child of a place, and the backlink list by (purpose, target) counts the
-    /// marks that name a child, live ones apart (the same figures as the child's `position-authors` head). With the mark laws only a child's own parent can hold a mark that
-    /// names it, so the count is exact: it is the number of authors who mark the child.
+    /// marks that name a child, live ones apart. With the mark laws only a child's own parent can hold a mark that
+    /// names it, so the live figure is exact: it is the number of authors who mark the child now, the same as the
+    /// `live` of the child's `position-authors` head. The two `count`s are different figures: a backlink entry is
+    /// appended at every bind that names the child (a restore appends another), `position-authors` once per author.
     function test_the_everyone_view_today_is_children_and_a_backlink_count() public {
         _act(bob, _mark(a, ab, 0));
         _act(carol, _mark(a, ab, PINNED));
@@ -548,6 +550,142 @@ contract FolderMarksTest is TopicReadersBase {
         // and the lists of other purposes at the same place are untouched
         assertEq(_place(Purpose.FOLDER, a).length, 0);
         assertEq(_place(Purpose.TAG, a).length, 0);
+    }
+
+    // ---- every transition of a mark's head, one at a time ------------------------------------------------------------
+
+    /// The three lists every author's marks are found through, for the mark of `child` at `parent`:
+    /// `position-authors` (authors who ever stated anything there, authors who say yes now), `place` at the parent
+    /// (filings, distinct children ever stated) and the backlink by the child (binds that named it, those that
+    /// stand).
+    function _figures(bytes32 parent, bytes32 child) internal view returns (uint64[6] memory f) {
+        (f[0], f[1]) = _head(F_POSITION_AUTHORS, 0, Keys.position(CHILD_MARK, parent, child));
+        (f[2], f[3]) = _head(F_PLACE, CHILD_MARK, parent);
+        (f[4], f[5]) = _head(F_BACKLINK, CHILD_MARK, child);
+    }
+
+    function _assertFigures(uint64[6] memory got, uint64[6] memory want, string memory what)
+        internal
+        pure
+    {
+        assertEq(got[0], want[0], string.concat(what, ": position-authors count"));
+        assertEq(got[1], want[1], string.concat(what, ": position-authors live"));
+        assertEq(got[2], want[2], string.concat(what, ": place count"));
+        assertEq(got[3], want[3], string.concat(what, ": place live"));
+        assertEq(got[4], want[4], string.concat(what, ": backlink count"));
+        assertEq(got[5], want[5], string.concat(what, ": backlink live"));
+    }
+
+    /// Bob's head at (/a, /a/b) brought to one of five starts: 0 UNSET, 1 BOUND, 2 MASKED (a mark, then hidden),
+    /// 3 RELEASED (a mark, then taken back), 4 MASKED by a first "not this" (never bound).
+    function _start(uint256 state) internal {
+        if (state == 0) return;
+        if (state == 4) {
+            _act(bob, EfsTopics.denyMark(a, ab, 0, 0));
+            return;
+        }
+        _act(bob, _mark(a, ab, 0));
+        if (state == 2) _act(bob, EfsTopics.denyMark(a, ab, _rev(bob, CHILD_MARK, a, ab), 0));
+        if (state == 3) _act(bob, EfsTopics.releaseMark(a, ab, _rev(bob, CHILD_MARK, a, ab)));
+    }
+
+    /// One action on bob's head under its current revision: 0 BIND (with another number: from BOUND a number-only
+    /// re-bind, since law 19 fixes a mark's target), 1 UNBIND ("not this", with another number), 2 RELEASE.
+    function _move(uint256 action) internal view returns (Action memory) {
+        uint64 rev = _rev(bob, CHILD_MARK, a, ab);
+        if (action == 0) return EfsTopics.mark(a, ab, rev, PINNED);
+        if (action == 1) return EfsTopics.denyMark(a, ab, rev, 3);
+        return EfsTopics.releaseMark(a, ab, rev);
+    }
+
+    /// Each of the twelve (state, action) pairs of a head, applied alone to a mark, with the three all-authors lists
+    /// read after it: four states (UNSET, BOUND, MASKED, RELEASED) by three actions (BIND, UNBIND, RELEASE). Two of
+    /// the twelve are refused by the kernel (RELEASE from UNSET and from RELEASED) and move nothing. A head MASKED
+    /// by a first "not this" is three more rows, because it was never bound and so has no backlink entry.
+    ///   - `position-authors`: one entry per author, at the first statement of either sign; its live figure is the
+    ///     authors BOUND now, and only a head entering or leaving BOUND moves it.
+    ///   - `place`: one filing for the fresh position, of either sign; no later statement of this author files
+    ///     again.
+    ///   - backlink: one entry per BIND that names the child, except a re-bind that keeps the target; live while
+    ///     that bind stands. A restore appends another entry.
+    function test_each_transition_of_a_marks_head_moves_the_lists_exactly() public {
+        // [state][action] -> the six figures after it; REFUSED marks the two pairs the kernel refuses
+        uint64[6] memory none = [uint64(0), 0, 0, 0, 0, 0];
+        uint64[6] memory yes = [uint64(1), 1, 1, 1, 1, 1]; // bound, by a first bind or a number-only re-bind
+        uint64[6] memory no = [uint64(1), 0, 1, 1, 1, 0]; // was bound, now masked or released
+        uint64[6] memory again = [uint64(1), 1, 1, 1, 2, 1]; // restored: a second backlink entry, one live
+        uint64[6] memory neverBound = [uint64(1), 0, 1, 1, 0, 0]; // a first "not this" and whatever follows but a bind
+
+        uint64[6][3][5] memory want;
+        want[0] = [yes, neverBound, none]; // UNSET: first bind, first mask, RELEASE refused
+        want[1] = [yes, no, no]; // BOUND: number-only re-bind, mask, release
+        want[2] = [again, no, no]; // MASKED: restore, mask from masked, release from masked
+        want[3] = [again, no, no]; // RELEASED: restore from released, mask from released, RELEASE refused
+        want[4] = [yes, neverBound, neverBound]; // MASKED by a first no: its first bind is a restore
+        uint64[6][5] memory before = [none, yes, no, no, neverBound];
+        string[5] memory states = ["UNSET", "BOUND", "MASKED", "RELEASED", "MASKED by a first no"];
+        string[3] memory actions = [" + BIND", " + UNBIND", " + RELEASE"];
+
+        bytes32 key = Keys.binding(_pid(bob), Keys.position(CHILD_MARK, a, ab));
+        uint256 clean = vm.snapshotState();
+        for (uint256 s; s < 5; ++s) {
+            for (uint256 x; x < 3; ++x) {
+                string memory what = string.concat(states[s], actions[x]);
+                _start(s);
+                _assertFigures(_figures(a, ab), before[s], string.concat(what, ", before"));
+                Action[] memory acts = _one(_move(x));
+                if (x == 2 && (s == 0 || s == 3)) {
+                    vm.expectRevert(
+                        abi.encodeWithSelector(
+                            E_NOT_LIVE.selector, uint8(1), key, uint8(s == 0 ? 0 : 3)
+                        )
+                    );
+                    this.execFor(bob, acts);
+                    _assertFigures(_figures(a, ab), before[s], string.concat(what, ", refused"));
+                } else {
+                    this.execFor(bob, acts);
+                    _assertFigures(_figures(a, ab), want[s][x], what);
+                    (uint8 state,,,,,,,) = r.hot.head(key);
+                    assertEq(state, x == 0 ? 1 : x == 1 ? 2 : 3, string.concat(what, ": the head"));
+                }
+                assertTrue(vm.revertToState(clean), "back to the clean Realm");
+            }
+        }
+    }
+
+    /// The same at a position another author already stated (alice's mark stands at /a/b): a later author's first
+    /// yes is filed at the place without counting a new child, a later author's first no files nothing, and every
+    /// later statement moves the yes-count alone.
+    function test_a_second_authors_transitions_at_a_stated_position() public {
+        _act(alice, _mark(a, ab, 0));
+        _assertFigures(_figures(a, ab), [uint64(1), 1, 1, 1, 1, 1], "alice alone");
+        uint256 stated = vm.snapshotState();
+
+        _act(bob, _mark(a, ab, 0)); // a first yes
+        _assertFigures(_figures(a, ab), [uint64(2), 2, 2, 1, 2, 2], "first yes");
+        _act(bob, _move(0)); // number only
+        _assertFigures(_figures(a, ab), [uint64(2), 2, 2, 1, 2, 2], "number-only re-bind");
+        _act(bob, _move(1)); // mask from BOUND
+        _assertFigures(_figures(a, ab), [uint64(2), 1, 2, 1, 2, 1], "mask");
+        _act(bob, _move(1)); // mask from MASKED
+        _assertFigures(_figures(a, ab), [uint64(2), 1, 2, 1, 2, 1], "mask from masked");
+        _act(bob, _move(2)); // release from MASKED
+        _assertFigures(_figures(a, ab), [uint64(2), 1, 2, 1, 2, 1], "release from masked");
+        _act(bob, _move(1)); // mask from RELEASED
+        _assertFigures(_figures(a, ab), [uint64(2), 1, 2, 1, 2, 1], "mask from released");
+        _act(bob, _move(2));
+        _act(bob, _move(0)); // restore from RELEASED
+        _assertFigures(_figures(a, ab), [uint64(2), 2, 2, 1, 3, 2], "restore from released");
+        _act(bob, _move(2)); // release from BOUND
+        _assertFigures(_figures(a, ab), [uint64(2), 1, 2, 1, 3, 1], "release");
+
+        assertTrue(vm.revertToState(stated));
+        _act(bob, EfsTopics.denyMark(a, ab, 0, 0)); // a first no at a stated position
+        _assertFigures(
+            _figures(a, ab), [uint64(2), 1, 1, 1, 1, 1], "first no: an author, no filing"
+        );
+        _act(bob, _move(0)); // its first bind is a restore: no filing either, one more yes, a backlink entry
+        _assertFigures(_figures(a, ab), [uint64(2), 2, 1, 1, 2, 2], "bind after a first no");
     }
 
     /// The everyone view of a place's sub-folders: `TopicEveryoneReader.everyone` over the marks at a parent, one row

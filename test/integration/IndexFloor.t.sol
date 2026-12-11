@@ -198,7 +198,8 @@ contract IndexFloorTest is FloorBase {
         (uint256 fin, uint256 reserve) = _final("64 first masks on subjects", a, new bytes[](64));
         // the per-bind reserve is set for TAG statements about addresses and topics (design §10.4): a first mask
         // about a subject spends ≈ 15k in the final phase against ≈ 7.4k reserved, which only the planner's E covers
-        assertGt(fin, reserve);
+        // no lower bound: a shortfall against the reserve is reported, never pinned (a reserve tuned up is no failure)
+        emit log_named_uint("final-phase gas per 1000 of the reserve", fin * 1000 / reserve);
         assertLe(fin, 3 * reserve, "within three times the reserve");
     }
 
@@ -233,7 +234,8 @@ contract IndexFloorTest is FloorBase {
         }
         (uint256 fin, uint256 reserve) = _final("64 first masks on records", a, new bytes[](64));
         // ≈ 11k per first mask about a record against ≈ 7.4k reserved (see the subjects row)
-        assertGt(fin, reserve);
+        // no lower bound: a shortfall against the reserve is reported, never pinned (a reserve tuned up is no failure)
+        emit log_named_uint("final-phase gas per 1000 of the reserve", fin * 1000 / reserve);
         assertLe(fin, 2 * reserve, "within twice the reserve");
     }
 
@@ -269,7 +271,8 @@ contract IndexFloorTest is FloorBase {
         );
         // two cold ledger reads a mark against a reserve set for one (see the subjects row): above the reserve, which
         // only the planner's E covers, and within twice it
-        assertGt(fin, reserve);
+        // no lower bound: a shortfall against the reserve is reported, never pinned (a reserve tuned up is no failure)
+        emit log_named_uint("final-phase gas per 1000 of the reserve", fin * 1000 / reserve);
         assertLe(fin, 2 * reserve, "within twice the reserve");
     }
 

@@ -293,6 +293,99 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
             r.hot.head(Keys.binding(_pid(who), Keys.position(CHILD_MARK, parent, child)));
     }
 
+    // ---- 3c. built against live, for every list a mark touches ---------------------------------------------------------
+
+    function _built() internal returns (IndexDeployer d, IGeneration1 ix) {
+        (d, ix) = _lawGeneration();
+        (uint64 admissions,,,) = r.hot.counts();
+        while (ix.build(bytes32(0), 64) != admissions) {}
+    }
+
+    /// The same history through the live fold and through a build gives the same lists, entry for entry and head
+    /// for head: `place` and `position-authors` (the all-authors lists of marks), the backlinks, each author's
+    /// history, scope and role-scope lists. Twice:
+    ///   - a history with every kind of later statement, folded live by generation 1 and built by the law
+    ///     generation;
+    ///   - then, with the law generation live, statements from before the laws are moved (a number-only re-bind,
+    ///     masks from BOUND and from MASKED, releases from BOUND and from MASKED, restores from MASKED and from
+    ///     RELEASED) and new marks are made, and a third generation built from the whole history equals the law
+    ///     generation's stores, which hold the built part and the live part.
+    function test_built_mark_lists_equal_the_live_ones() public {
+        _unjudged();
+        // later statements nobody judged: a second and a third author at a position that is no longer fresh
+        _say(carol, EfsTopics.mark(a, ab, 0, 0)); // a first yes at a stated position
+        _say(carol, EfsTopics.denyMark(a, ab, _rev(carol, CHILD_MARK, a, ab), 2)); // mask from BOUND
+        _say(carol, EfsTopics.denyMark(a, ab, _rev(carol, CHILD_MARK, a, ab), 5)); // mask from MASKED
+        _say(alice, EfsTopics.denyMark(a, ab, 0, 0)); // a first no at a stated position
+        _say(alice, EfsTopics.releaseMark(a, ab, _rev(alice, CHILD_MARK, a, ab))); // release from MASKED
+        _say(bob, EfsTopics.releaseMark(a, zq, _rev(bob, CHILD_MARK, a, zq))); // release from BOUND
+        _say(bob, EfsTopics.mark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0)); // restore from RELEASED
+        _say(bob, EfsTopics.denyMark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0)); // mask from BOUND
+        _say(bob, EfsTopics.mark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0)); // restore from MASKED
+
+        (IndexDeployer d, IGeneration1 ix) = _built();
+        IPostingStore lawPosting = IPostingStore(d.postingStore());
+        IBitmapStore lawBitmap = IBitmapStore(d.bitmapStore());
+        (uint256 lists, uint256 entries) = _assertSameStores(
+            IPostingStore(address(r.g.posting)),
+            IBitmapStore(address(r.g.bitmap)),
+            lawPosting,
+            lawBitmap,
+            "live fold against a build"
+        );
+        emit log_named_uint("non-empty posting lists compared", lists);
+        emit log_named_uint("their entries", entries);
+        // the mark lists are among them, and not empty
+        (uint64 authors, uint64 yes,,) = lawPosting.postingHead(
+            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(CHILD_MARK, a, ab)))
+        );
+        assertEq(authors, 3, "bob, carol and alice stated something about /m-0/m-1");
+        assertEq(yes, 1, "bob alone says yes");
+        (uint64 filings, uint64 children,,) =
+            lawPosting.postingHead(PostingKey.wrap(Keys.placeList(CHILD_MARK, a)));
+        assertEq(children, 3, "three roles ever stated at /m-0");
+        assertEq(
+            filings,
+            4,
+            "three fresh positions and carol's first yes; alice's first no files nothing"
+        );
+
+        this.activateNow(address(ix));
+        // statements from before the laws, moved under the law generation's live fold
+        _say(bob, EfsTopics.mark(a, ab, _rev(bob, CHILD_MARK, a, ab), EfsTopics.PINNED)); // number only
+        _say(bob, EfsTopics.denyMark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0)); // mask from BOUND
+        _say(bob, EfsTopics.denyMark(a, zq, _rev(bob, CHILD_MARK, a, zq), 7)); // mask from MASKED
+        _say(bob, EfsTopics.releaseMark(a, zq, _rev(bob, CHILD_MARK, a, zq))); // release from MASKED
+        _say(bob, EfsTopics.denyMark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0)); // mask from RELEASED
+        _say(bob, EfsTopics.releaseMark(nowhere, ab, _rev(bob, CHILD_MARK, nowhere, ab))); // release from BOUND
+        _say(carol, EfsTopics.mark(a, ab, _rev(carol, CHILD_MARK, a, ab), 0)); // restore from MASKED
+        _say(alice, EfsTopics.mark(a, ab, _rev(alice, CHILD_MARK, a, ab), 0)); // restore from RELEASED
+        _say(alice, EfsTopics.denyMark(ROOT, a, _rev(alice, CHILD_MARK, ROOT, a), 0)); // mask from BOUND
+        // and first statements the laws admit
+        _say(carol, EfsTopics.mark(ab, abc, 0, 0));
+        _say(alice, EfsTopics.denyMark(ab, abc, 0, 0));
+        _say(carol, EfsTopics.mark(ROOT, a, 0, 0));
+
+        (IndexDeployer twin,) = _built();
+        _assertSameStores(
+            lawPosting,
+            lawBitmap,
+            IPostingStore(twin.postingStore()),
+            IBitmapStore(twin.bitmapStore()),
+            "a built part and a live part against a build of the whole history"
+        );
+        (authors, yes,,) = lawPosting.postingHead(
+            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(CHILD_MARK, a, ab)))
+        );
+        assertEq(authors, 3, "no author is entered twice");
+        assertEq(yes, 3, "bob, carol and alice say yes now");
+        (authors, yes,,) = lawPosting.postingHead(
+            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(CHILD_MARK, a, zq)))
+        );
+        assertEq(authors, 1);
+        assertEq(yes, 0, "bob's mark of no child is hidden");
+    }
+
     // ---- 4. replayed, not built -------------------------------------------------------------------------------------
 
     function test_replayed_instead_of_built() public {
