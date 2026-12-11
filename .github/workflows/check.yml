@@ -46,11 +46,14 @@ jobs:
       # `pnpm check` above ran before anything was built, so its artifact checks (the two opcode lints and the
       # profile rules' no-immutables rule) were only reported as pending. Run them for real now that out/ exists.
       - run: pnpm check --built
-      - run: pnpm layout:check
-      - run: pnpm abi:check
+      # The tests run before the checks of committed generated files (layout, ABI snapshot, release, gas model), as
+      # in the shanghai job: a branch that changes a public surface before its regeneration still shows its test
+      # result, and the first red step after it names the generated file that is stale.
       - run: forge test
         env:
           FOUNDRY_PROFILE: ci
+      - run: pnpm layout:check
+      - run: pnpm abi:check
       # The committed snapshot of the prague target (artifacts/prague/, deploy/prague/plan.json, release/prague/, its
       # block of release/release.json) and the shared block must be the ones this commit's sources build. The shanghai
       # job checks its own target the same way.
