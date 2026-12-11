@@ -152,6 +152,9 @@ export function makeChainNfc({ props, pairs, byComposite }) {
       const [cc, tr, fl] = propsOf(c);
       if (cc !== 0 && prevCc > cc) return false;
       if ((cc !== 0 && i > 0 && prevCc === 0 && prevTrail > cc) || ((fl & 2) !== 0 && starter !== -1)) {
+        // always starterAt: each condition above implies a starter was seen (the first needs the scalar before i
+        // to have class 0, and that scalar became the starter). `: i` is kept, as in TopicNfc.sol, so the segment
+        // starts at this scalar and not at index 0 if the conditions are ever changed
         const a = starter !== -1 ? starterAt : i;
         let b = i + 1;
         while (b < n && cccOf(s[b]) !== 0) {

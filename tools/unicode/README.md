@@ -15,8 +15,12 @@ byte-identical. Run it from the repository root:
 node tools/unicode-tables.mjs            # write tools/unicode/out/
 node tools/unicode-tables.mjs --check    # fail when tools/unicode/out/ differs from a fresh run
 node tools/unicode-tables.mjs --against src/profiles/TopicProfile.sol   # compare with a hand-written class table
-node --test tools/test/unicode-tables.test.mjs
+node --test tools/test/unicode-tables.test.mjs tools/test/unicode-nfc-chain.test.mjs
 ```
+
+The tests that read the real Unicode files fail when `18.0.0/SOURCES.json` is absent: a checkout or a CI job without
+the files has not checked the tables. Only `EFS_UNICODE_REAL_DATA=skip` in the environment skips them, for a person
+working on the parsers with the mini fixture alone.
 
 ## The definition
 
@@ -59,7 +63,14 @@ The generator checks the explicit lists against Unicode and stops when one disag
 - `analyze.py`'s whitespace step must equal `White_Space`;
 - every code point of rules 3 and 4 must be assigned;
 - every code point left to the SDK must be admitted, and its category must equal `left-to-sdk.json`'s;
-- `Full_Composition_Exclusion` must equal `CompositionExclusions.txt` plus singletons plus non-starter decompositions.
+- `Full_Composition_Exclusion` must equal `CompositionExclusions.txt` plus singletons plus non-starter decompositions;
+- `NFC_Quick_Check=No` must equal `Full_Composition_Exclusion`, code point for code point (the word table refuses
+  every No scalar only because each is excluded from composition, so the fold changes it);
+- `NFC_Quick_Check=Maybe` must equal the scalars that can join a scalar before them: the second of a primary
+  composite, the Hangul vowel and trailing jamo (U+1161–U+1175, U+11A8–U+11C2), and a scalar outside
+  `Full_Composition_Exclusion` whose full canonical decomposition starts with one of those that is a starter (the
+  twelve maybe-start scalars at 18.0.0). The chain searches `PAIRS` only for a Maybe scalar, so this is what makes
+  that search complete.
 
 **Unassigned code points are admitted** (QUESTIONS item 53). That is option (i), which the owner ruled on 2026-12-10
 ("admit"). Option (ii), refusing every code point Unicode 18.0 leaves unassigned, was ruled out, and its outputs are
@@ -81,17 +92,34 @@ and 5 exactly.
 | Path | What |
 | --- | --- |
 | `18.0.0/UnicodeData.txt`, `DerivedCoreProperties.txt`, `PropList.txt`, `DerivedNormalizationProps.txt`, `CompositionExclusions.txt`, `emoji/emoji-data.txt`, `NormalizationTest.txt` | As published under `https://www.unicode.org/Public/18.0.0/ucd/` (same relative paths). |
-| `18.0.0/SOURCES.json` | `{ unicode, files: [{ name, sha256, bytes }] }` for the seven files. |
+| `18.0.0/SOURCES.json` | `{ unicode, license, files }`. Each of the seven files has `name`, `url` (the address it was downloaded from), `retrieved` (the date), `sha256`, `bytes` and `checkedAgain` (the dates of later downloads that gave the same bytes). `license` is the same record for the licence notice. |
+| `18.0.0/LICENSE-UNICODE.txt` | Unicode's licence notice for its data files (Unicode License v3), byte for byte as published at `https://www.unicode.org/license.txt`. The seven files are Unicode's, redistributed here under it; the notice must stay beside them, and the generator refuses to run when it is missing or changed. `THIRD_PARTY_NOTICES.md` lists it. |
 | `left-to-sdk.json`, `vectors.json` | Byte-for-byte copies of sdk-v2 `docs/design/word-characters/` at the commit `SDK-INPUTS.json` names, which also pins their sha-256. |
 
 The generator refuses to run when a file is missing or its size or sha-256 differs from the pin.
 
 To move to a new Unicode version:
-1. Place the files in `<version>/`.
-2. Check them against unicode.org.
-3. Change `UNICODE` in `derive.mjs`.
-4. Run `node tools/unicode-tables.mjs --pin` once. It writes `SOURCES.json` after checking that each versioned file's
-   first line names the version.
+1. Change `UNICODE` in `derive.mjs`.
+2. Download the seven files from `https://www.unicode.org/Public/<version>/ucd/` (same relative paths) into
+   `<version>/`, and the licence notice from `https://www.unicode.org/license.txt` into
+   `<version>/LICENSE-UNICODE.txt`. A person does this; no tool here touches the network.
+3. Run `node tools/unicode-tables.mjs --pin --date <YYYY-MM-DD>` with the day of the download. It checks that every
+   file is present and says it is this version's, and writes `SOURCES.json`: per file the address, the date, the
+   sha-256 and the size.
+   - Five files name the version in their first line (`# PropList-18.0.0.txt`).
+   - `emoji-data.txt` has a `# Version: 18.0.0` line in its header.
+   - `UnicodeData.txt` has no header, no version and no date, so nothing inside it can be checked this way. Its pin
+     is its sha-256, and every run ties it to the versioned files: the generator stops unless
+     `Full_Composition_Exclusion` and `NFC_Quick_Check` of `DerivedNormalizationProps.txt` equal what its
+     decompositions and classes give, and unless the NFC built from it passes every row of `NormalizationTest.txt`.
+4. Check the files against unicode.org a second time: on another day, and better from another machine or network,
+   download the files again over the ones in `<version>/` and run `--pin --date <that day>` again. It refuses a file
+   that differs from its record (Unicode never changes a published version, so a difference is a bad download or a
+   bad record) and otherwise adds the date to each file's `checkedAgain`.
+
+For 18.0.0 this was done twice: the files were first downloaded on 2026-12-10, and downloaded again from the same
+addresses on 2026-12-11 (03:52 UTC), when all seven sha-256 values equalled the recorded ones. The licence notice is
+the text published on 2026-12-11.
 
 A new version is a new table, and so new Type ids.
 
@@ -157,6 +185,11 @@ Hangul syllables are algorithmic and have no rows.
 - a reference NFC and `toNFKC_Casefold` (each scalar of X as typed mapped through NFKC_CF, then NFC, per UAX #44), built only from `fold.json`. It passes every NormalizationTest row.
 - a reference `isNfc`, built only from `nfc-check.json`.
 
+`tools/unicode/nfc-reference.mjs` is the generator's own textbook NFC (decompose, order, compose, Hangul by
+arithmetic) over the same plain data as `fold.json`. It gives the expected answers of the named and random words of
+`nfc-vectors.json`, and the generator runs it on every row of `NormalizationTest.txt` first and stops if one fails. It
+shares no code and no table with the chain's check.
+
 ## The NFC check
 
 The chain checks that a word is already NFC exactly, from three tables in `NfcTables.sol` (also in `tables.json`
@@ -180,7 +213,9 @@ The generator refuses to emit unless:
   entry;
 - no `PAIRS` first, second or composite is refused by the word table;
 - every admitted non-starter has a trailing class equal to its own;
-- the full decomposition of every composite has at most 4 scalars (3 at 18.0.0);
+- the full decomposition of every composite has at most 4 scalars (3 at 18.0.0): `MAX_DECOMPOSITION` in
+  `src/profiles/TopicNfc.sol` sizes a buffer by it, and a longer one would make the contract revert with a panic
+  instead of answering;
 - every scalar a `PROPS` row covers is refused, or has exactly that row's values.
 
 The algorithm, which `tools/unicode/nfc-chain.mjs` implements over the packed bytes only:
@@ -193,7 +228,7 @@ isNfc(s): starter = none; starterAt = 0; prevCc = 0; prevTrail = 0
   for i, c: (cc, tr, fl) = props(c)
     if cc != 0 and prevCc > cc: return false
     if (cc != 0 and i > 0 and prevCc == 0 and prevTrail > cc) or ((fl & 2) and starter != none):
-      a = starter != none ? starterAt : i
+      a = starter != none ? starterAt : i      (always starterAt: both conditions above imply a starter was seen)
       b = i + 1; while b < n and ccc(s[b]) != 0: { if ccc(s[b]) < ccc(s[b-1]) and ccc(s[b-1]) != 0: return false; b++ }
       if nfcOf(s[a..b)) != s[a..b): return false
     if starter != none and (prevCc == 0 or prevCc < cc) and composes(starter, c): return false
@@ -218,9 +253,25 @@ firsts, seconds and composites, the twelve, Hangul L, V, T, LV, LVT, and a-z), o
 and reorder, and on every entry of `nfc-vectors.json`.
 
 `nfc-vectors.json` is `{ unicode, note, nfc, notNfc }`, each entry `0x` + UTF-8 hex of a word that passes the word
-rule, each list de-duplicated and sorted by hex. It holds every qualifying distinct NormalizationTest c1..c5 string
-(the file stays under 1.5 MB, so none are sampled out), the named cases below, and 3,000 seeded random words (1,500 of
-each verdict). The named cases:
+rule, each list de-duplicated and sorted by hex. At 18.0.0 it holds 33,791 words (17,676 `nfc`, 16,115 `notNfc`):
+- the 30,763 distinct NormalizationTest c1..c5 strings that pass the word rule;
+- the 58 named cases below, 30 of which are also conformance strings;
+- 3,000 seeded random words (1,500 of each answer), none of them a conformance string or a named case.
+
+**No answer in the file comes from the chain's check.** A conformance string's answer is the file's: its header
+states `c2 == NFC(c1) == NFC(c2) == NFC(c3)` and `c4 == NFC(c4) == NFC(c5)`, so c1, c2 and c3 are their own NFC
+exactly when equal to c2, and c4 and c5 exactly when equal to c4. A named or random word's answer is
+`nfc-reference.mjs`'s ("is NFC(s) equal to s"), after that reference has passed every row of the conformance file; a
+named case also states its answer by hand, and a word that is also a conformance string must get the file's answer.
+Then the JS twin of the chain's check is asked every word, and **the generator stops when one answer differs**
+and writes nothing. So a wrong table or a wrong algorithm cannot reach the committed file, and
+`test/profiles/TopicNfcVectors.t.sol` holds the Solidity to Unicode's answers, not to the twin's.
+
+The generator also stops if the file would pass 1,500,000 bytes (`NFC_VECTORS_MAX_BYTES`; it is 835,135 at 18.0.0).
+It never drops conformance strings to fit: a later version that outgrows the limit needs a decision (raise it, or
+split the file).
+
+The named cases:
 - U+00E9 U+0323 (not NFC); U+00E9 U+0316, U+00E9 U+0329, U+1EBF U+0329 (NFC); U+1EBF U+0323 (not);
 - e U+0301; e U+0316 U+0301; e U+0301 U+0316; e U+0329 U+0301 (all not);
 - words that start with a mark: U+0301, U+0301 e, U+0323 U+0301 (NFC); U+0301 U+0323 (not);

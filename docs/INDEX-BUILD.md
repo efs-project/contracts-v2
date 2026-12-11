@@ -452,9 +452,14 @@ the fold files under a kind must change that kind's inputs in `_recipe` in the s
 declares one recipe and files by another is not caught on chain. That is what the release review reads and what
 the choice of who may activate protects. One test stands in for the missing check
 (`test/readers/MarkListsByRecipe.t.sol`, `test_the_fold_files_exactly_what_the_recipe_covers`): it makes a first
-statement under every purpose word of the release and one unknown word, and fails unless what the fold filed in
-`place`, `position-authors` and `file-versions` is exactly what `FamilyRecipe.covers` says of the declared recipe. The inputs are the words and values themselves, so renaming a filed
-purpose or changing a spec moves the recipe without anyone remembering to.
+statement under every purpose word of the release (read from the source, so a new word cannot be missed) and one
+unknown word, and fails unless what the fold filed in each of the six purpose-dependent lists (`place`,
+`place-below`, `scope-below`, `position-authors`, `role-places`, `head-authors`) is exactly the test's own table,
+and `FamilyRecipe.files` says the same of the declared recipe. The table stands beside the recipes pinned as
+literals (`test_the_recipes_are_the_pinned_ones`): a change to what a list files is an edit to the table, and the
+same edit must move that list's recipe, or older stores would be carried as complete without the new entries. The
+inputs are the words and values themselves, so renaming a filed purpose or changing a spec moves the recipe
+without anyone remembering to.
 
 So the build step does two things: it walks history for the built families, and, for a generation with no built
 family (case (a)), `build(0, maxFacts)` folds nothing and moves the frontier straight to `counts()` once the

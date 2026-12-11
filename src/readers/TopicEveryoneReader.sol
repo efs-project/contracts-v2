@@ -143,11 +143,17 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
                 && ((query.purpose != Purpose.FOLDER && query.purpose != Purpose.CHILD_MARK)
                     || query.below)
         ) st = Status.INVALID;
-        // the place's list and the list of each position's authors, as the live generation files them: one of the
-        // first release keeps both for TAG and FOLDER and files no folder mark (`_keeps`)
-        if (st == Status.PRESENT) st = _keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, query.purpose);
+        // the place's list, the list of each position's authors and, below, the roll-up, as the live generation
+        // files them: one of the first release keeps the first two for TAG and FOLDER and files no folder mark, and
+        // a generation whose recipe this reader cannot name answers nothing (`_keeps`)
         if (st == Status.PRESENT) {
-            st = _keeps(r, F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, query.purpose);
+            Kept[] memory asks = new Kept[](query.below ? 3 : 2);
+            asks[0] = Kept(F_PLACE, FamilyRecipe.KIND_PLACE, query.purpose);
+            asks[1] = Kept(F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, query.purpose);
+            if (query.below) {
+                asks[2] = Kept(F_PLACE_BELOW, FamilyRecipe.KIND_PLACE_BELOW, Purpose.TAG);
+            }
+            st = _keeps(r, asks);
         }
         Coverage cov = Coverage.COMPLETE;
         uint256 left;

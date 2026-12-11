@@ -7,6 +7,7 @@ import {IIndexReads} from "../interfaces/IIndexReads.sol";
 import {ITopicMineReader, MineRow, TopicPageInfo} from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Status} from "../interfaces/Results.sol";
 import {Head} from "../interfaces/Views.sol";
+import {FamilyRecipe} from "../lib/FamilyRecipe.sol";
 import {Keys} from "../lib/Keys.sol";
 import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 
@@ -103,6 +104,15 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         info.dedupWithinPageOnly = true;
         Src[] memory s;
         uint256 left;
+        // a below view reads each lens author's roll-up, and asks who said "not this" at the viewed place through
+        // the list of a position's authors (`_maskedAt` shortcut A): both as the live generation files them for
+        // TAG (`_keeps`). The exact view reads neither.
+        if (st == Status.PRESENT && below) {
+            Kept[] memory asks = new Kept[](2);
+            asks[0] = Kept(F_SCOPE_BELOW, FamilyRecipe.KIND_SCOPE_BELOW, Purpose.TAG);
+            asks[1] = Kept(F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, Purpose.TAG);
+            st = _keeps(r, asks);
+        }
         if (st == Status.PRESENT) (st, s, left) = _sources(r, lens, place, below, cursor, info);
         if (st != Status.PRESENT) {
             _refuse(info, st);

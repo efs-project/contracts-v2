@@ -57,8 +57,10 @@ contract KeptListCoverageTest is PricesBase {
         assertEq(live, 20);
         _coolAll();
         g = gasleft();
-        (, uint64[] memory e) = _slice(F_BACKLINK, Purpose.PROPERTY, bobWord, 20);
+        uint64[] memory e;
+        (c, e) = _slice(F_BACKLINK, Purpose.PROPERTY, bobWord, 20);
         g -= gasleft();
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(e.length, 20);
         console2.log("read: backlink page of 20, target an address, raw slice", g);
         _coolAll();
@@ -70,24 +72,36 @@ contract KeptListCoverageTest is PricesBase {
 
         // a file subject: the FOLDER entry that names it, and a setting pointing at it
         bytes32 file = _attach(alice, _home(alice), "doc.txt");
-        (, count, live) = _headOf(F_BACKLINK, Purpose.FOLDER, file);
+        (c, count, live) = _headOf(F_BACKLINK, Purpose.FOLDER, file);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(count, 1, "the FOLDER entry that names the file is filed under the file subject");
         g = _gas1(bob, EfsTopics.property(xs[0], EfsTopics.propertyKey("see-also"), file, 0));
         console2.log("write: a setting whose target is a file subject (first statement)", g);
-        (, count, live) = _headOf(F_BACKLINK, Purpose.PROPERTY, file);
+        (c, count, live) = _headOf(F_BACKLINK, Purpose.PROPERTY, file);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(count, 1, "a SUBJECT target is filed");
-        (, e) = _slice(F_BACKLINK, Purpose.PROPERTY, file, 20);
+        (c, e) = _slice(F_BACKLINK, Purpose.PROPERTY, file, 20);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         (,, targetKind,) = _targetKindOf(e[0]);
         assertEq(targetKind, 2, "the row says SUBJECT");
     }
 
+    /// One admission row's kind, binding ordinal, target kind and target. Reverts unless the row is PRESENT, so a
+    /// refused read is never taken for a row of kind 0.
     function _targetKindOf(uint64 admission)
         internal
         view
         returns (uint8 kind, uint64 ordinal, uint64 targetKind, bytes32 target)
     {
-        (, AdmissionRow memory row) = reads.admission(address(r.ledger), admission);
+        AdmissionRow memory row = _admission(admission);
         return (row.kind, row.bindingOrdinal, row.targetKind, row.a);
+    }
+
+    /// `LedgerReads.admission`, PRESENT or a revert.
+    function _admission(uint64 ordinal) internal view returns (AdmissionRow memory row) {
+        Status st;
+        (st, row) = reads.admission(address(r.ledger), ordinal);
+        require(st == Status.PRESENT, "admission row");
     }
 
     // ---- (b) ---------------------------------------------------------------------------------------------------------
@@ -121,32 +135,38 @@ contract KeptListCoverageTest is PricesBase {
         _coolAll();
         uint256 g = gasleft();
         (Coverage c, uint64[] memory e) = _slice(F_DIGEST, 0, _digestKey(together), 20);
-        (, AdmissionRow memory row) = reads.admission(address(r.ledger), e[0]);
+        AdmissionRow memory row = _admission(e[0]);
         g -= gasleft();
         assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(row.a, descB, "the digest entry's admission is the descriptor's PUBLISH");
         console2.log("hash -> descriptor record: digest slice + admission row, gas", g);
-        (, e) = _slice(F_DIGEST, 0, _digestKey(early), 20);
-        (, AdmissionRow memory rowA) = reads.admission(address(r.ledger), e[0]);
+        (c, e) = _slice(F_DIGEST, 0, _digestKey(early), 20);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
+        AdmissionRow memory rowA = _admission(e[0]);
         assertEq(rowA.a, descA);
 
         // step 2: descriptor -> file. No kept list goes there: files-root/1 declares no references (no
         // reference-position entry names the descriptor) and the HEAD statement points at the root record, not at
         // the descriptor (no backlink under any purpose names it)
+        // each count of 0 is an answer only because the index vouches for the list (COMPLETE)
         uint64 count;
-        (, count,) = _headOf(F_REFERENCE, typeIds[T_ROOT], descB);
+        (c, count,) = _headOf(F_REFERENCE, typeIds[T_ROOT], descB);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(count, 0, "no reference-position list from the descriptor to the root record");
-        (, count,) = _headOf(F_BACKLINK, Purpose.HEAD, descB);
+        (c, count,) = _headOf(F_BACKLINK, Purpose.HEAD, descB);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(count, 0, "no backlink to the descriptor");
-        (, count,) = _headOf(F_REFERENCE, typeIds[T_CONTENT], descB);
+        (c, count,) = _headOf(F_REFERENCE, typeIds[T_CONTENT], descB);
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         assertEq(count, 0);
 
         // only when the file was made in the descriptor's own publication: that publication's other rows
         _coolAll();
         g = gasleft();
         bytes32 root = _rootInPublication(row.publication);
-        (, bytes32[] memory w) = reads.bodyWords(address(r.ledger), root, 0, 1);
+        (Status st, bytes32[] memory w) = reads.bodyWords(address(r.ledger), root, 0, 1);
         g -= gasleft();
+        assertEq(uint8(st), uint8(Status.PRESENT));
         assertEq(w[0], fileB, "the root record's word 0 is the file");
         console2.log(
             "descriptor -> file, same publication: evidence + admissions + record headers + body word, gas",
@@ -161,15 +181,20 @@ contract KeptListCoverageTest is PricesBase {
         // step 3: file -> its name and folder: the FOLDER entry's backlink, then the binding cell
         _coolAll();
         g = gasleft();
-        (, e) = _slice(F_BACKLINK, Purpose.FOLDER, fileB, 20);
-        (, AdmissionRow memory fr) = reads.admission(address(r.ledger), e[0]);
+        (c, e) = _slice(F_BACKLINK, Purpose.FOLDER, fileB, 20);
+        AdmissionRow memory fr = _admission(e[0]);
         uint64[] memory ords = new uint64[](1);
         ords[0] = fr.bindingOrdinal;
-        (,, Coordinate[] memory cells,) = views.bindingCells(address(r.ledger), ords);
-        (, bytes memory name) = reads.bodySlice(
+        (Status[] memory cs,, Coordinate[] memory cells,) =
+            views.bindingCells(address(r.ledger), ords);
+        bytes memory name;
+        (st, name) = reads.bodySlice(
             address(r.ledger), EfsFiles.nameRecord(typeIds[T_NAME], cells[0].role), 0, 12
         );
         g -= gasleft();
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
+        assertEq(uint8(cs[0]), uint8(Status.PRESENT));
+        assertEq(uint8(st), uint8(Status.PRESENT));
         assertEq(cells[0].subject, _home(bob), "the folder");
         assertEq(name, bytes("together.txt"), "the name");
         console2.log(
@@ -191,11 +216,14 @@ contract KeptListCoverageTest is PricesBase {
     }
 
     /// The `files-root/1` record admitted in `publication`, 0 when none: the evidence row (first admission, leaf
-    /// count), the publication's admission rows, and each PUBLISH row's record header (its Type).
+    /// count), the publication's admission rows, and each PUBLISH row's record header (its Type). Reverts unless
+    /// the evidence row is PRESENT and every leaf's admission row came back, so 0 means "none", never "not read".
     function _rootInPublication(uint64 publication) internal view returns (bytes32) {
-        (, Evidence memory ev) = reads.evidence(address(r.ledger), publication);
+        (Status st, Evidence memory ev) = reads.evidence(address(r.ledger), publication);
+        require(st == Status.PRESENT, "evidence row");
         (AdmissionRow[] memory rows,,) =
             reads.admissions(address(r.ledger), ev.firstAdmission, ev.leafCount);
+        require(rows.length == ev.leafCount, "every admission row of the publication");
         for (uint256 i; i < rows.length; ++i) {
             if (rows[i].kind != ActionKind.PUBLISH) continue;
             (bytes32 t,,,,) = r.hot.recordHeader(rows[i].a);
@@ -205,18 +233,21 @@ contract KeptListCoverageTest is PricesBase {
     }
 
     /// One page of the walk: the first `n` entries of `unique-by-type(files-root/1)`, each turned into its record
-    /// (admission row) and its words 0..2 (file, form, descriptor).
+    /// (admission row) and its words 0..2 (file, form, descriptor). Reverts unless the slice's coverage is
+    /// COMPLETE and every row and word read is PRESENT, so "not found" means none of these roots names it.
     function _scanRoots(bytes32 desc, uint16 n)
         internal
         view
         returns (bytes32 found, uint256 rows)
     {
-        (, uint64[] memory e) = _slice(F_UNIQUE, typeIds[T_ROOT], 0, n);
+        (Coverage c, uint64[] memory e) = _slice(F_UNIQUE, typeIds[T_ROOT], 0, n);
+        require(c == Coverage.COMPLETE, "unique-by-type coverage");
         rows = e.length;
         for (uint256 i; i < e.length; ++i) {
-            (, AdmissionRow memory row) = reads.admission(address(r.ledger), e[i]);
-            (, bytes32[] memory w) = reads.bodyWords(address(r.ledger), row.a, 0, 3);
-            if (w.length == 3 && uint256(w[1]) == 1 && w[2] == desc && found == 0) found = w[0];
+            AdmissionRow memory row = _admission(e[i]);
+            (Status st, bytes32[] memory w) = reads.bodyWords(address(r.ledger), row.a, 0, 3);
+            require(st == Status.PRESENT && w.length == 3, "root words");
+            if (uint256(w[1]) == 1 && w[2] == desc && found == 0) found = w[0];
         }
     }
 
@@ -247,11 +278,13 @@ contract KeptListCoverageTest is PricesBase {
         assertEq(count, 21, "the word page and the 20 text records");
         _coolAll();
         uint256 g = gasleft();
-        (, uint64[] memory e) = _slice(F_BY_AUTHOR, 0, pid, 20);
+        uint64[] memory e;
+        (c, e) = _slice(F_BY_AUTHOR, 0, pid, 20);
         g -= gasleft();
+        assertEq(uint8(c), uint8(Coverage.COMPLETE));
         console2.log("by-author page of 20 (records only), raw slice, gas", g);
         for (uint256 i; i < e.length; ++i) {
-            (, AdmissionRow memory row) = reads.admission(address(r.ledger), e[i]);
+            AdmissionRow memory row = _admission(e[i]);
             assertEq(row.kind, ActionKind.PUBLISH, "by-author holds records, not statements");
         }
 
@@ -272,9 +305,13 @@ contract KeptListCoverageTest is PricesBase {
                 }
             }
         }
-        (,, Coordinate[] memory cells,) = views.bindingCells(address(r.ledger), ords);
+        (Status[] memory cs,, Coordinate[] memory cells,) =
+            views.bindingCells(address(r.ledger), ords);
         g -= gasleft();
         assertEq(k, 20);
+        for (uint256 i; i < 20; ++i) {
+            assertEq(uint8(cs[i]), uint8(Status.PRESENT), "binding cell");
+        }
         for (uint256 i; i < 20; ++i) {
             assertEq(cells[i].purpose, Purpose.PROPERTY);
             assertEq(cells[i].subject, xs[i]);

@@ -7,13 +7,12 @@
 212B ; Full_Composition_Exclusion # x
 
 # @missing: 0000..10FFFF; NFC_QC; Yes
-0300..0301 ; NFC_QC; M # x
+0301 ; NFC_QC; M # x
 0323 ; NFC_QC; M # x
 0327 ; NFC_QC; M # x
 030A ; NFC_QC; M # x
-093C ; NFC_QC; M # x
-1161 ; NFC_QC; M # x
-11A8 ; NFC_QC; M # x
+1161..1175 ; NFC_QC; M # x
+11A8..11C2 ; NFC_QC; M # x
 0340 ; NFC_QC; N # x
 0344 ; NFC_QC; N # x
 0958 ; NFC_QC; N # x

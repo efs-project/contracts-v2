@@ -11,6 +11,7 @@ import {
 import { hex4, inRanges, rangesOf, scalars, tableText, utf8Hex, valueRuns } from "./ranges.mjs";
 import { keccak256 } from "../keccak.mjs";
 import { makeChainNfc } from "./nfc-chain.mjs";
+import { makeReferenceNfc } from "./nfc-reference.mjs";
 
 export const UNICODE = "18.0.0";
 
@@ -71,6 +72,8 @@ export function filesNameExcluded(s) {
 export const isNoncharacter = (c) => (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) === 0xfffe;
 const isSurrogate = (c) => c >= 0xd800 && c <= 0xdfff;
 const HANGUL_S = [0xac00, 0xd7a3];
+const HANGUL_V = [0x1161, 0x1175];
+const HANGUL_T = [0x11a8, 0x11c2];
 
 function check(cond, msg) {
   if (!cond) throw new Error(`definition check: ${msg}`);
@@ -212,6 +215,27 @@ export function checkDefinition(d) {
   for (const [c, dec] of d.decomposition) {
     check(c < HANGUL_S[0] || c > HANGUL_S[1], `${U(c)}: a Hangul syllable has a decomposition field`);
     for (const x of dec.mapping) check(x < HANGUL_S[0] || x > HANGUL_S[1], `${U(c)} decomposes to a Hangul syllable`);
+  }
+  // NFC_Quick_Check, re-derived from the same data (UAX #15 section 9). The chain's check leans on both facts: the
+  // word table refuses every No scalar because each is excluded from composition and so changed by the fold, and a
+  // PAIRS search is made only for a Maybe scalar.
+  //   No    = Full_Composition_Exclusion, exactly.
+  //   Maybe = the scalars that can join a scalar before them, exactly: the second of a primary composite; the Hangul
+  //           vowel and trailing jamo (composed by arithmetic, Unicode chapter 3.12); and a scalar outside
+  //           Full_Composition_Exclusion whose full canonical decomposition starts with one of those that is a starter
+  //           (twelve scalars at 18.0.0, the maybe-start scalars of NfcTables).
+  const joins = new Uint8Array(SIZE);
+  for (const [, second] of compositions(d)) joins[second] = 1;
+  for (let c = HANGUL_V[0]; c <= HANGUL_V[1]; c++) joins[c] = 1;
+  for (let c = HANGUL_T[0]; c <= HANGUL_T[1]; c++) joins[c] = 1;
+  const maybe = joins.slice();
+  for (const [c, dec] of fullDecompositions(d)) {
+    if (!d.fce[c] && d.ccc[dec[0]] === 0 && joins[dec[0]] === 1) maybe[c] = 1;
+  }
+  for (let c = 0; c < SIZE; c++) {
+    const qc = d.nfcQc.get(c);
+    check((qc === "N") === (d.fce[c] === 1), `NFC_Quick_Check=No at ${U(c)} differs from Full_Composition_Exclusion`);
+    check((qc === "M") === (maybe[c] === 1), `NFC_Quick_Check=Maybe at ${U(c)} differs from its derivation (a second of a primary composite, a Hangul vowel or trailing jamo, or a decomposition that starts with one)`);
   }
 }
 
@@ -684,7 +708,7 @@ export function generate(d, sources) {
   const nfc_ = nfcCheck(d, word, sources);
   files.set("nfc-check.json", stableJson(nfc_));
   files.set("NfcTables.sol", nfcTablesSol(d, nfcT));
-  const nfcV = nfcVectors(d, nfcT);
+  const nfcV = nfcVectors(d, nfcT, fold);
   files.set("nfc-vectors.json", nfcV.body);
   const fig = (k) => `${nfcT.json[k].count} entries, ${nfcT.json[k].bytes} bytes, at most ${nfcT.json[k].probes} probes, keccak256 ${nfcT.json[k].keccak256}`;
   files.set("summary.txt", summary + `nfc-check.json: ${JSON.stringify(nfc_.sizes)}\n` +
@@ -867,6 +891,11 @@ export function againstToday(d, gen, today) {
  *  compares it with this one. */
 export const MAYBE_START_18 = [0x113c5, 0x113c7, 0x113c8, ...range(0x16121, 0x16128), 0x16d68];
 
+/** The longest full canonical decomposition of a PAIRS composite the chain's check has room for:
+ *  `MAX_DECOMPOSITION` of src/profiles/TopicNfc.sol, which sizes the segment buffer (a test compares the two). With a
+ *  longer one the contract would write past the buffer and revert with a panic, so `nfcTables` stops first. */
+export const MAX_DECOMPOSITION = 4;
+
 /** A packed table's json entry: count, bytes, probes, keccak256, packed. */
 const packedJson = (buf, count) => ({
   count, bytes: buf.length, probes: probes(count), keccak256: keccak256(buf), packed: `0x${buf.toString("hex")}`,
@@ -897,7 +926,7 @@ export function nfcTables(d, word) {
     check(want && got.length === want.length && got.every((v, i) => v === want[i]), `${U(x)}: PAIRS decomposition differs from the full one`);
   }
   const maxDecomposition = Math.max(0, ...pairs.map(([, , x]) => full.get(x).length));
-  check(maxDecomposition <= 4, `a PAIRS composite decomposes to ${maxDecomposition} scalars, over 4`);
+  check(maxDecomposition <= MAX_DECOMPOSITION, `a PAIRS composite decomposes to ${maxDecomposition} scalars, over ${MAX_DECOMPOSITION} (MAX_DECOMPOSITION of src/profiles/TopicNfc.sol sizes its segment buffer by that figure)`);
   const order = pairs.map((_, i) => i).sort((i, j) => pairs[i][2] - pairs[j][2]);
 
   // PROPS: (ccc, trail, flags) of admitted scalars, rows where it is not (0, 0, 0)
@@ -1082,28 +1111,62 @@ export function wordRuleOk(cps, admitted) {
   return true;
 }
 
-/** nfc-vectors.json: every qualifying NormalizationTest string, the named cases, and seeded random words. */
-export function nfcVectors(d, t) {
-  const chain = makeChainNfc({ props: t.json.props.packed, pairs: t.json.pairs.packed, byComposite: t.json.byComposite.packed });
+/** The largest nfc-vectors.json the generator writes, in bytes (the Solidity test parses the whole file in one
+ *  call). A file over it stops the generator: every conformance string stays in, so the remedy is a decision (raise
+ *  the limit or split the file), never a sample. */
+export const NFC_VECTORS_MAX_BYTES = 1_500_000;
+
+/** nfc-vectors.json: words that pass the word rule, each with Unicode's answer to "is it its own NFC?".
+ *
+ *  No answer comes from the chain's check. Where each comes from:
+ *    - a NormalizationTest.txt string (columns c1 to c5 of every row, distinct, those that pass the word rule): from
+ *      the file. Its header states c2 == NFC(c1) == NFC(c2) == NFC(c3) and c4 == NFC(c4) == NFC(c5), so c1, c2 and c3
+ *      are their own NFC exactly when equal to c2, and c4 and c5 exactly when equal to c4.
+ *    - a named case and a seeded random word: from the textbook NFC of nfc-reference.mjs over `fold` (fold.json's
+ *      decomposition, ccc and composition), which is first run on every row of NormalizationTest.txt and must pass
+ *      all of them. A named case also states its answer by hand where one is known; a word that is also a
+ *      conformance string must get the file's answer.
+ *  Then the chain's check, as its JS twin over the packed tables, is asked every word, and the generator stops on the
+ *  first answer that differs: wrong tables or a wrong algorithm never reach a committed file. `opts.chain` replaces
+ *  the twin and `opts.maxBytes` the size limit (tests only: a twin made wrong on purpose, and a file over the limit,
+ *  must each stop the generator). */
+export function nfcVectors(d, t, fold, opts = {}) {
+  const chain = opts.chain ??
+    makeChainNfc({ props: t.json.props.packed, pairs: t.json.pairs.packed, byComposite: t.json.byComposite.packed });
+  const ref = makeReferenceNfc(fold);
+  const failing = ref.conformance(d.normTest);
+  check(failing.length === 0, `the reference NFC (nfc-reference.mjs) fails ${failing.length} rows of NormalizationTest.txt, first c1 = ${failing.slice(0, 3).map((r) => r.cols[0].map(U).join(" ")).join("; ")}`);
   const { admitted } = t;
   const assigned = (cps) => cps.every((c) => d.gc[c] !== GC.Cn);
-  const verdict = new Map(); // hex -> boolean
-  const add = (cps) => {
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const verdict = new Map(); // hex -> { cps, nfc }: Unicode's answer
+  const set = (cps, nfc, from) => {
     const h = `0x${utf8Hex(cps)}`;
-    const v = chain.isNfc(cps);
-    if (verdict.has(h)) check(verdict.get(h) === v, `two verdicts for ${h}`);
-    verdict.set(h, v);
+    if (verdict.has(h)) check(verdict.get(h).nfc === nfc, `two answers for ${h}: ${from} says ${nfc}`);
+    else verdict.set(h, { cps, nfc });
     return h;
   };
 
-  // named cases: [scalars, expected verdict, what]; a case with a scalar unassigned at this pin is left out
+  // the conformance strings: the file's own answer
+  const conformance = new Set();
+  for (const r of d.normTest) {
+    const [c1, c2, c3, c4, c5] = r.cols;
+    for (const [cps, nfc] of [[c1, same(c1, c2)], [c2, true], [c3, same(c3, c2)], [c4, true], [c5, same(c5, c4)]]) {
+      if (wordRuleOk(cps, admitted)) conformance.add(set(cps, nfc, "NormalizationTest.txt"));
+    }
+  }
+
+  // named cases: [scalars, the answer stated by hand or null, what]; a case with a scalar unassigned at this pin is
+  // left out. The answer is the reference's; a stated answer that differs stops the generator.
   const named = [];
   const name = (cps, want, what) => {
     if (!assigned(cps)) return;
     check(wordRuleOk(cps, admitted), `named NFC vector ${what} fails the word rule`);
-    const got = chain.isNfc(cps);
-    check(want === null || got === want, `named NFC vector ${what}: isNfc ${got}, expected ${want}`);
-    named.push({ hex: add(cps), nfc: got, what });
+    const nfc = ref.isNfc(cps);
+    check(want === null || nfc === want, `named NFC vector ${what}: the reference says ${nfc}, stated ${want}`);
+    const h = set(cps, nfc, `the reference, for the named case ${what},`);
+    check(!named.some((n) => n.hex === h), `named NFC vector ${what} is listed twice`);
+    named.push({ hex: h, nfc, what });
   };
   const X = (c) => U(c);
   name([0xe9, 0x323], false, "U+00E9 U+0323");
@@ -1147,80 +1210,67 @@ export function nfcVectors(d, t) {
       const cps = [0x1ebf, ...pick];
       check(Buffer.byteLength(String.fromCodePoint(...cps), "utf8") === 255, "the long marks vector is not 255 bytes");
       name(cps, null, "U+1EBF and 126 two-byte marks in order of class (255 bytes)");
-      longMarks = { distinctMarks: marks.length, nfc: chain.isNfc(cps), first: X(pick[0]), last: X(pick[125]) };
+      longMarks = { distinctMarks: marks.length, nfc: ref.isNfc(cps), first: X(pick[0]), last: X(pick[125]) };
     }
   }
   const cjk = range(0x4e00, 0x4e54);
   if (assigned(cjk) && cjk.every(admitted)) name(cjk, true, "85 three-byte CJK scalars U+4E00..U+4E54 (255 bytes)");
+  const namedAlsoConformance = named.filter((n) => conformance.has(n.hex)).length;
 
-  // NormalizationTest c1..c5
-  const ntAll = new Set();
-  for (const r of d.normTest) {
-    for (const cps of r.cols) if (wordRuleOk(cps, admitted)) ntAll.add(cps.map((c) => c.toString(16)).join(" "));
-  }
-  const ntList = [...ntAll].sort().map((k) => k.split(" ").map((x) => parseInt(x, 16)));
-
-  // random: 3,000 words, half each verdict where possible
+  // random: 3,000 words that are neither a conformance string nor a named case, half each answer where possible
   const pools = nfcPools(d, t);
   const rng = mulberry32(0x4e4643);
-  const random = new Map();
+  const random = new Set();
   const want = { true: 1500, false: 1500 };
   for (let tries = 0; tries < 2_000_000 && (want.true > 0 || want.false > 0); tries++) {
     const cps = randomScalars(rng, pools);
     if (!wordRuleOk(cps, admitted)) continue;
-    const h = `0x${utf8Hex(cps)}`;
-    if (random.has(h) || verdict.has(h)) continue;
-    const v = chain.isNfc(cps);
-    if (want[v] <= 0) continue;
-    want[v]--;
-    random.set(h, cps);
+    if (verdict.has(`0x${utf8Hex(cps)}`)) continue;
+    const nfc = ref.isNfc(cps);
+    if (want[nfc] <= 0) continue;
+    want[nfc]--;
+    random.add(set(cps, nfc, "the reference, for a random word,"));
   }
-  for (const cps of random.values()) add(cps);
+  check(verdict.size === conformance.size + named.length - namedAlsoConformance + random.size, "the NFC vectors do not add up");
 
-  const build = (nt) => {
-    const v = new Map(verdict);
-    for (const cps of nt) {
-      const h = `0x${utf8Hex(cps)}`;
-      const b = chain.isNfc(cps);
-      if (v.has(h)) check(v.get(h) === b, `two verdicts for ${h}`);
-      v.set(h, b);
-    }
-    const keys = [...v.keys()].sort();
-    return { nfc: keys.filter((k) => v.get(k)), notNfc: keys.filter((k) => !v.get(k)) };
-  };
-  const render = (lists, note) => {
-    const arr = (xs) => (xs.length ? `[\n${xs.map((x) => `    ${JSON.stringify(x)}`).join(",\n")}\n  ]` : "[]");
-    return `{\n  "unicode": ${JSON.stringify(UNICODE)},\n  "note": ${JSON.stringify(note)},\n  "nfc": ${arr(lists.nfc)},\n  "notNfc": ${arr(lists.notNfc)}\n}\n`;
-  };
-  const noteOf = (kept) =>
-    "Words (0x + UTF-8 hex) that pass the topic-word/1 word rule, split by whether they are already NFC, for the " +
-    "chain's exact NFC check (NfcTables.sol) and its JS twin (tools/unicode/nfc-chain.mjs). Each list is " +
-    "de-duplicated and sorted by hex. Sources: the distinct NormalizationTest.txt c1..c5 strings that pass the word " +
-    `rule (${kept} of ${ntList.length} kept), ${named.length} named cases (tools/unicode/README.md lists them), and ` +
-    `${random.size} seeded random words (mulberry32, seed 0x4e4643) of 1-8 scalars from the fuzz pools.`;
-  let nt = ntList;
-  let body = render(build(nt), noteOf(nt.length));
-  if (body.length > 1_500_000) {
-    // keep the named and random words; sample the NormalizationTest strings evenly
-    let lo = 0, hi = ntList.length;
-    const sample = (k) => range(0, k - 1).map((i) => ntList[Math.floor((i * ntList.length) / k)]);
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (render(build(sample(mid)), noteOf(mid)).length <= 1_500_000) lo = mid;
-      else hi = mid - 1;
-    }
-    nt = sample(lo);
-    body = render(build(nt), noteOf(nt.length));
+  // the chain's check against every answer: stop, never record what the twin says
+  const wrong = [];
+  for (const [h, v] of verdict) {
+    const got = chain.isNfc(v.cps);
+    if (got !== v.nfc) wrong.push(`${h} (${v.cps.map(U).join(" ")}): Unicode ${v.nfc}, the twin ${got}`);
   }
-  const lists = build(nt);
+  if (wrong.length) {
+    throw new Error(`nfc-vectors: the chain's check (tools/unicode/nfc-chain.mjs over the packed tables) differs from Unicode on ${wrong.length} of ${verdict.size} words; nothing is written. First: ${wrong.slice(0, 5).join("; ")}`);
+  }
+
+  const keys = [...verdict.keys()].sort();
+  const lists = { nfc: keys.filter((k) => verdict.get(k).nfc), notNfc: keys.filter((k) => !verdict.get(k).nfc) };
+  const note =
+    `Words (0x + UTF-8 hex) that pass the topic-word/1 word rule, split by whether each is its own NFC under Unicode ${UNICODE}. ` +
+    `${keys.length} words: the ${conformance.size} distinct strings of NormalizationTest.txt (columns c1 to c5) that pass the word ` +
+    `rule; ${named.length} named cases (tools/unicode/README.md lists them), ${namedAlsoConformance} of which are also ` +
+    `conformance strings; and ${random.size} seeded random words (mulberry32, seed 0x4e4643) of 1-8 scalars from the fuzz ` +
+    "pools, none of them a conformance string or a named case. Where each answer comes from: a conformance string's " +
+    "from the file (c1, c2 and c3 are NFC exactly when equal to c2, c4 and c5 exactly when equal to c4); a named or " +
+    "random word's from a textbook NFC (tools/unicode/nfc-reference.mjs) that the generator first runs on every row " +
+    "of NormalizationTest.txt. No answer comes from the chain's check: its JS twin (tools/unicode/nfc-chain.mjs) is " +
+    "asked every word afterwards and the generator stops if one answer differs. Each list is de-duplicated and " +
+    "sorted by hex.";
+  const arr = (xs) => (xs.length ? `[\n${xs.map((x) => `    ${JSON.stringify(x)}`).join(",\n")}\n  ]` : "[]");
+  const body = `{\n  "unicode": ${JSON.stringify(UNICODE)},\n  "note": ${JSON.stringify(note)},\n  "nfc": ${arr(lists.nfc)},\n  "notNfc": ${arr(lists.notNfc)}\n}\n`;
+  const bytes = Buffer.byteLength(body);
+  const maxBytes = opts.maxBytes ?? NFC_VECTORS_MAX_BYTES;
+  if (bytes > maxBytes) {
+    throw new Error(`nfc-vectors: the file would be ${bytes} bytes, over the limit of ${maxBytes} (NFC_VECTORS_MAX_BYTES); nothing is written. Every conformance string stays in: raise the limit on purpose or split the file, never drop strings`);
+  }
   return {
     body,
     named,
     longMarks,
     counts: {
-      nfc: lists.nfc.length, notNfc: lists.notNfc.length, normalizationTestKept: nt.length,
-      normalizationTestQualifying: ntList.length, named: named.length, random: random.size,
-      randomNfc: 1500 - want.true, randomNotNfc: 1500 - want.false, bytes: Buffer.byteLength(body),
+      words: keys.length, nfc: lists.nfc.length, notNfc: lists.notNfc.length, conformance: conformance.size,
+      named: named.length, namedAlsoConformance, random: random.size, randomNfc: 1500 - want.true,
+      randomNotNfc: 1500 - want.false, bytes,
     },
   };
 }

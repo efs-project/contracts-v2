@@ -22,5 +22,5 @@ NfcTables PAIRS: 499 entries, 4491 bytes, at most 9 probes, keccak256 0x6b596467
 NfcTables BY_COMPOSITE: 499 entries, 998 bytes, at most 9 probes, keccak256 0x4f01e5f352aa7a9f57d26cb31a510b38061f6d03fe46d4410b18bc1df2532842
 NfcTables maybe-start scalars: U+113C5 U+113C7 U+113C8 U+16121 U+16122 U+16123 U+16124 U+16125 U+16126 U+16127 U+16128 U+16D68
 NfcTables longest full decomposition of a PAIRS composite: 3 scalars
-nfc-vectors.json: {"nfc":17564,"notNfc":16099,"normalizationTestKept":30763,"normalizationTestQualifying":30763,"named":58,"random":3000,"randomNfc":1500,"randomNotNfc":1500,"bytes":829771}
+nfc-vectors.json: {"words":33791,"nfc":17676,"notNfc":16115,"conformance":30763,"named":58,"namedAlsoConformance":30,"random":3000,"randomNfc":1500,"randomNotNfc":1500,"bytes":835135}
 nfc-vectors.json long marks word: {"distinctMarks":252,"nfc":true,"first":"U+0334","last":"U+0360"}

@@ -1,40 +1,82 @@
 {
   "unicode": "18.0.0",
+  "license": {
+    "name": "LICENSE-UNICODE.txt",
+    "url": "https://www.unicode.org/license.txt",
+    "retrieved": "2026-12-11",
+    "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+    "bytes": 1995
+  },
   "files": [
     {
       "name": "UnicodeData.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt",
+      "retrieved": "2026-12-10",
       "sha256": "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950",
-      "bytes": 2243593
+      "bytes": 2243593,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "DerivedCoreProperties.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt",
+      "retrieved": "2026-12-10",
       "sha256": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9",
-      "bytes": 1159889
+      "bytes": 1159889,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "PropList.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/PropList.txt",
+      "retrieved": "2026-12-10",
       "sha256": "f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6",
-      "bytes": 149040
+      "bytes": 149040,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "DerivedNormalizationProps.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/DerivedNormalizationProps.txt",
+      "retrieved": "2026-12-10",
       "sha256": "98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd",
-      "bytes": 1396877
+      "bytes": 1396877,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "CompositionExclusions.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/CompositionExclusions.txt",
+      "retrieved": "2026-12-10",
       "sha256": "c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e",
-      "bytes": 9007
+      "bytes": 9007,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "emoji/emoji-data.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt",
+      "retrieved": "2026-12-10",
       "sha256": "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1",
-      "bytes": 108719
+      "bytes": 108719,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     },
     {
       "name": "NormalizationTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/NormalizationTest.txt",
+      "retrieved": "2026-12-10",
       "sha256": "25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3",
-      "bytes": 2863708
+      "bytes": 2863708,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
     }
   ]
 }

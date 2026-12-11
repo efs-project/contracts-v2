@@ -1136,6 +1136,12 @@ unhelpful arguments.
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
+  **Split, 2026-12-10 (no test dropped).** Measured on main's run 48660958326: the three gas suites
+  (`FloorSplit.t.sol`, `GasModel.t.sol`, `LoneNoGas.t.sol`) were about 94% of the test time. A plain `forge test` now
+  leaves them out (foundry.toml `no_match_contract`), and `pnpm test:gas` runs them: in CI as the `gas` jobs, on every
+  push to main and on a pull request whose diff can move a measured figure, from a build kept between runs; locally
+  before a regeneration (tools/README.md, `gas-suites.mjs`). The shanghai job no longer compiles twice: its one
+  build carries the ASTs the release check reads.
 - **Swarm as a carrier: what stays open** (the four release-moving items of the 2026-12-01 Swarm audit are done:
   the Swarm release, items 71 to 78).
   (1) **Encrypted bytes at an external location.** The rules admit a `files-content/1` descriptor with the remote

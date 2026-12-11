@@ -91,10 +91,12 @@ const git = (...args) => { try { return execFileSync("git", args, { cwd: root })
  *  outgrows it has to be run in parts (`--match-test`) and the rows merged. */
 const MAX_OUTPUT = 500 << 20;
 
+// foundry.toml leaves this suite out of a plain `forge test` (`no_match_contract`); `--no-match-contract ^$` (a
+// pattern no contract name matches) replaces that exclusion for this run.
 function run(pair) {
   const profile = pair;
   const env = runEnv(pair);
-  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: MAX_OUTPUT });
+  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--no-match-contract", "^$", "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: MAX_OUTPUT });
   assert.ok(r.error?.code !== "ENOBUFS", `forge test (${profile}) printed more than ${MAX_OUTPUT} bytes (MAX_OUTPUT): run the suite in parts`);
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
