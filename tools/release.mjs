@@ -86,7 +86,12 @@ async function parent() {
     for (const t of built) {
       const out = join(tmp, `${t}.json`);
       const args = ["tools/release.mjs", "--part", t, "--part-out", out, ...(o["skip-script"] ? ["--skip-script", "1"] : [])];
-      const env = { ...process.env, ...buildEnvOf(t), EFS_ARTIFACTS_DIR: outOf(t), EFS_AST_DIR: astOutOf(t) };
+      // The AST build the immutable names are read from: <out>/release-ast, a second compile whose bytes are
+      // compared with the identity build's (`machine.reproducibility`). A CHECK of one target may name another
+      // build that carries ASTs ($EFS_AST_DIR), so a job that built once with ASTs need not compile again; a
+      // release is never written that way.
+      const astDir = CHECK && built.length === 1 && process.env.EFS_AST_DIR ? process.env.EFS_AST_DIR : astOutOf(t);
+      const env = { ...process.env, ...buildEnvOf(t), EFS_ARTIFACTS_DIR: outOf(t), EFS_AST_DIR: astDir };
       const r = spawnSync(process.execPath, args, { cwd: root, env, stdio: ["ignore", "inherit", "inherit"], timeout: 1_800_000 });
       if (r.status !== 0) { console.error(`release: the ${t} part failed (exit ${r.status ?? r.signal})`); process.exit(1); }
       parts.push(JSON.parse(readFileSync(out, "utf8")));

@@ -122,6 +122,18 @@ cases against the file's `totals`, and `tools/test/locator-vectors.test.mjs` tes
 the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs` writes the
 file alone from the current build.
 
+## gas-suites.mjs
+
+`pnpm test:gas` (`node tools/gas-suites.mjs [forge test arguments]`): runs the suites a plain `forge test` leaves out,
+which are the three gas suites `test/integration/FloorSplit.t.sol`, `GasModel.t.sol` and `LoneNoGas.t.sol`. The list
+has one source, `no_match_contract` in foundry.toml (with the reason: they are about 94% of the suite's test time);
+the tool asks forge for that pattern and runs exactly what it leaves out, under the profile in `FOUNDRY_PROFILE`
+(`shanghai`, `ci`, `amsterdam` with its `FOUNDRY_OUT` and `FOUNDRY_CACHE_PATH`). When they run: in CI on every push
+to main and on a pull request whose diff can move a measured figure (`.github/workflows/check.yml`, the `gas` job,
+lists the paths); locally at a review step that touches the kernel, the index, the laws, a profile or the model's
+inputs, and always before a release is regenerated. `tools/gas-model.mjs` runs `GasModel.t.sol` itself whatever the
+default leaves out.
+
 ## gas-plan.mjs
 
 The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "The floor and the planning rule"): a
@@ -301,6 +313,9 @@ the worst row), for the measured rows, the frame gas and the kernel frame gas.
 For both targets, in this order. Each step reads what the one before wrote; none sends to a network.
 
 1. `forge build` (prague, `out/`) and `FOUNDRY_PROFILE=shanghai forge build` (`out/shanghai/`).
+   Then the whole suite on each, the three gas suites included: `forge test` and `pnpm test:gas`, and the same two
+   under `FOUNDRY_PROFILE=shanghai`. A plain `forge test` leaves the gas suites out (foundry.toml,
+   `no_match_contract`); a release is never regenerated without them.
 2. The AST builds the release reads immutable layouts from: `FOUNDRY_OUT=out/release-ast forge build --ast`, and
    `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
    build --ast`.
@@ -320,7 +335,8 @@ For both targets, in this order. Each step reads what the one before wrote; none
    (`releaseDigest`), and efs-deploy uses its state and execution split only on that release. No release document
    reads these tables, so writing them does not change the release.
 9. `pnpm release:check` (every built target; `--target t` checks one target completely and fails when it is not
-   built, as each CI job runs it), `node tools/gas-model.mjs --check 1` (every pair) and `pnpm test:tools`: all pass
+   built, as each CI job runs it; with `--target`, `EFS_AST_DIR` may name the build that carries the ASTs, which is
+   how CI's shanghai job checks from its one build), `node tools/gas-model.mjs --check 1` (every pair) and `pnpm test:tools`: all pass
    with nothing skipped for want of a regenerated file.
 
 ## efs-upgrade.mjs

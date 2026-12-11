@@ -46,6 +46,8 @@ jobs:
       # `pnpm check` above ran before anything was built, so its artifact checks (the two opcode lints and the
       # profile rules' no-immutables rule) were only reported as pending. Run them for real now that out/ exists.
       - run: pnpm check --built
+      # Every suite but the three gas suites foundry.toml leaves out of a plain `forge test` (`no_match_contract`; the
+      # `gas` job below runs those). The model check further down still runs GasModel.t.sol itself, on every change.
       # The tests run before the checks of committed generated files (layout, ABI snapshot, release, gas model), as
       # in the shanghai job: a branch that changes a public surface before its regeneration still shows its test
       # result, and the first red step after it names the generated file that is stale.
@@ -78,6 +80,11 @@ jobs:
     env:
       FOUNDRY_PROFILE: shanghai
       FOUNDRY_FUZZ_RUNS: 256
+      # Every forge run of this job writes ASTs too (a compiler OUTPUT, as the ci profile's is: no bytecode changes),
+      # so the one build below also serves the release check, which reads immutable names from an AST. This job once
+      # compiled everything a second time for that (`forge build --ast` into out/shanghai/release-ast, about as long
+      # as the first build).
+      FOUNDRY_AST: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,16 +123,113 @@ jobs:
       # The opcode lints, the bytes gate over every unit of out/shanghai, and the id code against out/.
       - run: pnpm check --built --all-targets
       - run: pnpm layout:check
-      # The release reads immutable names from an AST build with the identity settings (tools/README.md, step 2),
-      # into its own directories so out/shanghai is untouched.
-      - run: forge build --ast
-        env:
-          FOUNDRY_OUT: out/shanghai/release-ast
-          FOUNDRY_CACHE_PATH: cache/shanghai/release-ast
-      # This target's committed snapshot, and its shared part against the committed shared block.
+      # This target's committed snapshot, and its shared part against the committed shared block. The release reads
+      # immutable names from an AST; in --check it may be told which build carries them, and here that is the one
+      # build of this job (EFS_AST_DIR; tools/release.mjs). The bytes it compares with the committed artifacts are that
+      # build's, so nothing checked is weaker: what is no longer done here is compiling twice on one machine and
+      # comparing the two, which a release still does when it is written (tools/README.md, "Regenerating a release").
       - run: node tools/release.mjs --check 1 --target shanghai
+        env:
+          EFS_AST_DIR: out/shanghai
       # The planning model's shanghai/shanghai profile must be what this commit's shanghai bytes measure.
       - run: node tools/gas-model.mjs --check 1 --pairs shanghai/shanghai
+
+  # The three gas suites (FloorSplit, GasModel, LoneNoGas: foundry.toml leaves them out of a plain `forge test`, with
+  # the reason beside `no_match_contract`), on both targets. They were about 94% of the test time of `foundation` and
+  # `shanghai`. They run on every push to main, and on a pull request only when its diff can move a figure they
+  # measure: the sources and the seam (src/, compat/), the build settings and dependencies (foundry.toml,
+  # remappings.txt, soldeer.lock), the model and the tools that read it (gas/, tools/gas-model.mjs,
+  # tools/gas-suites.mjs, tools/targets.mjs, tools/deploy-plan.mjs), the suites and what they are built on
+  # (test/integration/, test/harness/, test/profiles/), or this workflow. A pull request that touches none of those
+  # (documents, other tests, other tools) does not run them; main does when it is merged. A job that does not run
+  # says so: a notice on the run and a line in the job summary, so its green check is not read as "the suites passed".
+  # The list cannot rot: tools/test/gas-filter.test.mjs walks every import of the three suites and fails when a file
+  # they compile from is outside the paths below, which it reads from this file.
+  #
+  # The build of this job is kept between runs (actions/cache: forge's own incremental cache and its output, one
+  # entry per target and profile, keyed on foundry.toml, which names the compiler, soldeer.lock and remappings.txt;
+  # restored by any run, saved only by a push to main). It is used for running these tests and nothing else: no size,
+  # no artifact, no layout and no release check reads it. Those stay in `foundation` and `shanghai`, which build clean
+  # every time.
+  gas:
+    name: gas (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    # Not yet measured on the runner as a job of its own: a clean build is about 20 minutes there and the three
+    # suites were about 16 of the 17 minutes `forge test` took.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: prague
+            profile: default
+            out: out
+            cache: cache
+          - target: shanghai
+            profile: shanghai
+            out: out/shanghai
+            cache: cache/shanghai
+    env:
+      FOUNDRY_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changed
+        name: a push to main, or a pull request whose diff can move a measured figure
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BASE" HEAD -- src compat foundry.toml remappings.txt soldeer.lock gas \
+              tools/gas-model.mjs tools/gas-suites.mjs tools/targets.mjs tools/deploy-plan.mjs \
+              test/integration test/harness test/profiles .github/workflows/check.yml | grep -q .; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=gas ($TARGET) not run::this diff cannot move a measured figure, so the gas suites did not run. This check is green because nothing ran. They run on main when this is merged."
+            echo "**gas ($TARGET): not run.** This diff cannot move a measured figure (it touches none of the paths in the \`gas\` job's filter in \`.github/workflows/check.yml\`), so the three gas suites did not run. They run on \`main\` when this is merged." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.changed.outputs.run == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - if: steps.changed.outputs.run == 'true'
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
+        with:
+          version: v1.8.3
+      - if: steps.changed.outputs.run == 'true'
+        run: forge soldeer install
+      - if: steps.changed.outputs.run == 'true'
+        id: build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ matrix.out }}
+            ${{ matrix.cache }}
+          key: gas-build-${{ matrix.target }}-${{ matrix.profile }}-foundry-v1.8.3-${{ hashFiles('foundry.toml', 'soldeer.lock', 'remappings.txt') }}-${{ github.sha }}
+          restore-keys: |
+            gas-build-${{ matrix.target }}-${{ matrix.profile }}-foundry-v1.8.3-${{ hashFiles('foundry.toml', 'soldeer.lock', 'remappings.txt') }}-
+      # Compiles what changed since the restored build (everything, when nothing was restored).
+      - if: steps.changed.outputs.run == 'true'
+        run: forge build
+      - if: steps.changed.outputs.run == 'true'
+        run: node tools/gas-suites.mjs
+      - if: steps.changed.outputs.run == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ matrix.out }}
+            ${{ matrix.cache }}
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
   # The HumanodeCon poll (integrations/poll/: GatedPoll and its two gates, outside the EFS release). It runs only when
   # a change touches integrations/poll/ or the stand-in it builds against (integrations/biomapper/), or the chain

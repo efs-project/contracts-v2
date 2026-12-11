@@ -82,11 +82,13 @@ say "the Realm's root `files-directory/1` record" describe the current release.
   `src/profiles/TopicProfile.sol` (12, 145), `src/profiles/TopicTypes.sol` (110).
 - Documents: `docs/DESIGN.md` section 12.5 (lines 1453, 1536, 1547, 1600, 1601) and `docs/TAG-DESIGN.md`
   (56, 86, 401).
-- **One rename moves an id.** The description of `topic-word/1` reads "a word's page and the root-level topic
-  /<word>" (`src/profiles/TopicTypes.sol` line 63 and `tools/deploy-plan.mjs`). A Type's description is inside its
-  id. Changing it gives `topic-word/1` a new id, and with it `topic/1` and every path id. It is free only in a
-  release that creates a new Realm, which this one is. Decide it with the release: reword, or keep the old wording
-  in that one string.
+- **One rename would move an id, and is not made** (ruled by the integration owner, 2026-12-10). The description
+  of `topic-word/1` reads "a word's page and the root-level topic /<word>" (`src/profiles/TopicTypes.sol` line 63
+  and `tools/deploy-plan.mjs`). A Type's description is inside its id. Changing it would give `topic-word/1` a new
+  id, and with it `topic/1` and every word, path, tag and mark, so the same path would have a different id from one
+  Realm to the next and an existing Realm could not follow. The string stays as it is. It is also not wrong under
+  the new words: a topic at the root level is a top-level place. The renames are comments and documents only; no
+  id moves.
 - Not renamed: `files-root/1` (a file's root record), `EfsFiles.rootSeed` and the gateway's `ROOT_DIRECTORY`
   (the seed folder, decision 1 below).
 
@@ -178,11 +180,14 @@ checked on a chain, and `kernelTail`.
 
 Added by this work:
 
-- **First statements measure above the model; later statements do not.** For a mark (priced as a `PROPERTY`
-  statement) a first yes measures 706,726 against a modelled 630,027 (11% above), and a first "not this" 640,139
-  against 630,027. Every later statement is within 1% or below the model (folder-marks.md section 8). A lone tag
-  shows the same gap (789,228 against 705,775). So the missing term is in what a first statement does, not in the
-  publication's fixed part. The planned gas covers it today. The refit must explain it or add a term.
+- **Three terms a lone first statement can pay that its row does not carry**
+  ([first-statement-cost.md](first-statement-cost.md), measured). The store's attach, once per Realm: 60,179, no
+  term today. The author's first publication: 17,088, where the model says 11,786. The state of each list the
+  statement files in: up to 17k a list on Prague, where each row is measured in one state (a lone tag at an
+  untouched place is 3.3% above its row). The rows themselves are right to 0.1% in the state they were measured
+  in. An earlier version of this item read the first two as an 11% gap in first statements. The note proposes
+  the terms; the first of them is best removed by having the deploy's seed make the Realm's first statement,
+  which is a change to the seed and so belongs to this release.
 - **Rows that do not exist:** a change of number at `PROPERTY` (the re-bind row over-prices it by about 43k), and a
   first "not this" at `PROPERTY`. Marks need both, under their own purpose once item 3 gives them lists.
 - A row for a first mark with the lists of item 3, and for the cascade's release.

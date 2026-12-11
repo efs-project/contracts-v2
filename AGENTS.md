@@ -10,7 +10,10 @@ state; propose a design revision instead, with the measurement or finding that m
 Use the pins and root-directory commands in [README](README.md); the release and fixture tools are
 described in [tools/README.md](tools/README.md) and [tools/RELEASE.md](tools/RELEASE.md). Before committing, run frozen
 install, Soldeer install, `pnpm check`, `forge fmt --check`, `forge build --sizes` and
-`FOUNDRY_PROFILE=ci forge test`; a change under `src/core/` also prints its attribution delta
+`FOUNDRY_PROFILE=ci forge test` (every suite but the three gas suites; run those with
+`FOUNDRY_PROFILE=ci pnpm test:gas` when the change touches the kernel, the index, the laws, a
+profile or the gas model's inputs, and always before a release is regenerated); a change under
+`src/core/` also prints its attribution delta
 (`node tools/attrib.mjs out/<File>.sol/<Contract>.json --diff <previous report>`). Run `forge`,
 `solc` and `anvil` under a watchdog and leave no process of yours behind. Keep actual failures
 and tool versions in the receipt.
