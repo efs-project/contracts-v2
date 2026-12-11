@@ -31,6 +31,16 @@ U+200D is admitted when both hold:
 A *pictograph* is a scalar with the Unicode property Extended_Pictographic in the pinned table (§4). There is no
 list of approved sequences: any pictograph joined to any pictograph is a word.
 
+Decided while building (2026-12-11), each bound by a vector:
+
+- A skin tone counts before U+200D only directly after a pictograph. A skin tone after a letter, after another
+  skin tone or first in the word, then U+200D, is refused.
+- Directly after U+200D only a pictograph counts. A skin tone or a regional indicator there is refused (neither is
+  Extended_Pictographic; the generator checks that), and so is a second joiner.
+- U+200D between two joining letters is refused: the joining rule of §2.2 is U+200C's alone.
+- The end tag counts before U+200D only as the last scalar of a flag that §2.3 admits. The scan of §2.7 has
+  already refused any other end tag by the time it reaches the joiner.
+
 Sources: the structure is UTS #51 (ED-16, §1.4.9) and the grapheme rule UAX #29 GB11. UAX #31 §7.2 (the Emoji
 Profile) is the precedent for keeping the joiner and the tag characters inside an emoji and nowhere else. UAX #31
 R8 (hashtags) is the precedent for admitting Extended_Pictographic and Emoji_Component in an id. ENSIP-15 is the
@@ -58,6 +68,20 @@ The two rules of IDNA2008 (RFC 5892 appendix A.1 and A.2; UTS #39 §3.1.1 carrie
   of Transparent scalars there is a Right_Joining or Dual_Joining scalar. The classes are Unicode's Joining_Type in
   the pinned table (§4).
 
+Decided while building (2026-12-11), each bound by a vector:
+
+- For U+200D either rule is enough: directly after a virama, or R1 (§2.1). For U+200C: directly after a virama,
+  or the joining rule.
+- After a virama nothing is asked of what follows the joiner, as in RFC 5892. So a joiner may be the last scalar
+  of a word when it directly follows a virama (a Malayalam chillu written the old way, U+0D28 U+0D4D U+200D). In
+  every other case a joiner that is the first or the last scalar of a word is refused: R1 and the joining rule
+  each need a scalar on both sides.
+- A joiner directly after a joiner is refused, in all four orders. A joiner is not a virama, not a pictograph and
+  has no joining class (the generator checks that U+200C and U+200D are in no row of the joining table).
+- `T*` walks over Transparent scalars only. Any other scalar ends the walk: a letter that does not join, a joiner,
+  a Join_Causing scalar. The walk reads a neighbour's class whether or not the word table admits that neighbour;
+  if it does not, the scan refuses the word there when it reaches it.
+
 This is the Persian case (two words that differ only by U+200C) and the Indic conjunct case. IDNA2003 removed both
 joiners; IDNA2008 put them back in these contexts, at a real cost of migration. A joiner anywhere else, for
 example between two Latin letters, is refused in a stored word.
@@ -78,6 +102,11 @@ code is not checked against a list, so a valid flag that vendors do not draw yet
 subdivision created later are words. A tag character anywhere else is refused: a capital tag letter, a sequence
 with no end tag, fewer than 3 or more than 7 tag characters, a tag character after any scalar but U+1F3F4 or
 another tag character of the same flag. The black flag alone stays a word, different from every flag made with it.
+
+Decided while building (2026-12-11): the tag characters a flag can hold (U+E0030..U+E0039, U+E0061..U+E007A,
+U+E007F) are the ones the context rule judges. Every other tag character (a capital tag letter, U+E0001,
+U+E0020..U+E002F, U+E003A..U+E0060, U+E007B..U+E007E) is never in context, and stays a plain scalar of the word
+table (§2.7 gives the codes).
 
 ### 2.4 U+FE0F and U+FE0E stay out of a word (R4)
 
@@ -109,6 +138,20 @@ a person: admitted, as before. None makes a second spelling of an id.
 A joiner or a tag character outside the contexts of §2.1 to §2.3 is refused with code **15** (new). Code 7 stays
 "a scalar of the word table". U+FE0F is code 7, as before.
 
+Decided while building (2026-12-11), each bound by a vector:
+
+- **One scan, front to back; the first scalar that fails decides the code.** For each scalar in turn: ASCII outside
+  a word's set is 3; U+200C, U+200D or a tag character a flag can hold (§2.3) that is out of context is 15; any
+  other scalar of the word table is 7. Then, as before: a malformed byte is 2 (after the codes of the scalars before
+  it), not NFC is 14, and the shape rules are 4, 9 and 6. Length is 1, first.
+- **Code 15 is for U+200C, U+200D and a flag's tag characters only.** A tag character no flag can hold is code 7
+  where the scan meets it, as before. So a flag whose first tag character is a capital is 7 (the scan meets the
+  capital first), and a flag with a capital after small tag letters is 15 (the scan meets the small letters first,
+  and they are not a flag). The vectors keep words with one kind of fault (`refused15`, `refused7`) apart from
+  words with several (`mixed15`, `mixed7`), so the order is bound and can be seen.
+- **A joiner is judged where the scan meets it,** by looking behind and ahead. Looking ahead reads nothing at or
+  past a malformed byte: U+200D followed by a pictograph cut short is 15, not 2.
+
 ## 3. The fold (what a writer does to a typed word before it stores it)
 
 The fold is NFKC_Casefold then NFC, as before, with three exceptions that make emoji survive it. The chain checks
@@ -125,6 +168,23 @@ the result (a word must equal its own fold); the fold itself runs off chain (`fo
    step and NFC, each joiner is judged by §2.1 and §2.2 in the string as it then stands (so U+FE0F between a
    pictograph and a joiner is already gone); a joiner that fails is removed. If any was removed, NFC runs again
    and the joiners are judged again, until nothing changes.
+
+Decided while building (2026-12-11), each bound by a vector:
+
+- **A typed word is refused, not cleaned, in the same cases as before**: a tag character outside a flag of §2.3, a
+  bidi control, an invisible character (the `never` groups of `fold.json`, where the mapping would change the
+  scalar). The fold looks for flags in the word as typed, before it maps anything. So U+FE0F typed inside a flag's
+  tag characters refuses the input, and so does a flag with a capital tag letter: neither is repaired.
+- **All failing joiners of one pass are removed together**, then NFC runs, then every joiner left is judged again.
+  Two passes are needed for U+0915 U+0301 U+200D U+094D U+200D: the first pass removes the first joiner (it
+  follows an accent) and keeps the last (it follows the virama); NFC then moves the virama before the accent, the
+  last joiner now follows the accent, and the second pass removes it. The fold is U+0915 U+094D U+0301.
+- **A doubled joiner loses both.** Between two pictographs, U+200D U+200D folds to nothing between them: neither
+  joiner has a pictograph on both sides.
+- **U+FE0F after a kept emoji is removed like any other**: U+2122 U+FE0F folds to U+2122.
+- **The fold does not cure a scalar the word table refuses and no mapping changes** (private use, a symbol outside
+  the admitted set). The reference fold in `tools/unicode/` reports it (`refused-character`); the chain's answer
+  for the word is code 7.
 
 The fold must be idempotent (`fold(fold(x)) = fold(x)`), and the chain must admit `fold(x)` unless a shape rule,
 the length or an ASCII rule refuses it. Both are tested on the vectors and by a random search.
@@ -143,9 +203,54 @@ followed by U+20E3, and neither ASCII character is in a word (`#` is the URI fra
 Row formats: PICTOGRAPH is lo (3) | hi (3); JOINING is lo (3) | hi (3) | class (1), class 1 D, 2 L, 3 R, 4 T.
 Sorted, disjoint, adjacent ranges of one class merged. `src/profiles/TopicContextTables.sol` holds both.
 
-To be stated here from the data by the generator (the research could not confirm either from a policy):
-(i) which reserved (unassigned) ranges of the emoji blocks carry Extended_Pictographic; (ii) which reserved ranges
-are Default_Ignorable and so deleted by the fold.
+The generator makes both tables from the pinned files (`tools/unicode-tables.mjs`; `tools/unicode/README.md`), and
+`--check` holds `src/profiles/TopicContextTables.sol` to it. The generated tables equal, byte for byte, the ones
+first made by hand:
+
+| | Rows | Bytes | keccak256 |
+|---|---|---|---|
+| PICTOGRAPH | 156 | 936 | `0x9af73f3e24e6de0ddad1ba711676c066f894898e13d2ecad74719400465cd24a` |
+| JOINING | 528 | 3,696 | `0x2229aa727d7ee8aa5e3bab5105fdfe089e81473a56bec46c6c2a608624183001` |
+| the table contract's code, `0x00` then both | | 4,633 | `0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009` |
+
+The word table changes by the 22 kept emoji of §3 and by nothing else (checked): 1,192 ranges in 683 rows, 4,098
+bytes, keccak256 `0x72f08270a777713cc25dca442be9acf04c55ab5aba4850887f21b0c2872298e5` (before: 1,183 ranges in
+674 rows, 4,044 bytes). U+200C, U+200D, the variation selectors and every tag character are still rows of it. The
+text table and the three NFC tables are the same bytes as before.
+
+Stated from the data by the generator (`tools/unicode/out/emoji-facts.txt` has each list in full):
+
+**(i) Reserved ranges that are pictographs.** Extended_Pictographic covers 2,830 code points. 1,426 of them are
+unassigned at 18.0.0, in 34 ranges: 33 gaps inside the emoji blocks from U+1F02C to U+1FAFF (404 code points), and
+U+1FC00..U+1FFFD (1,022). The word table admits an unassigned code point and the context rule reads PICTOGRAPH
+alone, so each of these is a word character today and U+200D joins it as it joins any pictograph. It keeps that
+reading in this Realm whatever a later Unicode version puts there. No other unassigned code point is a pictograph:
+an emoji encoded later outside these ranges is a word character from the first day, and cannot be joined by U+200D
+until a new word Type.
+
+**(ii) Reserved ranges that are default-ignorable.** 3,769 unassigned code points carry
+Default_Ignorable_Code_Point, in 6 ranges: U+2065, U+FFF0..U+FFF8, U+E0000, U+E0002..U+E001F, U+E0080..U+E00FF and
+U+E01F0..U+E0FFF. NFKC_Casefold maps every one of them to nothing, so the fold deletes one from a typed word
+(without refusing: `never` holds assigned code points only). The word table refuses every one of them (rule 2 of
+the definition: every default-ignorable, assigned or not; code 7). So no stored word holds one, and "a word equals
+its own fold" holds for them as for every other code point. They are the one kind of unassigned code point a word
+does not admit, with the noncharacters.
+
+**(iii) Nine emoji the word table still refuses. Open: needs a ruling.** Nine scalars have Emoji=Yes, are not
+changed by NFKC_Casefold (so exception 1 of §3 does not reach them), and are refused by the word table for their
+general category (`Sm`, `Pd`, `Po`): U+2194, U+25FB, U+25FC, U+25FD, U+25FE, U+2934, U+2935, U+3030, U+303D. So ten
+RGI sequences do not fold to an admitted word, besides the two keycaps: those nine as basic emoji, and the zwj
+sequence U+1F642 U+200D U+2194 U+FE0F (head shaking horizontally). The first item of §6 does not hold for them.
+The vectors list them under `symbolsRefused`, with code 7, so a change of rule shows as a changed vector. Admitting
+every Emoji=Yes scalar would move 31 scalars out of the word table in place of 22 (685 rows, 4,110 bytes, keccak256
+`0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e401e`; computed, not emitted). The other 3,960 RGI
+sequences fold to an admitted word, and no two of them fold to one word; typed forms that fold to one word differ
+only by U+FE0F (1,410 pairs among the 5,244 lines of `emoji-test.txt`).
+
+Checked by the generator on every run, because the rules above rely on it: each of the 69 viramas is admitted by
+the word table and reads as class 9 from the NFC table; U+200C and U+200D are in no JOINING row; no skin tone and
+no regional indicator is in PICTOGRAPH, and U+1F3F4 is; every element of every RGI zwj sequence starts with a
+pictograph, and the fold takes nothing from any sequence of the emoji files but U+FE0F.
 
 ## 5. Where the tables live on chain
 
