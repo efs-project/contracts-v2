@@ -257,8 +257,10 @@ contract IndexReads {
 
     /// The recipe this generation declares for `family` (0 for a family it does not declare): what it files there
     /// (`FamilyRecipe`). A reader asks it before answering about one purpose from a purpose-dependent family. The
-    /// first release's reads contract has no such function, so the call reverts there, and a reader takes that to
-    /// mean the first release's recipes (the kind alone).
+    /// first release's reads contract has no such function, so the call reverts there. A reader takes NOTHING from
+    /// that revert (a call that ran out of gas fails the same way): it reads the same word from `manifest()`, which
+    /// every release has, and knows the first release by the recipe recorded there, the kind alone
+    /// (`TopicReaderBase._keeps`).
     function familyRecipe(FamilyId family) external view returns (bytes32) {
         uint256 pos = _familyAt[FamilyId.unwrap(family)];
         return pos == 0 ? bytes32(0) : _families[pos - 1].recipe;

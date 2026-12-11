@@ -123,6 +123,18 @@ cases against the file's `totals`, and `tools/test/locator-vectors.test.mjs` tes
 the bound (`LOCATOR_MAX`, 2,048, the one place the tools take it from); `node tools/locator-vectors.mjs` writes the
 file alone from the current build.
 
+## gas-suites.mjs
+
+`pnpm test:gas` (`node tools/gas-suites.mjs [forge test arguments]`): runs the suites a plain `forge test` leaves out,
+which are the three gas suites `test/integration/FloorSplit.t.sol`, `GasModel.t.sol` and `LoneNoGas.t.sol`. The list
+has one source, `no_match_contract` in foundry.toml (with the reason: they are about 94% of the suite's test time);
+the tool asks forge for that pattern and runs exactly what it leaves out, under the profile in `FOUNDRY_PROFILE`
+(`shanghai`, `ci`, `amsterdam` with its `FOUNDRY_OUT` and `FOUNDRY_CACHE_PATH`). When they run: in CI on every push
+to main and on a pull request whose diff can move a measured figure (`.github/workflows/check.yml`, the `gas` job,
+lists the paths); locally at a review step that touches the kernel, the index, the laws, a profile or the model's
+inputs, and always before a release is regenerated. `tools/gas-model.mjs` runs `GasModel.t.sol` itself whatever the
+default leaves out.
+
 ## gas-plan.mjs
 
 The planning rule of `gas/model.json` (design §10.4; [RELEASE.md](RELEASE.md) "The floor and the planning rule"): a
@@ -302,6 +314,9 @@ the worst row), for the measured rows, the frame gas and the kernel frame gas.
 For both targets, in this order. Each step reads what the one before wrote; none sends to a network.
 
 1. `forge build` (prague, `out/`) and `FOUNDRY_PROFILE=shanghai forge build` (`out/shanghai/`).
+   Then the whole suite on each, the three gas suites included: `forge test` and `pnpm test:gas`, and the same two
+   under `FOUNDRY_PROFILE=shanghai`. A plain `forge test` leaves the gas suites out (foundry.toml,
+   `no_match_contract`); a release is never regenerated without them.
 2. The AST builds the release reads immutable layouts from: `FOUNDRY_OUT=out/release-ast forge build --ast`, and
    `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
    build --ast`.
@@ -321,7 +336,8 @@ For both targets, in this order. Each step reads what the one before wrote; none
    (`releaseDigest`), and efs-deploy uses its state and execution split only on that release. No release document
    reads these tables, so writing them does not change the release.
 9. `pnpm release:check` (every built target; `--target t` checks one target completely and fails when it is not
-   built, as each CI job runs it), `node tools/gas-model.mjs --check 1` (every pair) and `pnpm test:tools`: all pass
+   built, as each CI job runs it; with `--target`, `EFS_AST_DIR` may name the build that carries the ASTs, which is
+   how CI's shanghai job checks from its one build), `node tools/gas-model.mjs --check 1` (every pair) and `pnpm test:tools`: all pass
    with nothing skipped for want of a regenerated file.
 
 ## efs-upgrade.mjs
@@ -363,11 +379,15 @@ or `the bitmap store is carried (0x…)`, then one row per step. With a fresh st
 FilesFinalValidator, when the laws changed; the decoder likewise, only when its code changed), `deployer` (an
 IndexDeployer created for this one plan), `step-posting`, `step-bitmap`, `step-reads` and `step-generation` (one
 `IndexDeployer.step` per contract it creates, in that order; a carried store has no step), `build` and `activate`.
-The dry run estimates only the creations sent to the factory: the deployer's steps and `build` show "(no estimate)",
-because none can be estimated before the contracts it calls exist; until the generation is built the activation shows the figure of the gas reference
-for the deployment's target and schedule (its step G20b) when there is one, else "(no estimate)". Each of them is
-estimated when it is sent, so the balance the run asks for at the start does not include them; a run that stops for
-funds, or for any other reason, goes on from where it stopped when the same command is run again. A real run then
+The dry run estimates only the creations sent to the factory: the deployer's steps and `build` cannot be estimated
+before the contracts they call exist (and the number of walks shows only as the build goes); until the generation is
+built the activation shows the figure of the gas reference for the deployment's target and schedule (its step G20b)
+when there is one. A step with no figure is never left out silently: its row says `NOT PRICED`, one line per such
+step says `efs-upgrade: NOT PRICED: <id> (<what>): <why>. It is estimated when it is sent.`, and the total line says
+`about N gas for the priced steps only, EXCLUDING K step(s) not priced (<their ids>)` and that the balance asked for does not count them. With `--json` the same is in `estimate.notPriced` (`id`, `what`,
+`why` for each) and `estimate.totalExcludes` (their ids; empty when every step is priced). Each of them is estimated
+when it is sent; a run that stops for funds, or for any other reason, goes on from where it stopped when the same
+command is run again. A real run then
 logs every transaction (`build the generation (walk N, from admission A, at most F facts)` for each walk) and the
 summary's `index` field (`fresh`, `notCarried`, `deployer`, the new stores) and the journal's `transactions` (`id`,
 `gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule. The deployer's steps are
@@ -396,8 +416,13 @@ sent. Off a local anvil, `--priority-fee WEI` is required (1 gwei suits Sepolia)
 
 **What it refuses, before it sends anything:**
 
-- an RPC that is not a local anvil or Hardhat node, unless the chain is Sepolia (11155111) and
+- while the hold is set (below): every RPC that is not a rehearsal, with any flags (`NETWORK_HOLD`). Once it is
+  lifted: an RPC that is not a local anvil or Hardhat node, unless the chain is Sepolia (11155111) and
   `--i-understand-this-is-a-live-network` is given; off a local node only the committed `artifacts/` are used;
+- a manifest whose index is not the one the chain recorded (`STALE_DEPLOYMENT`): before any plan is made, the
+  manifest's `index.address` and `index.manifestHash` are compared with the index and the index manifest hash the
+  kernel pinned in the revision row of the manifest's revision (`LedgerReads.revisionAt`). A difference is refused
+  with both values shown, so a stale file never pays for creations and a deployer run before a build that stalls;
 - a manifest that is not the Realm's live state (an older manifest after an upgrade, or one that was edited), and a
   chain whose live parts are not the ones the manifest names;
 - a key that is not the controller's owner, and on a network one of the public anvil/hardhat keys;
@@ -421,6 +446,9 @@ node tools/efs-upgrade.mjs --deployment deploy-out/local/efs-deployment.json --r
 
 A fork of Sepolia (`anvil --fork-url <a Sepolia RPC> --hardfork amsterdam`) rehearses it at Sepolia's prices.
 
+The two examples below are how it would be run on Sepolia once the hold is lifted. While the hold is set, both are
+refused with `NETWORK_HOLD` and nothing is fetched.
+
 **The dry run** reads Sepolia, prints every step with its gas, gas limit and cost, and sends nothing. It needs no
 key:
 
@@ -441,11 +469,20 @@ node tools/efs-upgrade.mjs --deployment deploy-out/sepolia/efs-deployment.json -
 Then give the new `deploy-out/sepolia-r3/efs-deployment.json` to the SDK and the client. Nothing in this repository
 authorizes an upgrade of a live Realm.
 
-**The hold: local chains only.** The command is rehearsed on local anvil chains only. Nothing is run against a network
-(no dry run against Sepolia or any other public chain either) until the integration owner lifts the hold. The two
-network examples above say how it would be run then.
+**The hold: rehearsals only, in the code.** `NETWORK_HOLD = true` near the top of `tools/efs-upgrade.mjs`. While it is
+set, a run is allowed only when its RPC is a rehearsal by the deploy tool's own test (`efs-deploy.mjs` `isLoopback`
+and `isDevNode`): the host is loopback (`localhost`, `127.x.x.x` or `::1`) AND the node answers `web3_clientVersion`
+as anvil or Hardhat. Everything else is refused with `NETWORK_HOLD` (exit 2), a `--dry-run` and
+`--i-understand-this-is-a-live-network` too, whatever the other options: a host that is not loopback is refused before
+anything is fetched from it; a loopback node is asked `web3_clientVersion` and nothing else before it is refused. The
+check fails closed: a node that does not answer, times out, answers an error or something that is not a name is
+refused. No flag or variable lifts the hold; the integration owner lifts it with a reviewed commit that sets it to
+false. The network examples above say how it would be run then.
 
-**The tests.** `tools/test/efs-upgrade.test.mjs` covers the refusals, a swap of each kind, a run stopped before its
+**The tests.** `tools/test/efs-upgrade.test.mjs` covers the hold (hosts that are not loopback, never fetched; loopback
+nodes that are not anvil, a local fake node, and a closed port; every flag combination), the stale-file refusal (a
+stale index address and a stale manifest hash, the signer's nonce unchanged), the dry run's `NOT PRICED` lines and JSON
+fields, the other refusals, a swap of each kind, a run stopped before its
 activation and resumed, a real publication under the new execution set, and a new index generation both ways
 (carried stores; a fresh posting store, forced by the tests' switch). `tools/test/upgrade-rehearsal.test.mjs` moves a
 Realm of the earlier release (deployed by that release's own tools, from a `git archive` of the pinned commit) to this

@@ -38,6 +38,7 @@
     "gas:report": "node tools/gas-report.mjs",
     "gas:model": "node tools/gas-model.mjs",
     "gas:model:check": "node tools/gas-model.mjs --check 1 --skip-amsterdam 1",
+    "test:gas": "node tools/gas-suites.mjs",
     "test:tools": "node --test \"tools/test/*.test.mjs\""
   },
   "devDependencies": {

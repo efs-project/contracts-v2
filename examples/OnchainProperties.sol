@@ -28,6 +28,10 @@ import {EfsTopics} from "../src/lib/EfsTopics.sol";
 contract PropertyKeeper {
     using EfsNative for ILedger;
 
+    /// `save` writes a named entry only at this contract's home: a named entry at a shared place is data there,
+    /// which the folder-mark rules answer with the walk and the cascade (`EfsFolders`), and this example does not.
+    error NotMyHome(bytes32 place);
+
     ILedger public immutable LEDGER;
     bytes32 internal immutable ROOT_TYPE;
     bytes32 internal immutable CHILD_TYPE;
@@ -59,11 +63,13 @@ contract PropertyKeeper {
         return bytes32(uint256(uint160(address(this))));
     }
 
-    /// Save `document` as a new file called `name` at `place` (a file to describe).
+    /// Save `document` as a new file called `name` at `place` (a file to describe). `place` must be this
+    /// contract's home (`NotMyHome` otherwise).
     function save(bytes32 place, bytes calldata name, bytes calldata document)
         external
         returns (bytes32 file)
     {
+        if (place != home()) revert NotMyHome(place);
         bytes32 me = principal();
         (, uint64 revision,) = EfsRead.ownEntry(_realm(), me, place, name);
         Action[] memory a;

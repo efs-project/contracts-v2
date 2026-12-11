@@ -28,7 +28,7 @@ import {
     EfsRead,
     E_EFS_ENCRYPTED,
     E_EFS_NOT_A_FOLDER,
-    E_EFS_NOT_INLINE,
+    E_EFS_NOT_EXTERNAL,
     E_EFS_NO_ENTRY,
     E_EFS_OFF_CHAIN,
     E_EFS_RANGE,
@@ -73,8 +73,8 @@ contract FolderWriter {
         return LEDGER.myPrincipal();
     }
 
-    function folders() public view returns (EfsFolders.Realm memory) {
-        return EfsFolders.Realm(
+    function folders() public view returns (EfsFolders.Places memory) {
+        return EfsFolders.Places(
             address(LEDGER), ILensReader(LENS), ITopicLookupReader(LOOKUP), WORD_TYPE, TOPIC_TYPE
         );
     }
@@ -119,29 +119,123 @@ contract FolderWriter {
         return EfsFolders.walk(folders(), principal(), place, maxLevels);
     }
 
+    /// Where the last cascade this contract sent stopped at its bound: the place a later step starts from
+    /// (`sweep`); 0 when it ended by its own rule.
+    bytes32 public next;
+
     function unpin(bytes32 place, uint256 maxLevels)
         external
         returns (bool released, uint256 sent)
     {
         Action[] memory a;
-        (a, released) = EfsFolders.unpin(folders(), principal(), place, maxLevels);
+        (a, released, next) =
+            EfsFolders.unpin(folders(), principal(), place, new Action[](0), maxLevels);
         _send(a, new bytes[](a.length));
         return (released, a.length);
     }
 
-    /// Remove this contract's entry `name` at `place`, with the cascade in the same publication.
+    /// Remove this contract's entry `name` at `place`, with one step of the cascade in the same publication. The
+    /// cascade is given the removal, so the library counts it.
     function remove(bytes32 place, bytes calldata name, uint256 maxLevels)
         external
         returns (uint256 released)
     {
-        EfsRead.Realm memory rr;
-        rr.ledger = address(LEDGER);
-        (, uint64 revision,) = EfsRead.ownEntry(rr, principal(), place, name);
+        (, uint64 revision,) = EfsRead.ownEntry(_ledgerOnly(), principal(), place, name);
         (Action[] memory ra, bytes[] memory rb) = EfsFiles.remove(place, name, revision);
-        Action[] memory up = EfsFolders.cascade(folders(), principal(), place, 1, maxLevels);
+        Action[] memory up;
+        (up, next) = EfsFolders.cascade(folders(), principal(), place, ra, maxLevels);
         (Action[] memory a, bytes[] memory b) = EfsFiles.concat(ra, rb, up, new bytes[](up.length));
         _send(a, b);
         return up.length;
+    }
+
+    /// Move this contract's entry `name` from `from` to `to` under the same name, one publication: the walk's marks
+    /// of `to`'s chain, the move, then one step of the cascade from `from`. The cascade is given every action
+    /// before it, so a level the publication itself fills or marks is not released.
+    function move(bytes32 from, bytes calldata name, bytes32 to, uint256 maxLevels)
+        external
+        returns (uint256 marks, uint256 released)
+    {
+        (, uint64 revision, bytes32 target) =
+            EfsRead.ownEntry(_ledgerOnly(), principal(), from, name);
+        (, uint64 revisionTo,) = EfsRead.ownEntry(_ledgerOnly(), principal(), to, name);
+        (Action[] memory m,) = EfsFolders.walk(folders(), principal(), to, maxLevels);
+        (Action[] memory mv, bytes[] memory mb) =
+            EfsFiles.move(_files(), target, from, name, revision, to, name, revisionTo, false);
+        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(m, new bytes[](m.length), mv, mb);
+        Action[] memory up;
+        (up, next) = EfsFolders.cascade(folders(), principal(), from, a, maxLevels);
+        (a, b) = EfsFiles.concat(a, b, up, new bytes[](up.length));
+        _send(a, b);
+        return (m.length, up.length);
+    }
+
+    /// Tag `thing` at `place` and remove the entry `name` there, one publication, with the cascade.
+    function tagAndRemove(bytes32 place, bytes32 thing, bytes calldata name, uint256 maxLevels)
+        external
+        returns (uint256 released)
+    {
+        (, uint64 revision,) = EfsRead.ownEntry(_ledgerOnly(), principal(), place, name);
+        Action[] memory a = new Action[](2);
+        a[0] = EfsTopics.tag(place, thing, 0, 1);
+        a[1] = EfsFiles.release(Purpose.FOLDER, place, keccak256(name), revision);
+        Action[] memory up;
+        (up, next) = EfsFolders.cascade(folders(), principal(), place, a, maxLevels);
+        bytes[] memory b;
+        (a, b) = EfsFiles.concat(a, new bytes[](2), up, new bytes[](up.length));
+        _send(a, b);
+        return up.length;
+    }
+
+    /// One step of the cascade on its own, from `place`: the repair of a cascade a bound cut short, and of any
+    /// empty folder nobody pinned that still shows. Read and sent in this one transaction.
+    function sweep(bytes32 place, uint256 maxLevels) external returns (uint256 released) {
+        Action[] memory up;
+        (up, next) = EfsFolders.cascade(folders(), principal(), place, new Action[](0), maxLevels);
+        _send(up, new bytes[](up.length));
+        return up.length;
+    }
+
+    /// What one step of the cascade from `place` would release in a publication that also carries `others`.
+    function planCascade(bytes32 place, Action[] calldata others, uint256 maxLevels)
+        external
+        view
+        returns (Action[] memory releases, bytes32 next_)
+    {
+        return EfsFolders.cascade(folders(), principal(), place, others, maxLevels);
+    }
+
+    function hasData(bytes32 place, Action[] calldata others) external view returns (bool) {
+        return EfsFolders.hasData(folders(), principal(), place, others);
+    }
+
+    function liveAt(bytes32 place) external view returns (bool known, uint256 live) {
+        return EfsFolders.liveAt(folders(), principal(), place);
+    }
+
+    /// Release every live entry of this contract's own list at (`purpose`, `place`), one publication.
+    function releaseMine(bytes32 place, bytes32 purpose, uint32 budget, uint256 maxPages)
+        external
+        returns (uint256 sent)
+    {
+        Action[] memory a = EfsFolders.releaseMine(
+            folders(), principal(), place, purpose, budget, maxPages
+        );
+        _send(a, new bytes[](a.length));
+        return a.length;
+    }
+
+    /// The last step of removing a folder: this contract's own mark of `place`, then the cascade.
+    function removeOwnMark(bytes32 place, uint256 maxLevels) external returns (uint256 sent) {
+        Action[] memory a;
+        (a, next) =
+            EfsFolders.removeOwnMark(folders(), principal(), place, new Action[](0), maxLevels);
+        _send(a, new bytes[](a.length));
+        return a.length;
+    }
+
+    function _ledgerOnly() private view returns (EfsRead.Realm memory rr) {
+        rr.ledger = address(LEDGER);
     }
 
     function hide(bytes32 place) external {
@@ -294,7 +388,7 @@ contract FolderReader {
         t.external_ = EXTERNAL_TYPE;
     }
 
-    function _folders() private view returns (EfsFolders.Realm memory f) {
+    function _folders() private view returns (EfsFolders.Places memory f) {
         f.ledger = LEDGER;
         f.wordType = WORD_TYPE;
         f.topicType = TOPIC_TYPE;
@@ -625,17 +719,7 @@ contract OnchainFoldersTest is OnchainFoldersBase {
         _shownOne(Place.ROOT, s, true);
         _shownNone(s);
 
-        // the cascade's bound: more levels to release than the caller allows sends nothing
-        (bytes32 k3,,) = writer.newFolder(Place.ROOT, _w("k1", "k2", "k3"), MAX);
-        // the cascade starts at /k1/k2 and would release /k1/k2 and /k1: two levels, one allowed
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                E_FOLDERS_TOO_DEEP.selector, _under(_page("k1"), "k2"), uint256(1)
-            )
-        );
-        writer.unpin(k3, 1);
-        (released, sent) = writer.unpin(k3, 2);
-        assertEq(sent, 3);
+        assertEq(writer.next(), bytes32(0), "the cascade ended by its own rule");
     }
 
     // ---- a path of names in one call ---------------------------------------------------------------------------------
@@ -762,7 +846,7 @@ contract OnchainFoldersTest is OnchainFoldersBase {
         reader.readRange(rev, 290, 11, 64);
         vm.expectRevert(abi.encodeWithSelector(E_EFS_TOO_MANY_NODES.selector, rev, uint256(2)));
         reader.readRange(rev, 299, 1, 2);
-        vm.expectRevert(abi.encodeWithSelector(E_EFS_NOT_INLINE.selector, rev, uint256(0)));
+        vm.expectRevert(abi.encodeWithSelector(E_EFS_NOT_EXTERNAL.selector, rev));
         reader.location(rev, 100);
 
         // an inline file: the same read

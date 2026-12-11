@@ -66,8 +66,17 @@ const eth = (wei) => `${formatEther(BigInt(wei))} ETH`;
 /** The units this command can replace, in creation order, with the contract each one is. */
 export const SWAPPABLE = { ingress: "LedgerIngress", apply: "LedgerApply", control: "LedgerControl", ledger: "LedgerCore", registry: "TypeRegistry" };
 const ORDER = Object.keys(SWAPPABLE);
-/** The one network this command sends to (an RPC that is not a local anvil or Hardhat node). A rehearsal takes any
- *  chain id. */
+/** THE HOLD. While this is true the command runs only as a rehearsal: against a loopback host whose node answers
+ *  web3_clientVersion as anvil or Hardhat (the deploy tool's test: efs-deploy.mjs isLoopback and isDevNode). Every
+ *  other run is refused (NETWORK_HOLD) before anything beyond web3_clientVersion is asked of the node, and before
+ *  anything at all is asked of a host that is not loopback: a dry run too, --i-understand-this-is-a-live-network too,
+ *  whatever the other options. A node that cannot be asked, or does not answer as anvil or Hardhat, is refused.
+ *  Why: the command can send real transactions and has been rehearsed on local chains only; no run of it against a
+ *  network has been reviewed. Who lifts it: the integration owner, by a reviewed commit that sets it to false. No
+ *  flag, variable or option lifts it. */
+export const NETWORK_HOLD = true;
+/** The one network this command sends to (an RPC that is not a local anvil or Hardhat node) once NETWORK_HOLD is
+ *  lifted. A rehearsal takes any chain id. */
 export const UPGRADE_NETWORKS = { 11155111: "Sepolia" };
 /** The step of the pair's gas reference (tools/efs-deploy.mjs referenceOf: deploy/gas-amsterdam.json on
  *  prague/amsterdam) that created each unit, for a figure where the node cannot estimate yet. */
@@ -116,10 +125,59 @@ function revertName(data) {
   return `an error this tool cannot name (${data.slice(0, 10)})`;
 }
 
+const PRESENT = 2; // Status.PRESENT (src/interfaces/Results.sol)
+/** The deployment file's index against what the kernel recorded for the file's revision (its revision row, read by
+ *  LedgerReads.revisionAt: the index address and the manifest hash the activation pinned). A file whose index is not
+ *  the Realm's would plan the new generation from the wrong index: every creation and the deployer's run would be
+ *  paid for before the build stalled. Refused here, before anything is sent. `row` is revisionAt's [status, row]. */
+function staleIndexCheck(dep, revision, [status, row]) {
+  const fileIndex = dep.index?.address ?? null;
+  const fileHash = dep.index?.manifestHash ?? null;
+  if (Number(status) !== PRESENT) fail("STALE_DEPLOYMENT", `--deployment describes revision ${revision}, and the chain has no such revision (LedgerReads.revisionAt status ${status}): the file is not this Realm's. Nothing was sent.`, EXIT.MISMATCH);
+  const chainIndex = row.components.index;
+  const chainHash = row.components.indexManifestHash;
+  const wrong = [];
+  if (!fileIndex || !same(fileIndex, chainIndex)) wrong.push(`the index: the file names ${fileIndex}, the chain has ${getAddress(chainIndex)}`);
+  if (!fileHash || !same(fileHash, chainHash)) wrong.push(`the index manifest hash: the file has ${fileHash}, the chain has ${chainHash}`);
+  if (wrong.length) fail("STALE_DEPLOYMENT", `--deployment is stale or edited: at its revision ${revision} ${wrong.join("; ")}. Use the manifest the last deployment or upgrade wrote. Nothing was sent.`, EXIT.MISMATCH, { revision, file: { index: fileIndex, manifestHash: fileHash }, chain: { index: getAddress(chainIndex), manifestHash: chainHash } });
+}
+
+/** The steps of a plan that have no gas figure (neither the node's estimate nor the gas reference), each with why. The
+ *  total gas, the cost and the balance the run asks for leave them out; the output says so by name. */
+function notPricedOf(rows, buildFacts) {
+  const why = {
+    build: `each walk reads the new generation and its stores, which exist only after the earlier steps, and how many walks of at most ${buildFacts} facts the history needs shows only as the build goes`,
+    activate: "the activation is refused until the new generation is built, so the node cannot estimate it before the build, and the gas reference has no figure for it",
+  };
+  const step = "IndexDeployer.step calls the deployer, which an earlier step of this run creates: the node cannot estimate a call into code that is not on the chain yet";
+  return rows.filter((r) => r.gas === null || r.gas === undefined).map((r) => ({
+    id: r.id, what: r.what,
+    why: why[r.id] ?? (r.id.startsWith("step-") ? step : r.what.startsWith("create ") ? "the node could not estimate this creation and the gas reference has no figure for it" : "it cannot be estimated before the earlier steps of this run exist"),
+  }));
+}
+
+/** The refusal of every run that is not a rehearsal while NETWORK_HOLD is set. */
+function heldRefusal(rpcUrl, why, untouched) {
+  fail("NETWORK_HOLD", `${shownRpc(rpcUrl)} ${why}, so it is not a rehearsal (a loopback anvil or Hardhat node), and this command is held to rehearsals. The hold is in the code (NETWORK_HOLD in tools/efs-upgrade.mjs), not an option: no flag lifts it, only a reviewed commit does. ${untouched}`, EXIT.USAGE);
+}
+
+/** Under NETWORK_HOLD, on a loopback host: the node's web3_clientVersion, which must name anvil or Hardhat
+ *  (efs-deploy.mjs isDevNode). It fails closed: a call that fails, times out or answers anything else is refused. */
+async function rehearsalClient(rpcUrl, rpc) {
+  let client;
+  try { client = await rpc.call("web3_clientVersion"); } catch (e) {
+    heldRefusal(rpcUrl, `is a loopback address, but its node could not be asked what it is (web3_clientVersion: ${e.rpc?.message ?? e.cause?.code ?? e.name})`, "Nothing was sent.");
+  }
+  if (!isDevNode(client)) heldRefusal(rpcUrl, `is a loopback address, but its node ${typeof client === "string" ? `answers web3_clientVersion with ${JSON.stringify(client.slice(0, 80))}` : "does not answer web3_clientVersion with a name"}, not as anvil or Hardhat`, "Nothing was sent.");
+  return client;
+}
+
 export async function upgrade(opts) {
   const o = { ...opts };
   const log = o.log ?? (() => {});
   // ---- options, before anything is fetched ---------------------------------------------------------------------------
+  // the hold first, whatever else is given: a host that is not loopback is never asked anything
+  if (NETWORK_HOLD && o.rpc !== undefined && o.rpc !== null && o.rpc !== "" && !isLoopback(o.rpc)) heldRefusal(o.rpc, "is not a loopback address", "Nothing was fetched or sent.");
   for (const [k, flag] of [["deployment", "--deployment"], ["rpc", "--rpc (or the EFS_DEPLOY_RPC variable)"], ["chainId", "--chain-id"], ["swap", "--swap"]]) {
     if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`);
   }
@@ -195,7 +253,7 @@ export async function upgrade(opts) {
   if (!loopbackHost) networkRules("is not a loopback address", "Nothing was fetched or sent.");
   const rpc = rpcClient(o.rpc, { allow: new Set(o.dryRun ? READ_METHODS : [...READ_METHODS, "eth_sendRawTransaction"]), timeoutMs: 60_000 });
   const reach = async (f) => { try { return await f(); } catch (e) { if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer (${e.cause?.code ?? e.message}). Nothing was sent by this call.`); throw e; } };
-  const client = await reach(() => rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; }));
+  const client = NETWORK_HOLD ? await rehearsalClient(o.rpc, rpc) : await reach(() => rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; }));
   const rehearsal = loopbackHost && isDevNode(client);
   const whyNetwork = rehearsal ? null : !loopbackHost ? "is not a loopback address"
     : `is a loopback address, but its node ${client ? `answers web3_clientVersion with ${JSON.stringify(String(client).slice(0, 80))}` : "does not answer web3_clientVersion"}, not as anvil or Hardhat, so it is treated as a network`;
@@ -249,6 +307,8 @@ export async function upgrade(opts) {
   const manifestRevision = Number(dep.activation.revision);
   const newRevision = manifestRevision + 1;
   if (before.frozen) fail("FROZEN", "the Realm is frozen: its controller is gone and nothing can be activated. Nothing was sent.");
+  // the file's index against the kernel's record of the file's revision, before any plan is made from it
+  staleIndexCheck(dep, manifestRevision, await read(reads, "LedgerReads", "revisionAt", [ledger, manifestRevision]));
   if (await read(controller, "RealmController", "retired")) fail("RETIRED", `the controller ${controller} is retired (the Realm moved to a successor): use the successor's manifest. Nothing was sent.`);
   const owner = getAddress(await read(controller, "RealmController", "owner"));
   // `live`: the five units as the manifest has them, the state this upgrade starts from (a run that is repeated after
@@ -519,6 +579,7 @@ export async function upgrade(opts) {
     else overCap.push({ id: r.id, what: r.what, detail: limit.detail });
   }
   const totalGas = rows.reduce((s, r) => s + (r.gas ?? 0), 0);
+  const notPriced = notPricedOf(rows, buildFacts);
   const expectedWei = BigInt(totalGas) * fee.expected;
   // the balance the run asks for: the estimate × the margin at the most a transaction offers, and at least what each
   // transaction's funds check needs at its turn (its gas limit × maxFeePerGas, after the steps before it were paid)
@@ -534,8 +595,9 @@ export async function upgrade(opts) {
   const balance = BigInt(await reach(() => rpc.call("eth_getBalance", [sender, "latest"])));
   log(`efs-upgrade: fee schedule ${feeSchedule}; gas limits: ${reservoir ? `the EIP-8037 state-gas reservoir: the ${n(txGasCap)} cap (${txGasCapSource}) bounds execution gas only; a limit may be above it, at most the block gas limit ${n(blockGasLimit)}` : `each limit is eth_estimateGas × ${gasMargin}, at most ${n(txGasCap < Number(blockGasLimit) ? txGasCap : blockGasLimit)} (${txGasCapSource}, and the block gas limit ${n(blockGasLimit)}); a step whose estimate is above it is not sent`}`);
   log(`efs-upgrade: fee ${feeLine(fee)} (tip from ${fees.tipSource})`);
-  for (const r of rows) log(`  ${r.id.padEnd(9)} ${r.what.padEnd(26)} ${r.address} ${r.gas === null || r.gas === undefined ? "(no estimate)".padStart(11) : n(r.gas).padStart(11)} gas${r.gasLimit ? `, limit ${n(r.gasLimit)}` : ""} (${r.basis})`);
-  log(`efs-upgrade: about ${n(totalGas)} gas, ${eth(expectedWei)} at ${fee.expected} wei per gas (${fee.mode}); the run asks for a balance of ${eth(requiredWei)}; the owner has ${eth(balance)}`);
+  for (const r of rows) log(`  ${r.id.padEnd(9)} ${r.what.padEnd(26)} ${r.address} ${r.gas === null || r.gas === undefined ? "NOT PRICED".padStart(11) : n(r.gas).padStart(11)} gas${r.gasLimit ? `, limit ${n(r.gasLimit)}` : ""} (${r.basis})`);
+  for (const r of notPriced) log(`efs-upgrade: NOT PRICED: ${r.id} (${r.what}): ${r.why}. It is estimated when it is sent.`);
+  log(`efs-upgrade: about ${n(totalGas)} gas${notPriced.length ? ` for the priced steps only, EXCLUDING ${notPriced.length} step(s) not priced (${notPriced.map((r) => r.id).join(", ")})` : ""}, ${eth(expectedWei)} at ${fee.expected} wei per gas (${fee.mode}); the run asks for a balance of ${eth(requiredWei)}${notPriced.length ? " (not counting them)" : ""}; the owner has ${eth(balance)}`);
   const wouldStop = [];
   if (overCap.length) {
     const message = `${overCap.length} step(s) cannot fit one transaction: ${overCap.map((x) => `${x.what}: ${x.detail}`).join("; ")}${reservoir ? "" : ` (--tx-gas-cap ${n(txGasCap)}: ${txGasCapSource})`}. Each would be refused at its turn, after the steps before it were paid for, so the run does not start.`;
@@ -553,7 +615,7 @@ export async function upgrade(opts) {
     swap: { asked: swap.asked, units: swap.units.map((u) => SWAPPABLE[u]), added: swap.added.map((a) => SWAPPABLE[a.unit]), index: swap.index },
     index: ix === null ? null : { generation: ix.generation, runtimeCodehash: ix.codehash, manifestHash: ix.manifestHash, reads: ix.reads.address, posting: ix.posting.address, bitmap: ix.bitmap.address, fresh: ix.fresh, notCarried: ix.why, deployer: ix.deployer, replaces: ix.replaces },
     notSwappedButDifferent: ORDER.filter((u) => drift[u] && !swap.units.includes(u)).map((u) => SWAPPABLE[u]),
-    units: units.map(({ runtime, data, ...u }) => u), estimate: { steps: rows, gas: totalGas, costWei: expectedWei.toString(), requiredBalanceWei: requiredWei.toString(), feePerGasWei: fee.expected.toString(), feeMode: fee.mode, reference: existsSync(referencePath) ? referenceName : null },
+    units: units.map(({ runtime, data, ...u }) => u), estimate: { steps: rows, gas: totalGas, costWei: expectedWei.toString(), requiredBalanceWei: requiredWei.toString(), feePerGasWei: fee.expected.toString(), feeMode: fee.mode, reference: existsSync(referencePath) ? referenceName : null, notPriced, totalExcludes: notPriced.map((r) => r.id) },
     balanceWei: balance.toString(), alreadyActivated: activated, wouldStop,
   };
   if (o.dryRun) {
@@ -821,7 +883,9 @@ const USAGE = `usage: node tools/efs-upgrade.mjs --deployment FILE --rpc URL --c
   --dry-run             read the chain, print what would be done, send nothing
   --json                the result as one JSON line on stdout (the log goes to stderr)
   --${LIVE_FLAG}   needed to SEND to an RPC that is not a local anvil or Hardhat node
-                        (then only to Sepolia, 11155111)
+                        (then only to Sepolia, 11155111). While NETWORK_HOLD is set in this file, every RPC that
+                        is not a loopback anvil or Hardhat node is refused (NETWORK_HOLD), with this flag and
+                        with --dry-run too; a reviewed commit lifts it, no flag does
   exit: 0 ok, 1 a check after the activation failed or the chain is not what the manifest says, 2 usage, 3 --out
   holds another upgrade's journal, 5 any other failure`;
 

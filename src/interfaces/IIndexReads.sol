@@ -78,6 +78,13 @@ interface IIndexReads {
         view
         returns (uint64 lastProcessed, uint64 lastPublication, bool gapped);
 
+    /// The head of one list: its coverage, how many entries it holds, how many are live, and the last.
+    /// PER FAMILY, NOT PER PURPOSE: the coverage is the family's. A list keyed by a purpose the generation never
+    /// files under that family (for `place`, `place-below`, `position-authors`, `role-places`, `head-authors` and
+    /// `scope-below`: any purpose outside the family's recipe) answers COMPLETE with a count of 0, which reads as
+    /// "nobody stated anything" and is not that. Ask `familyRecipe` first and compare it (`FamilyRecipe.files`),
+    /// as the topic readers do (`TopicReaderBase._keeps`); an empty head means "none" only for a purpose the recipe
+    /// files. The same holds for `postingSliceOf`.
     function postingHeadOf(FamilyId family, TypeId typeId, uint8 ordinal, bytes32 value)
         external
         view

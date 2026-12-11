@@ -74,10 +74,12 @@ const LIMIT_PERCENT = 15;
 const FRESH_SLOT_STATE_GAS = GAS_SCHEDULES.amsterdam.freshSlot.stateGas;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
 
+// foundry.toml leaves this suite out of a plain `forge test` (`no_match_contract`); `--no-match-contract ^$` (a
+// pattern no contract name matches) replaces that exclusion for this run.
 function run(pair) {
   const profile = pair;
   const env = runEnv(pair);
-  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: 256 << 20 });
+  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--no-match-contract", "^$", "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: 256 << 20 });
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));

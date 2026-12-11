@@ -8,7 +8,7 @@ import {Keys} from "../../src/lib/Keys.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {Action, Coordinate, FamilyId, TypeId} from "../../src/interfaces/Actions.sol";
-import {Coverage, Status} from "../../src/interfaces/Results.sol";
+import {Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {Cursor, Page, Selection} from "../../src/interfaces/Readers.sol";
 import {AdmissionRow, Evidence} from "../../src/interfaces/Views.sol";
 
@@ -74,6 +74,10 @@ contract ListsFromKeptListsTest is PricesBase {
 
     // ---- (1) is X on L ----------------------------------------------------------------------------------------------
 
+    /// The two ways to ask: the curator's raw head (a hot getter, no status: `state` is the answer, and a state
+    /// above 3 is one this test does not know, so it reverts), and the Lens reader's verdict, whose `q.status` is
+    /// the answer only when it is PRESENT, ABSENT_PROVEN or MASKED: any other status (a refusal) reverts here, so
+    /// a caller never reads a refusal as "not a member".
     function _isOn(bytes32 list, bytes32 member, string memory label)
         internal
         returns (uint8 state, Status status)
@@ -83,17 +87,26 @@ contract ListsFromKeptListsTest is PricesBase {
         (state,,,,,,,) = r.hot.head(_binding(alice, LIST, list, member));
         g -= gasleft();
         console2.log(string.concat(label, ": ILedgerHot.head gas"), g);
+        require(state <= 3, "unknown head state");
         _coolAll();
         g = gasleft();
-        (, Selection memory s) =
+        (Qualified memory q, Selection memory s) =
             lens.resolve(_lens1(alice), Coordinate(LIST, list, member), _unbound());
         g -= gasleft();
         console2.log(string.concat(label, ": LensReader.resolve gas"), g);
-        status = s.status;
+        status = q.status;
+        require(
+            status == Status.PRESENT || status == Status.ABSENT_PROVEN || status == Status.MASKED,
+            "resolve refused"
+        );
+        require(s.status == status, "the selection agrees with the verdict");
     }
 
     // ---- (2) L's members ------------------------------------------------------------------------------------------
 
+    /// One page of L's members. The page is used only when the reader served it (PRESENT) and the index vouches
+    /// for the curator's list (`scopesComplete`): anything else reverts here, so a refused or partly covered page
+    /// is never read as "these are the members".
     function _members(bytes32 list, uint32 budget, Cursor memory c)
         internal
         returns (Page memory p, uint256 g)
@@ -102,6 +115,8 @@ contract ListsFromKeptListsTest is PricesBase {
         g = gasleft();
         p = lens.list(_lens1(alice), LIST, list, c, budget, MASK_BEATS_FALLTHROUGH, _unbound());
         g -= gasleft();
+        require(p.q.status == Status.PRESENT, "members page refused");
+        require(p.scopesComplete, "the index does not vouch for the curator's list");
     }
 
     // ---- (3) which lists hold X --------------------------------------------------------------------------------------
@@ -110,6 +125,8 @@ contract ListsFromKeptListsTest is PricesBase {
     /// binding ordinal and the publication) and one `LedgerReads.evidence` (the publication's principal); per page
     /// one `LedgerViews.bindingCells` (each binding's position and list) and one `LedgerViews.headStates` (whether
     /// each author's head there is BOUND now). Returns the lists named, their heads' states, and the gas.
+    /// Every read is checked before its answer is used, and anything else reverts here: the slice's coverage
+    /// COMPLETE, each admission and evidence row PRESENT, each binding cell PRESENT, one head state per key.
     function _holders(bytes32 member, uint64 from, uint16 n)
         internal
         returns (bytes32[] memory held, uint8[] memory states, uint256 g)
@@ -122,20 +139,26 @@ contract ListsFromKeptListsTest is PricesBase {
         uint64[] memory ordinals = new uint64[](e.length);
         bytes32[] memory principals = new bytes32[](e.length);
         for (uint256 i; i < e.length; ++i) {
-            (, AdmissionRow memory row) = reads.admission(address(r.ledger), e[i]);
+            (Status st, AdmissionRow memory row) = reads.admission(address(r.ledger), e[i]);
+            require(st == Status.PRESENT, "admission row");
             ordinals[i] = row.bindingOrdinal;
-            (, Evidence memory ev) = reads.evidence(address(r.ledger), row.publication);
+            Evidence memory ev;
+            (st, ev) = reads.evidence(address(r.ledger), row.publication);
+            require(st == Status.PRESENT, "evidence row");
             principals[i] = ev.principalId;
         }
-        (, bytes32[] memory positions, Coordinate[] memory cells,) =
+        (Status[] memory cs, bytes32[] memory positions, Coordinate[] memory cells,) =
             views.bindingCells(address(r.ledger), ordinals);
+        require(cs.length == e.length, "one binding cell per entry");
         bytes32[] memory keys = new bytes32[](e.length);
         held = new bytes32[](e.length);
         for (uint256 i; i < e.length; ++i) {
+            require(cs[i] == Status.PRESENT, "binding cell");
             keys[i] = Keys.binding(principals[i], positions[i]);
             held[i] = cells[i].subject;
         }
         (states,) = views.headStates(address(r.ledger), keys);
+        require(states.length == keys.length, "one head state per key");
         g -= gasleft();
     }
 
@@ -169,8 +192,9 @@ contract ListsFromKeptListsTest is PricesBase {
         assertEq(live, 21, "live count: lists that hold X now");
         _coolAll();
         g = gasleft();
-        (, count, live) = _headOf(F_BACKLINK, LIST, x);
+        (cov, count, live) = _headOf(F_BACKLINK, LIST, x);
         g -= gasleft();
+        assertEq(uint8(cov), uint8(Coverage.COMPLETE));
         console2.log("which lists hold X: the live count alone (postingHeadOf) gas", g);
         (bytes32[] memory held, uint8[] memory states, uint256 hg) = _holders(x, 0, 20);
         console2.log("which lists hold X: page of 20 entries turned into statements, gas", hg);
@@ -182,8 +206,9 @@ contract ListsFromKeptListsTest is PricesBase {
         }
         _coolAll();
         g = gasleft();
-        _slice(F_BACKLINK, LIST, x, 20);
+        (cov,) = _slice(F_BACKLINK, LIST, x, 20);
         g -= gasleft();
+        assertEq(uint8(cov), uint8(Coverage.COMPLETE));
         console2.log("which lists hold X: raw backlink slice of 20, gas", g);
 
         // removal: Alice takes X off L1
@@ -191,11 +216,17 @@ contract ListsFromKeptListsTest is PricesBase {
         console2.log("write: remove a member (RELEASE)", g);
         (state, st) = _isOn(lists[1], x, "is X on L1 after release");
         assertEq(state, 3, "RELEASED");
-        console2.log("  resolve status after release", uint256(uint8(st)));
-        assertTrue(st != Status.PRESENT, "not a member");
-        (p,) = _members(lists[1], 20, c);
+        assertEq(
+            uint8(st),
+            uint8(Status.ABSENT_PROVEN),
+            "not a member: the curator took it back, and nobody else is asked"
+        );
+        (p,) = _members(lists[1], 20, c); // PRESENT and vouched for, or the helper reverts
+        assertEq(p.scanStatus, 1, "EXHAUSTED: the whole list was read");
+        assertEq(uint8(p.listingCoverage), uint8(Coverage.COMPLETE), "from the origin to the end");
         assertEq(p.rows.length, 0, "L1 lists no member");
-        (, count, live) = _headOf(F_BACKLINK, LIST, x);
+        (cov, count, live) = _headOf(F_BACKLINK, LIST, x);
+        assertEq(uint8(cov), uint8(Coverage.COMPLETE));
         assertEq(count, 21, "the backlink entry stays");
         assertEq(live, 20, "the live count drops");
         (held, states,) = _holders(x, 0, 20);
@@ -204,7 +235,8 @@ contract ListsFromKeptListsTest is PricesBase {
 
         // re-adding: a new BIND appends a second entry for the same list; both entries now read the same BOUND head
         _gas1(alice, _member(lists[1], x, _rev(alice, lists[1], x)));
-        (, count, live) = _headOf(F_BACKLINK, LIST, x);
+        (cov, count, live) = _headOf(F_BACKLINK, LIST, x);
+        assertEq(uint8(cov), uint8(Coverage.COMPLETE));
         assertEq(count, 22, "a second entry for L1");
         assertEq(live, 21);
         (held, states,) = _holders(x, 20, 20);
