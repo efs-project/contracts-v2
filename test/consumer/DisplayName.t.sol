@@ -44,7 +44,8 @@ contract NameProbe {
 }
 
 /// @notice `EfsProperties.displayName`: the name a contract shows for a subject, with the fallback an app makes (a
-///         label in the reader's languages in order, then the "und" label, then the word itself). Every case asserts
+///         label in the reader's languages in order, then the "und" label, then for a path the "und" label of its
+///         last word's page, then the word itself). Every case asserts
 ///         the four outputs: the text, where it came from, the language index and the author. The subjects are the
 ///         shared place `/apps/market` (a path, `topic/1`), the word page `apps` (`topic-word/1`), a file, a home and
 ///         the root; the authors are alice (ranked first) and bob.
@@ -365,6 +366,28 @@ contract DisplayNameTest is TopicReadersBase {
         _expect(market, _langs("fr"), _ab(), "MARKET", TYPED, 1, A);
     }
 
+    /// "und" listed by the caller and giving nothing is not read a second time: the answers are the same as without
+    /// it in the list, and the call is one lens read cheaper than a list of one other language.
+    function test_und_listed_by_the_caller_is_not_read_twice() public {
+        _fresh();
+        uint256 g = gasleft();
+        (bytes memory got, uint8 s, uint256 l, bytes32 a) = _name(apps, _langs("und"), _ab(), 255);
+        console2.log(
+            "displayName: the word of a word page, \"und\" listed by the caller (2 authors)",
+            g - gasleft()
+        );
+        assertEq(string(got), "apps");
+        assertEq(s, WORD);
+        assertEq(l, 0);
+        assertEq(a, bytes32(0));
+        _expect(apps, _langs("UND", "en"), _ab(), "apps", WORD, 0, 0);
+        _expect(market, _langs("en", "und"), _ab(), "market", WORD, 0, 0);
+        _expect(_word(alice), _langs("und"), _ab(), "", NONE, 0, 0);
+        // a label in a language listed after "und" is still found
+        _label(alice, market, "en", "Market");
+        _expect(market, _langs("und", "en"), _ab(), "Market", LABEL, 1, A);
+    }
+
     /// (m) the language tag is folded: "EN" and "en" read the same key, and so do "pt-BR" and "pt-br".
     function test_m_language_case_reads_the_same_key() public {
         _label(alice, market, "en", "Market");
@@ -406,10 +429,73 @@ contract DisplayNameTest is TopicReadersBase {
         // a word used twice in a path is one page: /apps/market/apps is called "apps"
         bytes32 again = _child(market, "apps", false);
         _expect(again, _langs("en"), _ab(), "apps", WORD, 0, 0);
-        // a label on the word's page is not a label on the path: each subject has its own
+        // a label in a language on the word's page names the top-level topic /market, not this path
         _label(alice, marketPage, "en", "Market (the word)");
         _expect(market, _langs("en"), _ab(), "market", WORD, 0, 0);
         _expect(marketPage, _langs("en"), _ab(), "Market (the word)", LABEL, 0, A);
+    }
+
+    /// The typed form of a word is stored once, as the "und" label of the word's page: a path with no label of its
+    /// own is called by the typed form of its LAST word (h7 to h9).
+    function test_h_a_path_is_called_by_the_typed_form_of_its_last_word() public {
+        _label(alice, marketPage, "und", "Market");
+        _fresh();
+        uint256 g = gasleft();
+        (bytes memory got, uint8 s, uint256 l, bytes32 a) = _name(market, _langs("en"), _ab(), 255);
+        console2.log(
+            "displayName: the typed form of a path's last word (1 language, 2 authors)",
+            g - gasleft()
+        );
+        assertEq(string(got), "Market");
+        assertEq(s, TYPED);
+        assertEq(l, 1);
+        assertEq(a, A);
+        _expect(market, _langs("en", "fr"), _ab(), "Market", TYPED, 2, A);
+        _expect(market, _langs(), _ab(), "Market", TYPED, 0, A);
+        // "und" listed by the caller: tried on the path in its place, and still read on the page
+        _expect(market, _langs("und"), _ab(), "Market", TYPED, 1, A);
+        // the page itself, as a subject, is named by its own "und" label as before
+        _expect(marketPage, _langs("en"), _ab(), "Market", TYPED, 1, A);
+        // every path that ends in the word shares it; a path that only passes through the word does not
+        bytes32 stalls = _child(market, "stalls", true);
+        bytes32 again = _child(stalls, "market", false);
+        _expect(again, _langs("en"), _ab(), "Market", TYPED, 1, A);
+        _expect(stalls, _langs("en"), _ab(), "stalls", WORD, 0, 0);
+
+        // h8: a label on the path itself comes first
+        _label(alice, market, "en", "Marketplace");
+        _expect(market, _langs("en"), _ab(), "Marketplace", LABEL, 0, A);
+        _expect(market, _langs("fr"), _ab(), "Market", TYPED, 1, A);
+
+        // h9: the same author rule on the page: "not this" is passed over, the next author's typed form is read
+        _notThis(alice, marketPage, undKey);
+        _label(bob, marketPage, "und", "MARKET");
+        _expect(market, _langs("fr"), _ab(), "MARKET", TYPED, 1, B);
+        // a value that is no text is passed over on the page too
+        _set(alice, marketPage, undKey, _word(alice));
+        _expect(market, _langs("fr"), _ab(), "MARKET", TYPED, 1, B);
+        // nobody listed has a typed form: the word's bytes
+        _takeBack(bob, marketPage, undKey);
+        _expect(market, _langs("fr"), _ab(), "market", WORD, 0, 0);
+    }
+
+    /// h10: only the LAST word's page is read. The typed form of a path's first word is not the path's name.
+    function test_h_the_typed_form_of_a_first_word_is_not_the_paths_name() public {
+        _label(alice, apps, "und", "Apps");
+        _expect(market, _langs("en"), _ab(), "market", WORD, 0, 0);
+        _expect(apps, _langs("en"), _ab(), "Apps", TYPED, 1, A);
+        // where the same word is the last one, it is read: /apps/market/apps
+        bytes32 again = _child(market, "apps", false);
+        _expect(again, _langs("en"), _ab(), "Apps", TYPED, 1, A);
+    }
+
+    /// h11: a path's own "und" label comes before the typed form on its word's page.
+    function test_h_a_paths_own_typed_form_comes_before_its_words() public {
+        _label(alice, marketPage, "und", "Market");
+        _label(bob, market, "und", "The Market Hall");
+        _expect(market, _langs("en"), _ab(), "The Market Hall", TYPED, 1, B);
+        // the path's own is by the second author and the page's by the first: the path's own still comes first
+        _expect(marketPage, _langs("en"), _ab(), "Market", TYPED, 1, A);
     }
 
     /// A word longer than 32 bytes is read whole (the header's first word holds only 32).
@@ -521,6 +607,20 @@ contract DisplayNameTest is TopicReadersBase {
             abi.encodeWithSelector(E_EFS_TOO_LONG.selector, textRecord, uint256(12), uint256(6))
         );
         _name(market, _langs("en"), _ab(), 6);
+
+        // the typed form on a path's word page: too long is not passed over for the word's bytes
+        bytes32 stalls = _child(market, "stalls", true);
+        bytes32 typed =
+            _label(alice, EfsTopics.wordPageId(_topicTypes().word, "stalls"), "und", "The Stalls");
+        vm.expectRevert(
+            abi.encodeWithSelector(E_EFS_TOO_LONG.selector, typed, uint256(10), uint256(6))
+        );
+        _name(stalls, _langs("en"), _ab(), 6);
+        (got, s, l, a) = _name(stalls, _langs("en"), _ab(), 10);
+        assertEq(string(got), "The Stalls");
+        assertEq(s, TYPED);
+        assertEq(l, 1);
+        assertEq(a, A);
     }
 
     /// A read that cannot be made is a revert, never "no name": no authors, no Type ids, a ledger that is not there.
