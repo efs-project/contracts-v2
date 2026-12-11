@@ -4223,6 +4223,17 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   by the ledger's own record; the genesis call by the first block in which the ledger proxy holds code), a
   transaction a lagging node had called unknown is asked for its receipt again, and if a block still cannot be
   told the manifest is not written (`MANIFEST`; run again with `--resume` once the node has caught up).
+- **The node guard** ([docs/design/node-guard.md](../docs/design/node-guard.md)). Some nodes answer "nothing is
+  there" with no error for a block they do not hold, and an endpoint may put a node that is behind in front of the
+  tool. So no empty answer is believed by itself. Before a send, every read at the head travels in one batch behind
+  `eth_blockNumber`, and a head below the highest block this run holds a receipt from is not believed: asked again
+  five times, then `NODE_BEHIND`, with the step named and nothing sent on the answer. The genesis block of a lost
+  journal counts only when the block before it shows the factory's code and none at the ledger proxy's address (in
+  one batch, and again as one `eth_call` of the factory) and the block itself holds the proxy's `Upgraded` event
+  (`eth_getLogs`, which the endpoint must serve); otherwise `MANIFEST`. The verify checks are all made at one block
+  number, each read in one batch with the factory's code at that block: `NODE_LACKS_BLOCK` when the node does not
+  show it (no check is passed), `REORG` when the block's hash changed before the checks ended. After any of these,
+  run again with `--resume`: nothing is sent twice.
 - **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
   used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
   say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
@@ -4238,7 +4249,7 @@ check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure; with `--js
 `{"ok": false, "error": {"code", "message", "exitCode", "details"}}`. Codes: `LIVE_NETWORK`, `BAD_KEY`, `PUBLIC_KEY`, `OWNER`,
 `BAD_OPTION`, `CHAIN_ID`, `FACTORY_MISSING`, `FACTORY_CODE`, `FACTORY_REGISTRY`, `ARTIFACTS`, `FUNDS`, `WEAK_ESTIMATE`, `STATE_GAS_UNKNOWN`,
 `GAS_CAP`, `ESTIMATE`, `ESTIMATE_CAP`, `ESTIMATE_PROBE`, `CALL_CAP`, `PROOF_STEP`, `REFUSED`, `NONCE_USED`, `REVERTED`, `NODE_UNREACHABLE`, `NOT_MINED`, `BASE_FEE_MOVED`,
-`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`.
+`PENDING`, `LOCKED`, `JOURNAL_EXISTS`, `JOURNAL_MISMATCH`, `MANIFEST`, `VERIFY_FAILED`, `NODE_BEHIND`, `NODE_LACKS_BLOCK`, `REORG`.
 
 **Fee schedules.** `--fee-schedule` is recorded as given. `prague` and `amsterdam` are the release's own schedules:
 an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ floorSchedule })`). `shanghai` has
