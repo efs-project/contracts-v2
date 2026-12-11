@@ -69,7 +69,10 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 **The fold pin (2026-12-11; items 113 to 116).** A data, vectors, tools and docs pin on top of the emoji release
 below. **Nothing on chain changes**: no byte under `src/` moved, so every Type id, address, artifact, plan and
 target digest is the emoji release's. `release/release.json` changes only in the two vector hashes (and its
-provenance). A consumer takes `test/vectors/fold.json`, `test/vectors/emoji.json` and `release/release.json`. What
+provenance), but the release digest is the hash of that file, so it moves, and with it the files that name it: the
+two sample deployments (`release/<t>/efs-deployment.json`), `gas/report.json` and the two reference tables
+(`deploy/gas-shanghai.json`, `deploy/gas-amsterdam.json`), all made again on this release: every step of both
+tables used the same gas as before (121,639,862 and 724,633,615 in all). A consumer re-vendors `release/`, `deploy/`, `gas/` and `test/vectors/` together, as always. What
 changes:
 
 - **The fold removes where it refused** (item 113; [../docs/design/emoji-ids.md](../docs/design/emoji-ids.md) §3).
