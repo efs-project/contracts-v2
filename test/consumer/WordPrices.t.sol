@@ -13,17 +13,21 @@ import {Action} from "../../src/interfaces/Actions.sol";
 ///         limit; three ordinary words outside ASCII; and the two dearest shapes the rule admits at 255 bytes.
 ///         No figure is asserted: the suite prints them, for both targets, and asserts only that each word is one.
 contract WordPricesTest is PricesBase {
+    Touch internal touch;
+
     function setUp() public override {
         super.setUp();
+        touch = new Touch();
         (Action[] memory a, bytes[] memory b,) =
             EfsTopics.registerWord(_topicTypes(), "hello-alice");
         _execAs(alice, a, b);
     }
 
-    /// One registration, measured, then undone. Undone because a forge test is one transaction: a slot written
-    /// earlier in it is cheaper to write again (the kernel's counters and list heads, about 47,000 gas over one
-    /// registration), so only the first write of a test pays what a transaction of its own pays. Each figure here
-    /// is that first write.
+    /// One registration, measured, then undone, so that every word is measured from the same state: Alice's
+    /// second publication. Where a publication falls in its author's history moves its price (in the first run of
+    /// this suite the second registration of a test cost about 47,000 less than the first: the lists it is filed
+    /// in open a new slot on some entries and not on others), which would otherwise hide the few thousand gas
+    /// that separate one word from another.
     function _register(bytes memory word) internal returns (uint256 g) {
         (Action[] memory a, bytes[] memory b, bytes32 page) =
             EfsTopics.registerWord(_topicTypes(), word);
@@ -39,6 +43,16 @@ contract WordPricesTest is PricesBase {
         for (uint256 i; i < n; ++i) {
             w = bytes.concat(w, unit);
         }
+    }
+
+    /// What a figure of these suites includes, measured the way `PricesBase._gas` measures: a call that does
+    /// nothing. Under forge's isolate mode (on in this repository's profiles) a state-changing call from a test is a
+    /// transaction of its own, and the caller is charged that transaction's gas.
+    function test_what_a_figure_includes() public {
+        uint256 g = gasleft();
+        touch.touch();
+        g -= gasleft();
+        console2.log("a call that does nothing, measured as the prices are", g);
     }
 
     function test_ascii_words() public {
@@ -69,4 +83,8 @@ contract WordPricesTest is PricesBase {
         assertEq(w.length, 255);
         console2.log("a letter and 126 combining marks", _register(w));
     }
+}
+
+contract Touch {
+    function touch() external {}
 }
