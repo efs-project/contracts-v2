@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {FilesName} from "./FilesNameRule.sol";
+import {TopicNfc} from "./TopicNfc.sol";
 import {TopicTables} from "./TopicTables.sol";
 
 /// A Topics-profile rule refused the record; `code` is listed on `TopicProfile.wordRefusal` (1-4, 6, 7 and 9; 5 is
@@ -16,16 +17,17 @@ error E_TOPIC_REFUSED(uint8 code); // none
 ///         `tools/unicode-tables.mjs`); the rules (`TopicWordRule`, `TextRule`) call the grammars.
 ///
 ///         Nothing is normalized: the chain never changes a byte. Folding (lower case in every script, the
-///         compatibility forms, NFC) is what a writer does before it sends a word. The chain refuses, code point by
-///         code point, everything a folded word can never contain: every code point Unicode 18.0 assigns that
-///         folding would change (a capital of any cased script, a full-width or other compatibility form), every
-///         control, format, invisible, private-use and noncharacter code point, and every other assigned code point
-///         that is not a letter, a mark, a number or an emoji (punctuation, symbols, spaces; the rules and the 93
-///         exceptions are `tools/unicode/README.md`). So a writer that skips the fold is refused, whoever it is,
-///         and two spellings that fold alike are never both words. A code point Unicode 18.0 does not assign is admitted (James, 2026-12-10:
-///         "Definitely admit as it would be really cruel to people or agents 50 years from now using new languages
-///         that can't be used in EFS"): a later script or emoji becomes a word with no change to the chain, and the
-///         cost is that the chain cannot refuse a capital letter Unicode adds after 18.0.
+///         compatibility forms, NFC) is what a writer does before it sends a word. The chain refuses a word that is not
+///         its own NFC (`TopicNfc`), and refuses, code point by code point, everything a folded word can never contain:
+///         every code point Unicode 18.0 assigns that folding would change (a capital of any cased script, a full-width
+///         or other compatibility form), every control, format, invisible, private-use and noncharacter code point, and
+///         every other assigned code point that is not a letter, a mark, a number or an emoji (punctuation, symbols,
+///         spaces; the rules and the 93 exceptions are `tools/unicode/README.md`). So a writer that skips the fold is
+///         refused, whoever it is, and two spellings that fold alike are never both words. A code point Unicode 18.0
+///         does not assign is admitted (James, 2026-12-10: "Definitely admit as it would be really cruel to people or
+///         agents 50 years from now using new languages that can't be used in EFS"): a later script or emoji becomes a
+///         word with no change to the chain, and the cost is that the chain cannot refuse a capital letter Unicode adds
+///         after 18.0.
 /// @dev Internal only; no storage, no immutables (the profile immutables gate, `tools/checks.mjs`). Pure over
 ///      calldata: one byte at a time on the ASCII path (one bitmap test), one calldata word per multi-byte scalar
 ///      (`FilesName.scalar`, the strict decoder `files-name/3` ships, unchanged since `files-name/2`: no overlong
@@ -57,25 +59,28 @@ library TopicProfile {
         return _refused(TopicTables.REFUSED_TEXT, s);
     }
 
-    /// The `topic-word/1` grammar. Returns 0 when `w` is admitted, else the first refusal in this order: 1 empty
-    /// or longer than 255 bytes; then, scanning in order, whichever comes first of 2 malformed UTF-8 (an overlong
-    /// form, a surrogate U+D800..U+DFFF, a value above U+10FFFF, a stray continuation byte or a truncated sequence),
-    /// 3 an ASCII byte outside the 39 of `WORD_ASCII_OK` (`a`-`z`, `0`-`9`, `-`, `_`, `.`; so `A`-`Z`, space, a
-    /// control, `/`, `\`, `~` and all other punctuation) and 7 a scalar of `TopicTables.REFUSED_WORD` (so no Unicode
-    /// whitespace at all: ASCII whitespace is code 3, the rest code 7);
-    /// then 4 the word ends with `.` (link trimming: an auto-linker drops a full stop after a pasted link; the tag
-    /// design session's proposal, not a ruling; it also refuses `.` and `..`, the dot-segments a URL resolver
-    /// removes); then 9 the word starts with `-` (it keeps `-word` free to mean "not" in EFS link syntax; the tag
-    /// design session's default applied by the integration owner, not the founder's words; a `-` elsewhere is
-    /// admitted); then 6 it is `0x` followed by exactly 40 characters of `0-9a-f` (it would read as an address: an
-    /// address is a tag's target or a home, never a word). Code 5 (once "starts with `~`") is unused and never
-    /// reused: a `~` is a code 3 refusal wherever it stands. Code 8 is `TopicWordRule`'s (refs present), so the new
-    /// shape rule is 9. Rules 4, 9 and 6 apply to every word, not only the first of a path, because every word has a
+    /// The `topic-word/1` grammar. Returns 0 when `w` is admitted, else the first refusal in this order: 1 empty or
+    /// longer than 255 bytes; then, scanning in order, whichever comes first of 2 malformed UTF-8 (an overlong form, a
+    /// surrogate U+D800..U+DFFF, a value above U+10FFFF, a stray continuation byte or a truncated sequence), 3 an ASCII
+    /// byte outside the 39 of `WORD_ASCII_OK` (`a`-`z`, `0`-`9`, `-`, `_`, `.`; so `A`-`Z`, space, a control, `/`, `\`,
+    /// `~` and all other punctuation) and 7 a scalar of `TopicTables.REFUSED_WORD` (so no Unicode whitespace at all:
+    /// ASCII whitespace is code 3, the rest code 7); then 14 the word is not in Unicode Normalization Form C
+    /// (`TopicNfc.isNfc`: marks out of canonical order, or a sequence that has a composed form, as `e` followed by
+    /// U+0301; a word of ASCII only is always in NFC and is not checked); then 4 the word ends with `.` (link trimming:
+    /// an auto-linker drops a full stop after a pasted link; the tag design session's proposal, not a ruling; it also
+    /// refuses `.` and `..`, the dot-segments a URL resolver removes); then 9 the word starts with `-` (it keeps
+    /// `-word` free to mean "not" in EFS link syntax; the tag design session's default applied by the integration
+    /// owner, not the founder's words; a `-` elsewhere is admitted); then 6 it is `0x` followed by exactly 40
+    /// characters of `0-9a-f` (it would read as an address: an address is a tag's target or a home, never a word). Code
+    /// 5 (once "starts with `~`") is unused and never reused: a `~` is a code 3 refusal wherever it stands. Code 8 is
+    /// `TopicWordRule`'s (refs present), so the new shape rule is 9; codes 10 to 13 are `TopicRule`'s, so the normal
+    /// form is 14. Rules 4, 9 and 6 apply to every word, not only the first of a path, because every word has a
     /// root-level page.
     function wordRefusal(bytes calldata w) internal pure returns (uint256) {
         uint256 n = w.length;
         if (n == 0 || n > WORD_MAX) return 1;
         bytes memory table; // loaded at the first non-ASCII scalar
+        bool wide; // a non-ASCII scalar was seen
         uint256 i;
         while (i < n) {
             uint256 b;
@@ -90,13 +95,17 @@ library TopicProfile {
             } else {
                 (uint32 s, uint256 width) = FilesName.scalar(w, i, n);
                 if (width == 0) return 2;
-                if (table.length == 0) table = TopicTables.REFUSED_WORD;
+                if (!wide) {
+                    table = TopicTables.REFUSED_WORD;
+                    wide = true;
+                }
                 if (_refused(table, s)) return 7;
                 unchecked {
                     i += width;
                 }
             }
         }
+        if (wide && !TopicNfc.isNfc(w)) return 14;
         return _shape(w, n);
     }
 
