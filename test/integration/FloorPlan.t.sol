@@ -846,6 +846,164 @@ contract FloorPlanTest is FloorBase {
         _movesIntoRemoved("movesIntoRemovedNamesNoName", 2, 33, false);
     }
 
+    // ---- folder marks (docs/design/folder-marks.md; tools/gas-plan.mjs shapes `mark…`) -----------------------------
+    // A mark is BIND(CHILD_MARK, parent, role = child → child). The floor has no row of its own for it: the kernel
+    // prices it by the three class rows every purpose shares (a first statement, a re-bind, a later statement), and
+    // the HEAD surcharge does not apply. These shapes show that the class rows cover what the index spends on a mark,
+    // and that a publication of marks is admitted with the gas the rule plans.
+
+    /// 65 top-level places `_word(i)`, registered: children of the root.
+    function _places() internal returns (bytes32[] memory id) {
+        id = new bytes32[](65);
+        Action[] memory a = new Action[](65);
+        bytes[] memory b = new bytes[](65);
+        for (uint256 i; i < 65; ++i) {
+            (Action[] memory x, bytes[] memory y, bytes32 page) =
+                EfsTopics.registerWord(tt, _word(i));
+            (a[i], b[i], id[i]) = (x[0], y[0], page);
+        }
+        _sendSliced(address(this), a, b, 32);
+    }
+
+    /// 65 children of `topic` (the path records `[topic, the page of _word(i)]`), registered with their word pages.
+    function _children() internal returns (bytes32[] memory id) {
+        _places();
+        id = new bytes32[](65);
+        Action[] memory a = new Action[](65);
+        bytes[] memory b = new bytes[](65);
+        for (uint256 i; i < 65; ++i) {
+            (Action[] memory x, bytes[] memory y, bytes32 child) =
+                EfsTopics.registerChild(tt, topic, _word(i), false);
+            (a[i], b[i], id[i]) = (x[0], y[0], child);
+        }
+        _sendSliced(address(this), a, b, 32);
+    }
+
+    /// One statement about each of the first `n` of `child` at `parent`, expecting revision `expected`: `which` 0 a
+    /// mark, 1 a pinned mark, 2 "not this", 3 a release.
+    function _marks(bytes32 parent, bytes32[] memory child, uint256 n, uint8 which, uint64 expected)
+        internal
+        pure
+        returns (Action[] memory a)
+    {
+        a = new Action[](n);
+        for (uint256 i; i < n; ++i) {
+            if (which == 0) a[i] = EfsTopics.mark(parent, child[i], expected, 0);
+            else if (which == 1) a[i] = EfsTopics.mark(parent, child[i], expected, EfsTopics.PINNED);
+            else if (which == 2) a[i] = EfsTopics.denyMark(parent, child[i], expected, 0);
+            else a[i] = EfsTopics.releaseMark(parent, child[i], expected);
+        }
+    }
+
+    function _proveMarks(string memory shape, Action[] memory all) internal returns (Spend memory) {
+        uint256 k = _k(shape);
+        Action[] memory more = _more(all, k, 1);
+        return _prove(shape, _prefix(all, k), _bodies(k), more, _bodies(more.length));
+    }
+
+    // First statements. `FilesFinalValidator` judges a mark's parent and child in the final phase (one record read
+    // under the root, three under a topic), which the per-bind final reserve does not cover under a topic: on
+    // prague the reserve is 0.50 to 0.59 of the final phase at the planned batch and 0.82 for one mark alone (1.04
+    // under the root). As for a create-file recipe and a folder re-bind (design §10.4), only the prefix quote is
+    // asserted, and the planner's E pays the final phase. The prefix floor covers the callbacks in every shape; the
+    // walk is the closest (prague 1.027): each of its marks opens six slots in the index's stores (both lists at its
+    // parent are new) against the 5.5 the first-statement row quotes, and the row's rewrites and compute cover the
+    // rest.
+
+    /// k first marks of top-level places, nobody having marked anything at the root.
+    function test_plan_mark_firsts_root() public {
+        bytes32[] memory id = _places();
+        _covers(_proveMarks("markFirstsRoot", _marks(EfsTopics.ROOT, id, 65, 0, 0)), false);
+    }
+
+    /// k first marks of children of the one-word topic, nobody having marked anything there.
+    function test_plan_mark_firsts_topic() public {
+        bytes32[] memory id = _children();
+        _covers(_proveMarks("markFirstsTopic", _marks(topic, id, 65, 0, 0)), false);
+    }
+
+    /// One first mark alone (the vectors fix this shape at k = 1).
+    function test_plan_mark_first_one() public {
+        bytes32[] memory id = _children();
+        assertEq(_k("markFirstOne"), 1, "fixed at one mark");
+        _covers(_proveMarks("markFirstOne", _marks(topic, id, 65, 0, 0)), false);
+    }
+
+    /// The walk of one new path: the first mark of each of its k levels, the top level's under the root.
+    function test_plan_mark_walk() public {
+        bytes[] memory w = new bytes[](65);
+        for (uint256 i; i < 65; ++i) {
+            w[i] = _word(i);
+        }
+        (Action[] memory ra, bytes[] memory rb,) = EfsTopics.registerPath(tt, w);
+        _sendSliced(address(this), ra, rb, 32);
+        Action[] memory all = new Action[](65);
+        bytes32 parent = EfsTopics.ROOT;
+        for (uint256 i; i < 65; ++i) {
+            bytes32 page = EfsTopics.wordPageId(tt.word, w[i]);
+            bytes32 child = i == 0 ? page : EfsTopics.childId(tt.topic, parent, page);
+            all[i] = EfsTopics.mark(parent, child, 0, 0);
+            parent = child;
+        }
+        _covers(_proveMarks("markWalk", all), false);
+    }
+
+    /// A second author's k first marks of children another author marked (the positions exist; the other author
+    /// marked 64 children first: tools/gas-plan.mjs OTHER_FIRST_MARKS).
+    function test_plan_mark_firsts_second_author() public {
+        bytes32[] memory id = _children();
+        _sendSliced(OTHER, _marks(topic, id, 64, 0, 0), _bodies(64), 16);
+        _covers(_proveMarks("markFirstsSecondAuthor", _marks(topic, id, 65, 0, 0)), false);
+    }
+
+    /// k first "not this" statements about children nobody has stated.
+    function test_plan_mark_lone_noes() public {
+        bytes32[] memory id = _children();
+        _covers(_proveMarks("markLoneNoes", _marks(topic, id, 65, 2, 0)), false);
+    }
+
+    /// k hides: first "not this" statements about children another author marked.
+    function test_plan_mark_hides() public {
+        bytes32[] memory id = _children();
+        _sendSliced(OTHER, _marks(topic, id, 64, 0, 0), _bodies(64), 16);
+        _covers(_proveMarks("markHides", _marks(topic, id, 65, 2, 0)), false);
+    }
+
+    /// Later statements on the author's marks of the topic's children: the first statements (marks, or with
+    /// `noes` lone "not this" statements) and, with `masked`, their masks are written first; then `which`
+    /// (`_marks`) expecting the revision that leaves.
+    function _markLater(string memory shape, bool noes, bool masked, uint8 which)
+        internal
+        returns (Spend memory)
+    {
+        uint256 k = _k(shape);
+        uint256 n = k + 1 > 64 ? 64 : k + 1;
+        bytes32[] memory id = _children();
+        _send(address(this), _marks(topic, id, n, noes ? 2 : 0, 0), _bodies(n));
+        if (masked) _send(address(this), _marks(topic, id, n, 2, 1), _bodies(n));
+        return _proveMarks(shape, _marks(topic, id, 65, which, masked ? 2 : 1));
+    }
+
+    function test_plan_mark_masks() public {
+        _covers(_markLater("markMasks", false, false, 2), true);
+    }
+
+    function test_plan_mark_releases() public {
+        _covers(_markLater("markReleases", false, false, 3), true);
+    }
+
+    function test_plan_mark_restores() public {
+        _covers(_markLater("markRestores", false, true, 0), true);
+    }
+
+    function test_plan_mark_number_changes() public {
+        _covers(_markLater("markNumberChanges", false, false, 1), true);
+    }
+
+    function test_plan_mark_yeses_after_lone_noes() public {
+        _covers(_markLater("markYesesAfterLoneNoes", true, false, 0), true);
+    }
+
     // ---- guarded publications (design §5.1; gas/model.json profiles.<schedule>.guard) -----------------------------
     // Each guarded shape is built from the same state as its unguarded twin, and its guard names the heads the
     // vectors' `guard` describes, with expected heads as stored now (head-snapshot profile 2).

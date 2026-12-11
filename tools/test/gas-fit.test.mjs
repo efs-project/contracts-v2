@@ -8,13 +8,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { allGasOverBoundPercent, median, overBound, targetDeltaOf } from "../gas-fit.mjs";
+import { GAS_MODEL_SCHEMA } from "../gas-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
 const committed = () => JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
 
 test("fixed is the implied fixed cost of the pair fit.fixedFrom names (CREATE's), on every schedule", () => {
   const model = committed();
-  assert.equal(model.schema, "efs-gas-model/3");
+  assert.equal(model.schema, GAS_MODEL_SCHEMA);
   for (const [s, p] of Object.entries(model.profiles)) {
     assert.equal(p.fit.fixedFrom, "create", `${s}: fixed is CREATE's`);
     assert.equal(p.fit.fixedAnchors, undefined, `${s}: the anchor list of efs-gas-model/1 is gone`);
@@ -40,11 +41,22 @@ test("the shared first-use terms are the class medians of fit.sharedByPair: I, P
   }
 });
 
-test("every cross row of fit.sharedByPair is within 50 gas of its class median, on every schedule", () => {
-  // measured on the committed model: at most 34 gas on prague (indexed: pub root f0 + bind head fresh, 8,432 against
-  // 8,466) and 38.5 on amsterdam (publish: pub root f0 + pub directory, 38,814 against 38,852.5); one figure per class is
-  // a fair summary only while its rows agree, so a row that drifts past this fails here rather than moving the median
-  const SPREAD = 50;
+test("every cross row of fit.sharedByPair is within its class median by the largest spread measured plus three calldata bytes, on every schedule", () => {
+  // One figure per class is a fair summary only while its rows agree, so a row that drifts fails here rather than moving
+  // the median. Two things separate a row from its median. STRUCTURE: the rows are different pairs of kinds and do not
+  // share exactly the same state; the largest spread measured is 38.5 gas (prague/amsterdam publish: pub root f0 + pub
+  // directory, 38,814 against 38,852.5), 34 on prague/prague. CALLDATA: a cross row is a sum over five measured
+  // publications, each a transaction whose calldata holds 32-byte ids (records, Types, salts, the execution set), and
+  // a byte of calldata costs 4 gas when zero and 16 otherwise, so whenever an id changes (a Type renamed, a rule's code
+  // changed, a row's setup moved) a row moves by 12 gas a byte that turns. Measured against the committed model: three
+  // later regenerations of prague/prague and one of the other two pairs, where every move of every cross row was 0, 12
+  // or 24 gas one way or the other, never anything else; a row
+  // moved two bytes while its class median moved one the other way (that same amsterdam row, 38.5 to 50.5 from the
+  // median, when the names line changed the Type ids). So the bound is the structure plus three bytes; a row past it has
+  // drifted for a reason that is not calldata.
+  const STRUCTURE = 40;
+  const CALLDATA_BYTE = 16 - 4;
+  const SPREAD = STRUCTURE + 3 * CALLDATA_BYTE;
   const model = committed();
   for (const [s, p] of Object.entries(model.profiles)) {
     for (const [cls, rows] of Object.entries(p.fit.sharedByPair)) {

@@ -47,7 +47,7 @@ import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
 import { FOLD_DATA, NFC_VECTORS, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
-import { firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
+import { GAS_MODEL_SCHEMA, firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
 import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
 import { SAME_CODE_UNITS, canonical, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
 import { chainNames, loadChain } from "./chains.mjs";
@@ -432,7 +432,7 @@ assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? 
 // smallest of the gas budget and the two Realm limits, for a few named shapes, per fee schedule.
 const MODEL = "gas/model.json";
 const model = JSON.parse(src(MODEL));
-assert.equal(model.schema, "efs-gas-model/3", `${MODEL}: run \`pnpm run gas:model\` (efs-gas-model/3 keys every per-pair figure "<target>/<schedule>")`);
+assert.equal(model.schema, GAS_MODEL_SCHEMA, `${MODEL}: run \`pnpm run gas:model\` (${GAS_MODEL_SCHEMA} keys every per-pair figure "<target>/<schedule>")`);
 const HEADROOM_PERCENT = model.planning.headroomPercent; // intrinsic gas, calldata and the model's own error
 for (const k of ["maxActions", "maxBindsPerPublication", "maxBodyBytesPerPublication"]) assert.equal(model.planning.limits[k], plan.limits[k], `${MODEL}: planning.limits.${k} differs from the plan's limits`);
 assert.ok(model.profiles["prague/prague"], `${MODEL}: no prague/prague profile; run \`pnpm run gas:model\``);
@@ -505,7 +505,8 @@ const gasModel = {
     }];
   })),
   planning: model.planning,
-  tagLists: model.tagLists,
+  lists: model.lists,
+  wordRule: model.wordRule,
   targetDelta: model.targetDelta,
   // the topic readers' call bounds (gas/model.json `reads`; the terms and rows stay in the model), keyed by pair
   reads: { callGasCap: model.reads.callGasCap, marginPercent: model.reads.marginPercent, recommended: Object.fromEntries(Object.entries(model.reads.schedules).map(([k, v]) => [k, v.recommended])) },

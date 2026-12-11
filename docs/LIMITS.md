@@ -143,7 +143,8 @@ All in `gas/model.json` or `release/release.json`. The contracts never read them
 | `txGasCap` 16,777,216 (2^24) | `gas/model.json planning` | EIP-7825 chain rule; "gas limits" below it come from the chain, not EFS. |
 | `shortTierMaxEntries` 48 | `gas/model.json laterLists` | Pricing tier. Reason in `BitmapStore.sol:14`: the live-scope family keeps its first 48 bits in the head word. Layout, not a refusal. |
 | `claimEntries` 1,024 | `gas/model.json laterLists` | The measurement point; above it "outside what the stated maxima cover". |
-| `tagLists.priceAsNew` 1 / multiple of 5 | `gas/model.json` | Five 48-bit entries per posting word (`PostingStore.sol:11,181,211`). Layout. |
+| `lists.posting`: new at 0 entries, a word opens at 1 and at every multiple of 5 | `gas/model.json` | Five 48-bit entries per posting word, the first entry in the head word (`PostingStore.sol:11,181,211`). Layout. Every posting list: a place's shared list, a roll-up, a record list. |
+| `lists.own`: new at 0 entries, a word opens at 1, 6, 11, ... | `gas/model.json` | An author's own list at a place keeps its first entry in the head and five per word after (`BitmapStore.sol:94`). Layout. First TAG, FOLDER and folder-mark statements. |
 | `reads.callGasCap` 10,000,000; `marginPercent` 10; `maxRows` 150; `limitEntries` 245; `pageTimesLens` 768, 416, 688, 408 | `gas/model.json reads` | Recommended read-call sizes. |
 | `maxParts`, SDK chunk counts, 1 MiB planner ceiling | Not in this repo (grep) | SDK only. |
 | Limits profile (`release/release.json:2611`, `profiles.limits`; genesis values `tools/deploy-plan.mjs:207-212`) | Release data | The RL values above, copied. |

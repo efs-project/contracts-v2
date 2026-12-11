@@ -82,7 +82,9 @@ Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks
 [docs/design/folder-marks.md](../docs/design/folder-marks.md)): the working `CHILD_MARK` purpose word and the root's id,
 the number values, the ids and keys of sample marks (a root child, `/humanode/projects/`, every level of `/a/b/c/d/`), the
 walk on a first save as planner actions, the reader's child check on children and non-children, and which gas-model row
-prices each mark statement. Computed in JS (viem)
+prices each mark statement (`pricing`: the PROPERTY rows, from before the gas model had rows for marks; the model's own
+`bindMark…`, `unbindMark…`, `releaseMark…` and `restoreMark…` rows replace that table once `gas/model.json` carries them:
+[RELEASE.md](RELEASE.md) "Folder marks"). Computed in JS (viem)
 from the Type ids in `test/vectors/topics.json`, so it needs no build. **Not part of the release**: `tools/release.mjs`
 neither writes nor hashes it, and the two constants are proposals until a release names them. `node
 tools/folder-mark-vectors.mjs` writes the file and `--check` compares it; `tools/test/folder-mark-vectors.test.mjs` does
@@ -159,8 +161,16 @@ model's `planning.txGasCapBySchedule[pair].cap`:
 `quote`, `check`, `largest`), the first-use terms of a publication (`firstUse`, `firstClass`) and the list-search
 probes of a short-tier later statement (`laterProbes`), the history-word correction of a later statement that carries
 `revisionBefore` (`historyWordAdds`, symmetric, from `laterRows`), the deepest path one first TAG statement is
-planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the thirty-five shapes
-`test/integration/FloorPlan.t.sol` proves. `pnpm release` writes `test/vectors/floor-plan.json`
+planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the forty-seven shapes
+`test/integration/FloorPlan.t.sol` proves, twelve of them folder marks (`mark…`: first marks under the root and under
+a topic, one mark alone, the walk of a path, a second author's first marks, first "not this" statements and hides,
+and masks, releases, restores, pins and marks after a lone "not this" at one parent). A folder mark's rows say `Mark`
+in their constants key (`bindMarkFreshTopic`, `unbindMark`, ...; `purposeOf` reads the purpose word from it), a first
+TAG, FOLDER or folder-mark statement adds the list terms of its two lists at the place (`firstListsOf`: `lists.ownNew`
+or `ownOpen`, `lists.postingNew` or `postingOpen`, from the model's `lists`; an action's `lists`), every record the
+terms of its record lists (`withRecordLists`), a topic word the terms of its bytes (`wordOf`, `wordRuleCost`), and the
+floor quotes a mark by the three class rows
+every purpose shares. `pnpm release` writes `test/vectors/floor-plan.json`
 (`efs/vectors/floor-plan/2`) from it (`planVectors`): every per-pair figure (`schedules`, `caps`, `deepestPaths`,
 `txGasCap`) is keyed `"<target>/<schedule>"`; shanghai/shanghai has no cap of its own (`cap: null`) and is planned at
 each of `planning.txGasCapBySchedule["shanghai/shanghai"].plannedAt`; `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.
@@ -319,7 +329,7 @@ any `idCode` unit's runtime or creation code differs (it names the unit, the two
 `tools/test/release-shared.test.mjs` doctors one byte of a runtime and of a creation code, and one shared field per
 test, and checks that every name of `compat/id-code.json` is in the committed `shared.idCode`.
 
-`gas/model.json` is `efs-gas-model/3`: `profiles` keyed by pair, `reads.recommended` by pair,
+`gas/model.json` is `efs-gas-model/4` (the name is written once, `GAS_MODEL_SCHEMA` in `tools/gas-plan.mjs`): `profiles` keyed by pair, `reads.recommended` by pair,
 `planning.txGasCapBySchedule` by pair (`{cap, parameter, rule, plannedAt}`), `plannedAtCaps` for a pair without a
 cap of its own, and `targetDelta`: shanghai/shanghai minus prague/prague per row (`minGas`, `medianGas`, `maxGas`,
 the worst row), for the measured rows, the frame gas and the kernel frame gas.
@@ -336,7 +346,7 @@ For both targets, in this order. Each step reads what the one before wrote; none
    `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
    build --ast`.
 3. `pnpm layout`, `pnpm abi:snapshot` (unchanged unless the sources changed; the release refuses differing ABIs).
-4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/3`).
+4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/4`).
 5. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
    `deploy/<t>/plan.json` and the vectors, among them `test/vectors/floor-plan.json` (`efs/vectors/floor-plan/2`).
 6. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,

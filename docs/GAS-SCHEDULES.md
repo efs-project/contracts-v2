@@ -20,7 +20,7 @@ own per-transaction limit (the chain profile's `txGasCap`; `gas/model.json` `pla
 **Target and schedule are two things.** A build target (`prague`, `shanghai`) is what the bytes are compiled for; a
 schedule is how the chain prices them. Gas is measured per pair `"<target>/<schedule>"`, and three pairs are measured:
 `prague/prague` (reference `gas/report.json`), `prague/amsterdam` (`deploy/gas-amsterdam.json`) and
-`shanghai/shanghai` (`deploy/gas-shanghai.json`). Every per-pair figure in `gas/model.json` (`efs-gas-model/3`),
+`shanghai/shanghai` (`deploy/gas-shanghai.json`). Every per-pair figure in `gas/model.json` (`efs-gas-model/4`),
 `test/vectors/floor-plan.json` and the release is keyed by one of these three. Any other combination (the prague
 bytes on a Shanghai-priced chain, say) has no key: a deployment document records it with `pair: null` and a
 `pairNote`, and `tools/efs-deploy.mjs` refuses it off loopback. `gas/model.json` `targetDelta` states what the

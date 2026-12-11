@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FLOOR_LIMIT_FIELDS, GLAMSTERDAM_FLOOR, floorPrices, priceMismatches } from "../deploy-plan.mjs";
+import { GAS_MODEL_SCHEMA } from "../gas-plan.mjs";
 import { parsePair } from "../targets.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -32,7 +33,7 @@ test("every release document carries the WorkModel the index's ABI returns, fiel
   const rel = json("release/release.json");
   const model = json("gas/model.json");
   const dep = json("release/prague/efs-deployment.json");
-  if (rel.schema !== "efs-contracts-release/2" || model.schema !== "efs-gas-model/3") return t.skip(`release.json is ${rel.schema}, gas/model.json ${model.schema}: waits for regeneration`);
+  if (rel.schema !== "efs-contracts-release/2" || model.schema !== GAS_MODEL_SCHEMA) return t.skip(`release.json is ${rel.schema}, gas/model.json ${model.schema}: waits for regeneration`);
   const sources = {
     "deploy/prague/plan.json workModel": plan.workModel,
     "release/prague/efs-deployment.json index.workModel": dep.index.workModel,
