@@ -19,6 +19,15 @@ via_ir = true
 bytecode_hash = "none"
 cbor_metadata = true
 fuzz = { runs = 32 }
+# The three gas suites (test/integration/FloorSplit.t.sol, GasModel.t.sol, LoneNoGas.t.sol) are left out of a plain
+# `forge test`, on every profile (profiles inherit this key): they are about 94% of the suite's test time, and they
+# measure whole publications against the gas model and the index floor rather than judge behaviour. They run with
+# `pnpm test:gas` (tools/gas-suites.mjs: every contract this pattern leaves out, under the profile in
+# FOUNDRY_PROFILE): in CI on every push to main and on a pull request that can move a measured figure
+# (.github/workflows/check.yml, the `gas` jobs), and locally before a release is regenerated. A test setting only:
+# no build output changes. The tests that a floor refuses too little gas with its named error are not in these
+# suites (test/integration/IndexFloor.t.sol, FloorPlan.t.sol, FloorReconcile.t.sol) and run every time.
+no_match_contract = "FloorSplitTest|GasModelTest|LoneNoGasTest"
 # Golden vectors produced by independent tooling (tools/vectors.mjs) and read by the suites.
 fs_permissions = [{ access = "read", path = "./test/vectors" }, { access = "read", path = "./test/snapshots" }]
 
