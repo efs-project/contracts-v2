@@ -104,15 +104,16 @@ contract TopicVectorsTest is Test {
         assertGt(texts.length, 20);
     }
 
-    function test_the_refused_table_is_the_contracts() public view {
-        assertEq(vm.parseJsonBytes(json, ".refused.packed"), probe.refusedTable());
-        for (uint256 i; _has("refused.entries", i); ++i) {
-            uint256 lo = vm.parseJsonUint(json, _at("refused.entries", i, ".lo"));
-            uint256 hi = vm.parseJsonUint(json, _at("refused.entries", i, ".hi"));
-            uint256 cls = vm.parseJsonUint(json, _at("refused.entries", i, ".class"));
-            assertEq(probe.refusedClass(lo), cls);
-            assertEq(probe.refusedClass(hi), cls);
-        }
+    function test_the_refused_tables_are_the_contracts() public view {
+        bytes memory word = vm.parseJsonBytes(json, ".refused.word.packed");
+        bytes memory text = vm.parseJsonBytes(json, ".refused.text.packed");
+        assertEq(word, probe.wordTable());
+        assertEq(text, probe.textTable());
+        assertEq(keccak256(word), vm.parseJsonBytes32(json, ".refused.word.keccak256"));
+        assertEq(keccak256(text), vm.parseJsonBytes32(json, ".refused.text.keccak256"));
+        assertEq(word.length, vm.parseJsonUint(json, ".refused.word.bytes"));
+        assertEq(word.length, 6 * vm.parseJsonUint(json, ".refused.word.count"));
+        assertEq(text.length, 6 * vm.parseJsonUint(json, ".refused.text.count"));
     }
 
     function test_paths() public view {

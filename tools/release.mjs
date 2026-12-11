@@ -367,6 +367,15 @@ const vocabulary = src(RESULTS).match(/STATUS_VOCABULARY_ID = keccak256\("([^"]+
 assert.ok(vocabulary, `${RESULTS}: STATUS_VOCABULARY_ID not found`);
 const efsFiles = libraryConstants(FILES_LIB, "EfsFiles"), filesProfile = libraryConstants(FILES_PROFILE, "FilesProfile");
 const topicProfile = libraryConstants(TOPIC_PROFILE, "TopicProfile");
+/** The two refused code point tables of the Topics rules: generated (tools/unicode-tables.mjs), and the chain's copy
+ *  must be the generator's output byte for byte. The packed bytes are in test/vectors/topics.json. */
+function refusedTables() {
+  const generated = "tools/unicode/out/TopicTables.sol", chain = "src/profiles/TopicTables.sol";
+  assert.equal(src(chain), src(generated), `${chain} is not ${generated}: regenerate with node tools/unicode-tables.mjs and copy it`);
+  const t = JSON.parse(src("tools/unicode/out/tables.json"));
+  const brief = ({ count, bytes, probes, keccak256 }) => ({ count, bytes, probes, keccak256 });
+  return { unicode: t.unicode, format: t.format, word: brief(t.word), text: brief(t.text), source: chain, generator: "tools/unicode-tables.mjs" };
+}
 const constants = {
   note: "parsed from the sources in `from` at release time; the ids are keccak256 of the UTF-8 preimage. Value 0 of each enum is reserved and never returned.",
   from: [ACTIONS, RESULTS, FILES_LIB, FILES_PROFILE, TOPIC_PROFILE],
@@ -386,7 +395,7 @@ const constants = {
     // test/profiles/FilesLocatorVectors.t.sol holds to the rule's behaviour (that many bytes admitted, one more refused)
     locator: { maxLength: LOCATOR_MAX, spec: "docs/LARGE-FILES.md \"Carriers\"", vectors: "test/vectors/locators.json", convention: "efs/locators/1" },
   },
-  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refusedClasses: pick(topicProfile, "CLASS_"), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
+  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refused: refusedTables(), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
 for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 6]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
 assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
@@ -394,7 +403,8 @@ assert.deepEqual(constants.files.form, { INLINE: 0, CONTENT: 1 });
 assert.deepEqual(constants.files.contentCarrier, { INLINE: 0, REMOTE: 1, SPAN: 2 });
 assert.equal(constants.files.chunking.chunkPayload, 8160);
 assert.equal(constants.files.locator.maxLength, 2048);
-assert.deepEqual(constants.topics.refusedClasses, { C1: 1, BIDI: 2, INVISIBLE: 3, JOINER: 4, NONCHARACTER: 5, WHITESPACE: 6 });
+assert.equal(constants.topics.refused.word.bytes, 6 * constants.topics.refused.word.count);
+assert.equal(constants.topics.refused.text.bytes, 6 * constants.topics.refused.text.count);
 assert.equal(constants.topics.wordMax, 255);
 assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? constants.purposes.FOLDER.id, "Purpose.FOLDER != the validator unit's purpose filter");
 

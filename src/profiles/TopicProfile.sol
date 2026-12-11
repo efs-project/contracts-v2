@@ -19,9 +19,10 @@ error E_TOPIC_REFUSED(uint8 code); // none
 ///         compatibility forms, NFC) is what a writer does before it sends a word. The chain refuses, code point by
 ///         code point, everything a folded word can never contain: every code point Unicode 18.0 assigns that
 ///         folding would change (a capital of any cased script, a full-width or other compatibility form), every
-///         control, format, invisible, private-use and noncharacter code point, and every punctuation mark, symbol
-///         and space. So a writer that skips the fold is refused, whoever it is, and two spellings that fold alike
-///         are never both words. A code point Unicode 18.0 does not assign is admitted (James, 2026-12-10:
+///         control, format, invisible, private-use and noncharacter code point, and every other assigned code point
+///         that is not a letter, a mark, a number or an emoji (punctuation, symbols, spaces; the rules and the 93
+///         exceptions are `tools/unicode/README.md`). So a writer that skips the fold is refused, whoever it is,
+///         and two spellings that fold alike are never both words. A code point Unicode 18.0 does not assign is admitted (James, 2026-12-10:
 ///         "Definitely admit as it would be really cruel to people or agents 50 years from now using new languages
 ///         that can't be used in EFS"): a later script or emoji becomes a word with no change to the chain, and the
 ///         cost is that the chain cannot refuse a capital letter Unicode adds after 18.0.
