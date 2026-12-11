@@ -393,7 +393,7 @@ const constants = {
   },
   topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refusedClasses: pick(topicProfile, "CLASS_"), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
-for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 6]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
+for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 7]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
 assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
 assert.deepEqual(constants.files.form, { INLINE: 0, CONTENT: 1 });
 assert.deepEqual(constants.files.contentCarrier, { INLINE: 0, REMOTE: 1, SPAN: 2 });

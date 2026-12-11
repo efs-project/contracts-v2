@@ -323,6 +323,16 @@ failure: an empty folder that still shows hides nothing.
   own at any place and at any time, because it releases only "the author has no data here and their mark here is
   yes with strength 0". The repair of a half-finished cascade is therefore not a second rule, and any client may
   run it for any empty folder nobody pinned.
+- **The one exception: a save sent in parts.** A save that does not fit one publication sends its marks first and
+  its data last (7.2 step 6). Between the two, the marks stand over folders that hold nothing yet. A step of the
+  cascade run then (by the same author's other client, or by a repair) releases them, and the data lands in a
+  folder that does not show. So the part that carries the data must not rely on marks it read earlier. It does one
+  of two things: reads them again and adds what is missing (the walk of 7.2, which returns nothing when all are
+  there), or states the marks again expecting the revisions the first part left, so that a release in between
+  makes the kernel refuse the part (`E_CAS`) and the writer plans it again. A contract does the same with
+  `EfsFolders.walk` in the transaction that sends the data.
+- At a home or in a folder made by name there is no mark to tidy. The step returns nothing there and reports no
+  place to continue from, so a writer runs "remove, then cascade" the same way everywhere.
 - Nothing planned from an earlier read is ever sent later. What did not ride with the removal is computed again.
 
 Rules on the reads:
@@ -335,7 +345,7 @@ Rules on the reads:
 
 So an emptied folder nobody pinned stops showing for that author, level by level, and a pinned one stays.
 
-On chain this is `EfsFolders.cascade(realm, author, place, others, maxLevels)`: `others` is the publication's other
+On chain this is `EfsFolders.cascade(places, author, place, others, maxLevels)`: `others` is the publication's other
 actions, the library does the count, and `next` is the place a later step starts from (0 when the cascade ended by
 its own rule). The SDK's plans carry the same step, and its repair is the same step from a fresh read.
 
@@ -358,6 +368,12 @@ Two different acts. The client names them differently.
   person's own act. Then run the cascade from parent(X). It may take several publications. Because X's own mark
   goes last, a run that stops halfway leaves X shown with what remains, never data inside a folder that no longer
   shows.
+- **X's own mark is not released while the author has data at X**, counting the publication's own actions (7.5).
+  A writer that asks for it gets a refusal, not a release: on chain `EfsFolders.removeOwnMark` reverts
+  `E_FOLDERS_HAS_DATA`. To put a full folder out of sight, hide it.
+- A list of any length is paged, never refused for its length: `EfsFolders.releaseMine` returns what one call
+  read, whether there is more, and where to go on. A continuation is refused once the list has changed, so the
+  list is read to its end before the releases are sent.
 - Neither touches another author's statements.
 
 ### 7.7 Order inside a publication

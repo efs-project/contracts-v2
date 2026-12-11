@@ -3,14 +3,16 @@ pragma solidity 0.8.37;
 
 import {OnchainFoldersBase} from "./OnchainFolders.t.sol";
 import {Action, ActionKind, Place, Purpose} from "../../src/interfaces/Actions.sol";
+import {E_CAS} from "../../src/interfaces/Errors.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
-import {ILensReader, ITopicLookupReader, Page} from "../../src/interfaces/Readers.sol";
+import {Cursor, ILensReader, ITopicLookupReader, Page} from "../../src/interfaces/Readers.sol";
 import {Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {
+    E_FOLDERS_HAS_DATA,
+    E_FOLDERS_NOT_A_PLACE,
     E_FOLDERS_NOT_STATED,
     E_FOLDERS_READ,
-    E_FOLDERS_TOO_MANY,
     E_FOLDERS_UNKNOWN_STATE
 } from "../../src/lib/EfsFolders.sol";
 import {EfsRead} from "../../src/lib/EfsRead.sol";
@@ -26,7 +28,10 @@ import {Keys} from "../../src/lib/Keys.sol";
 ///             starts, and that step is the same function from a fresh read;
 ///           - a mark the publication itself states is left to the publication;
 ///           - unknown counts stop it; an unknown head state reverts;
-///           - Remove what is mine, its bounds and its reader refusals; the folder's own mark last.
+///           - Remove what is mine: a long list is more calls, never a revert; its reader refusals; the folder's
+///             own mark last, and never while the author's data is inside;
+///           - at a home or a folder made by name there is no mark to tidy: nothing, and no revert;
+///           - the count's cost for a large removal.
 contract FolderCascadeTest is OnchainFoldersBase {
     bytes32 internal constant FOLDER = Purpose.FOLDER;
 
@@ -335,22 +340,50 @@ contract FolderCascadeTest is OnchainFoldersBase {
 
     // ---- Remove what is mine ---------------------------------------------------------------------------------------
 
-    function test_remove_what_is_mine_pages_the_list_within_the_callers_bounds() public {
+    function test_remove_what_is_mine_pages_the_list_and_a_long_list_is_more_calls() public {
         (bytes32 a, bytes32 b) = _fileAt("a", "b");
         writer.save(b, "g", "data", MAX);
         writer.save(b, "h", "data", MAX);
         assertEq(writer.remove(b, "g", MAX), 0, "two files remain");
-        // three entries ever stated, two live. Pages of one entry, two pages allowed: too many
-        vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_TOO_MANY.selector, b, FOLDER));
-        writer.releaseMine(b, FOLDER, 1, 2);
-        // pages of two entries: the live ones are released, the released one is not stated again
-        assertEq(writer.releaseMine(b, FOLDER, 2, 4), 2, "f and h");
+        // three entries ever stated (f, g, h), two live. Read to the end first, one entry a call: no bound of the
+        // caller's is a revert, each call says whether there is more and where to go on
+        Cursor memory cursor;
+        Cursor memory afterFirst;
+        bool more = true;
+        uint256 calls;
+        uint256 found;
+        while (more) {
+            Action[] memory part;
+            (part, cursor, more) = writer.readMine(b, FOLDER, cursor, 1, 1);
+            if (calls == 0) {
+                assertEq(part.length, 1, "f");
+                assertTrue(more, "one entry read of three");
+                afterFirst = cursor;
+            }
+            found += part.length;
+            ++calls;
+        }
+        assertEq(found, 2, "f and h; g, released, is read and gives nothing");
+        assertGe(calls, 3);
+        // sent a part at a time instead: the first call's release is admitted...
+        assertEq(writer.releaseMine(b, FOLDER, 1, 1), 1, "f");
+        assertTrue(writer.more());
+        // ...and the cursor read before it is refused, never served from a list that moved
+        vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_READ.selector, Status.BASIS_STALE));
+        writer.readMine(b, FOLDER, afterFirst, 1, 1);
+        // starting again with the same small bound reads the released f again and finds nothing
+        assertEq(writer.releaseMine(b, FOLDER, 1, 1), 0);
+        assertTrue(writer.more(), "and says the list goes on");
+        // a call that reaches past what was released finds the rest
+        assertEq(writer.releaseMine(b, FOLDER, 2, 4), 1, "h");
+        assertFalse(writer.more());
         (bool known, uint256 live) = writer.liveAt(b);
         assertTrue(known);
         assertEq(live, 0);
         assertEq(_entryState(b, "f"), 3);
         assertEq(_entryState(b, "h"), 3);
         assertEq(writer.releaseMine(b, FOLDER, 2, 4), 0, "run again: nothing");
+        assertFalse(writer.more());
         // the folder's own mark goes last, whatever its number, and the cascade follows
         writer.newFolder(a, _w("b"), MAX); // pinned now
         assertEq(writer.removeOwnMark(b, MAX), 2, "its own mark although pinned, then /a");
@@ -362,6 +395,206 @@ contract FolderCascadeTest is OnchainFoldersBase {
             )
         );
         writer.removeOwnMark(b, MAX);
+    }
+
+    /// The folder's own mark is never released over the author's data. /a/b holds the file f and the marked
+    /// sub-folder c (with a file in it). Removing f and b's own mark in one publication would leave c's mark in a
+    /// folder that no longer shows: refused, by name. With c emptied and gone, the same publication goes through.
+    function test_the_folders_own_mark_stays_while_the_authors_data_is_inside() public {
+        (bytes32 a, bytes32 b) = _fileAt("a", "b");
+        (bytes32 c,,) = writer.newFolder(b, _w("c"), MAX);
+        writer.save(c, "x", "data", MAX);
+        bytes memory hasData = abi.encodeWithSelector(E_FOLDERS_HAS_DATA.selector, b);
+        // nothing else in the publication: f and c's mark are data
+        vm.expectRevert(hasData);
+        writer.removeOwnMark(b, MAX);
+        // the publication removes f: c's mark is still data at b
+        vm.expectRevert(hasData);
+        writer.removeWithMark(b, "f", MAX);
+        _shownOne(Place.ROOT, a, false);
+        // a full folder goes out of sight with Hide, and comes back whole
+        writer.hide(b);
+        writer.unhide(b);
+        assertEq(_state(a, b), 3, "unhide is a release: the walk marks it again");
+        assertEq(writer.walk(b, MAX), 1);
+        // empty c and let it go; b still holds f
+        assertEq(writer.remove(c, "x", MAX), 0, "c is pinned");
+        (bool released, uint256 sent) = writer.unpin(c, MAX);
+        assertTrue(released);
+        assertEq(sent, 1, "b holds f: the cascade stops");
+        vm.expectRevert(hasData);
+        writer.removeOwnMark(b, MAX);
+        // f and the folder's own mark in one publication: the removal is counted, the cascade follows
+        assertEq(writer.removeWithMark(b, "f", MAX), 3, "f, /a/b, /a");
+        assertEq(writer.next(), bytes32(0));
+        assertEq(_entryState(b, "f"), 3);
+        _shownNone(Place.ROOT);
+    }
+
+    /// Unpin in a publication that also removes a file: "does the folder still hold data" is answered for after
+    /// the removal.
+    function test_unpin_counts_the_publications_other_actions() public {
+        (bytes32 p, bytes32 q) = _fileAt("p", "q");
+        writer.save(q, "g", "data", MAX);
+        writer.newFolder(p, _w("q"), MAX); // pinned again
+        (,, uint16 strength) = _markHead(p, q);
+        assertEq(strength, 1);
+        // f goes, g stays: a change of number, the folder shows
+        (bool released, uint256 sent) = writer.removeAndUnpin(q, "f", MAX);
+        assertFalse(released);
+        assertEq(sent, 2, "the removal and the change of number");
+        (,, strength) = _markHead(p, q);
+        assertEq(strength, 0);
+        _shownOne(p, q, false);
+        // pinned once more; the last file goes in the same publication as the unpin: the mark is released, not kept
+        // for a file the publication itself removes
+        writer.newFolder(p, _w("q"), MAX);
+        (released, sent) = writer.removeAndUnpin(q, "g", MAX);
+        assertTrue(released);
+        assertEq(sent, 3, "g, /p/q, /p");
+        assertEq(writer.next(), bytes32(0));
+        _shownNone(Place.ROOT);
+    }
+
+    /// `others` must not state the very mark an unpin is about: the two statements expect one revision, and the
+    /// kernel refuses the publication whole.
+    function test_a_publication_that_states_the_unpinned_mark_itself_is_refused_by_the_kernel()
+        public
+    {
+        (bytes32 n,,) = writer.newFolder(Place.ROOT, _w("m", "n"), MAX);
+        bytes32 m = _page("m");
+        (, uint64 revision,) = _markHead(m, n);
+        Action[] memory others = _acts(EfsTopics.mark(m, n, revision, 3));
+        Action[] memory plan = writer.planUnpin(n, others, MAX);
+        assertGe(plan.length, 1);
+        assertEq(
+            plan[0].expectedRevision,
+            revision,
+            "the head's revision on the chain, as the other statement"
+        );
+        Action[] memory all = new Action[](1 + plan.length);
+        all[0] = others[0];
+        for (uint256 i; i < plan.length; ++i) {
+            all[i + 1] = plan[i];
+        }
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_CAS.selector,
+                Keys.binding(writerId, Keys.position(Purpose.CHILD_MARK, m, n)),
+                revision,
+                revision + 1
+            )
+        );
+        writer.say(all);
+        _shownOne(m, n, true);
+    }
+
+    // ---- a home, a folder made by name ----------------------------------------------------------------------------
+
+    /// "Remove, then cascade" is one sequence a writer runs at any place. At its home, and in a folder made by name,
+    /// there is no mark to tidy: the cascade returns nothing and `next` 0. The parent of such a place is still a
+    /// question with no answer.
+    function test_the_cascade_at_a_home_or_a_made_folder_releases_nothing() public {
+        bytes32 home = bytes32(uint256(uint160(address(writer))));
+        writer.saveAt(home, "f", "data");
+        assertEq(writer.remove(home, "f", MAX), 0, "the last entry at the home");
+        assertEq(writer.next(), bytes32(0));
+        assertEq(_entryState(home, "f"), 3);
+        bytes32 d = writer.makeFolder(home, "d");
+        writer.saveAt(d, "g", "data");
+        assertEq(writer.remove(d, "g", MAX), 0, "the last entry in a folder made by name");
+        assertEq(writer.next(), bytes32(0));
+        assertEq(_entryState(d, "g"), 3);
+        // on its own, with a bound of none, and for a place that is nothing at all
+        (Action[] memory releases, bytes32 next) = writer.planCascade(home, new Action[](0), 0);
+        assertEq(releases.length, 0);
+        assertEq(next, bytes32(0), "not a place a later step starts from");
+        assertEq(writer.sweep(d, MAX), 0);
+        (releases, next) = writer.planCascade(keccak256("nowhere"), new Action[](0), MAX);
+        assertEq(releases.length, 0);
+        assertEq(next, bytes32(0));
+        // the functions that are about a place's own mark still refuse
+        vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_NOT_A_PLACE.selector, d));
+        writer.unpin(d, MAX);
+        vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_NOT_A_PLACE.selector, home));
+        writer.removeOwnMark(home, MAX);
+    }
+
+    // ---- the count's cost ------------------------------------------------------------------------------------------
+
+    /// The dearest publication the kernel admits for a cascade of eight levels: 56 names leave one place eight
+    /// levels down, with the cascade's 8 releases (64 actions, the kernel's ceiling on a publication). The count
+    /// reads each position's head once and finds an earlier action at the same position in one step, so its cost
+    /// grows with the actions and not with their square: 256 actions (more than a publication holds) cost under four
+    /// times what 56 do.
+    function test_the_count_stays_a_small_share_of_a_large_removal() public {
+        (bytes32 deep, Action[] memory others) = _full("c", 56);
+        uint256 before = gasleft();
+        (Action[] memory releases, bytes32 next) = writer.planCascade(deep, others, MAX);
+        uint256 used = before - gasleft();
+        assertEq(releases.length, 8, "every level");
+        assertEq(next, bytes32(0));
+        emit log_named_uint("cascade over 56 removals, 8 levels (gas)", used);
+        before = gasleft();
+        writer.hasData(deep, others);
+        emit log_named_uint("  the count at the place itself (gas)", before - gasleft());
+        before = gasleft();
+        writer.hasData(deep, new Action[](0));
+        emit log_named_uint("  the three counts of one level, no actions (gas)", before - gasleft());
+        assertLt(used, CASCADE_CEILING, "the cascade's own cost for the largest publication");
+        // one name fewer leaves data: the whole count again, and nothing released
+        Action[] memory fewer = new Action[](55);
+        for (uint256 i; i < 55; ++i) {
+            fewer[i] = others[i];
+        }
+        (Action[] memory none,) = writer.planCascade(deep, fewer, MAX);
+        assertEq(none.length, 0);
+        // the publication itself
+        Action[] memory all = new Action[](64);
+        for (uint256 i; i < 64; ++i) {
+            all[i] = i < 56 ? others[i] : releases[i - 56];
+        }
+        before = gasleft();
+        writer.say(all);
+        uint256 sent = before - gasleft();
+        emit log_named_uint("the publication: 56 removals and 8 releases (gas)", sent);
+        assertLt(used * 4, sent, "under a quarter of the publication it plans");
+        _shownNone(Place.ROOT);
+
+        // growth: 256 actions at one place
+        (bytes32 wide, Action[] memory many) = _full("w", 256);
+        before = gasleft();
+        (releases,) = writer.planCascade(wide, many, MAX);
+        uint256 usedMany = before - gasleft();
+        assertEq(releases.length, 8);
+        emit log_named_uint("cascade over 256 removals, 8 levels (gas)", usedMany);
+        assertLt(usedMany, used * 4, "with the square it was nine times");
+    }
+
+    /// Measured on prague: 2,192,673 (the same call was 3,320,536 when every counted action looked back through
+    /// all the earlier ones). Of it about 1,410,000 is the three counts read at each of the eight levels.
+    uint256 internal constant CASCADE_CEILING = 2_600_000;
+
+    /// A place eight levels down (words `prefix`1 to `prefix`8) holding `names` files of the writer's, not pinned,
+    /// and the removal of every one of them.
+    function _full(string memory prefix, uint256 names)
+        internal
+        returns (bytes32 deep, Action[] memory others)
+    {
+        bytes[] memory w = new bytes[](8);
+        for (uint256 i; i < 8; ++i) {
+            w[i] = abi.encodePacked(prefix, vm.toString(i + 1));
+        }
+        (deep,,) = writer.newFolder(Place.ROOT, w, MAX);
+        others = new Action[](names);
+        for (uint256 i; i < names; ++i) {
+            bytes memory name = abi.encodePacked("n", vm.toString(i));
+            writer.save(deep, name, "data", MAX);
+            (, uint64 revision,) = EfsRead.ownEntry(_realm(), writerId, deep, name);
+            others[i] = EfsFiles.release(FOLDER, deep, keccak256(name), revision);
+        }
+        (bool released,) = writer.unpin(deep, MAX);
+        assertFalse(released, "files inside");
     }
 
     function test_the_folders_own_mark_goes_with_a_bounded_cascade() public {
