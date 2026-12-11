@@ -1,0 +1,53 @@
+# DerivedNormalizationProps-18.0.0.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+
+0340 ; Full_Composition_Exclusion # x
+0344 ; Full_Composition_Exclusion # x
+0958 ; Full_Composition_Exclusion # x
+212B ; Full_Composition_Exclusion # x
+
+# @missing: 0000..10FFFF; NFC_QC; Yes
+0301 ; NFC_QC; M # x
+0323 ; NFC_QC; M # x
+0327 ; NFC_QC; M # x
+030A ; NFC_QC; M # x
+1161..1175 ; NFC_QC; M # x
+11A8..11C2 ; NFC_QC; M # x
+0340 ; NFC_QC; N # x
+0344 ; NFC_QC; N # x
+0958 ; NFC_QC; N # x
+212B ; NFC_QC; N # x
+
+# @missing: 0000..10FFFF; NFKC_CF; <code point>
+0041 ; NFKC_CF; 0061 # x
+0043 ; NFKC_CF; 0063 # x
+00A0 ; NFKC_CF; 0020 # x
+00AD ; NFKC_CF; # x
+00C5 ; NFKC_CF; 00E5 # x
+00C7 ; NFKC_CF; 00E7 # x
+00DF ; NFKC_CF; 0073 0073 # x
+0340 ; NFKC_CF; 0300 # x
+0344 ; NFKC_CF; 0308 0301 # x
+034F ; NFKC_CF; # x
+061C ; NFKC_CF; # x
+0958 ; NFKC_CF; 0915 093C # x
+115F..1160 ; NFKC_CF; # x
+180B..180F ; NFKC_CF; # x
+1E08 ; NFKC_CF; 1E09 # x
+2000..200A ; NFKC_CF; 0020 # x
+200B..200F ; NFKC_CF; # x
+202A..202E ; NFKC_CF; # x
+202F ; NFKC_CF; 0020 # x
+205F ; NFKC_CF; 0020 # x
+2060..206F ; NFKC_CF; # x
+2122 ; NFKC_CF; 0074 006D # x
+212B ; NFKC_CF; 00E5 # x
+3000 ; NFKC_CF; 0020 # x
+3164 ; NFKC_CF; # x
+FE00..FE0F ; NFKC_CF; # x
+FEFF ; NFKC_CF; # x
+FFA0 ; NFKC_CF; # x
+FFF0..FFF8 ; NFKC_CF; # x
+E0000..E0FFF ; NFKC_CF; # x
+0041 ; NFKC_SCF; 0061 # x
+0041 ; Changes_When_NFKC_Casefolded # x

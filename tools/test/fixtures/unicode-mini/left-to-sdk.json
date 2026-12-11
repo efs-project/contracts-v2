@@ -1,0 +1,11 @@
+{
+ "schema": "efs-sdk/word-characters-left-to-sdk/1",
+ "unicode": "mini",
+ "codePoints": [
+  {
+   "cp": "U+00B7",
+   "gc": "Po",
+   "why": "middle-dot"
+  }
+ ]
+}

@@ -21,8 +21,10 @@ error E_FOLDERS_TOO_DEEP(bytes32 place, uint256 maxLevels); // none
 error E_FOLDERS_UNKNOWN_STATE(bytes32 position, uint8 state); // none
 /// Unpin, unhide: the author's own head at the position is not what the act takes back (1 a yes, 2 "not this").
 error E_FOLDERS_NOT_STATED(bytes32 position, uint8 state); // none
-/// A list the caller pages has more entries than the caller's bound allowed (`maxPages` pages of `budget`).
-error E_FOLDERS_TOO_MANY(bytes32 place, bytes32 purpose); // none
+/// The folder's own mark was to be removed while the author still has data at the place (a file, a tag or a marked
+/// sub-folder, counting the publication's own actions; a count that could not be read counts as data). Remove
+/// what is inside first, or hide the folder.
+error E_FOLDERS_HAS_DATA(bytes32 place); // none
 /// A reader refused a call the library needs (`status` its own): never turned into an answer.
 error E_FOLDERS_READ(Status status); // none
 
@@ -265,6 +267,8 @@ library EfsFolders {
     /// `s` already) and the folder stays shown; otherwise a RELEASE, followed by one step of the cascade from the
     /// parent (`cascade`, with that release counted). `released` says which; `next` is the cascade's. Reverts
     /// `E_FOLDERS_NOT_STATED` when the author's head there is not a yes.
+    /// `others` must not itself state this mark: two statements at one position in one publication expect one
+    /// revision, and the kernel refuses the publication.
     function unpin(
         Places memory f,
         bytes32 author,
@@ -304,6 +308,17 @@ library EfsFolders {
     /// at any time, since it releases only "the author has no data here and their mark here is a yes of number 0";
     /// so the repair of a half-finished cascade is not a second rule. Nothing returned here may be kept and sent
     /// after another read: what was not sent with the removal is computed again.
+    ///
+    /// `place` may be any place data was removed from. At a home, or a folder made by name (a `files-directory/1`
+    /// record), there is no mark to tidy: no releases, `next` 0, so "remove, then cascade" is one sequence a writer
+    /// can run everywhere. (`parentOf` still reverts there: it is asked for a parent that does not exist.)
+    ///
+    /// One exception to "at any time" is the writer's own to keep. A save that does not fit one publication sends
+    /// its marks first and its data last (section 7.2 step 6). A step of the cascade run between the two finds the
+    /// marks with no data yet and releases them, and the data then lands in a folder that does not show. A writer
+    /// that splits a save does one of two things in the part that carries the data: reads the marks again (`walk`
+    /// returns what is missing), or states them again expecting the revisions the first part left, so that a
+    /// release in between makes the kernel refuse the part.
     function cascade(
         Places memory f,
         bytes32 author,
@@ -311,6 +326,8 @@ library EfsFolders {
         Action[] memory others,
         uint256 maxLevels
     ) internal view returns (Action[] memory releases, bytes32 next) {
+        // a home or a folder made by name holds no mark of its own to tidy
+        if (place != Place.ROOT && !_shared(f, place)) return (releases, bytes32(0));
         uint256 n;
         bytes32 x = place;
         while (x != Place.ROOT) {
@@ -365,29 +382,38 @@ library EfsFolders {
     }
 
     /// Remove what is mine, one list at one place: a RELEASE of every live entry of the author's own list at
-    /// (`purpose`, `place`): named entries (`FOLDER`), tags (`TAG`) or the marks of `place`'s sub-folders
-    /// (`CHILD_MARK`). The list is paged in this call, at most `maxPages` pages of `budget` entries (1 to 256 each:
-    /// entries ever stated, the released ones included, since the list only grows); a longer list reverts
-    /// `E_FOLDERS_TOO_MANY`. The whole of section 7.6 is the caller's loop over places and lists: deepest first,
-    /// the folder's own mark last (`removeOwnMark`), and every publication sent before the next is read. See the
-    /// library notice for why it cannot be one bounded call.
+    /// (`purpose`, `place`) that this call reads: named entries (`FOLDER`), tags (`TAG`) or the marks of `place`'s
+    /// sub-folders (`CHILD_MARK`). It reads at most `maxPages` pages of `budget` entries from `cursor` (an all-zero
+    /// cursor starts the list; `budget` 1 to 256 counts entries ever stated, the released ones included, since the
+    /// list only grows, so a page may give no release while entries remain). `more` says the list goes on: pass
+    /// `next` back as `cursor`. A long list is never a revert: it is more calls.
+    /// A continuation is good only while the author's list at the place is as it was: once a release of this list
+    /// is admitted the reader refuses the old cursor (`E_FOLDERS_READ(BASIS_STALE)`). So read the list to its end
+    /// first, call after call from `next`, sending nothing; then send. The releases stay good as others of them are
+    /// admitted, since each expects its own head's revision. A writer that sends a part and starts again from an
+    /// all-zero cursor reads the entries it released again from the start (they still count against `budget` and
+    /// give no release), so that call's `budget` times `maxPages` must reach past them or it finds nothing.
+    /// The whole of section 7.6 is the caller's loop over places and lists: deepest first, the folder's own mark
+    /// last (`removeOwnMark`), and every publication sent before the next is read. See the library notice for why
+    /// it cannot be one bounded call.
     function releaseMine(
         Places memory f,
         bytes32 author,
         bytes32 place,
         bytes32 purpose,
+        Cursor memory cursor,
         uint32 budget,
         uint256 maxPages
-    ) internal view returns (Action[] memory releases) {
+    ) internal view returns (Action[] memory releases, Cursor memory next, bool more) {
         bytes32[] memory lens = new bytes32[](1);
         lens[0] = author;
-        Cursor memory cursor;
         BasisCommit memory unpinned;
         uint256 n;
-        for (uint256 p;; ++p) {
-            if (p == maxPages) revert E_FOLDERS_TOO_MANY(place, purpose);
+        next = cursor;
+        more = true;
+        for (uint256 p; p < maxPages && more; ++p) {
             // MASK_BEATS_FALLTHROUGH over one author: exactly that author's yes heads
-            Page memory page = f.lens.list(lens, purpose, place, cursor, budget, 1, unpinned);
+            Page memory page = f.lens.list(lens, purpose, place, next, budget, 1, unpinned);
             if (page.q.status != Status.PRESENT) revert E_FOLDERS_READ(page.q.status);
             if (!page.scopesComplete) revert E_FOLDERS_READ(Status.UNKNOWN);
             for (uint256 i; i < page.rows.length; ++i) {
@@ -396,15 +422,21 @@ library EfsFolders {
                     releases, n++, EfsFiles.release(purpose, place, e.role, e.selection.revision)
                 );
             }
-            if (page.scanStatus == 1) return _trim(releases, n);
-            cursor = page.next;
+            more = page.scanStatus != 1;
+            next = page.next;
         }
+        releases = _trim(releases, n);
     }
 
     /// The last step of removing a folder: RELEASE the author's own mark of `place`, whatever its number (the
     /// person's own act), then one step of the cascade from the parent (`cascade`; `next` is its). `others`: what
-    /// else the publication carries (empty when nothing). Reverts `E_FOLDERS_NOT_STATED` unless the author's head
-    /// there is a yes. Call it after the author's data inside is gone (it does not check).
+    /// else the publication carries (empty when nothing), the removals of what is inside among them. Reverts
+    /// `E_FOLDERS_NOT_STATED` unless the author's head there is a yes, and `E_FOLDERS_HAS_DATA` while the author
+    /// still has data at `place` with `others` counted (`hasData`; unknown counts as data): a folder that holds a
+    /// file, a tag or a marked sub-folder of the author's keeps its mark, or it would stop showing with data
+    /// inside. To put a full folder out of sight, `hide` it.
+    /// `others` must not itself state this mark: two statements at one position in one publication expect one
+    /// revision, and the kernel refuses the publication.
     function removeOwnMark(
         Places memory f,
         bytes32 author,
@@ -418,6 +450,7 @@ library EfsFolders {
         if (state != BOUND) {
             revert E_FOLDERS_NOT_STATED(Keys.position(Purpose.CHILD_MARK, parent, place), state);
         }
+        if (hasData(f, author, place, others)) revert E_FOLDERS_HAS_DATA(place);
         return _releaseAndCascade(f, author, parent, place, revision, others, maxLevels);
     }
 
@@ -453,6 +486,18 @@ library EfsFolders {
 
     /// `hasData` over two lists of the publication's actions in order: `others`, then the first `n` of `mine` (the
     /// cascade's own releases so far).
+    ///
+    /// One pass. Each position the publication states at `place` is kept in a small table in memory (open
+    /// addressing over the position's key, at least twice as many slots as actions that count) with whether its
+    /// head is a yes after the actions so far: the chain's head is read once per position, and an earlier action at
+    /// the same position is found in one step. A publication holds at most 64 actions (the kernel's ceiling), so
+    /// the dearest cascade of eight levels is 56 names leaving one place with the 8 releases. Measured on prague
+    /// (test/consumer/FolderCascade.t.sol, `test_the_count_stays_a_small_share_of_a_large_removal`): the whole
+    /// `cascade` call is 2,192,673 gas, against 11,299,290 for the publication it plans. About 1,410,000 of it is
+    /// the three counts read at each of the eight levels (176,291 a level: the readers' cost, whatever the
+    /// publication carries) and about 590,000 the 56 heads, which the kernel then finds warm. When each counted
+    /// action looked back through all the earlier ones the same call was 3,320,536 and grew with the square
+    /// (30,161,453 for 256 actions; 5,894,172 now).
     function _hasData(
         Places memory f,
         bytes32 author,
@@ -463,34 +508,56 @@ library EfsFolders {
     ) private view returns (bool) {
         (bool known, uint256 live) = liveAt(f, author, place);
         if (!known) return true;
-        int256 after_ = int256(live);
         uint256 total = others.length + n;
+        uint256 counted;
+        for (uint256 i; i < total; ++i) {
+            if (_counted(i < others.length ? others[i] : mine[i - others.length], place)) {
+                ++counted;
+            }
+        }
+        if (counted == 0) return live > 0;
+        // a power of two, at least twice the positions there can be: the probe below always ends at a free slot
+        uint256 slots = 2;
+        while (slots < 2 * counted) {
+            slots <<= 1;
+        }
+        // 0 marks a free slot (no position's key is 0: it is a hash)
+        bytes32[] memory keys = new bytes32[](slots);
+        bool[] memory yeses = new bool[](slots);
+        int256 after_ = int256(live);
         for (uint256 i; i < total; ++i) {
             Action memory x = i < others.length ? others[i] : mine[i - others.length];
             if (!_counted(x, place)) continue;
+            bytes32 position = Keys.position(x.purpose, place, x.role);
+            uint256 slot = uint256(position) & (slots - 1);
+            while (keys[slot] != 0 && keys[slot] != position) {
+                slot = (slot + 1) & (slots - 1);
+            }
             // the head before this action: what the last earlier action at the same position left, else the chain's
             bool yes;
-            bool planned;
-            for (uint256 j = i; j != 0 && !planned; --j) {
-                Action memory e =
-                    j - 1 < others.length ? others[j - 1] : mine[j - 1 - others.length];
-                if (_counted(e, place) && e.purpose == x.purpose && e.role == x.role) {
-                    (yes, planned) = (e.kind == ActionKind.BIND, true);
-                }
-            }
-            if (!planned) {
-                bytes32 position = Keys.position(x.purpose, place, x.role);
+            if (keys[slot] == position) {
+                yes = yeses[slot];
+            } else {
                 (uint8 state,,,,,,,) = ILedgerHot(f.ledger).head(Keys.binding(author, position));
                 if (state > RELEASED) revert E_FOLDERS_UNKNOWN_STATE(position, state);
                 yes = state == BOUND;
+                keys[slot] = position;
             }
             if (x.kind == ActionKind.BIND) {
                 if (!yes) ++after_;
-            } else if (yes) {
-                --after_;
+                yeses[slot] = true;
+            } else {
+                if (yes) --after_;
+                yeses[slot] = false;
             }
         }
         return after_ > 0;
+    }
+
+    /// Is `place` a shared place (a `topic-word/1` or a `topic/1` record)? One hot read.
+    function _shared(Places memory f, bytes32 place) private view returns (bool) {
+        (bytes32 typeId,,,,) = ILedgerHot(f.ledger).recordHeader(place);
+        return typeId != 0 && (typeId == f.wordType || typeId == f.topicType);
     }
 
     /// Is `x` a statement that can change the author's live entries at `place`: a BIND, UNBIND or RELEASE whose

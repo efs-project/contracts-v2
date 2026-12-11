@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Topics vectors (design §12.5, docs/TAG-DESIGN.md §1, §8; `efs/vectors/topics/1`): the `topic-word/1` and `text/1`
-// grammars' verdicts on words and texts (every refusal code, the boundaries, multi-byte cases and every class of the
-// refused code points), the refused code point table itself, the ids of sample paths (1, 2, 3 and 64 words) with
+// Topics vectors (design §12.5, docs/TAG-DESIGN.md §1, §8; `efs/vectors/topics/2`): the `topic-word/1` and `text/1`
+// grammars' verdicts on words and texts (every refusal code, the boundaries, multi-byte cases and both ends of every
+// range of the refused code points), the two refused code point tables, the ids of sample paths (1, 2, 3 and 64 words) with
 // every record on the way, the PROPERTY key derivation, the three purposes and the ABI encodings of the `EfsTopics`
 // builders, so an SDK's word check, id derivation and planner can be checked against the contracts exactly.
 // Computed here in JS (viem's ABI encoder and keccak256; the grammars written from the NatSpec of
@@ -9,9 +9,11 @@
 // `pnpm release:check` compares it byte for byte; `test/profiles/TopicVectors.t.sol` asserts every vector against
 // `TopicProfile`, the three rules, `EfsTopics` and `Keys`, so the file cannot drift. The Type ids are the release's
 // (the fixture declaration key), so the file changes whenever a Topics rule's code does.
+import { readFileSync } from "node:fs";
 import { encodeAbiParameters, keccak256, pad, stringToHex, toHex } from "viem";
 import { actionsHash } from "./number-vectors.mjs";
 import { keys } from "./deploy-plan.mjs";
+import { makeChainNfc } from "./unicode/nfc-chain.mjs";
 
 const ZERO = pad("0x", { size: 32 });
 const h = (s) => keccak256(stringToHex(s));
@@ -22,60 +24,40 @@ const bytesOf = (hex) => Buffer.from(hex.slice(2), "hex");
 const FOLDER = h("efs/purpose/folder/1");
 export const PURPOSES = { TAG: h("efs/purpose/tag/1"), PROPERTY: h("efs/purpose/property/1"), SAME: h("efs/purpose/same/1"), BROADER: h("efs/purpose/broader/1") };
 export const KIND = { PUBLISH: 1, BIND: 3, UNBIND: 4 };
-export const CLASSES = { 1: "C1 control", 2: "bidirectional control", 3: "invisible (Cf, Zl, Zp, default-ignorable)", 4: "joiner or variation selector", 5: "noncharacter, object or replacement character", 6: "whitespace a text admits (Unicode White_Space minus ASCII, U+0085 and U+2028-2029)" };
 
-/** The refused code points of word rule 7 (`TopicProfile.REFUSED`): [lo, hi, class, what], sorted and disjoint. */
-export const REFUSED = [
-  [0x80, 0x9f, 1, "C1 controls"],
-  [0xa0, 0xa0, 6, "NO-BREAK SPACE"],
-  [0xad, 0xad, 3, "SOFT HYPHEN"],
-  [0x34f, 0x34f, 4, "COMBINING GRAPHEME JOINER"],
-  [0x600, 0x605, 3, "Arabic number signs (Cf)"],
-  [0x61c, 0x61c, 2, "ARABIC LETTER MARK"],
-  [0x6dd, 0x6dd, 3, "ARABIC END OF AYAH (Cf)"],
-  [0x70f, 0x70f, 3, "SYRIAC ABBREVIATION MARK (Cf)"],
-  [0x890, 0x891, 3, "Arabic pound and piastre marks above (Cf)"],
-  [0x8e2, 0x8e2, 3, "ARABIC DISPUTED END OF AYAH (Cf)"],
-  [0x115f, 0x1160, 3, "Hangul choseong and jungseong fillers"],
-  [0x1680, 0x1680, 6, "OGHAM SPACE MARK"],
-  [0x17b4, 0x17b5, 3, "Khmer inherent vowels"],
-  [0x180b, 0x180d, 4, "Mongolian free variation selectors 1-3"],
-  [0x180e, 0x180e, 3, "MONGOLIAN VOWEL SEPARATOR"],
-  [0x180f, 0x180f, 4, "MONGOLIAN FREE VARIATION SELECTOR FOUR"],
-  [0x2000, 0x200a, 6, "EN QUAD .. HAIR SPACE"],
-  [0x200b, 0x200b, 3, "ZERO WIDTH SPACE"],
-  [0x200c, 0x200d, 4, "ZERO WIDTH NON-JOINER, ZERO WIDTH JOINER"],
-  [0x200e, 0x200f, 2, "LEFT-TO-RIGHT MARK, RIGHT-TO-LEFT MARK"],
-  [0x2028, 0x2029, 3, "LINE SEPARATOR, PARAGRAPH SEPARATOR"],
-  [0x202a, 0x202e, 2, "bidi embeddings and overrides"],
-  [0x202f, 0x202f, 6, "NARROW NO-BREAK SPACE"],
-  [0x205f, 0x205f, 6, "MEDIUM MATHEMATICAL SPACE"],
-  [0x2060, 0x2065, 3, "WORD JOINER, invisible operators, U+2065"],
-  [0x2066, 0x2069, 2, "bidi isolates"],
-  [0x206a, 0x206f, 3, "deprecated format characters"],
-  [0x3000, 0x3000, 6, "IDEOGRAPHIC SPACE"],
-  [0x3164, 0x3164, 3, "HANGUL FILLER"],
-  [0xfdd0, 0xfdef, 5, "noncharacters"],
-  [0xfe00, 0xfe0f, 4, "variation selectors 1-16"],
-  [0xfeff, 0xfeff, 3, "ZERO WIDTH NO-BREAK SPACE (BOM)"],
-  [0xffa0, 0xffa0, 3, "HALFWIDTH HANGUL FILLER"],
-  [0xfff0, 0xfffb, 3, "U+FFF0-FFF8 and the interlinear annotation characters"],
-  [0xfffc, 0xffff, 5, "OBJECT and REPLACEMENT CHARACTER, U+FFFE, U+FFFF"],
-  [0x110bd, 0x110bd, 3, "KAITHI NUMBER SIGN (Cf)"],
-  [0x110cd, 0x110cd, 3, "KAITHI NUMBER SIGN ABOVE (Cf)"],
-  [0x13430, 0x1343f, 3, "Egyptian hieroglyph format controls"],
-  [0x1bca0, 0x1bca3, 3, "shorthand format controls"],
-  [0x1d173, 0x1d17a, 3, "musical symbol format controls"],
-  ...Array.from({ length: 13 }, (_, i) => [((i + 1) << 16) | 0xfffe, ((i + 1) << 16) | 0xffff, 5, `plane ${i + 1} noncharacters`]),
-  [0xe0000, 0xe00ff, 3, "tag characters and their block"],
-  [0xe0100, 0xe01ef, 4, "variation selectors 17-256"],
-  [0xe01f0, 0xe0fff, 3, "the rest of the default-ignorable block"],
-  [0xefffe, 0xeffff, 5, "plane 14 noncharacters"],
-  [0xffffe, 0xfffff, 5, "plane 15 noncharacters"],
-  [0x10fffe, 0x10ffff, 5, "plane 16 noncharacters"],
-];
-
-export const refusedClass = (s) => REFUSED.find(([lo, hi]) => s >= lo && s <= hi)?.[2] ?? 0;
+/** The two refused code point tables (`src/profiles/TopicTables.sol`), generated from the Unicode Character Database
+ *  by `tools/unicode-tables.mjs`: sorted, disjoint, inclusive ranges, packed as six bytes `lo (3) | hi (3)`. In the
+ *  word table the top bit of a row's `lo` field marks a row of every second scalar from `lo` to `hi`; `ranges`
+ *  expands such a row into its scalars. A word refuses every scalar of `word` (code 7); a text refuses every scalar
+ *  of `text` (22 for the C1 controls, else 23). */
+export const TABLES = JSON.parse(readFileSync(new URL("./unicode/out/tables.json", import.meta.url), "utf8"));
+const ranges = (packed) => {
+  const b = bytesOf(packed);
+  const out = [];
+  for (let k = 0; k < b.length; k += 6) {
+    const lo = b.readUIntBE(k, 3), hi = b.readUIntBE(k + 3, 3);
+    if (lo & 0x800000) for (let s = lo & 0x7fffff; s <= hi; s += 2) out.push([s, s]);
+    else out.push([lo, hi]);
+  }
+  return out;
+};
+export const REFUSED_WORD = ranges(TABLES.word.packed);
+/** The chain's exact "this word is already NFC" check (`src/profiles/TopicNfc.sol`) over the same three packed
+ *  tables (`src/profiles/NfcTables.sol`); `isNfc` takes the word's scalars. */
+export const NFC = makeChainNfc({ props: TABLES.nfc.props.packed, pairs: TABLES.nfc.pairs.packed, byComposite: TABLES.nfc.byComposite.packed });
+export const REFUSED_TEXT = ranges(TABLES.text.packed);
+/** The last range whose `lo` is at or below `s`, then one test against its `hi`. */
+const within = (table, s) => {
+  let lo = 0, hi = table.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (table[mid][0] > s) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo > 0 && s <= table[lo - 1][1];
+};
+export const refusedInWord = (s) => within(REFUSED_WORD, s);
+export const refusedInText = (s) => within(REFUSED_TEXT, s);
 
 /** One strict UTF-8 scalar at `i` (FilesName.scalar): [scalar, width], width 0 when malformed or truncated. */
 function scalar(b, i) {
@@ -102,25 +84,32 @@ export const WORD_ASCII = "abcdefghijklmnopqrstuvwxyz0123456789-_.";
 const WORD_OK = new Set([...WORD_ASCII].map((c) => c.charCodeAt(0)));
 
 /** The `topic-word/1` grammar (`TopicProfile.wordRefusal`, hex in): 0 admitted, else 1 length; scanning in order
- *  2 malformed UTF-8, 3 an ASCII byte outside `WORD_ASCII` or 7 a refused scalar; then 4 the word ends with `.`
- *  (so `.` and `..` too), 9 it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a
- *  leading `~`) is unused: a `~` is code 3. Code 8 is the rule's (refs present). */
+ *  2 malformed UTF-8, 3 an ASCII byte outside `WORD_ASCII` or 7 a refused scalar; then 14 the word is not its own
+ *  NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9
+ *  it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a leading `~`) is unused: a `~`
+ *  is code 3. Code 8 is the rule's (refs present); 10 to 13 are the path rule's. */
 export function wordRefusal(hex) {
   const b = bytesOf(hex);
   const n = b.length;
   if (n === 0 || n > 255) return 1;
+  const scalars = [];
+  let wide = false;
   for (let i = 0; i < n;) {
     const c = b[i];
     if (c < 0x80) {
       if (!WORD_OK.has(c)) return 3;
+      scalars.push(c);
       i++;
     } else {
       const [s, w] = scalar(b, i);
       if (w === 0) return 2;
-      if (refusedClass(s)) return 7;
+      if (refusedInWord(s)) return 7;
+      scalars.push(s);
+      wide = true;
       i += w;
     }
   }
+  if (wide && !NFC.isNfc(scalars)) return 14;
   if (b[n - 1] === 0x2e) return 4;
   if (b[0] === 0x2d) return 9;
   if (n === 42 && b[0] === 0x30 && b[1] === 0x78 && [...b.subarray(2)].every((c) => (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66))) return 6;
@@ -128,8 +117,8 @@ export function wordRefusal(hex) {
 }
 
 /** The `text/1` grammar (`TopicProfile.textRefusal`, hex in): 0 admitted, else 20 length; scanning in order 21
- *  malformed UTF-8, 22 a control character (C0, DEL, C1), 23 a bidi control, an invisible scalar or a noncharacter
- *  (classes 2, 3 and 5). */
+ *  malformed UTF-8, 22 a control character (C0, DEL, C1), 23 any other scalar of `REFUSED_TEXT` (a bidi control, a
+ *  format or other invisible scalar, a line or paragraph separator, a noncharacter, U+FFFC, U+FFFD). */
 export function textRefusal(hex) {
   const b = bytesOf(hex);
   const n = b.length;
@@ -142,9 +131,8 @@ export function textRefusal(hex) {
     } else {
       const [s, w] = scalar(b, i);
       if (w === 0) return 21;
-      const k = refusedClass(s);
-      if (k === 1) return 22;
-      if (k === 2 || k === 3 || k === 5) return 23;
+      if (s <= 0x9f) return 22;
+      if (refusedInText(s)) return 23;
       i += w;
     }
   }
@@ -180,10 +168,44 @@ const WORDS = [
   ["Latin-1 letter (2 bytes)", "café", ""],
   ["CJK, 3 bytes each", "東京", ""],
   ["255 bytes of CJK", rep(cp(0x6771), 85), ""],
-  ["an emoji (4 bytes)", cp(0x1f697), ""],
-  ["U+10FFFD", cp(0x10fffd), "the last scalar a word admits (U+10FFFE and U+10FFFF are noncharacters)"],
+  ["Cyrillic lowercase", "\u043c\u043e\u0441\u043a\u0432\u0430", ""],
+  ["Greek lowercase", "\u03b1\u03b8\u03ae\u03bd\u03b1", ""],
+  ["Hebrew", "\u05e9\u05dc\u05d5\u05dd", "no case: admitted as written"],
+  ["Thai", "\u0e44\u0e17\u0e22", ""],
+  ["an Arabic-Indic digit", cat("a", cp(0x661)), ""],
+  ["a Latin capital outside ASCII", cat(cp(0xc9), "cole"), "code 7: U+00C9 folds to U+00E9; every writer folds before it sends"],
+  ["a Cyrillic capital", cat(cp(0x41c), "\u043e\u0441\u043a\u0432\u0430"), "code 7: capitals are refused in every cased script"],
+  ["a Greek capital", cat(cp(0x391), "\u03b8\u03ae\u03bd\u03b1"), "code 7"],
+  ["a final sigma", cat("\u03bb\u03cc\u03b3\u03bf", cp(0x3c2)), "code 7: U+03C2 folds to U+03C3"],
+  ["a sharp s", cat("stra", cp(0xdf), "e"), "code 7: U+00DF folds to ss"],
+  ["a full-width letter", cp(0xff41), "code 7: U+FF41 folds to a"],
+  ["a ligature", cat(cp(0xfb01), "sh"), "code 7: U+FB01 folds to fi"],
+  ["a superscript digit", cat("m", cp(0xb2)), "code 7: U+00B2 folds to 2"],
+  ["an emoji (4 bytes)", cp(0x1f697), "admitted: an emoji is a word character"],
+  ["a symbol that is not an emoji", cp(0xac), "code 7: U+00AC NOT SIGN"],
+  ["punctuation outside ASCII", cat("a", cp(0x3001), "b"), "code 7: U+3001 IDEOGRAPHIC COMMA"],
+  ["a currency sign", cp(0x20ac), "code 7: U+20AC EURO SIGN"],
+  ["e and a combining acute", cat("caf", "e", cp(0x301)), "code 14: not NFC; the one spelling is U+00E9"],
+  ["a mark after a letter it does not compose with", cat("q", cp(0x301)), "admitted: there is no composed q with acute, so this is NFC"],
+  ["a lone combining mark", cp(0x301), "admitted: a mark with nothing before it is its own NFC"],
+  ["two marks out of canonical order", cat("q", cp(0x301), cp(0x323)), "code 14: the mark below (class 220) comes before the mark above (230)"],
+  ["the same two marks in order", cat("q", cp(0x323), cp(0x301)), "admitted"],
+  ["a composed letter and a mark that reorders under its accent", cat(cp(0xe9), cp(0x323)), "code 14: NFC is U+1EB9 U+0301"],
+  ["a composed letter and a mark that stays", cat(cp(0xe9), cp(0x329)), "admitted: e with acute and a vertical line below (Yoruba) is NFC as written"],
+  ["a composed letter that takes one more accent", cat(cp(0xea), cp(0x301)), "code 14: NFC is U+1EBF"],
+  ["Hangul: a leading and a vowel jamo", cat(cp(0x1100), cp(0x1161)), "code 14: they compose to U+AC00"],
+  ["Hangul: a syllable and a trailing jamo", cat(cp(0xac00), cp(0x11a8)), "code 14: they compose to U+AC01"],
+  ["Hangul: a syllable that already has a trailing consonant, and a trailing jamo", cat(cp(0xac01), cp(0x11a8)), "admitted: nothing composes"],
+  ["Hangul syllables", "\ud55c\uae00", ""],
+  ["a kana and its voicing mark", cat(cp(0x304b), cp(0x3099)), "code 14: they compose to U+304C"],
+  ["a refused scalar and a spelling that is not NFC", cat("e", cp(0x301), cp(0xc9)), "code 7: the byte scan comes before the NFC check"],
+  ["not NFC and a trailing dot", cat("e", cp(0x301), "."), "code 14: the NFC check comes before the whole-word shapes"],
+  ["a code point Unicode 18.0 does not assign", cp(0x378), "admitted (ruled 2026-12-10): a later script needs no new chain"],
+  ["a letter and an unassigned code point", cat("e", cp(0x378)), "admitted: a code point with no row is a starter that composes with nothing, whatever a later Unicode makes of it"],
+  ["an unassigned code point of plane 14", cp(0xe1000), "admitted"],
+  ["U+10FFFD", cp(0x10fffd), "code 7: private use"],
   ["tesla and a NO-BREAK SPACE", cat("tesla", cp(0xa0)), "code 7: a look-alike of tesla; every fold rule turns whitespace into _"],
-  ["U+00A9 COPYRIGHT SIGN", cp(0xa9), ""],
+  ["U+00A9 COPYRIGHT SIGN", cp(0xa9), "admitted: Unicode counts it among the emoji (Extended_Pictographic)"],
   ["...", "...", "code 4: a word never ends with '.'"],
   [".a", ".a", "a leading '.' is admitted"],
   ["a.", "a.", "code 4"],
@@ -272,29 +294,28 @@ for (let c = 0; c < 0x80; c++) {
   WORDS.push([`ASCII ${name} alone`, one, ""]);
   WORDS.push([`ASCII ${name} inside`, cat("a", one, "b"), ""]);
 }
-// rule 7: the first, last and (when wider) a middle scalar of every entry of the table, each alone and inside a word
-for (const [lo, hi, , what] of REFUSED) {
-  const pts = [...new Set([lo, Math.floor((lo + hi) / 2), hi])];
-  for (const s of pts) WORDS.push([`U+${s.toString(16).toUpperCase().padStart(4, "0")} (${what})`, cp(s), "code 7"]);
-}
-WORDS.push(["ZWJ inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "code 7: joiners are refused in a word"]);
-WORDS.push(["VS16 after a symbol", cat(cp(0x2764), cp(0xfe0f)), "code 7: variation selectors are refused in a word"]);
-WORDS.push(["the scalar before SOFT HYPHEN", cp(0xac), "U+00AC NOT SIGN: admitted"]);
-WORDS.push(["the scalar before the noncharacter block", cp(0xfdcf), ""]);
-WORDS.push(["the scalar after U+00A0", cp(0xa1), "U+00A1 INVERTED EXCLAMATION MARK: admitted"]);
-WORDS.push(["the scalar before U+1680", cp(0x167f), ""]);
-WORDS.push(["the scalar after U+1680", cp(0x1681), ""]);
-WORDS.push(["the scalar before U+2000", cp(0x1fff), ""]);
-WORDS.push(["the scalar after U+202F", cp(0x2030), "U+2030 PER MILLE SIGN: admitted"]);
-WORDS.push(["the scalar before U+205F", cp(0x205e), ""]);
-WORDS.push(["the scalar before U+3000", cp(0x2fff), ""]);
-WORDS.push(["the scalar after U+3000", cp(0x3001), "U+3001 IDEOGRAPHIC COMMA: admitted"]);
+// rule 7: both ends of every range of the word table, each alone (a surrogate has no UTF-8 form: the nearest scalar
+// of the range outside U+D800..U+DFFF stands in), and for every sixteenth range the scalars just outside it
+const U = (s) => `U+${s.toString(16).toUpperCase().padStart(4, "0")}`;
+const notSurrogate = (s, step) => (s >= 0xd800 && s <= 0xdfff ? (step > 0 ? 0xe000 : 0xd7ff) : s);
+REFUSED_WORD.forEach(([lo, hi], k) => {
+  for (const s of new Set([notSurrogate(lo, 1), notSurrogate(hi, -1)])) {
+    if (s >= lo && s <= hi) WORDS.push([`${U(s)}, an end of the refused range ${U(lo)}..${U(hi)}`, cp(s), "code 7"]);
+  }
+  if (k % 16 !== 0) return;
+  for (const s of [lo - 1, hi + 1]) {
+    if (s >= 0x80 && s <= 0x10ffff && !(s >= 0xd800 && s <= 0xdfff)) WORDS.push([`${U(s)}, beside the refused range ${U(lo)}..${U(hi)}`, cp(s), ""]);
+  }
+});
+// code 14, Hangul: every vowel jamo after a leading jamo, and every trailing jamo after a syllable that has none,
+// composes by arithmetic (no table row names the pair)
+for (let v = 0x1161; v <= 0x1175; v++) WORDS.push([`U+1100 and the vowel jamo ${U(v)}`, cat(cp(0x1100), cp(v)), "code 14"]);
+for (let t = 0x11a8; t <= 0x11c2; t++) WORDS.push([`U+AC00 and the trailing jamo ${U(t)}`, cat(cp(0xac00), cp(t)), "code 14"]);
+WORDS.push(["a joiner between two letters", cat("a", cp(0x200d), "b"), "code 7: joiners are refused in a word"]);
+WORDS.push(["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "code 7: each emoji is a word character, the joiner is not"]);
+WORDS.push(["a variation selector after an emoji", cat(cp(0x2764), cp(0xfe0f)), "code 7: variation selectors are refused in a word"]);
 WORDS.push(["ASCII whitespace", x("0x0a"), "code 3: U+0009-000D and U+0020 are the byte rule's (see also a tab, a space)"]);
 WORDS.push(["U+000D", cat("a", x("0x0d")), "code 3"]);
-WORDS.push(["the scalar after U+206F", cp(0x2070), ""]);
-WORDS.push(["the scalar after U+FE0F", cp(0xfe10), ""]);
-WORDS.push(["the scalar before U+E0000", cp(0xdffff - 2), ""]);
-WORDS.push(["the scalar after U+E0FFF", cp(0xe1000), ""]);
 
 /** [label, text, note]. */
 const TEXTS = [
@@ -335,13 +356,19 @@ const TEXTS = [
   ["U+10FFFF", cp(0x10ffff), "code 23"],
   ["the scalar before U+FDD0", cp(0xfdcf), "admitted"],
   ["U+FFFB, before the object character", cp(0xfffb), "code 23: an interlinear annotation character (invisible)"],
-  ["U+10FFFD", cp(0x10fffd), "admitted"],
+  ["U+10FFFD", cp(0x10fffd), "admitted: private use is a word's business, not a text's"],
+  ["a capital, a symbol and an emoji", cat("AC/DC ", cp(0xa9), " ", cp(0x1f697)), "admitted: a text keeps what a word refuses"],
+  ["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "admitted"],
 ];
-// whitespace a word refuses and a text admits (class 6): no-break and typographic spaces, each between two letters
-for (const [lo, hi, cls, what] of REFUSED) {
-  if (cls !== 6) continue;
-  for (const s of [...new Set([lo, hi])]) TEXTS.push([`a U+${s.toString(16).toUpperCase().padStart(4, "0")} (${what}) inside`, cat("a", cp(s), "b"), "admitted in a text"]);
+// both ends of every range of the text table (22 for the C1 block, else 23), and the scalars just outside it
+for (const [lo, hi] of REFUSED_TEXT) {
+  for (const s of new Set([lo, hi])) TEXTS.push([`${U(s)}, an end of the refused range ${U(lo)}..${U(hi)}`, cat("a", cp(s)), ""]);
+  for (const s of [lo - 1, hi + 1]) {
+    if (s >= 0x80 && s <= 0x10ffff && !(s >= 0xd800 && s <= 0xdfff)) TEXTS.push([`${U(s)}, beside the refused range ${U(lo)}..${U(hi)}`, cat("a", cp(s)), ""]);
+  }
 }
+// whitespace a word refuses and a text admits: the no-break and typographic spaces, each between two letters
+for (const s of [0xa0, 0x1680, 0x2000, 0x200a, 0x202f, 0x205f, 0x3000]) TEXTS.push([`a ${U(s)} space inside`, cat("a", cp(s), "b"), "admitted in a text; code 7 in a word"]);
 
 const jsonAction = (a) => ({ ...a, expectedRevision: a.expectedRevision.toString() });
 const act = (o) => ({ kind: 0, typeId: ZERO, bodyHashOrRecordId: ZERO, purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO, ...o });
@@ -468,7 +495,7 @@ export function topicVectors(plan) {
     one("a named entry at /cars/tesla: readme.txt", "EfsFiles.bind(Purpose.FOLDER, pathId(/cars/tesla), keccak256(\"readme.txt\"), thing, 0)", bind(FOLDER, tesla, keccak256(hexOf("readme.txt")), thing)),
   ];
   return {
-    schema: "efs/vectors/topics/1",
+    schema: "efs/vectors/topics/2",
     generator: "tools/topic-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256; the grammars from the NatSpec of src/profiles/TopicProfile.sol)",
     spec: "docs/DESIGN.md §12.5; docs/TAG-DESIGN.md §1, §8; TopicProfile.wordRefusal / textRefusal; EfsTopics",
     grammar: {
@@ -480,23 +507,24 @@ export function topicVectors(plan) {
       ],
       wordAsciiNote: "the 39 characters never need escaping in a link and leave every delimiter free. The non-ASCII side (`refused`) is unchanged and will be replaced by a generated table in a later release; Windows device names are words",
       wordTrailingDot: "code 4 refuses a word ending in '.' for link trimming (an auto-linker drops a full stop after a pasted link, so /inc. would open /inc): the tag design session's proposal, not a ruling; it also refuses '.' and '..'",
-      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a refused scalar (any class of `refused`)" },
+      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a scalar of `refused.word`", 14: "not its own NFC (Unicode 18.0): marks out of canonical order, or a sequence that has a composed form. test/vectors/nfc.json has the words" },
       wordCodeUnused: { 5: "once 'starts with ~'; a '~' is now code 3 wherever it stands. The number is left unused, never reused" },
       wordRuleCodes: { 8: "refs present (checked before the grammar); so the leading '-' rule is 9" },
       wordLeadingDash: "code 9 refuses a word starting with '-': it keeps -word free to mean 'not' in EFS link syntax (the founder's test that words leave delimiters free); the tag design session's default applied by the integration owner, not the founder's words. A '-' elsewhere is admitted (a-b, a-, a--b)",
       pathRuleCodes: { 10: "not exactly two refs and headers", 11: "body not exactly 64 bytes", 12: "the parent is neither topic/1 nor topic-word/1", 13: "the second ref is not a topic-word/1 record (the kernel refuses it first: E_REF code 2)" },
-      text: "1..255 bytes of strict UTF-8; no C0, DEL or C1 control; no scalar of `refused` classes 2, 3 and 5; '/', '\\', U+0020, class 6 (no-break and typographic spaces), uppercase, joiners and variation selectors admitted",
-      textCodes: { 0: "admitted", 20: "empty or longer than 255 bytes", 21: "malformed UTF-8", 22: "a control character (C0, DEL, C1)", 23: "a bidi control, an invisible scalar or a noncharacter (classes 2, 3, 5)" },
+      text: "1..255 bytes of strict UTF-8; no C0, DEL or C1 control; no scalar of `refused.text`; '/', '\\', U+0020, the no-break and typographic spaces, uppercase, punctuation, symbols, joiners and variation selectors admitted",
+      textCodes: { 0: "admitted", 20: "empty or longer than 255 bytes", 21: "malformed UTF-8", 22: "a control character (C0, DEL, C1)", 23: "any other scalar of `refused.text`: a bidi control, a format or other invisible scalar, a line or paragraph separator, a noncharacter, U+FFFC, U+FFFD" },
       textRuleCodes: { 24: "refs present (checked before the grammar)" },
-      order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first and the whole-word shapes (4, then 9, then 6) last",
+      order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first; then the word's NFC (14); the whole-word shapes (4, then 9, then 6) last",
       error: "E_TOPIC_REFUSED(uint8 code) on a direct call; through the kernel E_REJECTED(leaf, typeId)",
-      sdk: "fold (lowercase, NFC, the SDK's fold rule) and refuse before building a plan; the chain never normalizes",
+      sdk: "fold (NFKC_Casefold, tools/unicode/out/fold.json) and refuse before building a plan; the chain never normalizes, and refuses every scalar the fold would change",
     },
     refused: {
-      note: "fixed at the first lasting deployment of topic-word/1; may change until then (the SDK fold rule is not confirmed). Sorted, disjoint, inclusive ranges",
-      classes: CLASSES,
-      entries: REFUSED.map(([lo, hi, cls, what]) => ({ lo, hi, class: cls, what })),
-      packed: `0x${REFUSED.map(([lo, hi, cls]) => lo.toString(16).padStart(6, "0") + hi.toString(16).padStart(6, "0") + cls.toString(16).padStart(2, "0")).join("")}`,
+      note: "generated from the Unicode Character Database by tools/unicode-tables.mjs; fixed at the first lasting deployment of topic-word/1 and text/1. Sorted, disjoint, inclusive ranges of scalars from U+0080, packed as six bytes lo (3) | hi (3). `word`: rules 1 to 6 of tools/unicode/README.md: every scalar the fold (NFKC_Casefold) changes, every control, format, invisible, private-use, surrogate and noncharacter code point, and every assigned code point that is not a letter, a mark, a number or an emoji (93 listed code points apart); a code point Unicode does not assign is admitted (ruled 2026-12-10). `text`: the controls, bidi controls, format and invisible code points, line and paragraph separators, noncharacters, U+FFFC and U+FFFD",
+      unicode: TABLES.unicode,
+      source: "tools/unicode/out/tables.json (the chain copy is src/profiles/TopicTables.sol)",
+      word: TABLES.word,
+      text: TABLES.text,
     },
     declarationKey: plan.owner,
     typeIds: { "topic-word/1": t.word, "topic/1": t.topic, "text/1": t.text },

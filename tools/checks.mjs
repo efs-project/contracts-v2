@@ -95,6 +95,12 @@ assert.ok(existsSync(join(root, "dependencies/forge-std-1.17.0/LICENSE-MIT")));
 assert.ok(existsSync(join(root, "dependencies/forge-std-1.17.0/LICENSE-APACHE")));
 assert.ok(existsSync(join(root, "licenses/openzeppelin-contracts-5.6.1-LICENSE.txt")));
 assert.ok(existsSync(join(root, "licenses/openzeppelin-contracts-upgradeable-5.6.1-LICENSE.txt")));
+// Unicode's data files are redistributed under its licence: the notice stays beside them and is named in the notices.
+for (const version of readdirSync(join(root, "tools/unicode"), { withFileTypes: true }).filter((e) => e.isDirectory() && /^\d+\.\d+\.\d+$/.test(e.name)).map((e) => e.name)) {
+  assert.ok(existsSync(join(root, `tools/unicode/${version}/LICENSE-UNICODE.txt`)), `tools/unicode/${version}/ holds Unicode's data files without LICENSE-UNICODE.txt`);
+  assert.ok(read(`tools/unicode/${version}/LICENSE-UNICODE.txt`).startsWith("UNICODE LICENSE V3\n"), `tools/unicode/${version}/LICENSE-UNICODE.txt is not Unicode's licence notice`);
+  assert.ok(read("THIRD_PARTY_NOTICES.md").includes(`tools/unicode/${version}/LICENSE-UNICODE.txt`), `THIRD_PARTY_NOTICES.md must name tools/unicode/${version}/LICENSE-UNICODE.txt`);
+}
 
 // Import direction inside src/ (periphery -> profiles -> readers -> {core,types,index} -> lib -> interfaces).
 // interfaces/ and lib/ import nothing else from src/; the consumer closure (interfaces + lib) stays free of

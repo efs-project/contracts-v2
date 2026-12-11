@@ -1,0 +1,15 @@
+{
+  "note": "Synthetic fixtures for tools/test/unicode-tables.test.mjs.",
+  "files": [
+    {
+      "name": "left-to-sdk.json",
+      "sha256": "8a272e190c618bda3c009fce59cd5ec00cdf0386e6f56ce3b9c4141b6654cd24",
+      "bytes": 161
+    },
+    {
+      "name": "vectors.json",
+      "sha256": "29bedc522f89741c059532e2d8a5ad3fd07020a839f9200ec7a5fa3a20b1aa1a",
+      "bytes": 678
+    }
+  ]
+}

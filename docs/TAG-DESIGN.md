@@ -79,16 +79,51 @@ What this gives, with no new kernel code:
 
 **Word rules, checked once per word, on the word page:** 1 to 255 bytes of well-formed UTF-8; of ASCII only the 39
 characters `a`–`z`, `0`–`9`, `-`, `_` and `.`, so no capitals, no space, no control byte, no `/`, `\` or `~` and no
-other punctuation; never ending with `.` (so not `.` or `..`); no Unicode white space at all (every fold rule turns
-white space into `_`, so `tesla` followed by a no-break space could only be a look-alike); none of the refused code
-points (C1 controls, format and bidirectional controls, invisible separators, joiners and variation selectors,
-noncharacters); not `0x` followed by 40 hex digits. The ends-with-`.` and address rules apply to every word, not
-only the first in a path, because every word has a root-level page. An address belongs in a tag as its target: tag
-the USDC contract's address under `/tokens/usdc`, never `/tokens/0xa0b8…`; `0xsplits` is a word. The check costs
-about 121 gas per byte of ASCII and 478 per byte of multi-byte text. Everything else about folding (Unicode case,
-look-alike letters, normalisation) stays in the SDK; the chain cannot check it. The refused table is one constant
-(`TopicProfile.REFUSED`, from Unicode 15.1) shared with the SDK's vectors; it is hand-written until one generator
-produces it from a pinned Unicode version (Q53), so the three Topics Type ids are provisional until then.
+other punctuation; never ending with `.` (so not `.` or `..`); not `0x` followed by 40 hex digits. The
+ends-with-`.` and address rules apply to every word, not only the first in a path, because every word has a
+root-level page. An address belongs in a tag as its target: tag the USDC contract's address under `/tokens/usdc`,
+never `/tokens/0xa0b8…`; `0xsplits` is a word.
+
+Beyond ASCII the chain holds every word to one spelling (docs/DESIGN.md §12.5 has the rule in full). It refuses
+every code point Unicode's matching fold would change or remove (a capital of any script, not only `A` to `Z`;
+ligatures, full-width forms, joiners, variation selectors), all white space (`tesla` followed by a no-break space
+could only be a look-alike), punctuation and symbols other than emoji, controls and private-use code points; and it
+refuses a word that is not in Unicode's composed normal form, NFC, so `café` has one spelling and not two. `café`,
+`москва`, `日本語` and a single emoji are words; `Москва` is refused as `Tesla` is. The chain refuses and never
+rewrites: a writer folds first, and the SDK does. The tables come from Unicode 18.0.0 through one generator
+(`tools/unicode-tables.mjs`) and are part of the three Topics Types' identity.
+
+"Punctuation and symbols" has 93 exceptions (`tools/unicode/left-to-sdk.json`), and for them the chain is not the
+guard. Some languages write words with a punctuation mark inside: Catalan `col·lecció` has a middle dot (U+00B7)
+between two `l`; Hebrew, Tibetan and Japanese have marks of their own; and Unicode's language data lists 86 more
+signs among some language's letters. Which of these make a real word depends on the characters around them, and a
+rule on chain could never be widened without making another word Type and moving every word's id. So the chain's
+table leaves all 93 alone, and the rule lives in the writer's SDK (sdk-v2,
+`docs/design/word-characters/README.md`). In one line: **the chain admits them; an SDK writer refuses them; a
+reader shows a word the chain admitted.** By the SDK's rule a writer admits five of them, each only in its context,
+and refuses the rest. Someone who writes to the chain without an SDK can register `l·l`, or a word made only of
+middle dots, and every reader will show it. docs/DESIGN.md §12.5 lists the characters; question 59 of
+`docs/QUESTIONS-FOR-JAMES.md` asks whether that is acceptable.
+
+What the check costs, measured on a whole registration (one publication of one word, a transaction of its own,
+`test/consumer/WordPrices.t.sol`; prague, and shanghai is the same difference within 12 gas): a word of ASCII alone
+pays nothing for it (`tesla` 566,373 gas, 255 less than before the check existed). The first character outside
+ASCII loads the tables: `москва` 583,998 (9,983 more than before), `café` 580,479 (12,766 more), `日本語` 580,047
+(9,769 more). A 255-byte word of 85 Chinese or Hangul characters pays about 23,100 more (871,790 and 871,966).
+
+A word can be made far dearer on purpose. A letter followed by 126 combining marks, 255 bytes, costs 1,596,398
+(698,424 more than before): the whole word is taken apart, ordered, put together and compared once. Dearer still
+is a word in which every character starts such a check of its own. The dearest word found is 62 copies of one
+Gurung Khema vowel sign (U+16127) behind a Sinhala vowel sign and two marks, 255 bytes: 3,267,813 gas on prague,
+about 2.5 million more than 255 bytes of ASCII (760,355). The check alone uses 2,539,590 of it. That word was found
+by search (about 187,000 admitted 255-byte words measured) and is **not proved to be the dearest**. What holds
+the figure is a test: `test/profiles/TopicNfcVectors.t.sol` fails when the check uses more than 2,600,000 gas
+(`GRAMMAR_GAS_CEILING`) on an admitted 255-byte word of the dear shapes, the ones named there and the ones its fuzz
+builds. The work grows with the length of the word and no faster (about 39,900 gas for each U+16127, from 2 of
+them to 63). Nobody writes such a word by accident, and one still fits a transaction five times over. The gas
+model, though, prices every word as if it were ASCII (`gas/model.json`, `publishNew["topic-word/1"]`), so a planner
+is about 2.5 million gas short on such a word; the estimate made on the exact call before sending is what
+catches it. A word is checked once, when it is registered; naming it afterwards costs nothing more.
 
 **The ASCII of a word: ruled on 2026-11-26.** James: "? # etc shouldn't be allowed as they are literally urlencode
 protected params. Nothing that breaks URLs. Nothing that breaks OS file paths." Later the same day he withdrew the

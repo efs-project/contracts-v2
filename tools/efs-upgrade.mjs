@@ -72,8 +72,10 @@ const ORDER = Object.keys(SWAPPABLE);
  *  anything at all is asked of a host that is not loopback: a dry run too, --i-understand-this-is-a-live-network too,
  *  whatever the other options. A node that cannot be asked, or does not answer as anvil or Hardhat, is refused.
  *  Why: the command can send real transactions and has been rehearsed on local chains only; no run of it against a
- *  network has been reviewed. Who lifts it: the integration owner, by a reviewed commit that sets it to false. No
- *  flag, variable or option lifts it. */
+ *  network has been reviewed. Who lifts it: the integration owner, by a reviewed commit that sets it to false, and
+ *  only after James's yes for that network. No flag, variable or option lifts it. The commit that lifts it also
+ *  brings back the tests the hold made unreachable (tools/test/efs-upgrade.test.mjs, "the hold is set": the Sepolia
+ *  target refusal and the schedule refusal). */
 export const NETWORK_HOLD = true;
 /** The one network this command sends to (an RPC that is not a local anvil or Hardhat node) once NETWORK_HOLD is
  *  lifted. A rehearsal takes any chain id. */

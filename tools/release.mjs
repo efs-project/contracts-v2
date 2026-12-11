@@ -46,6 +46,7 @@ import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
+import { NFC_VECTORS, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
 import { firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
 import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
 import { SAME_CODE_UNITS, canonical, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
@@ -57,7 +58,7 @@ const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "p
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -320,6 +321,14 @@ emit("test/vectors/locators.json", toJSON(locatorVectors(plan)));
 emit("test/vectors/numbers.json", toJSON(numberVectors()));
 // ---- test/vectors/topics.json: the Topics grammars, refused code points, path ids, property keys and builders -----
 emit("test/vectors/topics.json", toJSON(topicVectors(plan)));
+// ---- test/vectors/nfc.json: words that are and are not their own NFC (the word rule's code 14) -------------------
+// The generator's file (tools/unicode-tables.mjs), copied byte for byte so the vector directory holds everything a
+// client checks itself against. At Unicode 18.0.0: 33,791 words, which are the 30,763 distinct strings of Unicode's
+// conformance file (NormalizationTest.txt) that pass the word rule, 58 named cases (30 of them also conformance
+// strings) and 3,000 seeded random words. Each answer is Unicode's: the conformance file's own columns, or a
+// textbook NFC that passes every row of that file. None is the chain's check, which the generator holds to them
+// (tools/unicode/README.md, "The NFC check"; tools/release-unicode.mjs).
+emit(NFC_VECTORS.to, nfcVectorsDocument(root));
 // ---- test/vectors/names.json: the files-name/3 grammar's verdicts, roles and record ids -----------------------------
 emit("test/vectors/names.json", toJSON(nameVectors(plan)));
 
@@ -372,6 +381,11 @@ const vocabulary = src(RESULTS).match(/STATUS_VOCABULARY_ID = keccak256\("([^"]+
 assert.ok(vocabulary, `${RESULTS}: STATUS_VOCABULARY_ID not found`);
 const efsFiles = libraryConstants(FILES_LIB, "EfsFiles"), filesProfile = libraryConstants(FILES_PROFILE, "FilesProfile");
 const topicProfile = libraryConstants(TOPIC_PROFILE, "TopicProfile");
+// The generated tables of the Topics rules (tools/unicode-tables.mjs): the two refused code point tables, the three
+// tables of the word rule's NFC check, and the Unicode data files they were made from, by sha-256. The chain's
+// copies must be the generator's output byte for byte, and every named input must be on disk as pinned
+// (tools/release-unicode.mjs). The packed bytes of the refused tables are in test/vectors/topics.json.
+const topicTables = unicodeRecord(root);
 const constants = {
   note: "parsed from the sources in `from` at release time; the ids are keccak256 of the UTF-8 preimage. Value 0 of each enum is reserved and never returned.",
   from: [ACTIONS, RESULTS, FILES_LIB, FILES_PROFILE, TOPIC_PROFILE],
@@ -391,15 +405,19 @@ const constants = {
     // test/profiles/FilesLocatorVectors.t.sol holds to the rule's behaviour (that many bytes admitted, one more refused)
     locator: { maxLength: LOCATOR_MAX, spec: "docs/LARGE-FILES.md \"Carriers\"", vectors: "test/vectors/locators.json", convention: "efs/locators/1" },
   },
-  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refusedClasses: pick(topicProfile, "CLASS_"), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
+  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refused: topicTables.refused, nfc: topicTables.nfc, unicodeSources: topicTables.unicodeSources, spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
-for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 6]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
+for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 7]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
 assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
 assert.deepEqual(constants.files.form, { INLINE: 0, CONTENT: 1 });
 assert.deepEqual(constants.files.contentCarrier, { INLINE: 0, REMOTE: 1, SPAN: 2 });
 assert.equal(constants.files.chunking.chunkPayload, 8160);
 assert.equal(constants.files.locator.maxLength, 2048);
-assert.deepEqual(constants.topics.refusedClasses, { C1: 1, BIDI: 2, INVISIBLE: 3, JOINER: 4, NONCHARACTER: 5, WHITESPACE: 6 });
+assert.equal(constants.topics.refused.word.bytes, 6 * constants.topics.refused.word.count);
+assert.equal(constants.topics.refused.text.bytes, 6 * constants.topics.refused.text.count);
+assert.equal(constants.topics.nfc.props.bytes, 9 * constants.topics.nfc.props.count);
+assert.equal(constants.topics.nfc.pairs.bytes, 9 * constants.topics.nfc.pairs.count);
+assert.equal(constants.topics.nfc.byComposite.count, constants.topics.nfc.pairs.count);
 assert.equal(constants.topics.wordMax, 255);
 assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? constants.purposes.FOLDER.id, "Purpose.FOLDER != the validator unit's purpose filter");
 

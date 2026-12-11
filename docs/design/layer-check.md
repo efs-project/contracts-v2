@@ -393,14 +393,13 @@ locations need no Type change: anyone publishes another `files-external/1` with 
 list groups them, by anyone, from admission 1; or a statement under a purpose word points a location at the
 content and the list by target collects them. A reader for either can ship at any time.
 
-**G9. Names: built; three open points are permanent once a Realm is kept.** The word rule and the file-name rule
-are constants of their Types' code. A refusal can be loosened only by a new Type, and a refusal added later does
-not remove names already admitted. Open: (1) whether the chain admits code points Unicode has not assigned yet
-(asked 2026-11-26; working default: admit); (2) the file-name refused list still owed by the owner; (3) new
-tonight: the word rule judges one character at a time, so it cannot see a sequence that is not in normal form
-(section 9c). No list of reserved top-level names exists; room is kept structurally (`~` can never be in a word,
-the gateway keeps every first segment that starts with `~` for the system, file names refuse the `~efs` prefix,
-and a word shaped like an address is refused).
+**G9. Names: built; what is permanent once a Realm is kept.** The word rule and the file-name rule are constants of
+their Types' code. A refusal can be loosened only by a new Type, and a refusal added later does not remove names
+already admitted. Settled on 2026-12-10: the chain admits code points Unicode has not assigned yet (James), and a
+word must be its own NFC (section 9c; to be confirmed in his walkthrough). Still open: the file-name refused list
+owed by the owner. No list of reserved top-level names exists; room is kept structurally (`~` can never be in a
+word, the gateway keeps every first segment that starts with `~` for the system, file names refuse the `~efs`
+prefix, and a word shaped like an address is refused).
 
 **G10. Replaceable in place: built.** Every reader, the gateway and the content server are plain deployments that
 hold only addresses and Type ids; a new one is deployed and listed, and nothing on the Realm changes
@@ -427,21 +426,71 @@ Types.
 Yes. The chain never trusts the client for a name. A file name is checked by `files-name/3` and a place's word by
 `topic-word/1`, in the kernel's path, for every writer.
 
-The Unicode table is the chain's own check, not a client aid. The chain cannot afford to run Unicode's folding
-algorithms, so the work is split. The SDK folds what a person types into one canonical spelling. The chain holds a
-table of refused code points, generated from the Unicode data files, that contains every character the fold would
-have changed (capitals, width and compatibility forms and the like) together with controls, invisible characters,
-direction overrides, punctuation and symbols. A client that skips the fold and sends `Tesla` or a full-width
-`ｔesla` is refused by the chain, character by character.
+The Unicode tables are the chain's own check, not a client aid. The chain does not fold a word; it refuses one
+that is not already folded, so the SDK's fold is a convenience and never a trust point. Two checks do it. A table
+of refused code points, generated from the Unicode data files, holds every character the fold would have changed
+(capitals of every script, width and compatibility forms and the like) together with controls, invisible
+characters, direction overrides, punctuation and symbols: a client that skips the fold and sends `Tesla` or a
+full-width `ｔesla` is refused, character by character. And the word must be its own composed normal form (NFC):
+`é` typed as `e` followed by a combining accent is refused with its own code (14), and the one precomposed `é` is
+the spelling. The second check is exact: it gives Unicode's answer on every string of Unicode's own conformance
+file that a word can contain (30,763 strings), and on 58 named cases and 3,000 random words beside them (33,791
+words, 0 wrong, the contract and its JS twin both). The expected answers are Unicode's, never the contract's or the
+twin's: the generator stops when the twin differs on one word.
 
-One gap remains, and it is the reason for this section. The table judges one code point at a time. A word can be
-made only of admitted characters and still not be in normal form: `é` typed as `e` followed by a combining accent
-is two admitted characters, and the single precomposed `é` is one. An honest client always sends the second. A
-client that bypasses the SDK could register the first as a different word that looks identical. Closing it on
-chain means the rule also checks that the word is already in normal form (NFC), which needs two more tables (the
-combining class of each mark, and the pairs that compose). The generator is producing those tables and their
-sizes from the same Unicode files so the cost can be put beside the risk; the figures follow. A word's id is
-permanent, so this is a decide-before-regeneration point.
+One part of the word rule is not on chain. The table leaves out 93 punctuation marks and symbols that some language
+writes inside words (the Catalan middle dot is one). The chain admits them anywhere; an SDK writer refuses them, or
+admits them only in their context; a reader shows a word the chain admitted. So for these 93 the client is the
+only guard, and a writer without an SDK can register a word of middle dots (docs/DESIGN.md §12.5; question 59 of
+docs/QUESTIONS-FOR-JAMES.md).
+
+What it costs. The rule's contract is 22,747 bytes of the 24,576 allowed, the same on both targets (the tables are
+constants in its code, so they are part of the Type's identity and cannot be changed under it). A word is checked
+once, when it is registered. Whole registrations, each a transaction of its own
+(`test/consumer/WordPrices.t.sol`), before the check and with it:
+
+| Word | prague before | prague with | shanghai before | shanghai with |
+|---|---|---|---|---|
+| `tesla` | 566,628 | 566,373 | 595,620 | 595,353 |
+| 255 bytes of ASCII | 760,610 | 760,355 | 790,470 | 790,203 |
+| `москва` | 574,015 | 583,998 | 603,007 | 612,978 |
+| `café` | 567,713 | 580,479 | 596,705 | 609,459 |
+| `日本語` | 570,278 | 580,047 | 599,270 | 609,027 |
+| 85 Hangul syllables (255 bytes) | 848,675 | 871,966 | 878,535 | 901,814 |
+| 85 Chinese characters (255 bytes) | 848,713 | 871,790 | 878,573 | 901,638 |
+| a letter and 126 combining marks (255 bytes) | 897,974 | 1,596,398 | 927,834 | 1,626,246 |
+| U+16127 sixty-three times and `aaa` (255 bytes) | not measured | 3,219,572 | not measured | not measured |
+| the dearest word found (255 bytes) | not measured | 3,267,813 | not measured | not measured |
+
+A word of ASCII alone pays nothing (it measures 255 gas less on prague, 267 on shanghai). An ordinary word outside
+ASCII pays about 10,000 to 13,000 more, and a full-length one about 23,000.
+
+A word built to be dear pays far more. A letter under 126 combining marks pays about 700,000 more: one check of the
+whole word. A word in which every character starts a check of its own pays about 2.5 million more than 255 bytes
+of ASCII: the dearest found is 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve characters that are
+starters and can also join the character before them) behind U+0DDD, U+0334 and with one U+0301. It was found by
+search over about 187,000 admitted words, and it is not proved that no admitted word costs more. The check alone
+uses 2,539,590 gas on it, and `test/profiles/TopicNfcVectors.t.sol` fails if the check ever uses more than 2,600,000
+on an admitted 255-byte word of the dear shapes. No one writes such a word by accident, and it fits one transaction
+five times over. The last two rows were measured on prague only, after the check existed; the earlier rule was
+not run on them.
+
+One thing follows for the planner. The gas model prices a new word as a constant plus the cost of storing its
+bytes (`publishNew["topic-word/1"]`, fitted on ASCII words of 12 and 40 bytes), with nothing for what the check
+does outside ASCII. For a short ordinary word that is about 14,000 gas short, for 255 bytes of Chinese about
+140,000, and for the dearest word 2.5 million. The estimate made on the exact call before sending catches it, so
+nothing is lost, but a publication of six such words is planned as one transaction and cannot be sent as one.
+
+What "exact for Unicode 18.0" leaves open, with an example from history. A code point Unicode 18.0 does not assign
+is admitted and treated for ever as a plain letter: never a capital, never part of a composed form. Unicode keeps
+assigning. Version 16.0 (2024) added the Garay script with capitals (U+10D50 GARAY CAPITAL LETTER A, folded to
+U+10D70) and the Kirat Rai script with a composed vowel (U+16D68 is U+16D67 twice, and NFC composes the pair). A
+chain whose tables were pinned one version earlier would admit a Garay word in capitals beside the same word in
+small letters, and both spellings of the Kirat Rai vowel, as different words, while every newer library calls each
+pair one word. The same will be true of this chain for scripts added after 18.0. What holds it together is the
+writer's fold, from the same pinned data, and the fact that the chain's answer for an existing word never changes.
+The other choice, refusing unassigned code points, would shut every later script out of names for good; James
+ruled against it.
 
 File names are different by ruling: they are byte-exact (case matters, as on a real file system), and the chain
 refuses controls, delimiters, invisible characters and direction overrides but does not fold.

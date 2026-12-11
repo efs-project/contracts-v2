@@ -218,6 +218,15 @@ RELEASE.md, "Owed after this release", items 2 to 5 and 7: the lock's comment in
 the OpenZeppelin units; a test for `efs-upgrade`'s target refusal; `efs-deploy` tests that fail instead of skip in
 CI; the lock-at-rest checks in `efs-deploy` verify. No decision.
 
+## 8. The signed lane stays off for Testnet 5
+
+Ruled by the integration owner on 2026-12-10: the Testnet 5 Realm runs with the native lane only. Two things to
+keep straight when it is turned on later. A capability bit set in a Realm (b1) says the lane is allowed; it is not
+the signed path having been exercised on that chain: only a signed publication admitted there shows that. And
+`tools/RELEASE.md` K-1 is still open: a Realm with the signed lane cannot be frozen with the canary the design
+names. K-1 is to be closed, and the session-key question ruled, before the first Realm meant to last is given the
+bit (layer check, G6).
+
 ## What James must decide
 
 1. Is `/` one place for everyone on every chain (recommended), or each Realm's own seeded folder as today?

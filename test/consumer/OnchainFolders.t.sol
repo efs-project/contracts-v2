@@ -51,6 +51,7 @@ contract FolderWriter {
     bytes32 internal immutable TOPIC_TYPE;
     bytes32 internal immutable ROOT_TYPE;
     bytes32 internal immutable NAME_TYPE;
+    bytes32 internal immutable DIRECTORY_TYPE;
     uint256 internal made;
 
     constructor(
@@ -67,6 +68,7 @@ contract FolderWriter {
         TOPIC_TYPE = topics_.topic;
         ROOT_TYPE = files_.root;
         NAME_TYPE = files_.name;
+        DIRECTORY_TYPE = files_.directory;
     }
 
     function principal() public view returns (bytes32) {
@@ -132,6 +134,45 @@ contract FolderWriter {
             EfsFolders.unpin(folders(), principal(), place, new Action[](0), maxLevels);
         _send(a, new bytes[](a.length));
         return (released, a.length);
+    }
+
+    /// Remove this contract's entry `name` at `place` and unpin `place`, one publication: the removal is the
+    /// unpin's `others`, so "does the folder still hold data" is answered for after the removal.
+    function removeAndUnpin(bytes32 place, bytes calldata name, uint256 maxLevels)
+        external
+        returns (bool released, uint256 sent)
+    {
+        (, uint64 revision,) = EfsRead.ownEntry(_ledgerOnly(), principal(), place, name);
+        (Action[] memory ra, bytes[] memory rb) = EfsFiles.remove(place, name, revision);
+        Action[] memory up;
+        (up, released, next) = EfsFolders.unpin(folders(), principal(), place, ra, maxLevels);
+        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(ra, rb, up, new bytes[](up.length));
+        _send(a, b);
+        return (released, a.length);
+    }
+
+    function planUnpin(bytes32 place, Action[] calldata others, uint256 maxLevels)
+        external
+        view
+        returns (Action[] memory a)
+    {
+        (a,,) = EfsFolders.unpin(folders(), principal(), place, others, maxLevels);
+    }
+
+    /// A new file `name` at `place` with no walk: for a home or a folder made by name, which need no marks.
+    function saveAt(bytes32 place, bytes calldata name, bytes calldata document) external {
+        (Action[] memory a, bytes[] memory b,,) =
+            EfsFiles.createFile(_files(), principal(), place, bytes32(++made), name, document, true);
+        _send(a, b);
+    }
+
+    /// A folder made by name (a `files-directory/1` record) at `place`.
+    function makeFolder(bytes32 place, bytes calldata name) external returns (bytes32 directory) {
+        Action[] memory a;
+        bytes[] memory b;
+        (a, b, directory) =
+            EfsFiles.createFolder(_files(), principal(), place, bytes32(++made), name, true);
+        _send(a, b);
     }
 
     /// Remove this contract's entry `name` at `place`, with one step of the cascade in the same publication. The
@@ -213,16 +254,33 @@ contract FolderWriter {
         return EfsFolders.liveAt(folders(), principal(), place);
     }
 
-    /// Release every live entry of this contract's own list at (`purpose`, `place`), one publication.
+    /// Whether the last `releaseMine` this contract sent left more of the list unread.
+    bool public more;
+
+    /// Release the live entries of this contract's own list at (`purpose`, `place`) that one call reads from the
+    /// start of the list, one publication. `more` says whether to call again.
     function releaseMine(bytes32 place, bytes32 purpose, uint32 budget, uint256 maxPages)
         external
         returns (uint256 sent)
     {
-        Action[] memory a = EfsFolders.releaseMine(
-            folders(), principal(), place, purpose, budget, maxPages
-        );
+        Cursor memory start;
+        Action[] memory a;
+        (a,, more) =
+            EfsFolders.releaseMine(folders(), principal(), place, purpose, start, budget, maxPages);
         _send(a, new bytes[](a.length));
         return a.length;
+    }
+
+    /// One call of Remove what is mine from `cursor`, sending nothing.
+    function readMine(
+        bytes32 place,
+        bytes32 purpose,
+        Cursor calldata cursor,
+        uint32 budget,
+        uint256 maxPages
+    ) external view returns (Action[] memory releases, Cursor memory next_, bool more_) {
+        return
+            EfsFolders.releaseMine(folders(), principal(), place, purpose, cursor, budget, maxPages);
     }
 
     /// The last step of removing a folder: this contract's own mark of `place`, then the cascade.
@@ -231,6 +289,21 @@ contract FolderWriter {
         (a, next) =
             EfsFolders.removeOwnMark(folders(), principal(), place, new Action[](0), maxLevels);
         _send(a, new bytes[](a.length));
+        return a.length;
+    }
+
+    /// Remove this contract's entry `name` at `place` and the folder's own mark, one publication: the removal is
+    /// `removeOwnMark`'s `others`.
+    function removeWithMark(bytes32 place, bytes calldata name, uint256 maxLevels)
+        external
+        returns (uint256 sent)
+    {
+        (, uint64 revision,) = EfsRead.ownEntry(_ledgerOnly(), principal(), place, name);
+        (Action[] memory ra, bytes[] memory rb) = EfsFiles.remove(place, name, revision);
+        Action[] memory up;
+        (up, next) = EfsFolders.removeOwnMark(folders(), principal(), place, ra, maxLevels);
+        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(ra, rb, up, new bytes[](up.length));
+        _send(a, b);
         return a.length;
     }
 
@@ -264,6 +337,7 @@ contract FolderWriter {
     function _files() private view returns (EfsFiles.Types memory t) {
         t.root = ROOT_TYPE;
         t.name = NAME_TYPE;
+        t.directory = DIRECTORY_TYPE;
     }
 }
 

@@ -1535,9 +1535,9 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
 
 | Type | Body | Refs | Rule and refusal codes (`E_TOPIC_REFUSED(code)`) |
 |---|---|---|---|
-| `topic-word/1` | the word's bytes; the page of the word and the root-level topic `/<word>` | none | `TopicWordRule`: 8 refs present; then `TopicProfile.wordRefusal`: 1 empty or over 255 bytes; scanning in order, 2 malformed UTF-8 (overlong, surrogate, above U+10FFFF, stray continuation, truncated), 3 an ASCII byte other than the 39 of `a`–`z`, `0`–`9`, `-`, `_` and `.` (so `A`–`Z`, space, a control, `/`, `\`, `~` and all other punctuation), 7 a code point of `TopicProfile.REFUSED` (so no Unicode whitespace at all); then 4 the word ends with `.` (so `.` and `..` too), 9 the word starts with `-`, 6 `0x` and exactly 40 of `0-9a-f`. Code 5 (once "starts with `~`") is unused and is not reused; 8 is the rule's refs refusal, so the leading-`-` rule is 9 |
+| `topic-word/1` | the word's bytes; the page of the word and the root-level topic `/<word>` | none | `TopicWordRule`: 8 refs present; then `TopicProfile.wordRefusal`: 1 empty or over 255 bytes; scanning in order, 2 malformed UTF-8 (overlong, surrogate, above U+10FFFF, stray continuation, truncated), 3 an ASCII byte other than the 39 of `a`–`z`, `0`–`9`, `-`, `_` and `.` (so `A`–`Z`, space, a control, `/`, `\`, `~` and all other punctuation), 7 a code point of `TopicTables.REFUSED_WORD` (so no capital of any script and no Unicode whitespace at all); then 14 the word is not its own NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9 the word starts with `-`, 6 `0x` and exactly 40 of `0-9a-f`. Code 5 (once "starts with `~`") is unused and is not reused; 8 is the rule's refs refusal, so the leading-`-` rule is 9; 10 to 13 are the path rule's, so the NFC rule is 14 |
 | `topic/1` | `abi.encode(parent, wordPage)`, 64 B; a path of n ≥ 2 words is `[path of the first n − 1 words, page of the last]` | `[0 = ANY, topic-word/1]` | `TopicRule(wordTypeId)`: 10 not two refs, 11 not 64 bytes, 12 the parent is neither `topic/1` nor `topic-word/1`, 13 the second ref is not a `topic-word/1` record |
-| `text/1` | 1–255 B: a short display string; `/`, spaces (U+0020 and the no-break and typographic spaces) and uppercase allowed | none | `TextRule`: 24 refs present; then `TopicProfile.textRefusal`: 20 length, 21 malformed UTF-8, 22 a control character (C0, DEL, C1), 23 a bidi control, an invisible code point (U+2028 and U+2029 among them) or a noncharacter |
+| `text/1` | 1–255 B: a short display string; `/`, spaces (U+0020 and the no-break and typographic spaces) and uppercase allowed | none | `TextRule`: 24 refs present; then `TopicProfile.textRefusal`: 20 length, 21 malformed UTF-8, 22 a control character (C0, DEL, C1), 23 any other code point of `TopicTables.REFUSED_TEXT`: a bidi control, an invisible code point (U+2028 and U+2029 among them) or a noncharacter |
 
 - **Identity.** A topic's id is its record id: `Keys.record(topic-word/1, word)` for one word, `Keys.record(topic/1,
   abi.encode(parentId, pageId))` above. It depends on neither author, Realm nor chain; anyone derives it from the words
@@ -1546,16 +1546,74 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   words has one record: a one-word `topic/1` needs a zero parent (`E_REF` 3), a parent of any other Type is refused
   (12), a body of another length is refused (11). Depth is not stored (it would need a depth law to stay unique).
 - **The word rules run once per word**, on its page; a path record names pages by reference and never re-reads a word.
-  Rules 4, 9 and 6 apply to every word because every word has a root-level page. `TopicProfile.REFUSED` is one table of
-  sorted ranges with a class each (1 C1 control, 2 bidi control, 3 invisible: `Cf`, `Zl`, `Zp`,
-  `Default_Ignorable_Code_Point`, 4 joiner or variation selector, 5 noncharacter, object or replacement character, 6
-  Unicode `White_Space` a text admits: U+00A0, U+1680, U+2000–U+200A, U+202F, U+205F, U+3000): at least everything
-  `files-name/3` refuses beyond ASCII, plus the joiners, variation selectors and whitespace a folded word never
-  contains (every fold rule turns whitespace into `_`; U+0085 stays class 1 and U+2028/U+2029 class 3, one class per
-  scalar, and ASCII whitespace is the byte rule's). It is fixed at the first lasting deployment and may change until
-  then, with the SDK's fold rule; the SDK folds and refuses before planning, and the chain never normalizes. A text
-  refuses classes 1, 2, 3 and 5 (22 for class 1, 23 for the others) and admits joiners, variation selectors and
-  class 6.
+  Rules 4, 9 and 6 apply to every word because every word has a root-level page.
+- **One spelling per word, checked on chain.** A word is stored as its bytes and found by its bytes, so two byte
+  strings a reader cannot tell apart must not both be words. Every writer folds a typed word with Unicode's full
+  matching rule (NFKC_Casefold, §12.1.1) before it sends; the chain cannot be asked to trust that, so it refuses a
+  word that is not already folded. It recognises and refuses; it never rewrites a word. Three checks do it:
+  1. *The ASCII rule* (code 3): 39 characters, so no capital and no delimiter.
+  2. *The word table* (code 7, `TopicTables.REFUSED_WORD`): every scalar the fold would change (a capital of any
+     cased script, a final sigma, a ligature, a full-width form, a superscript), every scalar the fold removes
+     (default ignorables: joiners, variation selectors), controls, private use, surrogates, noncharacters, and every
+     assigned scalar that is not a letter, a mark, a number or an emoji: all spaces, and all punctuation and
+     symbols but the 93 code points of the next item.
+     Letters of scripts without case, combining marks, digits of any script and single emoji are word characters.
+  3. *The normal form* (code 14, `TopicNfc`): the word must be its own NFC, exactly: marks in canonical order, and
+     no sequence that has a composed form (`e` + U+0301 is refused; U+00E9 is the spelling). Exact means the answer
+     is Unicode's for every word of scalars Unicode 18.0 assigns: `test/vectors/nfc.json` holds every string of
+     Unicode's own conformance file whose scalars a word may contain, and both the contract and its JS twin
+     (`tools/unicode/nfc-chain.mjs`) give Unicode's answer on all of its 33,791 words: the 30,763 conformance
+     strings, 58 named cases (30 of them are conformance strings too) and 3,000 random words. No answer in the
+     file comes from the contract or the twin: a conformance string's is the conformance file's own, a named or
+     random word's is a textbook NFC that first passes every row of that file, and the generator stops, writing
+     nothing, when the twin disagrees on one word (`tools/unicode/README.md`, "The NFC check"). A word of ASCII
+     alone skips checks 2 and 3 and costs what it cost before them.
+- **93 punctuation marks and symbols the chain admits and leaves to a writer's SDK.** The word table leaves out 93
+  code points that are punctuation or symbols (`tools/unicode/left-to-sdk.json`: 22 of class Po, 68 So, 2 Sc and
+  1 Sm), so the chain admits each of them anywhere in a word. They are:
+  - five characters some language writes inside its words, each only in a context, which is a rule about the
+    characters on either side: the middle dot U+00B7 (Catalan `col·lecció`, between two `l`), the katakana middle
+    dot U+30FB, the Hebrew geresh and gershayim U+05F3 and U+05F4, and the Tibetan tsheg U+0F0B;
+  - two dots other languages use inside words, U+22C5 and U+2027;
+  - 86 that Unicode's language data (CLDR) lists among some language's letters, though their class is punctuation
+    or symbol: Syriac and Shan marks, the Bengali currency numerators, Ethiopic tonal marks, Yi radicals and others.
+
+  Why the chain leaves them alone. A refusal on chain is part of the word Type's code: taking one back later would
+  be another Type, and every word would get another id. A rule kept in a writer's SDK can be widened in any
+  release and moves no id. So the context rules are not on chain. They are written in the SDK's repository
+  (sdk-v2, `docs/design/word-characters/README.md`, "Contextual exceptions"), and an SDK writer applies them
+  after the fold: by that rule it admits each of the five contextual characters only in its context and refuses
+  the other 88 everywhere.
+
+  What that means, plainly: **the chain admits them; an SDK writer refuses them; a reader shows a word the chain
+  admitted.** The only protection is the writer's SDK. A writer that sends its own transaction can register
+  `l·l`, `s·c` (a context no SDK writer admits), or a word that is nothing but middle dots, and every reader
+  decodes it with the chain's grammar and shows it as written. A middle dot can pass for a full stop or a hyphen
+  to the eye, so these are look-alike words the chain does not stop. `test/profiles/TopicRules.t.sol`
+  (`test_word_admits_the_punctuation_left_to_the_sdk`) holds this behaviour. Whether the chain should instead
+  hold the context rules, or refuse the 93 and close the door on those languages, is question 59 of
+  `docs/QUESTIONS-FOR-JAMES.md`.
+- **The tables are generated and are part of the Type.** `tools/unicode-tables.mjs` derives the word table, the text
+  table and the three NFC tables from the Unicode Character Database, version 18.0.0, whose files are pinned by hash
+  (`tools/unicode/18.0.0/SOURCES.json`); `tools/unicode/README.md` states the six rules of the word table.
+  `src/profiles/TopicTables.sol` and `NfcTables.sol` are the generator's output byte for byte (`--check`, and the
+  release tool, compare them). They are constants compiled into `TopicWordRule` and `TextRule`: there is no data
+  contract and no address to set. A Type's id commits to its rule's code hash (`ruleCodehash`, §9.2), so the tables,
+  the grammar and the NFC algorithm are one identity: nothing can change which bytes are a word without making
+  another Type, whose words have other ids.
+- **Code points Unicode 18.0 does not assign are admitted** (James, 2026-12-10: refusing them "would be really cruel
+  to people or agents 50 years from now using new languages that can't be used in EFS"), except noncharacters and
+  the ranges Unicode reserves for default ignorables. A word's identity comes from this Type's tables for ever: a
+  code point unassigned in them keeps the treatment they give it (a word character, a starter that composes with
+  nothing, never folded), whatever a later Unicode says of it. The cost, stated once: if a later Unicode assigns
+  such a code point as a capital letter, a combining mark or half of a composed form, this chain will admit both
+  spellings of a word that a newer library treats as one, and only a writer's fold keeps them one. No runtime
+  normalisation is the authority, in the SDK either: the SDK folds from the same pinned data
+  (`tools/unicode/out/fold.json`).
+- **A text** (`text/1`, a label) is checked by the text table alone (22 for a C1 control, 23 for the rest): controls,
+  bidirectional controls, invisible format characters, line and paragraph separators, noncharacters and the object
+  and replacement characters. Capitals, punctuation, spaces, symbols, joiners and variation selectors are admitted,
+  and a text is not required to be in a normal form: it is shown, never looked up by.
 - **The ASCII of a word (James, 2026-11-26, the two statements of §12.1.1).** After the fold a word's ASCII is exactly
   `a`–`z`, `0`–`9`, `-`, `_` and `.`, so a word never needs escaping in a link and leaves every delimiter free: `c++`,
   `c#`, `r&b` and `don't` are not words (the word is `cpp`, and a label shows "C++"), `~` appears nowhere in a word (the

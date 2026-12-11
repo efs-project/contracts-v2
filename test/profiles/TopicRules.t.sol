@@ -7,6 +7,7 @@ import {CodeScan} from "../../src/lib/CodeScan.sol";
 import {E_FILES_CONTEXT} from "../../src/profiles/FilesProfile.sol";
 import {FilesName} from "../../src/profiles/FilesNameRule.sol";
 import {TopicProfile, E_TOPIC_REFUSED} from "../../src/profiles/TopicProfile.sol";
+import {TopicTables} from "../../src/profiles/TopicTables.sol";
 import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
 import {TopicRule} from "../../src/profiles/TopicRule.sol";
 import {TextRule} from "../../src/profiles/TextRule.sol";
@@ -21,12 +22,20 @@ contract TopicProbe {
         return TopicProfile.textRefusal(x);
     }
 
-    function refusedClass(uint256 s) external pure returns (uint256) {
-        return TopicProfile.refusedClass(s);
+    function refusedInWord(uint256 s) external pure returns (bool) {
+        return TopicProfile.refusedInWord(s);
     }
 
-    function refusedTable() external pure returns (bytes memory) {
-        return TopicProfile.REFUSED;
+    function refusedInText(uint256 s) external pure returns (bool) {
+        return TopicProfile.refusedInText(s);
+    }
+
+    function wordTable() external pure returns (bytes memory) {
+        return TopicTables.REFUSED_WORD;
+    }
+
+    function textTable() external pure returns (bytes memory) {
+        return TopicTables.REFUSED_TEXT;
     }
 
     function nameValid(bytes calldata d) external pure returns (bool) {
@@ -101,7 +110,8 @@ contract TopicRulesTest is Test {
         assertEq(_code(bytes("caf\xc3\xa9")), 0);
         assertEq(_code(hex"e69db1e4baac"), 0);
         assertEq(_code(hex"f09f9a97"), 0);
-        assertEq(_code(_utf8(0x10fffd)), 0);
+        assertEq(_code(_utf8(0x2a6df)), 0, "the last four-byte CJK character of extension B");
+        assertEq(_code(_utf8(0x10fffd)), 7, "private use is refused, well formed or not");
         assertEq(_code(hex"c080"), 2, "overlong 2-byte");
         assertEq(_code(hex"c1bf"), 2, "overlong 2-byte");
         assertEq(_code(hex"e08080"), 2, "overlong 3-byte");
@@ -188,6 +198,32 @@ contract TopicRulesTest is Test {
         assertEq(_code("0xsplits"), 0, "only 0x and 40 hex is refused");
     }
 
+    // ---- word: which refusal is reported when a word earns two ------------------------------------------------
+
+    /// The scan of the bytes runs first and to the end (2 malformed UTF-8, 3 an ASCII byte outside the 39, 7 a
+    /// refused code point), then the normal form (14), then the shapes of the whole word (4 ends with `.`, 9 starts
+    /// with `-`, 6 an address). So a word that is not NFC is reported as 14 before its shape, and after anything the
+    /// scan refuses, wherever in the word that is.
+    function test_word_refusal_order_around_the_normal_form() public view {
+        // e U+0301: not NFC (the one spelling is U+00E9)
+        assertEq(_code(hex"65cc81"), 14);
+        // not NFC, then malformed UTF-8 after it: 2
+        assertEq(_code(hex"65cc81c3"), 2, "a lone lead byte after");
+        assertEq(_code(hex"65cc8180"), 2, "a stray continuation after");
+        assertEq(_code(hex"65cc81eda080"), 2, "a surrogate after");
+        // not NFC, then an ASCII byte outside the 39, or a refused code point: the scan's code
+        assertEq(_code(hex"65cc8141"), 3, "a capital after");
+        assertEq(_code(hex"65cc81e2808b"), 7, "U+200B after");
+        // starts with `-` and is not NFC: 14, not 9
+        assertEq(_code(hex"2d65cc81"), 14);
+        assertEq(_code(hex"2dc3a9"), 9, "the same word in NFC is refused for its first character");
+        // ends with `.` and is not NFC: 14, not 4
+        assertEq(_code(hex"65cc812e"), 14);
+        assertEq(_code(hex"c3a92e"), 4, "the same word in NFC is refused for its last character");
+        // forty hex digits after 0x is an address (6) only when every byte is ASCII, so it never meets 14
+        assertEq(_code(bytes.concat("0x", _repeat("f", 38), hex"65cc81")), 14);
+    }
+
     function testFuzz_word_never_answers_5(bytes memory w) public view {
         uint256 code = probe.wordRefusal(w);
         assertTrue(code != 5 && code != 8, "5 is unused and 8 is the rule's");
@@ -213,55 +249,160 @@ contract TopicRulesTest is Test {
         for (uint256 i; i < refused.length; ++i) {
             assertEq(_code(bytes.concat("a", _utf8(refused[i]))), 7);
         }
-        // the neighbours of the entries are admitted
+        // letters, marks, numbers and emoji of any script are admitted, and so is a code point Unicode 18.0 does
+        // not assign (U+0378, U+E1000)
         uint256[12] memory ok = [
-            uint256(0xa1),
-            0x167f,
-            0x1681,
-            0x1fff,
-            0x2030,
-            0x205e,
-            0x2fff,
-            0x3001,
-            0x2070,
-            0xfe10,
-            0xe1000,
-            0x10fffd
+            uint256(0xe9),
+            0x43c,
+            0x3b1,
+            0x5e9,
+            0x661,
+            0x301,
+            0x6771,
+            0xac00,
+            0x1f697,
+            0xa9,
+            0x378,
+            0xe1000
         ];
         for (uint256 i; i < ok.length; ++i) {
             assertEq(_code(_utf8(ok[i])), 0);
         }
     }
 
-    /// The table is sorted and disjoint, and every class of it is refused by a word; a text refuses classes 1-3.
-    function test_table_shape_and_text_classes() public view {
-        bytes memory t = probe.refusedTable();
-        assertEq(t.length % 7, 0);
+    /// What the fold would change is refused, code point by code point: a capital of any cased script, a final
+    /// sigma, a sharp s, a full-width or other compatibility form. A writer that does not fold cannot get past.
+    function test_word_refuses_what_the_fold_changes() public view {
+        uint256[12] memory folds = [
+            uint256(0xc9),
+            0x41c,
+            0x391,
+            0x531,
+            0x10a0,
+            0x3c2,
+            0xdf,
+            0x17f,
+            0xff41,
+            0xfb01,
+            0xb2,
+            0x2126
+        ];
+        for (uint256 i; i < folds.length; ++i) {
+            assertEq(_code(_utf8(folds[i])), 7);
+            assertEq(_code(bytes.concat("a", _utf8(folds[i]), "b")), 7);
+            assertEq(_text(bytes.concat("a", _utf8(folds[i]), "b")), 0, "a text keeps it");
+        }
+    }
+
+    /// Punctuation, symbols that are not emoji, and private use are refused in a word; a text keeps them.
+    function test_word_refuses_punctuation_symbols_and_private_use() public view {
+        uint256[8] memory refused =
+            [uint256(0xa1), 0xac, 0x2030, 0x3001, 0x20ac, 0xe000, 0xf8ff, 0x10fffd];
+        for (uint256 i; i < refused.length; ++i) {
+            assertEq(_code(bytes.concat("a", _utf8(refused[i]))), 7);
+            assertEq(_text(bytes.concat("a", _utf8(refused[i]))), 0);
+        }
+    }
+
+    /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),
+    /// because some language writes words with them and which words is a rule about the characters around them
+    /// that the chain does not hold. Every SDK writer refuses them today, each outside its context; the chain
+    /// admits them anywhere, so a writer that does not use an SDK can register these (docs/DESIGN.md §12.5).
+    /// The rules are contracts of their own and each must fit one (EIP-170: 24,576 bytes of runtime code). A test
+    /// run does not enforce that limit, so an oversize rule passes every other test here and fails only at
+    /// `forge build --sizes` in CI and at the first real deployment (measured: a 25,152-byte word rule passed 37
+    /// tests and a node refused its creation). The word rule carries the Unicode tables and is the largest: 22,747
+    /// bytes when this was written, 1,829 to spare.
+    function test_each_rule_fits_one_contract() public {
+        uint256 limit = 24_576;
+        emit log_named_uint("TopicWordRule runtime bytes", address(wordRule).code.length);
+        emit log_named_uint("  bytes to spare", limit - address(wordRule).code.length);
+        assertLe(address(wordRule).code.length, limit, "TopicWordRule is over EIP-170");
+        assertLe(address(topicRule).code.length, limit, "TopicRule is over EIP-170");
+        assertLe(address(textRule).code.length, limit, "TextRule is over EIP-170");
+    }
+
+    function test_word_admits_the_punctuation_left_to_the_sdk() public view {
+        assertEq(_code(hex"6cc2b76c"), 0, "l, middle dot, l: the Catalan context");
+        assertEq(
+            _code(hex"73c2b763"), 0, "s, middle dot, c: no SDK writer admits this context today"
+        );
+        assertEq(_code(hex"c2b7c2b7c2b7"), 0, "three middle dots and nothing else");
+        assertEq(_code(hex"c2b7"), 0, "a middle dot alone");
+        uint256[9] memory left =
+            [uint256(0xb7), 0x5f3, 0x5f4, 0xf0b, 0x2027, 0x22c5, 0x30fb, 0x9f2, 0x1390];
+        for (uint256 i; i < left.length; ++i) {
+            assertEq(_code(_utf8(left[i])), 0);
+            assertEq(_code(bytes.concat("a", _utf8(left[i]), "a")), 0);
+        }
+    }
+
+    /// Each table is sorted and disjoint from U+0080 up; a word refuses both ends of every row of the word table
+    /// (code 7); a text refuses both ends of every row of the text table (22 in the C1 block, else 23). A step row
+    /// of the word table (the top bit of its `lo`) refuses every second scalar of its span and admits the others.
+    function test_table_shape_and_verdicts() public view {
+        _shape(probe.wordTable(), true);
+        _shape(probe.textTable(), false);
+        assertEq(probe.textTable().length, 42 * 6);
+    }
+
+    function _shape(bytes memory t, bool word) internal view {
+        assertEq(t.length % 6, 0);
         uint256 prevHi;
-        for (uint256 i; i < t.length; i += 7) {
+        for (uint256 i; i < t.length; i += 6) {
             uint256 lo = uint24(bytes3(abi.encodePacked(t[i], t[i + 1], t[i + 2])));
             uint256 hi = uint24(bytes3(abi.encodePacked(t[i + 3], t[i + 4], t[i + 5])));
-            uint256 cls = uint8(t[i + 6]);
+            bool step = lo & 0x800000 != 0;
+            lo &= 0x7fffff;
+            assertTrue(word || !step, "only the word table has step rows");
+            if (step) {
+                assertGe(hi, lo + 2);
+                assertEq((hi - lo) % 2, 0);
+                for (uint256 s = lo; s < hi; s += 2) {
+                    assertTrue(probe.refusedInWord(s));
+                    assertFalse(probe.refusedInWord(s + 1), "between two of a step row");
+                }
+            }
             assertLe(lo, hi);
-            if (i != 0) assertGt(lo, prevHi, "sorted, disjoint");
+            if (i != 0) {
+                assertGt(lo, prevHi + 1, "sorted, disjoint, and adjacent ranges are merged");
+            }
             prevHi = hi;
-            assertTrue(cls >= 1 && cls <= 6);
             assertGe(lo, 0x80, "ASCII is the byte rules' business");
             assertLe(hi, 0x10ffff);
-            for (uint256 s = lo; s <= hi; s += (hi - lo) / 2 + 1) {
-                assertEq(probe.refusedClass(s), cls);
+            for (uint256 k; k < 2; ++k) {
+                uint256 s = k == 0 ? lo : hi;
+                assertTrue(word ? probe.refusedInWord(s) : probe.refusedInText(s));
                 if (s >= 0xd800 && s <= 0xdfff) continue;
-                assertEq(_code(_utf8(s)), 7);
-                uint256 tc = _text(_utf8(s));
-                assertEq(tc, cls == 1 ? 22 : (cls <= 3 || cls == 5) ? 23 : 0);
+                if (word) assertEq(_code(_utf8(s)), 7);
+                else assertEq(_text(_utf8(s)), s <= 0x9f ? 22 : 23);
             }
-            assertEq(probe.refusedClass(hi), cls);
+            if (lo > 0x80) {
+                assertFalse(word ? probe.refusedInWord(lo - 1) : probe.refusedInText(lo - 1));
+            }
+            if (hi < 0x10ffff) {
+                assertFalse(word ? probe.refusedInWord(hi + 1) : probe.refusedInText(hi + 1));
+            }
+        }
+    }
+
+    /// Everything a text refuses, a word refuses: the text table lies inside the word table.
+    function test_the_text_table_is_inside_the_word_table() public view {
+        bytes memory t = probe.textTable();
+        for (uint256 i; i < t.length; i += 6) {
+            uint256 lo = uint24(bytes3(abi.encodePacked(t[i], t[i + 1], t[i + 2])));
+            uint256 hi = uint24(bytes3(abi.encodePacked(t[i + 3], t[i + 4], t[i + 5])));
+            uint256 step = (hi - lo) / 64 + 1;
+            for (uint256 s = lo; s <= hi; s += step) {
+                assertTrue(probe.refusedInWord(s));
+            }
+            assertTrue(probe.refusedInWord(hi));
         }
     }
 
     // ---- whitespace: none at all in a word; spaces but no line breaks in a text ----------------------------------
 
-    /// `tesla` followed by U+00A0 NO-BREAK SPACE looks like `tesla`: refused (code 7, class 6).
+    /// `tesla` followed by U+00A0 NO-BREAK SPACE looks like `tesla`: refused (code 7).
     function test_word_with_a_no_break_space_is_refused() public view {
         assertEq(_code("tesla"), 0);
         assertEq(_code(bytes.concat("tesla", _utf8(0xa0))), 7);
@@ -270,7 +411,8 @@ contract TopicRulesTest is Test {
     }
 
     function _whitespaceWord(uint256 s) internal view {
-        assertEq(probe.refusedClass(s), TopicProfile.CLASS_WHITESPACE, "class 6");
+        assertTrue(probe.refusedInWord(s));
+        assertFalse(probe.refusedInText(s));
         assertEq(_code(_utf8(s)), 7, "alone");
         assertEq(_code(bytes.concat("a", _utf8(s), "b")), 7, "inside");
         assertEq(_text(bytes.concat("a", _utf8(s), "b")), 0, "a text admits it");
@@ -293,8 +435,8 @@ contract TopicRulesTest is Test {
         for (uint256 s = 0x2001; s < 0x200a; ++s) {
             _whitespaceWord(s);
         }
-        assertEq(probe.refusedClass(0x1fff), 0, "U+1FFF is not refused");
-        assertEq(probe.refusedClass(0x200b), TopicProfile.CLASS_INVISIBLE, "U+200B keeps its class");
+        assertFalse(probe.refusedInWord(0x1fff), "U+1FFF is not assigned: admitted");
+        assertTrue(probe.refusedInText(0x200b), "U+200B is refused in a text too");
     }
 
     function test_whitespace_u202f() public view {
@@ -309,12 +451,12 @@ contract TopicRulesTest is Test {
         _whitespaceWord(0x3000);
     }
 
-    /// The White_Space members already refused by another class keep it (one class per scalar), so a text still
-    /// refuses them: U+0085 is a C1 control (22), U+2028 and U+2029 are invisible (23). A word refuses them (7).
-    function test_whitespace_with_an_earlier_class() public view {
-        assertEq(probe.refusedClass(0x85), TopicProfile.CLASS_C1);
-        assertEq(probe.refusedClass(0x2028), TopicProfile.CLASS_INVISIBLE);
-        assertEq(probe.refusedClass(0x2029), TopicProfile.CLASS_INVISIBLE);
+    /// The White_Space members a text refuses as well: U+0085 is a C1 control (22), U+2028 and U+2029 are line and
+    /// paragraph separators (23). A word refuses them (7).
+    function test_whitespace_a_text_refuses_too() public view {
+        assertTrue(probe.refusedInText(0x85));
+        assertTrue(probe.refusedInText(0x2028));
+        assertTrue(probe.refusedInText(0x2029));
         assertEq(_code(bytes.concat("a", _utf8(0x85), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2028), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2029), "b")), 7);
@@ -333,7 +475,7 @@ contract TopicRulesTest is Test {
         }
     }
 
-    /// Every Unicode 15.1 `White_Space` code point is refused in a word (PropList.txt, 25 code points).
+    /// Every Unicode `White_Space` code point is refused in a word (PropList.txt, 25 code points).
     function test_every_white_space_is_refused_in_a_word() public view {
         uint24[25] memory ws = [
             uint24(0x09),
@@ -370,7 +512,7 @@ contract TopicRulesTest is Test {
 
     // ---- noncharacters in a text ----------------------------------------------------------------------------
 
-    /// Class 5 (noncharacters, U+FFFC, U+FFFD) is refused in a text with code 23, as bidi and invisible are.
+    /// Noncharacters, U+FFFC and U+FFFD are refused in a text with code 23, as bidi and invisible are.
     function test_text_refuses_noncharacters() public view {
         uint24[10] memory nc = [
             uint24(0xfdd0),
@@ -385,7 +527,7 @@ contract TopicRulesTest is Test {
             0x10ffff
         ];
         for (uint256 i; i < nc.length; ++i) {
-            assertEq(probe.refusedClass(nc[i]), TopicProfile.CLASS_NONCHARACTER);
+            assertTrue(probe.refusedInText(nc[i]));
             assertEq(_text(_utf8(nc[i])), 23);
             assertEq(_text(bytes.concat("label ", _utf8(nc[i]))), 23);
         }

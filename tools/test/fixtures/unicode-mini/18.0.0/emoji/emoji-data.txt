@@ -1,0 +1,12 @@
+# emoji-data.txt
+# A synthetic mini file.
+# Version: 18.0.0
+# @missing: 0000..10FFFF  ; Extended_Pictographic ; No
+
+00A9 ; Emoji # x
+1F600 ; Emoji # x
+1F3FB..1F3FF ; Emoji_Modifier # x
+00A9 ; Extended_Pictographic # x
+2194 ; Extended_Pictographic # x
+1F600 ; Extended_Pictographic # x
+1FC00..1FFFD ; Extended_Pictographic # x
