@@ -54,6 +54,25 @@ The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs
 | A setting (a `PROPERTY` whose subject is the root) | admitted, unjudged | yes. James ruled settings nearest folder first, and `/` is the last folder | integration owner: yes |
 | A tag | refused, code 9 | no. It would mean "this thing is about everything". Refusing costs nothing and can be relaxed in a later Realm | James |
 
+**How the seeded root folder goes.** Today two things still stand beside `ROOT`: every deploy publishes a root
+folder (a `files-directory/1` record holding the seeder's address and a salt, plan step `G22.root`) and binds the
+sample files in it, and the gateway is constructed with that record's id (`ROOT_DIRECTORY`, also the deployment
+record's `seed.root`). Nothing on chain registers `ROOT`, so nothing has to be migrated; the seeded folder is
+retired by no longer making it, in the regeneration that ends this plan:
+
+1. The seed stops publishing the root folder. The sample files are bound at `ROOT` with FOLDER statements by the
+   fixture principal, and the seed's first statement is the one that makes the Realm's first position.
+2. The gateway loses `ROOT_DIRECTORY`. `/~efs/o/<id>` goes on serving any folder record by id, so a link to an
+   old seeded folder on an existing chain still opens it as an ordinary folder.
+3. `efs-deployment.json` loses `seed.root` and `expected.root`; the SDK and the client read `ROOT` as a constant
+   from the vendored bundle.
+4. A chain deployed before this (Testnet 5 under the current release) keeps its seeded folder as what it is, a
+   folder its seeder made. It is not `/` there or anywhere: no upgrade step moves its entries to `ROOT`, and
+   the people who filed there re-file at `ROOT` if they want them at `/`.
+
+Until that regeneration the gateway and the deployment record still name the seeded folder, and the documents that
+say "the Realm's root `files-directory/1` record" describe the current release.
+
 **The renames.** "Root" today names a top-level place in comments and documents. After this item "the root" means
 `/` only, and a one-word path is "a top-level place".
 
