@@ -5,7 +5,7 @@ option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1440 ranges,
 text-table.txt: 42 ranges, 4045 scalars (a subset of chain-table.txt: checked)
 table-vectors.txt: 3477 vectors
 RefusedTable (option (i)): 1213 entries, 8491 bytes, at most 11 probes, keccak256 0xd6afdc88fb521b89354b35cd0bda6f1b7c31723875ae547e71213986bffa8afd
-WordTable (option (i)): 1183 entries, 7098 bytes, at most 11 probes, keccak256 0x00b2a6af039f97677ed0170fcefb3b771a4478dc834282e38dfe0cd6d6b22481
+WordTable (option (i)): 674 rows (1183 ranges, step rows flagged), 4044 bytes, at most 10 probes, keccak256 0xb83fd3c653dc797185c7a4f8f73961330e44bfbe8bbba167713523c85186807b
 TextTable: 42 entries, 252 bytes, at most 6 probes, keccak256 0x1abc31d900266f025aeaa2cfb2af9e065e75ac8d9caa00a8810607f925eedc1c
 fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
 fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples
@@ -17,3 +17,10 @@ scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by sever
   rule 5 (class): 147808 scalars
   rule 6 (fold): 6876 scalars
 nfc-check.json: {"nfcQcNo":1120,"nfcQcNoAdmitted":0,"nfcQcMaybe":132,"nfcQcMaybeAdmitted":130,"cccEntriesStrict":420,"cccEntries":413,"cccBytes":2891,"cccProbes":9,"pairs":499,"pairsAll":961,"pairsWhoseCompositeTheTableRefuses":0,"pairBytesAt6":2994,"pairBytesAt8":3992,"pairProbes":9,"tcccEntries":440,"tcccBytesAt4":1760,"tcccProbes":9,"startsWithMaybe":12,"propertyEntries":642,"propertyBytesAt9":5778,"propertyProbes":10,"fallbackEntries":452,"fallbackDecompositionBytes":4835}
+NfcTables PROPS: 646 entries, 5814 bytes, at most 10 probes, keccak256 0x521d05d4ea2c8c38974d013b19045a4feda2fa02e13d7031b03385cbc8a58e26
+NfcTables PAIRS: 499 entries, 4491 bytes, at most 9 probes, keccak256 0x6b59646770e06c8bd53495442a1fe4b5f55010481c4998008c8cb60f5b1af294
+NfcTables BY_COMPOSITE: 499 entries, 998 bytes, at most 9 probes, keccak256 0x4f01e5f352aa7a9f57d26cb31a510b38061f6d03fe46d4410b18bc1df2532842
+NfcTables maybe-start scalars: U+113C5 U+113C7 U+113C8 U+16121 U+16122 U+16123 U+16124 U+16125 U+16126 U+16127 U+16128 U+16D68
+NfcTables longest full decomposition of a PAIRS composite: 3 scalars
+nfc-vectors.json: {"nfc":17564,"notNfc":16099,"normalizationTestKept":30763,"normalizationTestQualifying":30763,"named":58,"random":3000,"randomNfc":1500,"randomNotNfc":1500,"bytes":829771}
+nfc-vectors.json long marks word: {"distinctMarks":252,"nfc":true,"first":"U+0334","last":"U+0360"}
