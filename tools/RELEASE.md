@@ -103,9 +103,11 @@ and `schemas/` together. Digests are read from `release/release.json`. What chan
   double may do) has no table and reverts `E_TOPIC_NO_TABLE(address)` on a word with a joiner.
 - **Two Type ids moved** (item 111): `topic-word/1` (`0xc0782f25…4471`) and `topic/1` (`0x9095c6d4…d394`), with
   every record id of those Types; the other 11 are unchanged. Read all 13 from `release.json` `shared.typeIds`.
-  Six units moved on each target, bytes and address: `TopicWordRule` (its runtime code is the same bytes on both
-  targets) and the five that hold one of the two ids as a constant, `TopicRule`, `TopicLookupReader`, `IndexReads`,
-  `RealmIndex` and `FilesFinalValidator`. No ABI changed. `release/errors.json` has 144 errors (was 143):
+  Six units moved on each target. `TopicWordRule`: new creation code, runtime code and address (its runtime code is
+  the same bytes on both targets). The other five have the creation code they had and a constructor argument that
+  moved, so a new address: `TopicRule`, `FilesFinalValidator`, and `TopicLookupReader`, `IndexReads` and
+  `RealmIndex`, whose deployed code moved too (an immutable). Only `artifacts/<t>/TopicWordRule.json` changed among
+  the artifacts. No ABI changed. `release/errors.json` has 144 errors (was 143):
   `E_TOPIC_NO_TABLE(address)` is the new one.
 - **Planned gas** (item 112). A word holding U+200C or U+200D is not plain: `gas/model.json` `wordRule.plain` says
   so and `tools/gas-plan.mjs` `NOT_PLAIN` matches them, so a planner prices it by `wideByteBound`. A flag's tag
