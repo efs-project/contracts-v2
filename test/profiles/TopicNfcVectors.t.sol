@@ -62,6 +62,13 @@ contract TopicNfcVectorsTest is Test {
     /// figure found plus 2.4 per cent. It fails when a change to the tables, the algorithm or the compiler makes
     /// a word of these shapes dearer, and when the fuzz below finds a dearer shape. `docs/TAG-DESIGN.md` quotes
     /// it; a planner that prices a word outside ASCII has to cover it.
+    ///
+    /// Since the word rule judges joiners by their context (docs/design/emoji-ids.md) the dearest admitted word
+    /// found is another one: U+0626, U+16127 sixty-two times, U+200C, U+076B, about 2,580,000 gas, which is 0.77
+    /// per cent under the ceiling (`EmojiIds.t.sol`,
+    /// `test_the_dear_words_of_the_context_scan_are_within_the_ceiling`; the one U+200C makes the scan walk the
+    /// sixty-two Transparent scalars). The ceiling is unchanged; the room above the dearest word found is now that
+    /// 0.77 per cent, where it was 2.4.
     uint256 internal constant GRAMMAR_GAS_CEILING = 2_600_000;
 
     function _grammar(bytes memory w) internal view returns (uint256 code, uint256 gas) {

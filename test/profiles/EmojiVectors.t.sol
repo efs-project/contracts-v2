@@ -6,12 +6,20 @@ import {FilesName} from "../../src/profiles/FilesNameRule.sol";
 import {TopicProfile} from "../../src/profiles/TopicProfile.sol";
 import {TopicTables} from "../../src/profiles/TopicTables.sol";
 
-/// The three grammars over calldata.
+/// The word grammar over calldata. It reads its context table, created here as the rule creates it.
 contract EmojiProbe {
-    function word(bytes calldata w) external pure returns (uint256) {
-        return TopicProfile.wordRefusal(w);
+    constructor() {
+        TopicProfile.createContextTable();
     }
 
+    function word(bytes calldata w) external view returns (uint256) {
+        return TopicProfile.wordRefusal(w, address(this));
+    }
+}
+
+/// The text and name grammars, in a contract of their own: with the word grammar they pass the size a contract may
+/// have (EIP-170), which `forge build --sizes` refuses for a test contract as for any other.
+contract EmojiTextProbe {
     function text(bytes calldata x) external pure returns (uint256) {
         return TopicProfile.textRefusal(x);
     }
@@ -44,9 +52,11 @@ contract EmojiProbe {
 ///           syntax and EFS delimiters; and it refuses the whole names `.` and `..` and the `~efs` prefix. A space
 ///           at either end and a trailing `.` are admitted.
 ///         - A word admits a single emoji, a skin tone, a flag made of two regional indicators and a keycap
-///           without its style mark. It refuses the zero-width joiner, the variation selectors and the tag
-///           characters (code 7): a writer folds first, and the fold removes them, so a joined emoji becomes its
-///           parts as a word. That is the ruling ("maybe not in IDs"); the word rule is not changed here.
+///           without its style mark. Since 2026-12-11 (docs/design/emoji-ids.md) it also keeps the zero-width joiner
+///           between pictographs and the tag characters of a flag, so a joined emoji and the flag of Scotland are
+///           words of their own; a joiner or a tag character anywhere else is refused (code 15). It still refuses
+///           the variation selectors (code 7): a writer folds first and the fold removes them, so a sequence typed
+///           with its style mark is refused as stored and admitted once the mark is gone.
 ///         - Neither a text nor a name checks that a sequence is well formed: a joiner between two letters, a
 ///           style mark after a letter and a lone tag letter are all admitted.
 contract EmojiVectorsTest is Test {
@@ -60,9 +70,11 @@ contract EmojiVectorsTest is Test {
     uint256 internal constant TEXT_LENGTH = 20; // empty or longer than 255 bytes
 
     EmojiProbe internal probe;
+    EmojiTextProbe internal textProbe;
 
     function setUp() public {
         probe = new EmojiProbe();
+        textProbe = new EmojiTextProbe();
     }
 
     function _utf8(uint256 s) internal pure returns (bytes memory) {
@@ -92,8 +104,8 @@ contract EmojiVectorsTest is Test {
         internal
         view
     {
-        assertEq(probe.text(s), text, string.concat(label, ": text/1"));
-        assertEq(probe.name(s), name, string.concat(label, ": files-name/3"));
+        assertEq(textProbe.text(s), text, string.concat(label, ": text/1"));
+        assertEq(textProbe.name(s), name, string.concat(label, ": files-name/3"));
         assertEq(probe.word(s), word, string.concat(label, ": topic-word/1"));
     }
 
@@ -108,17 +120,12 @@ contract EmojiVectorsTest is Test {
         // thumbs up with a skin tone
         _is("thumbs up", _s([uint24(0x1f44d), 0x1f3fd, 0, 0, 0, 0, 0]), OK, true, OK);
         // woman technologist: woman, joiner, laptop
-        _is(
-            "woman technologist",
-            _s([uint24(0x1f469), 0x200d, 0x1f4bb, 0, 0, 0, 0]),
-            OK,
-            true,
-            WORD_REFUSED_SCALAR
-        );
+        _is("woman technologist", _s([uint24(0x1f469), 0x200d, 0x1f4bb, 0, 0, 0, 0]), OK, true, OK);
         // family of four: four people and three joiners, 25 bytes
         assertEq(_family().length, 25);
-        _is("family", _family(), OK, true, WORD_REFUSED_SCALAR);
-        // rainbow flag: white flag, style mark, joiner, rainbow
+        _is("family", _family(), OK, true, OK);
+        // rainbow flag as typed: white flag, style mark, joiner, rainbow. The style mark is refused in a word; the
+        // folded form, without it, is a word
         _is(
             "rainbow flag",
             _s([uint24(0x1f3f3), 0xfe0f, 0x200d, 0x1f308, 0, 0, 0]),
@@ -126,7 +133,10 @@ contract EmojiVectorsTest is Test {
             true,
             WORD_REFUSED_SCALAR
         );
-        // pirate flag: black flag, joiner, skull and crossbones, style mark
+        _is(
+            "rainbow flag, folded", _s([uint24(0x1f3f3), 0x200d, 0x1f308, 0, 0, 0, 0]), OK, true, OK
+        );
+        // pirate flag as typed: black flag, joiner, skull and crossbones, style mark; and folded
         _is(
             "pirate flag",
             _s([uint24(0x1f3f4), 0x200d, 0x2620, 0xfe0f, 0, 0, 0]),
@@ -134,32 +144,34 @@ contract EmojiVectorsTest is Test {
             true,
             WORD_REFUSED_SCALAR
         );
+        _is("pirate flag, folded", _s([uint24(0x1f3f4), 0x200d, 0x2620, 0, 0, 0, 0]), OK, true, OK);
         // flag of Japan: two regional indicators
         _is("flag of Japan", _s([uint24(0x1f1ef), 0x1f1f5, 0, 0, 0, 0, 0]), OK, true, OK);
         // keycap one: the digit, the style mark, the enclosing keycap
         _is("keycap", _s([uint24(0x31), 0xfe0f, 0x20e3, 0, 0, 0, 0]), OK, true, WORD_REFUSED_SCALAR);
     }
 
-    /// A flag spelled with tag characters is admitted in a text and in a name. A text refused it (code 23) until
-    /// 2026-12-10, because it refused every tag character; nothing technical is wrong with one.
+    /// A flag spelled with tag characters is admitted in a text, in a name and, since 2026-12-11, in a word. A text
+    /// refused it (code 23) until 2026-12-10, because it refused every tag character; nothing technical is wrong
+    /// with one.
     function test_a_text_and_a_name_admit_the_flag_of_scotland() public view {
         bytes memory scotland =
             _s([uint24(0x1f3f4), 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f]);
         assertEq(scotland.length, 28);
-        _is("flag of Scotland", scotland, OK, true, WORD_REFUSED_SCALAR);
-        // the black flag alone is admitted everywhere: a word refuses the tag characters, not the flag
+        _is("flag of Scotland", scotland, OK, true, OK);
+        // the black flag alone is admitted everywhere, and is another word than every flag made with it
         _is("black flag", _utf8(0x1f3f4), OK, true, OK);
     }
 
     /// A family with skin tones: man, light skin, joiner, woman, medium skin, joiner, girl, dark skin (8 scalars,
-    /// 30 bytes). A text and a name keep it whole; a word refuses the joiner.
+    /// 30 bytes). A text, a name and a word keep it whole.
     function test_a_family_with_skin_tones() public view {
         bytes memory family = bytes.concat(
             _s([uint24(0x1f468), 0x1f3fb, 0x200d, 0x1f469, 0x1f3fd, 0x200d, 0x1f467]),
             _utf8(0x1f3ff)
         );
         assertEq(family.length, 30);
-        _is("family with skin tones", family, OK, true, WORD_REFUSED_SCALAR);
+        _is("family with skin tones", family, OK, true, OK);
     }
 
     /// New emoji and code points not yet assigned: an emoji of Unicode 16 (U+1FAE9, face with bags under eyes), one
@@ -180,14 +192,15 @@ contract EmojiVectorsTest is Test {
         }
         bytes memory at = bytes.concat(pad, _family());
         assertEq(at.length, 255);
-        _is("255 bytes", at, OK, true, WORD_REFUSED_SCALAR);
+        _is("255 bytes", at, OK, true, OK);
         bytes memory over = bytes.concat(pad, "a", _family());
         assertEq(over.length, 256);
         _is("256 bytes", over, TEXT_LENGTH, false, WORD_LENGTH);
     }
 
     /// The parts, one at a time. A word admits each emoji alone and refuses each of the three kinds of invisible
-    /// glue; a text and a name admit the joiner and the style mark anywhere, whether or not an emoji is beside them.
+    /// glue out of its place (a joiner and a tag character with code 15, the style mark with code 7); a text and a
+    /// name admit the joiner and the style mark anywhere, whether or not an emoji is beside them.
     function test_the_parts() public view {
         _is("heart alone", _utf8(0x2764), OK, true, OK);
         _is("thumbs up alone", _utf8(0x1f44d), OK, true, OK);
@@ -195,10 +208,10 @@ contract EmojiVectorsTest is Test {
         _is("regional indicator alone", _utf8(0x1f1ef), OK, true, OK);
         _is("skull and crossbones alone", _utf8(0x2620), OK, true, OK);
         _is("keycap without its style mark", bytes.concat("1", _utf8(0x20e3)), OK, true, OK);
-        _is("a joiner between letters", bytes.concat("a", _utf8(0x200d), "b"), OK, true, 7);
+        _is("a joiner between letters", bytes.concat("a", _utf8(0x200d), "b"), OK, true, 15);
         _is("a style mark after a letter", bytes.concat("a", _utf8(0xfe0f)), OK, true, 7);
         // a text refused a tag letter (23) until 2026-12-10
-        _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), OK, true, 7);
+        _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), OK, true, 15);
     }
 
     /// Raw text: what a text keeps and the little it refuses. A tab is the only control a text holds. The four
@@ -304,10 +317,10 @@ contract EmojiVectorsTest is Test {
         bytes memory alone = _utf8(c);
         bytes memory inside = bytes.concat("a", alone, "b");
         string memory at = vm.toString(c);
-        assertEq(probe.text(alone), code, string.concat("text, alone ", at));
-        assertEq(probe.text(inside), code, string.concat("text, inside ", at));
-        assertEq(probe.name(alone), code == 0, string.concat("name, alone ", at));
-        assertEq(probe.name(inside), code == 0, string.concat("name, inside ", at));
+        assertEq(textProbe.text(alone), code, string.concat("text, alone ", at));
+        assertEq(textProbe.text(inside), code, string.concat("text, inside ", at));
+        assertEq(textProbe.name(alone), code == 0, string.concat("name, alone ", at));
+        assertEq(textProbe.name(inside), code == 0, string.concat("name, inside ", at));
     }
 
     /// What both now admit and nobody can see: the tag block (U+E0000 to U+E007F, whose letters can spell hidden
@@ -320,8 +333,8 @@ contract EmojiVectorsTest is Test {
         }
         // hidden ASCII: "report" followed by the tag letter of "x" looks like "report"
         bytes memory hidden = bytes.concat("report", _utf8(0xe0078));
-        assertTrue(probe.name(hidden));
-        assertEq(probe.text(hidden), OK);
+        assertTrue(textProbe.name(hidden));
+        assertEq(textProbe.text(hidden), OK);
         uint24[4] memory fillers = [uint24(0x115f), 0x1160, 0x3164, 0xffa0];
         for (uint256 i; i < fillers.length; ++i) {
             _same(fillers[i], OK);
