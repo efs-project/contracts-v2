@@ -10,7 +10,10 @@ import {LockCheck} from "../harness/LockCheck.sol";
 
 /// @notice The measuring helpers of the price suites (`docs/design/all-authors-prices.md`): every write is one
 ///         `execute` from a cold Realm (every account the publication can touch cooled, storage included), measured
-///         as the gas the call itself spends (no 21,000 base, no calldata); every read is one call or one fixed
+///         as a transaction of its own (forge's isolate mode, on in this repository's profiles, runs a test's
+///         state-changing call as one, and charges the caller its gas: the 21,000 base, the calldata and the cold
+///         accesses included; `WordPricesTest.test_what_a_figure_includes` measures a call that does nothing at
+///         26,248); every read is one call or one fixed
 ///         sequence of calls from the same cold state. The expectations of a write are read before the cooling, so
 ///         they are not part of the figure.
 abstract contract PricesBase is TopicReadersBase {
