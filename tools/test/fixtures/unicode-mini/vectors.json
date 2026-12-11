@@ -1,0 +1,45 @@
+{
+ "schema": "efs-sdk/word-characters-evaluation/1",
+ "vectors": [
+  {
+   "typed": "abc",
+   "note": "plain",
+   "folded": "abc"
+  },
+  {
+   "typed": "Å",
+   "note": "A with ring (folds to U+00E5)",
+   "folded": "å"
+  },
+  {
+   "typed": "a b",
+   "note": "no-break space",
+   "folded": "a_b"
+  },
+  {
+   "typed": "a·b",
+   "note": "middle dot",
+   "folded": "a·b"
+  },
+  {
+   "typed": "a™",
+   "note": "trade mark",
+   "folded": "atm"
+  },
+  {
+   "typed": "a↔b",
+   "note": "arrow (Sm)",
+   "folded": "a↔b"
+  },
+  {
+   "typed": "😀",
+   "note": "emoji",
+   "folded": "😀"
+  },
+  {
+   "typed": "Ḉ",
+   "note": "out of order marks",
+   "folded": "ḉ"
+  }
+ ]
+}

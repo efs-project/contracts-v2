@@ -5,7 +5,7 @@
 // reached from UCD files instead of ICU; where the README is not explicit this follows `analyze.py` beside it, and
 // tools/unicode/README.md lists each such place.
 import {
-  GC, GC_NAMES, SIZE, binaryProperty, codePointList, mappingProperty, parseNormalizationTest, parsePropertyFile,
+  GC, GC_NAMES, SIZE, binaryProperty, codePointList, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile,
   parseUnicodeData,
 } from "./ucd.mjs";
 import { hex4, inRanges, rangesOf, scalars, tableText, utf8Hex, valueRuns } from "./ranges.mjs";
@@ -127,6 +127,7 @@ export function load(texts) {
     emojiModifier: binaryProperty(emoji, "Emoji_Modifier"),
     nfkcCf: mappingProperty(norm, "NFKC_CF"),
     fce: binaryAny(norm, ["Full_Composition_Exclusion", "Comp_Ex"]),
+    nfcQc: enumProperty(norm, "NFC_QC", "Yes"),
     compositionExclusions: codePointList(parsePropertyFile(texts["CompositionExclusions.txt"], "CompositionExclusions.txt")),
     normTest: parseNormalizationTest(texts["NormalizationTest.txt"]),
     leftToSdk: parseLeft(texts["left-to-sdk.json"]),
@@ -471,8 +472,139 @@ export function generate(d, sources) {
     ...byRule,
     "",
   ].join("\n");
-  files.set("summary.txt", summary);
+  const nfc_ = nfcCheck(d, word, sources);
+  files.set("nfc-check.json", stableJson(nfc_));
+  files.set("summary.txt", summary + `nfc-check.json: ${JSON.stringify(nfc_.sizes)}\n`);
   return { files, table, textTable, word, text, masks, combined, combinedII };
+}
+
+/** Binary-search probes at most over n sorted entries (the loop of TopicProfile._class). */
+export const probes = (n) => (n ? Math.floor(Math.log2(n)) + 1 : 0);
+
+/** What an exact on-chain "this word is already NFC" check would need, restricted to what the word table admits
+ *  (the coordinator's question, 2026-12-10). `word(c)` is the word table (c >= U+0080); ASCII is admitted exactly
+ *  when it is one of the 39 bytes of a word. Returns the nfc-check.json object. */
+export function nfcCheck(d, word, sources) {
+  const admitted = (c) => (c < 0x80 ? ASCII_OK.has(c) : !word(c));
+  const ranges = (v) => rangesOf((c) => d.nfcQc.get(c) === v, 0, 0x10ffff);
+  const list = (pred) => {
+    const out = [];
+    for (let c = 0; c < SIZE; c++) if (pred(c)) out.push(c);
+    return out;
+  };
+  const no = list((c) => d.nfcQc.get(c) === "N");
+  const maybe = list((c) => d.nfcQc.get(c) === "M");
+  const noAdmitted = no.filter(admitted);
+  const maybeAdmitted = maybe.filter(admitted);
+  const noNotByFold = no.filter((c) => c >= 0x80 && !(rulesOf(d, c) & RULE.FOLD));
+
+  // (b) the canonical combining classes of admitted code points: the strict runs (split wherever a refused code point
+  // intervenes), and the same merged across gaps that hold only refused code points (enough for a check that has
+  // already refused those)
+  const strict = valueRuns((c) => (admitted(c) ? d.ccc[c] : 0), 0, 0x10ffff);
+  const merged = [];
+  for (const r of strict) {
+    const last = merged[merged.length - 1];
+    let gapRefused = last && last[2] === r[2];
+    for (let c = last ? last[1] + 1 : 0; gapRefused && c < r[0]; c++) if (admitted(c)) gapRefused = false;
+    if (gapRefused) last[1] = r[1];
+    else merged.push([...r]);
+  }
+
+  // what NormalizationTest shows the two tables alone miss: an admitted precomposed starter whose canonical
+  // decomposition ends in a non-starter (its trailing class, tccc) reorders with a following mark of a lower class
+  const full = new Map(fullDecompositions(d));
+  const tccc = [];
+  const fallback = [];
+  const lcccDiffers = [];
+  const startsWithMaybe = [];
+  for (const [c, dec] of full) {
+    if (!admitted(c)) continue;
+    if (d.ccc[dec[0]] !== d.ccc[c]) lcccDiffers.push(c);
+    const maybeStart = d.nfcQc.get(dec[0]) === "M" && d.ccc[dec[0]] === 0;
+    if (maybeStart) startsWithMaybe.push(c);
+    const t = d.ccc[dec[dec.length - 1]];
+    if (t !== d.ccc[c]) tccc.push([c, t]);
+    if (t !== d.ccc[c] || maybeStart) fallback.push([c, dec]);
+  }
+  check(lcccDiffers.length === 0, `admitted code points whose decomposition starts with another class: ${lcccDiffers.map(U).join(" ")}`);
+
+  // (c) composition pairs whose first and second the word table both admits (primary composites only)
+  const all = compositions(d);
+  const pairs = all.filter(([a, b]) => admitted(a) && admitted(b));
+  const pairsComposite = pairs.filter(([, , x]) => !admitted(x)).length;
+  // one lookup per scalar instead of three: [lo, hi, ccc, tccc, maybe] for admitted code points whose ccc, trailing
+  // class or NFC_QC=Maybe is not zero, merged across refused gaps (9 bytes an entry: lo 3, hi 3, ccc, tccc, maybe)
+  const trailOf = new Map(tccc);
+  const key = (c) => (admitted(c) ? d.ccc[c] | ((trailOf.get(c) ?? d.ccc[c]) << 8) | ((d.nfcQc.get(c) === "M" ? 1 : 0) << 16) : 0);
+  const combined = [];
+  for (const r of valueRuns(key, 0, 0x10ffff)) {
+    const last = combined[combined.length - 1];
+    let gapRefused = last && last[2] === r[2];
+    for (let c = last ? last[1] + 1 : 0; gapRefused && c < r[0]; c++) if (admitted(c)) gapRefused = false;
+    if (gapRefused) last[1] = r[1];
+    else combined.push([...r]);
+  }
+  const props = combined.map(([lo, hi, k]) => [lo, hi, k & 0xff, (k >> 8) & 0xff, k >> 16]);
+  const fallbackBytes = fallback.reduce((n, [, dec]) => n + 3 + 1 + 3 * dec.length, 0);
+  const sizes = {
+    nfcQcNo: no.length,
+    nfcQcNoAdmitted: noAdmitted.length,
+    nfcQcMaybe: maybe.length,
+    nfcQcMaybeAdmitted: maybeAdmitted.length,
+    cccEntriesStrict: strict.length,
+    cccEntries: merged.length,
+    cccBytes: merged.length * 7,
+    cccProbes: probes(merged.length),
+    pairs: pairs.length,
+    pairsAll: all.length,
+    pairsWhoseCompositeTheTableRefuses: pairsComposite,
+    pairBytesAt6: pairs.length * 6,
+    pairBytesAt8: pairs.length * 8,
+    pairProbes: probes(pairs.length),
+    tcccEntries: tccc.length,
+    tcccBytesAt4: tccc.length * 4,
+    tcccProbes: probes(tccc.length),
+    startsWithMaybe: startsWithMaybe.length,
+    propertyEntries: props.length,
+    propertyBytesAt9: props.length * 9,
+    propertyProbes: probes(props.length),
+    fallbackEntries: fallback.length,
+    fallbackDecompositionBytes: fallbackBytes,
+  };
+  return {
+    unicode: UNICODE,
+    notes: "Data for an exact on-chain NFC check of a word, restricted to the scalars the word table (rules 1-6, " +
+      "option (i)) admits; ASCII counts as admitted when it is one of a word's 39 bytes. nfcQcNo / nfcQcMaybe: " +
+      "NFC_Quick_Check from DerivedNormalizationProps.txt, ranges over all code points. ccc: [lo, hi, class] for " +
+      "admitted code points, merged across gaps of refused code points (cccEntriesStrict counts the unmerged runs). " +
+      "composition: [first, second, composite] primary composites whose first and second are both admitted. " +
+      "hangul: the algorithmic compositions (Unicode 3.12). tccc: [code point, trailing class] for admitted code points " +
+      "whose canonical decomposition ends in a class other than their own; " +
+      "admittedDecompositionStartingWithMaybeStarter: admitted precomposed starters whose decomposition begins with a " +
+      "starter that can compose with the starter before it; fallbackDecomposition: the full canonical decompositions " +
+      "of both sets, which a check needs to recompute the few segments where they occur. Without tccc a check is not exact: a precomposed starter such as U+00E9 followed by a mark of a " +
+      "lower class than its own trailing mark (U+0323) is not NFC although no adjacent pair is out of order and no pair " +
+      "composes; tools/test/unicode-nfc-ref.mjs shows both.",
+    sources,
+    sizes,
+    nfcQcNoAdmitted: noAdmitted,
+    nfcQcNoNotRefusedByRule6: noNotByFold,
+    nfcQcMaybeAdmitted: maybeAdmitted,
+    admittedDecompositionStartingWithMaybeStarter: startsWithMaybe,
+    hangul: {
+      L: [0x1100, 0x1112], V: [0x1161, 0x1175], T: [0x11a8, 0x11c2], S: [0xac00, 0xd7a3],
+      LV: "S where (S - 0xAC00) % 28 == 0", LplusV: "L + V -> 0xAC00 + ((L - 0x1100) * 21 + (V - 0x1161)) * 28",
+      LVplusT: "LV + T -> LV + (T - 0x11A7)",
+    },
+    nfcQcNo: ranges("N"),
+    nfcQcMaybe: ranges("M"),
+    ccc: merged,
+    composition: pairs,
+    tccc,
+    fallbackDecomposition: fallback,
+    properties: props,
+  };
 }
 
 /** Today's hand-written table: [lo, hi, class] parsed from TopicProfile.sol's `REFUSED`. */

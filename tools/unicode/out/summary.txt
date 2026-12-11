@@ -15,3 +15,4 @@ scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by sever
   rule 4 (cosmetic): 15 scalars
   rule 5 (class): 147808 scalars
   rule 6 (fold): 6876 scalars
+nfc-check.json: {"nfcQcNo":1120,"nfcQcNoAdmitted":0,"nfcQcMaybe":132,"nfcQcMaybeAdmitted":130,"cccEntriesStrict":420,"cccEntries":413,"cccBytes":2891,"cccProbes":9,"pairs":499,"pairsAll":961,"pairsWhoseCompositeTheTableRefuses":0,"pairBytesAt6":2994,"pairBytesAt8":3992,"pairProbes":9,"tcccEntries":440,"tcccBytesAt4":1760,"tcccProbes":9,"startsWithMaybe":12,"propertyEntries":642,"propertyBytesAt9":5778,"propertyProbes":10,"fallbackEntries":452,"fallbackDecompositionBytes":4835}

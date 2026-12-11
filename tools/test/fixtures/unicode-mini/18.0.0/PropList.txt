@@ -1,0 +1,42 @@
+# PropList-18.0.0.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+
+0009..000D ; White_Space # x
+0020 ; White_Space # x
+0085 ; White_Space # x
+00A0 ; White_Space # x
+1680 ; White_Space # x
+2000..200A ; White_Space # x
+2028..2029 ; White_Space # x
+202F ; White_Space # x
+205F ; White_Space # x
+3000 ; White_Space # x
+061C ; Bidi_Control # x
+200E..200F ; Bidi_Control # x
+202A..202E ; Bidi_Control # x
+2066..2069 ; Bidi_Control # x
+200C..200D ; Join_Control # x
+180B..180D ; Variation_Selector # x
+180F ; Variation_Selector # x
+FE00..FE0F ; Variation_Selector # x
+E0100..E01EF ; Variation_Selector # x
+FDD0..FDEF ; Noncharacter_Code_Point # x
+FFFE..FFFF ; Noncharacter_Code_Point # x
+1FFFE..1FFFF ; Noncharacter_Code_Point # x
+2FFFE..2FFFF ; Noncharacter_Code_Point # x
+3FFFE..3FFFF ; Noncharacter_Code_Point # x
+4FFFE..4FFFF ; Noncharacter_Code_Point # x
+5FFFE..5FFFF ; Noncharacter_Code_Point # x
+6FFFE..6FFFF ; Noncharacter_Code_Point # x
+7FFFE..7FFFF ; Noncharacter_Code_Point # x
+8FFFE..8FFFF ; Noncharacter_Code_Point # x
+9FFFE..9FFFF ; Noncharacter_Code_Point # x
+AFFFE..AFFFF ; Noncharacter_Code_Point # x
+BFFFE..BFFFF ; Noncharacter_Code_Point # x
+CFFFE..CFFFF ; Noncharacter_Code_Point # x
+DFFFE..DFFFF ; Noncharacter_Code_Point # x
+EFFFE..EFFFF ; Noncharacter_Code_Point # x
+FFFFE..FFFFF ; Noncharacter_Code_Point # x
+10FFFE..10FFFF ; Noncharacter_Code_Point # x
+1F1E6..1F1FF ; Regional_Indicator # x
+2010 ; Hyphen # x

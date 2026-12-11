@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: MIT
+// tools/unicode-tables.mjs: the strict UCD parsers on a synthetic mini-UCD (tools/test/fixtures/unicode-mini/, in the
+// published formats), the rules on chosen code points, range merging, the word/text flags split, sha-256 refusal,
+// determinism and --check; a reference NFC and toNFKC_Casefold built only from fold.json, and a reference
+// "already NFC" check built only from nfc-check.json (tools/test/unicode-nfc-ref.mjs). When the real Unicode 18.0.0
+// files are pinned (tools/unicode/18.0.0/SOURCES.json), the real run must reproduce the SDK's three table files and
+// table-vectors.txt byte for byte, and the references must pass every NormalizationTest.txt row.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { run } from "../unicode-tables.mjs";
+import { ASCII_OK, whitespaceStep } from "../unicode/derive.mjs";
+import { rangesOf, valueRuns } from "../unicode/ranges.mjs";
+import { binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
+import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const TOOL = join(here, "..", "unicode-tables.mjs");
+const MINI = join(here, "fixtures", "unicode-mini");
+const REAL = join(here, "..", "unicode");
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const cli = (...args) => spawnSync(process.execPath, [TOOL, ...args], { encoding: "utf8" });
+const tmp = () => mkdtempSync(join(tmpdir(), "unicode-tables-"));
+
+const mini = run(MINI);
+const miniFold = JSON.parse(mini.gen.files.get("fold.json"));
+const miniNfc = JSON.parse(mini.gen.files.get("nfc-check.json"));
+const word = (c) => mini.gen.word(c);
+const text = (c) => mini.gen.text(c);
+
+// ---- parsers
+
+test("UnicodeData.txt: First/Last ranges, names, categories, combining classes, decompositions", () => {
+  const d = mini.d;
+  for (const [c, gc] of [[0x4e00, 5], [0x4e03, 5], [0x4e05, 5], [0xac00, 5], [0xbeef, 5], [0xd7a3, 5], [0xd800, 28], [0xdfff, 28], [0xe000, 29], [0xf8ff, 29], [0xffffd, 29], [0x10fffd, 29]]) {
+    assert.equal(d.gc[c], gc, `U+${c.toString(16)}`);
+  }
+  assert.equal(d.gc[0x4e06], 0, "after a range: unassigned");
+  assert.equal(d.gc[0xfffe], 0, "a noncharacter is unassigned");
+  assert.deepEqual(d.ranges.map((r) => r.name).slice(0, 2), ["CJK Ideograph", "Hangul Syllable"]);
+  assert.equal(d.names.get(0x85), "NEXT LINE (NEL)", "a <control> takes field 10");
+  assert.equal(d.ccc[0x323], 220);
+  assert.deepEqual(d.decomposition.get(0x1e08), { tag: null, mapping: [0xc7, 0x301] });
+  assert.deepEqual(d.decomposition.get(0x2122), { tag: "super", mapping: [0x54, 0x4d] });
+  const line = (cp, name) => `${cp};${name};Lo;0;L;;;;;N;;;;;\n`;
+  assert.throws(() => parseUnicodeData(line("4E00", "<X, First>")), /without its Last/);
+  assert.throws(() => parseUnicodeData(line("4E05", "<X, Last>")), /Last line without/);
+  assert.throws(() => parseUnicodeData(line("4E00", "<X, First>") + line("4E05", "<Y, Last>")), /expected <X, Last>/);
+  assert.throws(() => parseUnicodeData(line("0042", "B") + line("0041", "A")), /not ascending/);
+  assert.throws(() => parseUnicodeData("0041;A;Lu;0;L\n"), /15 fields/);
+  assert.throws(() => parseUnicodeData(line("0041", "A").replace("\n", "\r\n")), /carriage return/);
+  assert.throws(() => parseUnicodeData(line("0041", "A").replace(";Lo;", ";Cn;")), /general category/);
+  assert.throws(() => parseUnicodeData("0041;A;Lu;0;L;<x 0042;;;;N;;;;;\n"), /decomposition/);
+});
+
+test("property files: ranges, @missing, an empty NFKC_CF mapping, a multi-scalar mapping, strict shapes", () => {
+  const d = mini.d;
+  assert.deepEqual(d.nfkcCf.get(0xad), [], "an empty mapping: removed");
+  assert.deepEqual(d.nfkcCf.get(0xdf), [0x73, 0x73], "a multi-scalar mapping");
+  assert.deepEqual(d.nfkcCf.get(0x2122), [0x74, 0x6d]);
+  assert.deepEqual(d.nfkcCf.get(0xe0abc), [], "an unassigned default-ignorable is listed too");
+  assert.equal(d.nfkcCf.has(0x61), false, "not listed: identity");
+  assert.equal(d.di[0x2065], 1, "Default_Ignorable_Code_Point lists unassigned code points");
+  assert.equal(d.extPict[0x1fc00], 1, "Extended_Pictographic lists unassigned code points");
+  assert.equal(d.nfcQc.get(0x301), "M");
+  const p = (body) => parsePropertyFile(body, "x.txt");
+  assert.throws(() => binaryProperty(p("0041 ; Alphabetic ; Y\n"), "Alphabetic"), /binary/);
+  assert.throws(() => binaryProperty(p("0041 ; A\n0041 ; A\n"), "A"), /twice/);
+  assert.throws(() => binaryProperty(p("0041 ; B\n"), "A"), /not found/);
+  assert.throws(() => binaryProperty(p("# @missing: 0000..10FFFF; A; Yes\n0041 ; A\n"), "A"), /@missing default/);
+  assert.throws(() => mappingProperty(p("# @missing: 0000..10FFFF; NFKC_CF; 0020\n0041 ; NFKC_CF; 0061\n"), "NFKC_CF"), /@missing default/);
+  assert.throws(() => mappingProperty(p("0041 ; NFKC_CF\n"), "NFKC_CF"), /one value/);
+  assert.throws(() => enumProperty(p("0041 ; NFC_QC; N\n# @missing: 0000..10FFFF; NFC_QC; No\n"), "NFC_QC", "Yes"), /@missing default/);
+  assert.throws(() => p("0041..0040 ; A\n"), /ends before/);
+  assert.throws(() => p("110000 ; A\n"), /above U\+10FFFF/);
+  assert.throws(() => p("41 ; A\n"), /not a code point/);
+  assert.throws(() => p("0041 ; A"), /final newline/);
+  assert.throws(() => parseNormalizationTest("@Part0\n0041;0041;0041;0041;0041\n"), /five columns/);
+  assert.throws(() => parseNormalizationTest("0041;0041;0041;0041;0041;\n"), /before the first @Part/);
+});
+
+// ---- the rules on chosen code points
+
+test("the word table, its variants and the text set, on chosen code points", () => {
+  const rows = mini.gen.files.get("chain-table-refuse-unassigned.txt").trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
+  const refusedII = (c) => rows.some(([a, b]) => a <= c && c <= b);
+  const cases = [
+    // [code point, word, text, what]
+    [0x85, true, true, "a C1 control"],
+    [0xa0, true, false, "no-break space: rule 5 (Zs) and the fold; a text admits it"],
+    [0xa9, false, false, "an emoji that is So"],
+    [0xad, true, true, "soft hyphen"],
+    [0xb7, false, false, "left to the SDK"],
+    [0xc5, true, false, "the fold changes it (rule 6)"],
+    [0xe5, false, false, "a letter"],
+    [0x301, false, false, "a mark"],
+    [0x337, true, false, "a delimiter overlay (rule 4)"],
+    [0x34f, true, false, "CGJ: a word refuses it (rule 2), a text admits it"],
+    [0x640, true, false, "tatweel (rule 4)"],
+    [0x1161, false, false, "a Hangul jamo"],
+    [0x200c, true, false, "ZWNJ: a text admits joiners"],
+    [0x200b, true, true, "zero width space"],
+    [0x200e, true, true, "a bidi control"],
+    [0x2010, true, false, "hyphen (Pd)"],
+    [0x2028, true, true, "line separator"],
+    [0x2065, true, true, "an unassigned default-ignorable"],
+    [0x2194, true, false, "Extended_Pictographic but Sm: refused"],
+    [0x4e03, false, false, "inside a First/Last range"],
+    [0xac01, false, false, "a Hangul syllable"],
+    [0xd800, true, false, "a surrogate"],
+    [0xe000, true, false, "private use"],
+    [0xfdd0, true, true, "a noncharacter"],
+    [0xfffd, true, true, "the replacement character"],
+    [0x1f1e6, false, false, "a regional indicator"],
+    [0x1f3fb, false, false, "an emoji modifier (Sk)"],
+    [0x1f600, false, false, "an emoji"],
+    [0x1fc00, false, false, "unassigned Extended_Pictographic: admitted under option (i)"],
+    [0x378, false, false, "unassigned: admitted under option (i)"],
+    [0xe0001, true, true, "a tag character"],
+    [0xe0100, true, false, "a variation selector: a text admits it"],
+    [0x10ffff, true, true, "a noncharacter"],
+  ];
+  for (const [c, w, t, what] of cases) {
+    assert.equal(word(c), w, `word U+${c.toString(16)}: ${what}`);
+    assert.equal(text(c), t, `text U+${c.toString(16)}: ${what}`);
+    assert.equal(refusedII(c), w || mini.d.gc[c] === 0, `option (ii) U+${c.toString(16)}`);
+  }
+});
+
+test("range merging and the flags split", () => {
+  assert.deepEqual(rangesOf((c) => c % 10 < 3, 0, 25), [[0, 2], [10, 12], [20, 22]]);
+  assert.deepEqual(rangesOf(() => true, 0x10fffe, 0x10ffff), [[0x10fffe, 0x10ffff]]);
+  assert.deepEqual(valueRuns((c) => [0, 1, 1, 3, 3, 0, 2][c] ?? 0, 0, 6), [[1, 2, 1], [3, 4, 3], [6, 6, 2]]);
+  const entries = JSON.parse(mini.gen.files.get("RefusedTable.json")).entries;
+  const at = (c) => entries.find(([lo, hi]) => lo <= c && c <= hi);
+  assert.deepEqual(at(0x200b), [0x200b, 0x200b, 3], "U+200B both");
+  assert.deepEqual(at(0x200c), [0x200c, 0x200d, 1], "the joiners: word only");
+  assert.deepEqual(at(0x200e), [0x200e, 0x200f, 3], "the bidi marks: both");
+  for (let i = 1; i < entries.length; i++) {
+    assert.ok(entries[i][0] > entries[i - 1][1], "sorted and disjoint");
+    if (entries[i][0] === entries[i - 1][1] + 1) assert.notEqual(entries[i][2], entries[i - 1][2], "split only where the flags change");
+  }
+  const sol = mini.gen.files.get("RefusedTable.sol.txt");
+  assert.match(sol, /^ {4}bytes internal constant REFUSED = hex"00008000009f03" \/\/ U\+0080\.\.U\+009F word, text; Cc;/m);
+  assert.match(sol, new RegExp(`Entries: ${entries.length}; bytes: ${entries.length * 7};`));
+});
+
+// ---- the fold data and the references
+
+test("fold.json: a recursive decomposition, a composition exclusion, Hangul left algorithmic", () => {
+  const dec = new Map(miniFold.decomposition);
+  assert.deepEqual(dec.get(0x1e08), [0x43, 0x327, 0x301], "recursive");
+  assert.deepEqual(dec.get(0x212b), [0x41, 0x30a], "a singleton, recursive");
+  assert.equal(dec.has(0x2122), false, "compatibility mappings are not canonical");
+  assert.equal(dec.has(0xac00), false, "Hangul: no rows");
+  const comp = miniFold.composition.map((r) => r.join(" "));
+  assert.ok(comp.includes(`${0x41} ${0x30a} ${0xc5}`));
+  assert.ok(!miniFold.composition.some((r) => r[2] === 0x958), "composition exclusion");
+  assert.ok(!miniFold.composition.some((r) => r[2] === 0x212b || r[2] === 0x344), "singleton and non-starter excluded");
+  assert.deepEqual(miniFold.nfkcCasefold.find((r) => r[0] === 0x2000), [0x2000, 0x200a, [0x20]], "a run with one mapping");
+  assert.match(miniFold.notes, /Hangul/);
+  assert.deepEqual(miniFold.leftToSdk, [0xb7]);
+});
+
+/** NFC and NFD from fold.json against every NormalizationTest row (UAX #15's conformance invariants). */
+function checkNormalization(fold, rows) {
+  const F = makeFold(fold);
+  let bad = 0;
+  for (const r of rows) {
+    const [c1, c2, c3, c4, c5] = r.cols;
+    for (const [x, want] of [[c1, c2], [c2, c2], [c3, c2], [c4, c4], [c5, c4]]) if (!eq(F.nfc(x), want)) bad++;
+    for (const [x, want] of [[c1, c3], [c2, c3], [c3, c3], [c4, c5], [c5, c5]]) if (!eq(F.nfd(x), want)) bad++;
+  }
+  return { F, bad };
+}
+
+/** The NFC-check references against NormalizationTest: rows whose scalars the word table all admits. */
+function checkNfcRef(nfcJson, rows, wordRefuses) {
+  const C = makeNfcCheck(nfcJson);
+  const admitted = (c) => (c < 0x80 ? ASCII_OK.has(c) : !wordRefuses(c));
+  let used = 0, skipped = 0, exactWrong = 0, simpleWrong = 0;
+  for (const r of rows) {
+    const [c1, c2, c3] = r.cols;
+    if (![...c1, ...c2, ...c3].every(admitted)) {
+      skipped++;
+      continue;
+    }
+    used++;
+    for (const [x, want] of [[c2, true], [c1, eq(c1, c2)], [c3, eq(c3, c2)]]) {
+      if (C.isNfcExact(x) !== want) exactWrong++;
+      if (C.isNfcSimple(x) !== want) simpleWrong++;
+    }
+  }
+  return { C, used, skipped, exactWrong, simpleWrong };
+}
+
+test("reference NFC from fold.json: ccc reordering, recursion, exclusions, Hangul (mini NormalizationTest)", () => {
+  const { F, bad } = checkNormalization(miniFold, mini.d.normTest);
+  assert.equal(bad, 0);
+  assert.deepEqual(F.nfc([0x1100, 0x1161, 0x11a8]), [0xac01]);
+  assert.deepEqual(F.nfd([0xac01]), [0x1100, 0x1161, 0x11a8]);
+  assert.deepEqual(F.nfkcCasefold([0x43, 0x301, 0x327]), [0x1e09]);
+  for (const v of mini.d.curated) {
+    assert.equal(whitespaceStep(String.fromCodePoint(...F.nfkcCasefold(Array.from(v.typed, (x) => x.codePointAt(0))))), v.folded, v.note);
+  }
+});
+
+test("rule 6 agrees with fold.json (mini)", () => {
+  const F = makeFold(miniFold);
+  for (let c = 0x80; c <= 0x10ffff; c++) {
+    if (mini.d.gc[c] === 0) continue;
+    const f = F.nfkcCasefold([c]);
+    assert.ok(eq(f, F.foldOf(c)), `toNFKC_Casefold(U+${c.toString(16)}) is its NFKC_CF value`);
+    if (!eq(f, [c])) assert.ok(word(c), `U+${c.toString(16)} folds and must be refused`);
+  }
+});
+
+test("nfc-check.json: the exact reference passes, the two-rule check misses a reordering (mini)", () => {
+  const r = checkNfcRef(miniNfc, mini.d.normTest, word);
+  assert.equal(r.exactWrong, 0);
+  assert.ok(r.used > 0);
+  assert.equal(r.C.isNfcSimple([0xe9, 0x323]), true, "the two rules alone accept U+00E9 U+0323");
+  assert.equal(r.C.isNfcExact([0xe9, 0x323]), false, "its NFC is U+1EB9 U+0301");
+  assert.equal(r.C.isNfcExact([0xe9, 0x316]), true, "U+00E9 U+0316 is NFC although it reorders under NFD");
+  assert.equal(r.C.isNfcExact([0x65, 0x301]), false);
+  assert.equal(r.C.isNfcExact([0x1100, 0x1161]), false, "L + V composes");
+  assert.equal(r.C.isNfcExact([0xac00, 0x11a8]), false, "LV + T composes");
+  assert.equal(r.C.isNfcExact([0xac01, 0x11a8]), true, "LVT + T does not");
+  assert.equal(r.C.isNfcExact([0x61, 0x301, 0x323]), false, "marks out of order");
+});
+
+// ---- inputs, determinism, --check
+
+test("the generator refuses a changed, resized or missing input", () => {
+  const dir = tmp();
+  try {
+    cpSync(MINI, dir, { recursive: true });
+    const f = join(dir, "18.0.0", "PropList.txt");
+    const body = readFileSync(f, "utf8");
+    writeFileSync(f, body.replace("White_Space # x", "White_Space # y"));
+    let r = cli("--root", dir, "--out", join(dir, "out"));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /sha-256 [0-9a-f]{64}, pinned/);
+    writeFileSync(f, body + "\n");
+    assert.match(cli("--root", dir, "--out", join(dir, "out")).stderr, /bytes, pinned/);
+    unlinkSync(f);
+    assert.match(cli("--root", dir, "--out", join(dir, "out")).stderr, /missing input/);
+    writeFileSync(f, body);
+    writeFileSync(join(dir, "left-to-sdk.json"), readFileSync(join(dir, "left-to-sdk.json"), "utf8").replace("Po", "Pd"));
+    assert.match(cli("--root", dir, "--out", join(dir, "out")).stderr, /left-to-sdk\.json: sha-256/);
+    assert.match(cli("--root", dir, "--bogus").stderr, /unknown argument/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("two runs are byte-identical; --check passes on them and fails on a change", () => {
+  const dir = tmp();
+  try {
+    const a = join(dir, "a"), b = join(dir, "b");
+    assert.equal(cli("--root", MINI, "--out", a).status, 0);
+    assert.equal(cli("--root", MINI, "--out", b).status, 0);
+    for (const name of mini.gen.files.keys()) assert.equal(readFileSync(join(a, name), "utf8"), readFileSync(join(b, name), "utf8"), name);
+    assert.equal(cli("--root", MINI, "--out", a, "--check").status, 0);
+    writeFileSync(join(a, "chain-table.txt"), "0080 0080\n");
+    const r = cli("--root", MINI, "--out", a, "--check");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /chain-table\.txt: differs/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- the real Unicode 18.0.0 files
+
+const SDK = {
+  "chain-table.txt": "4929dd0157b07663ebd5a4aa58335d0b216cb86a537f369e03f1f45a7099ca58",
+  "chain-table-without-fold.txt": "baaf454b7f2b7190232d562089eedde4450f7a2b0eab93de40f085b7ecc5d93c",
+  "chain-table-refuse-unassigned.txt": "4f9b1c45ff79ce08ce1770015b70f9beec26e0d5bb514faccab696bcbe560db1",
+  "table-vectors.txt": "630ba266aad685998f230736aab9a313c5074fbb0404221a75a01f84debb0fbe",
+};
+const pinned = existsSync(join(REAL, "18.0.0", "SOURCES.json"));
+const skip = pinned ? false : "tools/unicode/18.0.0/SOURCES.json is absent: place the Unicode 18.0.0 UCD files and run --pin (tools/unicode/README.md)";
+
+test("real data: the SDK's three tables and table-vectors.txt, byte for byte; committed outputs are current", { skip }, () => {
+  const real = run(REAL);
+  for (const [name, want] of Object.entries(SDK)) assert.equal(sha(real.gen.files.get(name)), want, name);
+  assert.equal(cli("--check").status, 0, "tools/unicode/out/ matches a fresh run");
+});
+
+test("real data: reference NFC passes every NormalizationTest row; Part 1 invariance; rule 6 and the curated folds agree", { skip }, () => {
+  const real = run(REAL);
+  const fold = JSON.parse(real.gen.files.get("fold.json"));
+  const { F, bad } = checkNormalization(fold, real.d.normTest);
+  assert.equal(bad, 0);
+  const part1 = new Set(real.d.normTest.filter((r) => r.part === 1).map((r) => r.cols[0][0]));
+  for (let c = 0; c <= 0x10ffff; c++) {
+    if ((c >= 0xd800 && c <= 0xdfff) || part1.has(c)) continue;
+    assert.ok(eq(F.nfc([c]), [c]), `U+${c.toString(16)} is not in Part 1, so NFC leaves it`);
+  }
+  for (let c = 0x80; c <= 0x10ffff; c++) {
+    if (real.d.gc[c] === 0) continue;
+    const f = F.nfkcCasefold([c]);
+    assert.ok(eq(f, F.foldOf(c)), `U+${c.toString(16)}`);
+    if (!eq(f, [c])) assert.ok(real.gen.word(c), `U+${c.toString(16)} folds but the word table admits it`);
+  }
+  for (const v of real.d.curated) {
+    assert.equal(whitespaceStep(String.fromCodePoint(...F.nfkcCasefold(Array.from(v.typed, (x) => x.codePointAt(0))))), v.folded, v.note);
+  }
+  // cross-check only: the JS engine's Unicode version is not the pin, so differences warn and never fail
+  let differ = 0;
+  for (const r of real.d.normTest) {
+    const s = String.fromCodePoint(...r.cols[0]);
+    if (s.normalize("NFC") !== String.fromCodePoint(...r.cols[1])) differ++;
+  }
+  if (differ) process.emitWarning(`String.prototype.normalize differs from NormalizationTest 18.0.0 on ${differ} rows (engine Unicode ${process.versions.unicode})`);
+});
+
+test("real data: the exact NFC-check reference passes NormalizationTest; every NFC_QC=No is refused by rule 6", { skip }, () => {
+  const real = run(REAL);
+  const j = JSON.parse(real.gen.files.get("nfc-check.json"));
+  assert.deepEqual(j.nfcQcNoAdmitted, []);
+  assert.deepEqual(j.nfcQcNoNotRefusedByRule6, []);
+  const r = checkNfcRef(j, real.d.normTest, real.gen.word);
+  assert.equal(r.exactWrong, 0);
+  assert.equal(r.used + r.skipped, real.d.normTest.length);
+  assert.equal(r.used, 14006);
+  assert.equal(r.simpleWrong, 49, "the two-rule check alone is not exact");
+});

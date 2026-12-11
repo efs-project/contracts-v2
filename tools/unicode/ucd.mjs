@@ -205,6 +205,23 @@ export function mappingProperty(parsed, name) {
   return out;
 }
 
+/** An enumerated property (NFC_QC) as Map(cp -> value) for listed code points; each line must read
+ *  `range ; Name ; value`; the `@missing` default must be `dflt` (code points not listed take it). */
+export function enumProperty(parsed, name, dflt) {
+  const out = new Map();
+  for (const r of parsed.records) {
+    if (r.fields[0] !== name) continue;
+    if (r.fields.length !== 2 || r.fields[1] === "") fail(parsed.file, r.line, `${name}: expected one value`);
+    for (let c = r.lo; c <= r.hi; c++) {
+      if (out.has(c)) fail(parsed.file, r.line, `U+${c.toString(16).toUpperCase()} listed twice for ${name}`);
+      out.set(c, r.fields[1]);
+    }
+  }
+  if (!out.size) fail(parsed.file, 0, `property ${name} not found`);
+  checkMissing(parsed, name, (v) => v === dflt, dflt);
+  return out;
+}
+
 /** A plain code point list (CompositionExclusions.txt): lines with no field after the code point(s). */
 export function codePointList(parsed) {
   const out = new Set();
