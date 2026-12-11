@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PURPOSE, planner, shapes } from "./gas-plan.mjs";
+import { PURPOSE, planner, shapes, withRecordLists } from "./gas-plan.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -70,10 +70,11 @@ export function laterShapes(model) {
     createFiles: s.createFiles,
     edits: {
       what: "plain edits (PUBLISH files-child/1 form 0, 64-byte header + 18-byte document, then a HEAD re-bind)", units: 2,
-      of: (k) => range(k).flatMap(() => [
+      // the record lists unread, as every shape of tools/gas-plan.mjs prices them (model.lists.records)
+      of: (k) => withRecordLists(model, null, range(k).flatMap(() => [
         { kind: "publish", shape: "files-child/1 form 0", bytes: 96 + 18, fresh: true },
         { kind: "bind", cost: "bindHeadRebind", first: false },
-      ]),
+      ])),
     },
   };
 }
