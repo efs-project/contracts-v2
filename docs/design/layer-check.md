@@ -123,6 +123,37 @@ is no record, so it takes no typed reference. An app that needs it tags the file
   Either is a new generation (map: "the laws"). Not recommended for the first kept Realm: no app has asked, and a
   law can be added over a word that was unjudged (it judges from its activation on).
 
+## 4a. Should a property stay unjudged by the chain?
+
+A property is `BIND(PROPERTY, subject, key → value)`. Today no law reads it: any subject (the root included), any
+key, a value that is a record, a file or an address.
+
+**The case for one small law**, for example "a label's value is a `text/1` record": a display name is then always a
+short, clean string, checked once at admission for every author, and no reader has to check it.
+
+**Why it does not work as stated.** The chain cannot tell a label from any other property: the key is a hash
+(`propertyKey("label:en")`), and a law that reads the role sees 32 opaque bytes. A law could only bite if label keys
+were made recognisable (a marked bit in the role, or a purpose word of their own), and that is a permanent change
+to how every key is derived, for the sake of one check.
+
+**What a law would buy, and what already gives it.**
+
+- Under authors a reader names, a statement is only ever that author's own. A wrong value is that author's mistake
+  and harms nobody else. The reader's check is one header read (the value is a `text/1` record), and the library
+  makes it: `EfsProperties.text` refuses any other Type with its own error.
+- A law earns its cost where everyone's statements are listed together and junk from a stranger would show. A
+  property has no such list today (section 3, and G1 below). If one is added for properties, the everyone view of
+  display names needs the same one-read check per row that the named-author read makes, and the text rule has
+  already refused control characters, invisible characters and anything over 255 bytes in every `text/1` record.
+- A law binds every author and every app for the life of the Realm. Apps use properties for their own values
+  (an address, a file, a record of their own Type). A law narrow enough to be safe says nothing about those; one
+  wide enough to matter would refuse a use nobody has thought of yet.
+
+**Recommendation: leave PROPERTY unjudged.** Keep the meaning with the reader and give the reader a library that
+cannot get it wrong. A law can still be added later in place (a new generation's validator judges from its
+activation on), so leaving it open now closes nothing. The reverse is not true: a law, once Realms have data under
+it, cannot be loosened without older readers meeting values they were promised never to see.
+
 ## 5. What the File System has that an app cannot get
 
 | Power | An app today | Verdict |
