@@ -15,6 +15,7 @@ import { makeChainNfc } from "./nfc-chain.mjs";
 import { makeReferenceNfc } from "./nfc-reference.mjs";
 import { makeChainWord, needsContext } from "./word-chain.mjs";
 import { makeWordFold } from "./word-fold.mjs";
+import { makeWordShow } from "./word-show.mjs";
 
 export const UNICODE = "18.0.0";
 
@@ -140,6 +141,7 @@ export function load(texts) {
     regionalIndicator: binaryProperty(props, "Regional_Indicator"),
     extPict: binaryProperty(emoji, "Extended_Pictographic"),
     emoji: binaryProperty(emoji, "Emoji"),
+    emojiPresentation: binaryProperty(emoji, "Emoji_Presentation"),
     emojiModifier: binaryProperty(emoji, "Emoji_Modifier"),
     joiningType: valueProperty(parsePropertyFile(texts["extracted/DerivedJoiningType.txt"], "extracted/DerivedJoiningType.txt"), JOINING_TYPES, "Non_Joining"),
     sequences: parseEmojiSequences(texts["emoji/emoji-sequences.txt"], "emoji/emoji-sequences.txt", SEQUENCE_TYPES),
@@ -381,6 +383,42 @@ export function neverGroups(d) {
   };
 }
 
+/** What the fold of a typed word does with a scalar of each group of `neverGroups` (fold.json `neverAction`;
+ *  docs/design/emoji-ids.md section 3, ruled 2026-12-11): "remove" where Unicode's own mapping removes it (NFKC_CF
+ *  maps it to nothing), "refuse" where no mapping removes or changes it. `checkNever` holds each group to its
+ *  action, so a code point NFKC_CF does not remove cannot sit in a "remove" group. */
+export const NEVER_ACTION = {
+  controls: "refuse", privateUse: "refuse", surrogates: "refuse", bidiControls: "remove", invisibles: "remove", tagCharacters: "remove",
+};
+
+/** The groups of `never` against their actions; throws on the first check that fails. No code point is in two
+ *  groups. A "remove" group holds only code points NFKC_CF maps to nothing (so the fold removes where Unicode
+ *  removes, and nowhere else). A "refuse" group holds only code points NFKC_CF leaves as they are and no word
+ *  holds (from U+0080 a row of the word table; below it, outside a word's ASCII). And NFKC_CF maps nothing TO a
+ *  code point of a group, so a fold never holds one it did not get from a flag typed whole. */
+export function checkNever(d, never, actions, word) {
+  check(JSON.stringify(Object.keys(never)) === JSON.stringify(Object.keys(actions)), "neverAction does not name exactly the groups of never, in their order");
+  const groupOf = new Map();
+  for (const [group, rows] of Object.entries(never)) {
+    const action = actions[group];
+    check(action === "remove" || action === "refuse", `neverAction.${group} is ${JSON.stringify(action)}`);
+    for (const [lo, hi] of rows) {
+      for (let c = lo; c <= hi; c++) {
+        check(!groupOf.has(c), `${U(c)} is in two groups of never, ${groupOf.get(c)} and ${group}`);
+        groupOf.set(c, group);
+        const m = d.nfkcCf.get(c);
+        if (action === "remove") {
+          check(m !== undefined && m.length === 0, `never.${group} is marked "remove" and NFKC_CF does not map ${U(c)} to nothing: no Unicode mapping removes it, so it belongs in a group whose action is "refuse"`);
+        } else {
+          check(!changesFold(d, c), `never.${group} is marked "refuse" and NFKC_CF changes ${U(c)}`);
+        }
+        check(c < 0x80 ? !ASCII_OK.has(c) : word(c), `${U(c)} of never.${group} is a word character`);
+      }
+    }
+  }
+  for (const [c, m] of d.nfkcCf) for (const x of m) check(!groupOf.has(x), `NFKC_CF maps ${U(c)} to ${U(x)}, a code point of never.${groupOf.get(x)}`);
+}
+
 /** analyze.py's whitespace step: each run of whitespace (and any `_` inside a run) becomes one `_`; leading and
  *  trailing runs are dropped. */
 export function whitespaceStep(s) {
@@ -454,9 +492,10 @@ export const CURATED_OVERRIDES = [
 /** The curated vectors with the fold of today: each vector's `folded` is the reference fold of its typed word
  *  (white-space step, fold, white-space step). A vector whose fold differs from the file's must be in `overrides`
  *  with exactly the old and the new fold, and an override must name a vector whose fold did change. A typed word the
- *  fold refuses before mapping (a tag character outside a flag, a bidi control, an invisible character) keeps the
- *  file's fold: the file states what ICU's fold strips, and the rule there has not changed. Returns
- *  { curated, applied }. */
+ *  fold gives no word for (a control, a private-use character, nothing left) keeps the file's fold: the file states
+ *  what ICU's fold gives, and the rule there has not changed. A typed word with a bidi control, an invisible
+ *  character or a stray tag character is folded like any other since 2026-12-11, and the fold equals the file's:
+ *  ICU's NFKC_Casefold removes the same code points. Returns { curated, applied }. */
 export function curatedNow(curated, F, overrides = CURATED_OVERRIDES) {
   const text = (cps) => String.fromCodePoint(...cps);
   const byTyped = new Map(overrides.map((o) => [text(o.typed), o]));
@@ -722,7 +761,7 @@ export function contextTables(d, pictographRanges, joiningRows) {
 
 /** What the context rule and the fold rely on, checked against the data; throws on the first that fails.
  *  `chain` is the twin over the packed tables, `F` the reference fold over fold.json. */
-export function contextChecks(d, { word, chain, F, emojiKept }) {
+export function contextChecks(d, { word, chain, F, S, emojiKept }) {
   const ZWNJ = 0x200c, ZWJ = 0x200d, BLACK_FLAG = 0x1f3f4;
   // a virama is read from the NFC table: every scalar of class 9 is admitted and has a PROPS row of class 9
   for (let c = 0; c < SIZE; c++) {
@@ -755,8 +794,7 @@ export function contextChecks(d, { word, chain, F, emojiKept }) {
     check(chain.joiningOf(c) === k && F.joinClass(c) === (k ? JOINING_TYPES[k - 1] : "x"), `JOINING differs from Joining_Type at ${U(c)}`);
   }
   // the fold: no mapping makes a joiner, a tag character or the black flag; every tag character is one the mapping
-  // removes (so the fold refuses it outside a flag instead of leaving it for the table); the kept emoji map to
-  // themselves
+  // removes (so the fold removes it outside a flag: `checkNever`); the kept emoji map to themselves
   for (const [c, m] of d.nfkcCf) {
     for (const x of m) check(x !== ZWNJ && x !== ZWJ && x !== BLACK_FLAG && !TAGS.has(x), `NFKC_CF maps ${U(c)} to ${U(x)}`);
   }
@@ -765,6 +803,18 @@ export function contextChecks(d, { word, chain, F, emojiKept }) {
     const r = F.fold([c]);
     check(r.ok && r.word.length === 1 && r.word[0] === c, `the fold changes the kept emoji ${U(c)}`);
     check(chain.wordRefusal(Buffer.from(String.fromCodePoint(c), "utf8")) === 0, `the chain refuses the kept emoji ${U(c)}`);
+  }
+  // the display rule (section 2.4; tools/unicode/word-show.mjs) reads "an emoji with text presentation by default"
+  // from three tables of fold.json: a pictograph that has no Emoji_Presentation and is assigned. That is Emoji=Yes
+  // and Emoji_Presentation=No above U+007F, scalar for scalar; and the black flag shows as an emoji by default, so
+  // the rule puts no selector between it and a flag's tag characters
+  if (S) {
+    for (let c = 0; c < SIZE; c++) {
+      check(d.emojiPresentation[c] !== 1 || d.emoji[c] === 1, `${U(c)} has Emoji_Presentation and not Emoji`);
+      const text = c > 0x7f && d.emoji[c] === 1 && d.emojiPresentation[c] !== 1;
+      check(S.isTextEmoji(c) === text, `${U(c)}: the display rule's reading (a pictograph with no Emoji_Presentation that is assigned) ${S.isTextEmoji(c) ? "holds" : "does not hold"}, and Emoji=Yes with Emoji_Presentation=No above U+007F ${text ? "holds" : "does not"}: the rule needs the Emoji property as a table of its own`);
+    }
+    check(d.emojiPresentation[BLACK_FLAG] === 1, "U+1F3F4 has no Emoji_Presentation: the display rule would put U+FE0F between the black flag and a flag's tag characters");
   }
 }
 
@@ -873,6 +923,7 @@ export function generate(d, sources) {
       const want = c < 0x80 ? d.gc[c] === GC.Cc : (masks[c] & RULE.NEVER) !== 0;
       check(union(c) === want, `fold.json never groups differ from rule 3 at ${U(c)}`);
     }
+    checkNever(d, never, NEVER_ACTION, word);
     const back = expandFoldRows(foldRows(d));
     check(back.size === d.nfkcCf.size, "nfkcCasefold rows cover a different number of code points");
     for (const [c, m] of d.nfkcCf) check(back.has(c) && back.get(c).length === m.length && back.get(c).every((x, i) => x === m[i]), `nfkcCasefold rows differ at ${U(c)}`);
@@ -891,18 +942,31 @@ export function generate(d, sources) {
       "refusedText: the text rule's refused set (the C1 controls, the line breaks U+2028 and U+2029, and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. " +
       "unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's " +
       "option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned " +
-      "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3). " +
+      "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3); " +
+      "no code point is in two groups. neverAction: for each group of never, what the fold of a typed word does with " +
+      "a scalar of that group, \"refuse\" or \"remove\"; a reader takes the action from this key and hard-codes none. " +
+      "refuse (controls, privateUse, surrogates): the typed word is refused; nfkcCasefold leaves each of these code " +
+      "points as it is and no word holds one (the ASCII rule refuses it below U+0080, the word table from there), so " +
+      "an implementation that leaves one in place for its word check gives no word either. remove (bidiControls, invisibles, tagCharacters): the scalar is " +
+      "dropped from the typed word, which is never refused for it; nfkcCasefold maps each of these code points to " +
+      "nothing, so the removal is Unicode's own (a tag character inside a flag typed whole is kept: exception two). " +
+      "A typed word of which nothing is left is refused (empty). " +
       "wordContext: the fold of a typed word is toNFKC_Casefold with three exceptions (docs/design/emoji-ids.md " +
       "section 3). One: an emoji maps to itself, an emoji being a scalar above U+007F with Emoji=Yes; emojiKept lists " +
       "the ones for which that changes anything, so the trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, " +
-      "then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a tag character anywhere else refuses " +
-      "the word. Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged " +
+      "then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a flag is looked for in the word as " +
+      "typed, before anything is removed or mapped, and a tag character anywhere else is removed (neverAction). Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged " +
       "where it stands, the ones that fail are removed, and NFC and the judging repeat until none fails. U+200D " +
       "stays when the scalar after it is in extendedPictographic and before it stands a scalar of " +
       "extendedPictographic, or a skin tone U+1F3FB-1F3FF directly after one, or the end tag of a flag. U+200D and " +
       "U+200C stay directly after a scalar whose ccc is 9. U+200C stays where, passing joiningType T scalars only, an " +
       "L or D scalar stands before it and an R or D scalar after it. nfkcCasefold stays Unicode's own mapping: the " +
-      "exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. joiningType: " +
+      "exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. " +
+      "emojiPresentation: Emoji_Presentation, ranges from U+0000, the shape of extendedPictographic. The display rule " +
+      "of a stored word reads it (docs/design/emoji-ids.md section 2.4; tools/unicode/word-show.mjs): a reader shows " +
+      "U+FE0F after a scalar of extendedPictographic that is in neither emojiPresentation nor unassigned (an emoji " +
+      "with text presentation by default: Emoji=Yes and Emoji_Presentation=No above U+007F) unless a skin tone " +
+      "U+1F3FB-1F3FF follows it, and between an ASCII digit and U+20E3; nowhere else. joiningType: " +
       "[lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the emoji " +
       "that rule 5 or rule 6 of the word table's definition would refuse (nfkcCasefold would change it, or its general " +
       "category is punctuation or a math symbol); the word table admits each, and the fold maps each to itself.",
@@ -917,7 +981,9 @@ export function generate(d, sources) {
     leftToSdk: left,
     unassigned: rangesOf((c) => d.gc[c] === GC.Cn, 0, 0x10ffff),
     never,
+    neverAction: NEVER_ACTION,
     extendedPictographic: pictographRanges,
+    emojiPresentation: rangesOf((c) => d.emojiPresentation[c] === 1, 0, 0x10ffff),
     joiningType: joiningRows.map(([lo, hi, k]) => [lo, hi, JOINING_TYPES[k - 1]]),
     emojiKept,
   };
@@ -962,10 +1028,11 @@ export function generate(d, sources) {
   // the chain's twin over the packed tables, and the reference fold over the plain data
   const chain = makeChainWord(tablesJson);
   const F = makeWordFold(fold);
-  contextChecks(d, { word, chain, F, emojiKept });
+  const S = makeWordShow(fold);
+  contextChecks(d, { word, chain, F, S, emojiKept });
   const { curated, applied: curatedApplied } = curatedNow(d.curated, F);
   const vectors = tableVectors(table, word, left, curated, { context: true });
-  const emojiV = emojiVectors(d, { UNICODE, chain, F, word, kept: emojiKept });
+  const emojiV = emojiVectors(d, { UNICODE, chain, F, S, word, kept: emojiKept, never, neverAction: NEVER_ACTION });
   const files = new Map([
     ["chain-table.txt", tableText(table)],
     ["chain-table-without-fold.txt", tableText(tableWithoutFold)],
@@ -979,7 +1046,7 @@ export function generate(d, sources) {
     ["TopicTables.sol", topicTablesSol(d, wordRows, textTable, wordT.json, textT.json)],
     ["TopicContextTables.sol", contextT.sol],
     ["emoji-vectors.json", emojiV.body],
-    ["emoji-facts.txt", emojiFacts(d, { UNICODE, nameOf: (c) => nameOf(d, c), word, kept: emojiKept, keptBy, foldOf: (c) => foldOf(d, c), vectors: emojiV })],
+    ["emoji-facts.txt", emojiFacts(d, { UNICODE, nameOf: (c) => nameOf(d, c), word, kept: emojiKept, keptBy, foldOf: (c) => foldOf(d, c), vectors: emojiV, never, neverAction: NEVER_ACTION, S })],
     ["fold.json", stableJson(fold)],
     ["fold-vectors.json", stableJson(foldVectors)],
   ]);
@@ -1000,7 +1067,7 @@ export function generate(d, sources) {
     `the context table contract's code (0x00, PICTOGRAPH, JOINING): ${contextT.json.code.bytes} bytes, keccak256 ${contextT.json.code.keccak256}`,
     `emoji-vectors.json: ${JSON.stringify(emojiV.counts)}`,
     `curated vectors of vectors.json whose fold changed (CURATED_OVERRIDES): ${curatedApplied.length}: ${curatedApplied.map((o) => JSON.stringify(o.note)).join(", ")}`,
-    `fold.json: ${fold.nfkcCasefold.length} NFKC_CF rows, ${fold.decomposition.length} decompositions, ${fold.ccc.length} ccc rows, ${fold.composition.length} composites, ${fold.extendedPictographic.length} Extended_Pictographic ranges, ${fold.joiningType.length} Joining_Type rows, ${fold.emojiKept.length} kept emoji`,
+    `fold.json: ${fold.nfkcCasefold.length} NFKC_CF rows, ${fold.decomposition.length} decompositions, ${fold.ccc.length} ccc rows, ${fold.composition.length} composites, ${fold.extendedPictographic.length} Extended_Pictographic ranges, ${fold.emojiPresentation.length} Emoji_Presentation ranges, ${fold.joiningType.length} Joining_Type rows, ${fold.emojiKept.length} kept emoji; never: ${Object.entries(never).map(([g, rs]) => `${g} ${sum(rs)} ${NEVER_ACTION[g]}`).join(", ")}`,
     `fold-vectors.json: ${nfc.length} NFC rows, ${foldVectors.nfkcCasefold.length} NFKC_CF samples`,
     "scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):",
     ...byRule,
@@ -1018,7 +1085,7 @@ export function generate(d, sources) {
     `NfcTables longest full decomposition of a PAIRS composite: ${nfcT.maxDecomposition} scalars\n` +
     `nfc-vectors.json: ${JSON.stringify(nfcV.counts)}\n` +
     (nfcV.longMarks ? `nfc-vectors.json long marks word: ${JSON.stringify(nfcV.longMarks)}\n` : ""));
-  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined, nfcT, nfcV, sdk, emojiKept, contextT, tablesJson, fold, chain, F, emojiV, curatedApplied };
+  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined, nfcT, nfcV, sdk, emojiKept, contextT, tablesJson, fold, chain, F, S, emojiV, curatedApplied };
 }
 
 /** Binary-search probes at most over n sorted entries (the loop of TopicProfile._class). */

@@ -85,7 +85,17 @@ test("the release's fold data is the generator's, byte for byte, and the committ
   assert.equal(d.leftToSdk.length, 93);
   // the fields the word fold's three exceptions read (docs/design/emoji-ids.md section 3), added 2026-12-11
   for (const k of ["extendedPictographic", "joiningType", "emojiKept"]) assert.ok(k in d, `fold.json has no ${k}`);
-  assert.deepEqual(Object.keys(d), ["unicode", "notes", "sources", "nfkcCasefold", "decomposition", "ccc", "composition", "whiteSpace", "refusedWord", "refusedText", "leftToSdk", "unassigned", "never", "extendedPictographic", "joiningType", "emojiKept"]);
+  // what the fold does with each group of `never`, and the table the display rule reads (section 2.4), added
+  // 2026-12-11: new keys beside the old ones, so a reader that ignores keys it does not know still loads the file
+  for (const k of ["neverAction", "emojiPresentation"]) assert.ok(k in d, `fold.json has no ${k}`);
+  assert.deepEqual(Object.keys(d), ["unicode", "notes", "sources", "nfkcCasefold", "decomposition", "ccc", "composition", "whiteSpace", "refusedWord", "refusedText", "leftToSdk", "unassigned", "never", "neverAction", "extendedPictographic", "emojiPresentation", "joiningType", "emojiKept"]);
+  assert.deepEqual(Object.keys(d.never), ["controls", "privateUse", "surrogates", "bidiControls", "invisibles", "tagCharacters"]);
+  assert.ok(Object.values(d.never).every((rows) => rows.every((r) => r.length === 2 && r[0] <= r[1])), "never keeps its shape: ranges by group");
+  assert.deepEqual(d.neverAction, { controls: "refuse", privateUse: "refuse", surrogates: "refuse", bidiControls: "remove", invisibles: "remove", tagCharacters: "remove" });
+  assert.equal(d.emojiPresentation.length, 80);
+  assert.ok(d.emojiPresentation.every((r, i, a) => r.length === 2 && r[0] <= r[1] && (i === 0 || a[i - 1][1] + 1 < r[0])), "emojiPresentation has the shape of extendedPictographic: ascending ranges");
+  assert.match(d.notes, /neverAction: .*"refuse" or "remove"/);
+  assert.match(d.notes, /emojiPresentation: Emoji_Presentation, ranges from U\+0000/);
   assert.equal(d.extendedPictographic.length, 156);
   assert.equal(d.joiningType.length, 528);
   assert.ok(d.joiningType.every((r) => r.length === 3 && r[0] <= r[1] && ["D", "L", "R", "T"].includes(r[2])));
@@ -100,7 +110,7 @@ test("the release's emoji vector file is the generator's, byte for byte, and the
   assert.equal(read(EMOJI_VECTORS.to), doc, "test/vectors/emoji.json is not tools/unicode/out/emoji-vectors.json: regenerate the release (tools/README.md)");
   const v = JSON.parse(doc);
   assert.equal(v.unicode, "18.0.0");
-  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "keycapsRefused"]);
+  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "shown", "keycapsRefused"]);
   // the lists a Solidity test reads with vm.parseJsonBytesArray: flat arrays of 0x hex, sorted, no word twice
   const hex = /^0x([0-9a-f]{2})+$/;
   for (const k of ["admitted", "refused15", "refused7", "mixed15", "mixed7", "foldRefuses"]) {
@@ -109,6 +119,13 @@ test("the release's emoji vector file is the generator's, byte for byte, and the
   }
   assert.ok(v.folds.every((p) => p.length === 2 && hex.test(p[0]) && hex.test(p[1])));
   assert.deepEqual(v.folds.map((p) => p[0]), [...new Set(v.folds.map((p) => p[0]))].sort(), "folds is sorted by typed form, each once");
+  // [word, shown] pairs of the display rule (docs/design/emoji-ids.md section 2.4): a few hundred at most
+  assert.ok(v.shown.length > 0 && v.shown.length <= 300 && v.shown.every((p) => p.length === 2 && hex.test(p[0]) && hex.test(p[1])));
+  assert.deepEqual(v.shown.map((p) => p[0]), [...new Set(v.shown.map((p) => p[0]))].sort(), "shown is sorted by word, each once");
+  const admitted = new Set(v.admitted);
+  assert.ok(v.shown.every((p) => admitted.has(p[0])), "every word of shown is in admitted");
+  const typedForms = new Set(v.folds.map((p) => p[0]));
+  assert.ok(v.foldRefuses.every((h) => !typedForms.has(h)), "no typed word is in folds and in foldRefuses");
   // the release lists it among its shared documents, and writes it
   const release = read("tools/release.mjs");
   assert.match(release, /const SHARED_DOCS = \[[^\]]*"test\/vectors\/emoji\.json"/);

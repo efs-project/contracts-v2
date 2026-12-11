@@ -32,7 +32,10 @@ function displayName(
   tag, lowercased before the key is derived.
 - **The typed form.** A word is stored folded (`café` for "Café"). When what a person typed differs from the stored
   word, the writer also stores the typed form as the label of the language `und` ("undetermined", BCP 47) **on the
-  word's own page**, once per word and author. It is never stored on the paths that use the word.
+  word's own page**, once per word and author. It is never stored on the paths that use the word. A typed form
+  that differs from its word only by a variation selector (a heart typed with U+FE0F) is not stored: the reader's
+  display rule puts the selector back (`docs/design/emoji-ids.md` §2.4), and a first typed form would add 585,059
+  gas on prague to the save of an emoji tag (row (a) below).
 
 ## The order
 
