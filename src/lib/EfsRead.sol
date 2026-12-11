@@ -10,7 +10,8 @@ import {RecordHeader} from "../interfaces/Views.sol";
 import {Keys} from "./Keys.sol";
 
 /// A reader did not answer the question: it refused the call or could not vouch for its answer. `what`: 1 a name
-/// lookup, 2 a revision's header, 3 a revision's bytes, 4 a folder page, 5 a tag, 6 a list of marks. `status` is the
+/// lookup, 2 a revision's header, 3 a revision's bytes, 4 a folder page, 5 a tag, 6 a list of marks, 7 a statement
+/// under any other word. `status` is the
 /// reader's own (UNKNOWN, INVALID for an empty list of authors or an entry that breaks a file law, LIMIT_EXCEEDED
 /// past 64 authors, UNSUPPORTED). Never an answer: nothing is returned in its place.
 error E_EFS_READ(uint8 what, Status status); // none
@@ -69,6 +70,7 @@ library EfsRead {
     uint8 internal constant WHAT_FOLDER = 4;
     uint8 internal constant WHAT_TAG = 5;
     uint8 internal constant WHAT_MARKS = 6;
+    uint8 internal constant WHAT_STATEMENT = 7;
 
     uint8 private constant TARGET_SUBJECT = 2;
     uint8 private constant ROW_INVALID = 4;
@@ -249,6 +251,27 @@ library EfsRead {
         if (q.status == Status.PRESENT) return true;
         if (q.status == Status.ABSENT_PROVEN || q.status == Status.MASKED) return false;
         revert E_EFS_READ(WHAT_TAG, q.status);
+    }
+
+    // ---- a statement under any purpose word ------------------------------------------------------------------------
+
+    /// The statement at (purpose, subject, role) as the list decides it: the first author who has spoken. `found` is
+    /// false when nobody of the list has, or when that author said "not this"; otherwise `author` is who spoke and
+    /// `target` what they point at (`targetKind` 1 a record, 2 a created subject, 3 an address). Any purpose word,
+    /// an app's own included: nothing has judged the statement, so the caller checks what the target is.
+    function first(
+        Realm memory r,
+        bytes32 purpose,
+        bytes32 subject,
+        bytes32 role,
+        bytes32[] memory authors
+    ) internal view returns (bool found, bytes32 author, bytes32 target, uint8 targetKind) {
+        BasisCommit memory unpinned;
+        (Qualified memory q, Selection memory sel) =
+            r.lens.resolve(authors, Coordinate(purpose, subject, role), unpinned);
+        if (q.status == Status.PRESENT) return (true, sel.principalId, sel.target, sel.targetKind);
+        if (q.status == Status.ABSENT_PROVEN || q.status == Status.MASKED) return (false, 0, 0, 0);
+        revert E_EFS_READ(WHAT_STATEMENT, q.status);
     }
 
     // ---- an author's own statement (what a write needs to know first) ---------------------------------------------
