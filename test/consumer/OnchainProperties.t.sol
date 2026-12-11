@@ -303,6 +303,49 @@ contract OnchainPropertiesTest is TopicReadersBase {
         assertEq(string(hers.nameOf(market)), "Spam 2");
     }
 
+    /// A label is the value of the author the list decides for. Where that value is not a text there is no usable
+    /// label: the read reverts with the reason and that author, and a later author's label is not shown in its
+    /// place (a reader who wants one asks with a list of its own).
+    function test_a_label_is_the_winners_value_or_nothing() public {
+        keeper.setLabel(market, "en", "Market");
+        // alice binds the label key to an address: a value, and no text
+        Action[] memory one = new Action[](1);
+        one[0] = EfsProperties.setAddress(market, enKey, alice, 0);
+        _execAs(alice, one, new bytes[](1));
+        bytes32 aliceId = Keys.principal(alice);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_EFS_NOT_TEXT.selector,
+                _pos(market, enKey),
+                aliceId,
+                _word(alice),
+                uint8(3),
+                bytes32(0)
+            )
+        );
+        probe.label(_realm(), textType, market, "en", _by(aliceId, keeperId), 64);
+        // the keeper's label is there for a list that asks the keeper
+        assertEq(string(probe.label(_realm(), textType, market, "en", _by(keeperId), 64)), "Market");
+        assertEq(
+            string(probe.label(_realm(), textType, market, "en", _by(keeperId, aliceId), 64)),
+            "Market"
+        );
+    }
+
+    /// A property key is its ASCII bytes, hashed: the chain folds nothing and reads no syntax in it, so a key with
+    /// colons is one key. The role below is what any other writer derives for the same bytes
+    /// (`keccak256(abi.encode(keccak256("efs/property-key/1"), keccak256(key)))`), and a contract may hold it as a
+    /// constant.
+    function test_a_key_with_colons_is_one_key() public {
+        bytes32 role = EfsTopics.propertyKey("game:equipment:shirt");
+        assertEq(role, 0xd8226b66e9962a531999041e777a6383242d15faabb2af8127d9db968f3dd63d);
+        assertTrue(role != EfsTopics.propertyKey("game:equipment"));
+        assertTrue(role != EfsTopics.propertyKey("Game:Equipment:Shirt"), "no fold on chain");
+        keeper.setAddress(market, "game:equipment:shirt", payee1);
+        assertEq(probe.addressOf(_realm(), market, role, _by(keeperId)), payee1);
+    }
+
     // ---- taking back, and "not this" ------------------------------------------------------------------------------
 
     function test_taking_back_and_not_this() public {
@@ -378,7 +421,9 @@ contract OnchainPropertiesTest is TopicReadersBase {
         // an address read as text and as a subject
         bytes32 p = _pos(market, payeeKey);
         vm.expectRevert(
-            abi.encodeWithSelector(E_EFS_NOT_TEXT.selector, p, _word(payee1), uint8(3), bytes32(0))
+            abi.encodeWithSelector(
+                E_EFS_NOT_TEXT.selector, p, keeperId, _word(payee1), uint8(3), bytes32(0)
+            )
         );
         probe.text(rm, textType, market, payeeKey, l, 64);
         vm.expectRevert(
@@ -402,7 +447,7 @@ contract OnchainPropertiesTest is TopicReadersBase {
         vm.expectRevert(abi.encodeWithSelector(E_EFS_NOT_AN_ADDRESS.selector, p, file, uint8(2)));
         probe.addressOf(rm, market, latestKey, l);
         vm.expectRevert(
-            abi.encodeWithSelector(E_EFS_NOT_TEXT.selector, p, file, uint8(2), bytes32(0))
+            abi.encodeWithSelector(E_EFS_NOT_TEXT.selector, p, keeperId, file, uint8(2), bytes32(0))
         );
         probe.text(rm, textType, market, latestKey, l, 64);
 
@@ -410,7 +455,7 @@ contract OnchainPropertiesTest is TopicReadersBase {
         p = _pos(market, readmeKey);
         vm.expectRevert(
             abi.encodeWithSelector(
-                E_EFS_NOT_TEXT.selector, p, market, uint8(1), _topicTypes().topic
+                E_EFS_NOT_TEXT.selector, p, keeperId, market, uint8(1), _topicTypes().topic
             )
         );
         probe.text(rm, textType, market, readmeKey, l, 64);

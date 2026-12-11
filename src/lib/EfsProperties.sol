@@ -15,8 +15,10 @@ error E_EFS_NO_PROPERTY(bytes32 position); // none
 /// The first author of the list who has spoken about the key says "not this".
 error E_EFS_PROPERTY_HIDDEN(bytes32 position); // none
 /// The value is not a `text/1` record: `kind` is its target kind (1 a record, 2 a created subject, 3 an address);
-/// `typeId` is the record's Type when it is a record of another Type, else 0.
-error E_EFS_NOT_TEXT(bytes32 position, bytes32 value, uint8 kind, bytes32 typeId); // none
+/// `typeId` is the record's Type when it is a record of another Type, else 0. `author` is the author the list
+/// decided for (0 from `readText`, which asks no author): the value is theirs, and no later author's text is read
+/// in its place, so a caller that wants a fallback asks again with its own shorter list.
+error E_EFS_NOT_TEXT(bytes32 position, bytes32 author, bytes32 value, uint8 kind, bytes32 typeId); // none
 /// The value is not a created subject (target kind 2).
 error E_EFS_NOT_A_SUBJECT(bytes32 position, bytes32 value, uint8 kind); // none
 /// The value is not an address (target kind 3).
@@ -153,13 +155,15 @@ library EfsProperties {
     ) internal view returns (bytes memory) {
         (bytes32 position, Selection memory s) = _decided(r, subject, key, authors);
         if (s.targetKind != KIND_RECORD) {
-            revert E_EFS_NOT_TEXT(position, s.target, s.targetKind, 0);
+            revert E_EFS_NOT_TEXT(position, s.principalId, s.target, s.targetKind, 0);
         }
-        return _text(r, textType, position, s.target, maxBytes);
+        return _text(r, textType, position, s.principalId, s.target, maxBytes);
     }
 
     /// The display name of `subject` in `language` (`EfsTopics.labelKey`: the tag is lowercased, so "EN" and "en"
-    /// read the same key): `text` at the label key.
+    /// read the same key): `text` at the label key. The label is the value of the author the list decides for;
+    /// where that value is not a text there is no usable label (`E_EFS_NOT_TEXT`, with that author), and a later
+    /// author's label is never shown in its place.
     function label(
         EfsRead.Realm memory r,
         bytes32 textType,
@@ -178,7 +182,7 @@ library EfsProperties {
         view
         returns (bytes memory)
     {
-        return _text(r, textType, 0, record, maxBytes);
+        return _text(r, textType, 0, 0, record, maxBytes);
     }
 
     // ---- every listed author ---------------------------------------------------------------------------------------
@@ -252,12 +256,15 @@ library EfsProperties {
         EfsRead.Realm memory r,
         bytes32 textType,
         bytes32 position,
+        bytes32 author,
         bytes32 record,
         uint32 maxBytes
     ) private view returns (bytes memory out) {
         (Status st, RecordHeader memory h) = r.reads.recordHeader(r.ledger, record);
         if (st != Status.PRESENT) revert E_EFS_READ(EfsRead.WHAT_HEADER, st);
-        if (h.typeId != textType) revert E_EFS_NOT_TEXT(position, record, KIND_RECORD, h.typeId);
+        if (h.typeId != textType) {
+            revert E_EFS_NOT_TEXT(position, author, record, KIND_RECORD, h.typeId);
+        }
         uint32 length = h.length;
         if (length > maxBytes) revert E_EFS_TOO_LONG(record, length, maxBytes);
         if (h.carrierKind != 0) revert E_EFS_READ(EfsRead.WHAT_BYTES, Status.UNSUPPORTED);

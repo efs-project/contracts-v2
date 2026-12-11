@@ -436,7 +436,7 @@ export function topicVectors(plan) {
     }
     return { words: ws, pageIds: ws.map((w) => topics.wordPageId(t, w)), id: at, records };
   });
-  const propertyKeys = ["label:en", "label:pt-br", "definition", "moved-to"].map((key) => ({ key, id: topics.propertyKey(key) }));
+  const propertyKeys = ["label:en", "label:pt-br", "definition", "moved-to", "game:equipment:shirt"].map((key) => ({ key, id: topics.propertyKey(key) }));
   // labelKey lowercases the language tag first: each input's key is its canonical (lowercased) tag's
   const labelKeys = ["en", "EN", "pt-br", "pt-BR", "PT-BR", "zh-Hant-TW"].map((language) => {
     const canonical = topics.labelLanguage(language);
