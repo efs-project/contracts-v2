@@ -137,8 +137,11 @@ jobs:
   # measure: the sources and the seam (src/, compat/), the build settings and dependencies (foundry.toml,
   # remappings.txt, soldeer.lock), the model and the tools that read it (gas/, tools/gas-model.mjs,
   # tools/gas-suites.mjs, tools/targets.mjs, tools/deploy-plan.mjs), the suites and what they are built on
-  # (test/integration/, test/harness/), or this workflow. A pull request that touches none of those (documents, other
-  # tests, other tools) does not run them; main does when it is merged.
+  # (test/integration/, test/harness/, test/profiles/), or this workflow. A pull request that touches none of those
+  # (documents, other tests, other tools) does not run them; main does when it is merged. A job that does not run
+  # says so: a notice on the run and a line in the job summary, so its green check is not read as "the suites passed".
+  # The list cannot rot: tools/test/gas-filter.test.mjs walks every import of the three suites and fails when a file
+  # they compile from is outside the paths below, which it reads from this file.
   #
   # The build of this job is kept between runs (actions/cache: forge's own incremental cache and its output, one
   # entry per target and profile, keyed on foundry.toml, which names the compiler, soldeer.lock and remappings.txt;
@@ -175,6 +178,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          TARGET: ${{ matrix.target }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -184,10 +188,12 @@ jobs:
           fi
           if git diff --name-only "$BASE" HEAD -- src compat foundry.toml remappings.txt soldeer.lock gas \
               tools/gas-model.mjs tools/gas-suites.mjs tools/targets.mjs tools/deploy-plan.mjs \
-              test/integration test/harness .github/workflows/check.yml | grep -q .; then
+              test/integration test/harness test/profiles .github/workflows/check.yml | grep -q .; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=gas ($TARGET) not run::this diff cannot move a measured figure, so the gas suites did not run. This check is green because nothing ran. They run on main when this is merged."
+            echo "**gas ($TARGET): not run.** This diff cannot move a measured figure (it touches none of the paths in the \`gas\` job's filter in \`.github/workflows/check.yml\`), so the three gas suites did not run. They run on \`main\` when this is merged." >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.changed.outputs.run == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
