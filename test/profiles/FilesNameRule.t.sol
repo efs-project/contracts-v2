@@ -278,31 +278,33 @@ contract FilesNameRuleTest is FilesUnitBase {
         assertEq(this.textRefusal("a\tb"), 0, "a text admits a tab");
     }
 
-    /// Is `c` in the text table? The rows are sorted, so `row` only moves forward as `c` rises.
-    function _inTextTable(bytes memory t, uint256 row, uint256 c)
-        internal
-        pure
-        returns (bool refused, uint256 next)
-    {
-        next = row;
-        while (next < t.length) {
-            uint256 hi = (uint256(uint8(t[next + 3])) << 16) | (uint256(uint8(t[next + 4])) << 8)
-                | uint8(t[next + 5]);
-            if (c <= hi) {
-                uint256 lo = (uint256(uint8(t[next])) << 16) | (uint256(uint8(t[next + 1])) << 8)
-                    | uint8(t[next + 2]);
-                return (c >= lo, next);
-            }
-            next += 6;
+    /// The rows of the text table as two arrays (inclusive ranges, sorted).
+    function _textRows() internal pure returns (uint256[] memory los, uint256[] memory his) {
+        bytes memory t = TopicTables.REFUSED_TEXT;
+        uint256 n = t.length / 6;
+        assertEq(n, 19);
+        los = new uint256[](n);
+        his = new uint256[](n);
+        for (uint256 r; r < n; ++r) {
+            uint256 k = r * 6;
+            los[r] =
+                (uint256(uint8(t[k])) << 16) | (uint256(uint8(t[k + 1])) << 8) | uint8(t[k + 2]);
+            his[r] = (uint256(uint8(t[k + 3])) << 16) | (uint256(uint8(t[k + 4])) << 8)
+                | uint8(t[k + 5]);
         }
     }
 
+    /// Every scalar from `from` to `to`: is it in the text table (the rows are sorted, so `row` only moves forward),
+    /// does `FilesName.excluded` refuse it, and is it a C1 control or a noncharacter? The three answers must agree.
     function _sweep(uint256 from, uint256 to) internal pure returns (uint256 refused) {
-        bytes memory t = TopicTables.REFUSED_TEXT;
+        (uint256[] memory los, uint256[] memory his) = _textRows();
+        uint256 n = los.length;
         uint256 row;
         for (uint256 c = from; c <= to; ++c) {
-            bool inTable;
-            (inTable, row) = _inTextTable(t, row, c);
+            while (row < n && c > his[row]) {
+                ++row;
+            }
+            bool inTable = row < n && c >= los[row];
             bool c1OrNonchar = c <= 0x9f || (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) == 0xfffe;
             if (FilesName.excluded(uint32(c)) != inTable || inTable != c1OrNonchar) {
                 revert(string.concat("a name and a text differ at ", vm.toString(c)));
@@ -313,15 +315,23 @@ contract FilesNameRuleTest is FilesUnitBase {
 
     /// From U+0080 up a name and a text refuse the same scalars: every scalar from U+0080 to U+10FFFF (the surrogate
     /// values too, which no UTF-8 holds), `FilesName.excluded` against the rows of `TopicTables.REFUSED_TEXT` and
-    /// against the rule written out: the 32 C1 controls and the 66 noncharacters. In two halves, for the test gas
-    /// limit. `EmojiVectors.t.sol` asks the two grammars themselves, through calldata, on every refused scalar, its
-    /// neighbours and a sample of every plane.
-    function test_name_and_text_refuse_the_same_scalars_planes_0_to_7() public pure {
-        assertEq(_sweep(0x80, 0x7ffff), 32 + 32 + 2 * 8);
+    /// against the rule written out: the 32 C1 controls and the 66 noncharacters. In four parts, to stay well inside
+    /// the gas a test may use. `EmojiVectors.t.sol` asks the two grammars themselves, through calldata, on every
+    /// refused scalar, its neighbours and a sample of every plane.
+    function test_name_and_text_refuse_the_same_scalars_planes_0_to_3() public pure {
+        assertEq(_sweep(0x80, 0x3ffff), 32 + 32 + 2 * 4);
     }
 
-    function test_name_and_text_refuse_the_same_scalars_planes_8_to_16() public pure {
-        assertEq(_sweep(0x80000, 0x10ffff), 2 * 9);
+    function test_name_and_text_refuse_the_same_scalars_planes_4_to_7() public pure {
+        assertEq(_sweep(0x40000, 0x7ffff), 2 * 4);
+    }
+
+    function test_name_and_text_refuse_the_same_scalars_planes_8_to_11() public pure {
+        assertEq(_sweep(0x80000, 0xbffff), 2 * 4);
+    }
+
+    function test_name_and_text_refuse_the_same_scalars_planes_12_to_16() public pure {
+        assertEq(_sweep(0xc0000, 0x10ffff), 2 * 5);
     }
 
     /// The experiment's naive arm (`NameV2`), as the reference for the fast decoder.

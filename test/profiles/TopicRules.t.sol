@@ -592,13 +592,16 @@ contract TopicRulesTest is Test {
             assertEq(_text(_utf8(nc[i])), 23);
             assertEq(_text(bytes.concat("label ", _utf8(nc[i]))), 23);
         }
+        // all 66: U+FDD0..U+FDEF and the last two code points of each of the 17 planes
         uint256 count;
-        for (uint256 s = 0x80; s <= 0x10ffff; ++s) {
-            bool nonchar = (s >= 0xfdd0 && s <= 0xfdef) || (s & 0xfffe) == 0xfffe;
-            if (nonchar) {
-                ++count;
-                assertEq(_text(_utf8(s)), 23);
-            }
+        for (uint256 s = 0xfdd0; s <= 0xfdef; ++s) {
+            assertEq(_text(_utf8(s)), 23);
+            ++count;
+        }
+        for (uint256 plane; plane < 17; ++plane) {
+            assertEq(_text(_utf8((plane << 16) | 0xfffe)), 23);
+            assertEq(_text(_utf8((plane << 16) | 0xffff)), 23);
+            count += 2;
         }
         assertEq(count, 66);
         assertEq(_text(_utf8(0xfdcf)), 0, "the scalar before U+FDD0");
