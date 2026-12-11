@@ -22,6 +22,14 @@ section 1 are measured. One earlier figure was wrong and is corrected: a new `Le
 > whole deploy is 78 transactions, 113,682,623 gas, **81,283 HMND**, in place of 79, 115,216,784 and 82,380 below;
 > `--no-seed` is 73 transactions, about 63,180 HMND, in place of 63,113. 67 of the 78 steps cost the same to the gas.
 > The rows below are still the port branch's; the runbook lists the three that moved by more than 1%.
+>
+> **The release on main `cc2411b` (2026-12-11), from `deploy/gas-shanghai.json`:** the whole deploy is 78
+> transactions, 121,639,862 gas, **86,973 HMND**; the tool asks for 108,716 before it starts. `--no-seed` is 73
+> transactions, about 68,872 HMND. The raw-text release added 6,372,565 gas (4,556 HMND) and the emoji word rule
+> 1,584,578 (1,133 HMND; `TopicWordRule`, step G10.10, is now 6,512,958 gas, 4,657 HMND). What one write costs moved
+> too (`gas/model.json`, the shanghai profile): a file bound in a folder is about 9% cheaper than on 2026-12-09, a
+> new name record about 18% dearer. The emoji word rule moved no write of an ASCII word by more than 84 gas; a word with wide characters is planned at the
+> rule's own constants, which rose (tools/RELEASE.md).
 
 ## The short version
 

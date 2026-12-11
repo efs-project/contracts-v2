@@ -12,6 +12,15 @@ sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bi
 > the fixed base fee, the factory and the 30,000,000 planning cap. Every figure below (the digest, gas, HMND, step
 > and check counts) is from the rehearsal of this release on 2026-12-09: steps 3 to 6 on a local chain shaped like
 > Testnet 5, from a fresh clone of main. The run was clean. See "What was rehearsed".
+>
+> **Figures for the release on main `cc2411b` (2026-12-11).** Two releases have landed since that rehearsal (the
+> raw-text release and the emoji word rule), and both made the deploy dearer. The numbers you check in steps 1 to 5
+> below (the balance, the estimate, the check count) are now this release's: 78 transactions, 121,639,862 gas,
+> 86,973 HMND at 715,000 gwei, 735 checks, from the one unbroken run of the whole plan on a local chain shaped like
+> Testnet 5 that every regeneration of the release makes (`deploy/gas-shanghai.json`). That is 5,689 HMND more than
+> on 2026-12-09: 4,556 from the raw-text release and 1,133 from the emoji word rule, whose contract (step G10.10)
+> now carries its context tables and costs 6,512,958 gas. The stop, resume and kill rehearsals of "What was
+> rehearsed" were not repeated for this release; their figures there are the 2026-12-09 ones.
 
 It takes about 20 minutes. Each command below is complete: copy it whole.
 
@@ -19,7 +28,7 @@ It takes about 20 minutes. Each command below is complete: copy it whole.
 
 | You need | Detail |
 |---|---|
-| Test HMND on the deploying account | The tool will not start with less than **101,604 HMND**. It expects to spend about **81,283 HMND**; the rest is its safety margin and stays in the account. |
+| Test HMND on the deploying account | The tool will not start with less than **108,716 HMND**. It expects to spend about **86,973 HMND**; the rest is its safety margin and stays in the account. |
 | The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
 | A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
 
@@ -29,7 +38,7 @@ Humanode's runtime and changed three times in autumn 2026. The dry run in step 3
 Amounts are in HMND; the tools print bare numbers or eHMND for the same unit.
 
 If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
-the four sample files. It needs 78,976 HMND and spends about 63,180 (73 transactions). The folder and its files can be added
+the four sample files. It needs 86,090 HMND and spends about 68,872 (73 transactions; the figure is the whole run less its five sample-file steps). The folder and its files can be added
 later through the client, a file at a time.
 
 The account that deploys becomes the owner of this EFS: it holds the upgrade controller and it signed the thirteen
@@ -112,7 +121,7 @@ Read these lines before going on:
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
 | `efs-deploy: plan 0x…` | `79 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 78 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
-| `efs-deploy: estimate 113,682,719 gas for 78 of 78 steps` | the expected cost (81,283) and the balance required (101,604), in HMND |
+| `efs-deploy: estimate 121,639,862 gas for 78 of 78 steps` | the expected cost (86,973) and the balance required (108,716), in HMND |
 | 79 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
 
@@ -163,7 +172,7 @@ efs-deploy: 78 transactions, … gas, … at 715,000 gwei a gas …
 efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
 ```
 
-The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (733 checks). If that
+The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (735 checks). If that
 file exists, the deployment is complete and verified.
 
 ## 6. Read it back
@@ -314,10 +323,10 @@ account (from a wallet or another tool).
 These could not be tested without sending to Testnet 5, and nobody has sent yet:
 
 - **Large transactions.** Humanode's own limit is 52 million gas per transaction by its runtime's rules, but the
-  largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Three steps
-  are larger: G19a (6.1 million, about 31,300 HMND into the run), and the two halves of the 20 KB sample file
-  (12.6 and 6.0 million, about 64,500 HMND in). If a large step is not taken into a block, the run stops with
-  `NOT_MINED` and everything before it stays valid. With `--no-seed` only G19a is above 5.3 million.
+  largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Four steps
+  are larger: G10.10, the word rule (6.5 million, about 20,500 HMND into the run), G19a (6.1 million, about 40,000
+  HMND in), and the two halves of the 20 KB sample file (12.6 and 6.0 million, about 79,200 HMND in). If a large step is not taken into a block, the run stops with
+  `NOT_MINED` and everything before it stays valid. With `--no-seed` only G10.10 and G19a are above 5.3 million.
 - **A new account sending at all.** Step 4 proves that for 2,991 HMND.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
   14853, the same block size, the same fee at the start). The gas figures are the EVM's and should match closely; a
@@ -527,7 +536,7 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
   then this tool with `--rpc http://127.0.0.1:<port>`, `--chain humanode-testnet5`, `--artifacts artifacts/shanghai`
   and the other flags of step 5 without the long one. The tool details are in `tools/RELEASE.md`, "The network deployer". A local run differs from the
   steps above in three ways:
-  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 101,604 a full run asks for.
+  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 108,716 a full run asks for.
   - `--artifacts artifacts/shanghai`: on a local chain with a profile the tool reads the profile target's build
     (`out/shanghai`) unless told, and stops with `ARTIFACTS: … does not exist`, exit 5, without Foundry. On a network
     it reads the committed `artifacts/shanghai/` by itself and refuses any other folder, and any set built for
