@@ -29,10 +29,10 @@
 //   { kind: "publish", shape, bytes, fresh }  shape = a publishNew key ("files-root/1 form 0"); fresh = the record is new
 //   { kind: "reuse", type }                   REUSE of an existing record of `type`
 //   { kind: "create" } | { kind: "withdraw" }
-//   { kind: "bind", cost, first, levels, purpose, firstAtPlace, entries }
+//   { kind: "bind", cost, first, levels, lists, purpose, firstAtPlace, entries }
 //                                             any BIND, UNBIND or RELEASE: cost = a constants key ("bindTagFresh",
 //                                             "unbindTagLone", "releaseTag", "bindPropertyFresh", "bindSameFreshWord",
-//                                             "restoreBroader", ...), purpose = the action's purpose word (bytes32
+//                                             "restoreBroader", "bindMarkFreshTopic", ...), purpose = the action's purpose word (bytes32
 //                                             hex; the work model's surcharge applies when it equals surchargePurpose;
 //                                             omitted, it is read from the cost key: purposeOf), rebind = a BIND on
 //                                             the author's BOUND head (omitted, read from the cost key: isRebind),
@@ -40,7 +40,10 @@
 //                                             position is UNSET (a first statement of either sign; false for every
 //                                             later statement, a RELEASE always), levels = the
 //                                             tagLevel counts of a first TAG statement ({ mineNew, mineExisting,
-//                                             sharedNew, sharedExisting }; see tagLists.priceAsNew).
+//                                             sharedNew, sharedExisting }; see tagLists.priceAsNew), lists = the
+//                                             markLists terms of a first folder-mark statement ({ mineNew: 1,
+//                                             sharedNew: 1 }, each present when that list at the parent is priced
+//                                             as new: markListsOf below).
 //                                             A later statement (first false) is priced by the list tiers
 //                                             (laterLists, laterKey below): firstAtPlace = no earlier later
 //                                             statement of this publication is at the same place (purpose, subject)
@@ -193,6 +196,26 @@ export function priceAsNew(model, entries) {
   return r.entries.includes(entries) || entries % r.entriesMultipleOf === 0;
 }
 
+/** `markLists.<which>.priceAsNew` (`which` = "mine": the author's own list at a folder mark's parent; "shared":
+ *  everyone's filings there): whether a list holding `entries` entries is priced as a new list. A count the planner
+ *  has not read (undefined) is priced as new. */
+export function markListIsNew(model, which, entries) {
+  assert.ok(model.markLists?.[which], `the model has no markLists.${which}`);
+  if (entries === undefined) return true;
+  const r = model.markLists[which].priceAsNew;
+  return r.entries.includes(entries) || r.remainders.includes(entries % r.entriesModulo);
+}
+/** The `lists` of one first folder-mark statement: `mine` = the entries of the author's own list at the parent before
+ *  it, `shared` = the filings at the parent before it, or null when the statement files nothing (a first "not this"
+ *  at a position another author has stated). Both counts include the publication's own earlier first statements at
+ *  that parent. */
+export function markListsOf(model, mine, shared) {
+  return {
+    ...(markListIsNew(model, "mine", mine) ? { mineNew: 1 } : {}),
+    ...(shared !== null && markListIsNew(model, "shared", shared) ? { sharedNew: 1 } : {}),
+  };
+}
+
 /** The per-transaction gas cap a (target, schedule) pair is planned at (`planning.txGasCapBySchedule["<target>/
  *  <schedule>"]`): the protocol's where the schedule has one (EIP-7825 on prague and amsterdam; `txGasCap` may then
  *  only repeat it), else the caller's `txGasCap`, the chain's own per-transaction gas limit (shanghai: there is no
@@ -232,6 +255,10 @@ export function planner(model, schedule, { txGasCap } = {}) {
         let g = c[key];
         if (!a.first) g += historyWordAdds(model.laterRows, key, a.revisionBefore) * (c.historyWordOpen ?? 0);
         for (const [k, n] of Object.entries(a.levels ?? {})) g += c.tagLevel[k] * n;
+        for (const [k, n] of Object.entries(a.lists ?? {})) {
+          assert.ok(Number.isFinite(c.markLists?.[k]), `no constant markLists.${k}`);
+          g += c.markLists[k] * n;
+        }
         return g;
       }
       default: throw new Error(`unknown planner action ${a.kind}`);
@@ -380,6 +407,11 @@ const firstTagsSecond = (model, depth, mine0) => (k) => range(k).map((j) => {
   return { kind: "bind", cost: "bindTagSecondAuthor", first: true, levels: depth > 1 ? { [mine]: depth - 1, [shared]: depth - 1 } : {} };
 });
 const repeat = (a) => (k) => range(k).map(() => ({ ...a }));
+/** What another author marks at FloorPlan.t.sol's topic before a second author's first statements there. */
+export const OTHER_FIRST_MARKS = 64;
+/** k first folder-mark statements `cost` at ONE parent, each about another child: before statement j the author's own
+ *  list there holds j entries and the shared list `others + j` (`others` null: the statement files nothing). */
+const markFirsts = (model, cost, others) => (k) => range(k).map((j) => ({ kind: "bind", cost, first: true, lists: markListsOf(model, j, others === null ? null : others + j) }));
 /** k later statements `cost` at ONE place (FloorPlan.t.sol's topic or root folder) whose author's list holds
  *  min(k + 1, 64) entries before them (the builder states one more thing than it later changes, at most 64): the first
  *  is the first later statement at that place, the rest are not. */
@@ -491,16 +523,18 @@ export function shapes(model) {
     // ---- folder marks (BIND(CHILD_MARK, parent, role = child → child); docs/design/folder-marks.md): first statements
     // under the root and under FloorPlan.t.sol's one-word topic, the walk of one path, and the later statements at
     // that topic. A mark is priced by the floor's three class rows like every other purpose (no surcharge)
-    markFirstsRoot: { what: "first marks of top-level places nobody has marked (children of the root)", units: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshRoot", first: true }) },
-    markFirstsTopic: { what: "first marks of children of a one-word topic nobody has marked", units: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshTopic", first: true }) },
-    markFirstOne: { what: "one first mark of a child of a one-word topic; fixed at one mark", units: 1, fixedK: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshTopic", first: true }) },
+    // folder marks. The j-th first statement of a publication at one parent finds the lists there j entries longer
+    // (markListsOf); OTHER_FIRST_MARKS is what the other author filed there first.
+    markFirstsRoot: { what: "first marks of top-level places (children of the root), nobody having marked anything at the root", units: 1, of: markFirsts(model, "bindMarkFreshRoot", 0) },
+    markFirstsTopic: { what: "first marks of children of a one-word topic nobody has marked anything at", units: 1, of: markFirsts(model, "bindMarkFreshTopic", 0) },
+    markFirstOne: { what: "one first mark of a child of a one-word topic nobody has marked anything at; fixed at one mark", units: 1, fixedK: 1, of: markFirsts(model, "bindMarkFreshTopic", 0) },
     markWalk: {
-      what: "the walk of one new path (folder-marks.md 7.2): the first mark of each of its k levels, the top level's under the root, top level first", units: 1,
-      of: (k) => range(k).map((j) => ({ kind: "bind", cost: j === 0 ? "bindMarkFreshRoot" : "bindMarkFreshTopic", first: true })),
+      what: "the walk of one new path (folder-marks.md 7.2): the first mark of each of its k levels, the top level's under the root, top level first; nobody has marked anything at any of its parents", units: 1,
+      of: (k) => range(k).map((j) => ({ kind: "bind", cost: j === 0 ? "bindMarkFreshRoot" : "bindMarkFreshTopic", first: true, lists: markListsOf(model, 0, 0) })),
     },
-    markFirstsSecondAuthor: { what: "a second author's first marks of children of a one-word topic another author marked", units: 1, of: repeat({ kind: "bind", cost: "bindMarkSecondAuthorTopic", first: true }) },
-    markLoneNoes: { what: "first \"not this\" statements about children of a one-word topic nobody has stated", units: 1, of: repeat({ kind: "bind", cost: "unbindMarkLoneTopic", first: true }) },
-    markHides: { what: "hides (first \"not this\" statements) of children of a one-word topic another author marked", units: 1, of: repeat({ kind: "bind", cost: "unbindMarkLoneSecondAuthorTopic", first: true }) },
+    markFirstsSecondAuthor: { what: `a second author's first marks of children of a one-word topic, another author having marked ${OTHER_FIRST_MARKS} of its children first`, units: 1, of: markFirsts(model, "bindMarkSecondAuthorTopic", OTHER_FIRST_MARKS) },
+    markLoneNoes: { what: "first \"not this\" statements about children of a one-word topic nobody has stated anything at", units: 1, of: markFirsts(model, "unbindMarkLoneTopic", 0) },
+    markHides: { what: `hides (first \"not this\" statements) of children of a one-word topic, another author having marked ${OTHER_FIRST_MARKS} of its children first; a hide files nothing`, units: 1, of: markFirsts(model, "unbindMarkLoneSecondAuthorTopic", null) },
     markMasks: { what: "\"not this\" on the author's marks of children of a one-word topic (UNBIND from BOUND)", units: 1, of: atOnePlace("unbindMark") },
     markReleases: { what: "releases of the author's marks of children of a one-word topic", units: 1, of: atOnePlace("releaseMark") },
     markRestores: { what: "restores of masked marks of children of a one-word topic (BIND from MASKED)", units: 1, of: atOnePlace("restoreMark") },

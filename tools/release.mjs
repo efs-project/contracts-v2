@@ -502,6 +502,7 @@ const gasModel = {
   })),
   planning: model.planning,
   tagLists: model.tagLists,
+  markLists: model.markLists,
   targetDelta: model.targetDelta,
   // the topic readers' call bounds (gas/model.json `reads`; the terms and rows stay in the model), keyed by pair
   reads: { callGasCap: model.reads.callGasCap, marginPercent: model.reads.marginPercent, recommended: Object.fromEntries(Object.entries(model.reads.schedules).map(([k, v]) => [k, v.recommended])) },

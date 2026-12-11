@@ -67,7 +67,9 @@ Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks
 [docs/design/folder-marks.md](../docs/design/folder-marks.md)): the working `CHILD_MARK` purpose word and the root's id,
 the number values, the ids and keys of sample marks (a root child, `/humanode/projects/`, every level of `/a/b/c/d/`), the
 walk on a first save as planner actions, the reader's child check on children and non-children, and which gas-model row
-prices each mark statement. Computed in JS (viem)
+prices each mark statement (`pricing`: the PROPERTY rows, from before the gas model had rows for marks; the model's own
+`bindMark…`, `unbindMark…`, `releaseMark…` and `restoreMark…` rows replace that table once `gas/model.json` carries them:
+[RELEASE.md](RELEASE.md) "Folder marks"). Computed in JS (viem)
 from the Type ids in `test/vectors/topics.json`, so it needs no build. **Not part of the release**: `tools/release.mjs`
 neither writes nor hashes it, and the two constants are proposals until a release names them. `node
 tools/folder-mark-vectors.mjs` writes the file and `--check` compares it; `tools/test/folder-mark-vectors.test.mjs` does
@@ -132,8 +134,12 @@ model's `planning.txGasCapBySchedule[pair].cap`:
 `quote`, `check`, `largest`), the first-use terms of a publication (`firstUse`, `firstClass`) and the list-search
 probes of a short-tier later statement (`laterProbes`), the history-word correction of a later statement that carries
 `revisionBefore` (`historyWordAdds`, symmetric, from `laterRows`), the deepest path one first TAG statement is
-planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the thirty-five shapes
-`test/integration/FloorPlan.t.sol` proves. `pnpm release` writes `test/vectors/floor-plan.json`
+planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), and the forty-seven shapes
+`test/integration/FloorPlan.t.sol` proves, twelve of them folder marks (`mark…`: first marks under the root and under
+a topic, one mark alone, the walk of a path, a second author's first marks, first "not this" statements and hides,
+and masks, releases, restores, pins and marks after a lone "not this" at one parent). A folder mark's rows say `Mark`
+in their constants key (`bindMarkFreshTopic`, `unbindMark`, ...; `purposeOf` reads the purpose word from it), and the
+floor quotes a mark by the three class rows every purpose shares. `pnpm release` writes `test/vectors/floor-plan.json`
 (`efs/vectors/floor-plan/2`) from it (`planVectors`): every per-pair figure (`schedules`, `caps`, `deepestPaths`,
 `txGasCap`) is keyed `"<target>/<schedule>"`; shanghai/shanghai has no cap of its own (`cap: null`) and is planned at
 each of `planning.txGasCapBySchedule["shanghai/shanghai"].plannedAt`; `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.

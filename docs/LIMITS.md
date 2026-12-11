@@ -144,6 +144,7 @@ All in `gas/model.json` or `release/release.json`. The contracts never read them
 | `shortTierMaxEntries` 48 | `gas/model.json laterLists` | Pricing tier. Reason in `BitmapStore.sol:14`: the live-scope family keeps its first 48 bits in the head word. Layout, not a refusal. |
 | `claimEntries` 1,024 | `gas/model.json laterLists` | The measurement point; above it "outside what the stated maxima cover". |
 | `tagLists.priceAsNew` 1 / multiple of 5 | `gas/model.json` | Five 48-bit entries per posting word (`PostingStore.sol:11,181,211`). Layout. |
+| `markLists.mine.priceAsNew` 0 / remainder 1 of 5; `markLists.shared.priceAsNew` 1 / multiple of 5 | `gas/model.json` | When a list at a folder mark's parent opens a word. The author's own list keeps its first entry in the head and five per word after (`BitmapStore.sol:94`); the shared list is a posting list (`PostingStore.sol:11,181`). Layout, a pricing rule only. |
 | `reads.callGasCap` 10,000,000; `marginPercent` 10; `maxRows` 150; `limitEntries` 245; `pageTimesLens` 768, 416, 688, 408 | `gas/model.json reads` | Recommended read-call sizes. |
 | `maxParts`, SDK chunk counts, 1 MiB planner ceiling | Not in this repo (grep) | SDK only. |
 | Limits profile (`release/release.json:2611`, `profiles.limits`; genesis values `tools/deploy-plan.mjs:207-212`) | Release data | The RL values above, copied. |

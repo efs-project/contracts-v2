@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, opensHistoryWord, planVectors, plannedCaps, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, markListIsNew, markListsOf, opensHistoryWord, planVectors, plannedCaps, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
@@ -73,6 +73,112 @@ test("the planner's purpose words are the deploy plan's", () => {
   assert.equal(purposeOf({ cost: "bindTagFresh", purpose: PURPOSE.SAME }), PURPOSE.SAME, "an explicit purpose wins");
   assert.deepEqual(["bindHeadRebind", "bindFolderRebind", "bindTagNumberChange", "bindPropertyRebind"].map((cost) => isRebind({ cost })), [true, true, true, true]);
   assert.deepEqual(["unbindTag", "releaseFolder", "restoreTag", "restoreSame"].map((cost) => isRebind({ cost })), [false, false, false, false]);
+  // a folder mark's rows say "Mark", whatever else their name says (where it is measured, which author)
+  for (const cost of MARK_ROWS) assert.equal(purposeOf({ cost }), PURPOSE.CHILD_MARK, cost);
+  assert.deepEqual(MARK_ROWS.filter((cost) => isRebind({ cost })), ["bindMarkNumberChange", "bindMarkNumberChangeNewPlace"], "a mark's only re-bind is a change of number");
+});
+
+test("markLists.priceAsNew is read from the model: the author's own list and the shared list open words at different counts", () => {
+  const model = { markLists: { mine: { priceAsNew: { entries: [0], entriesModulo: 5, remainders: [1] } }, shared: { priceAsNew: { entries: [1], entriesModulo: 5, remainders: [0] } } } };
+  assert.deepEqual([0, 1, 2, 4, 5, 6, 7, 10, 11].map((n) => markListIsNew(model, "mine", n)), [true, true, false, false, false, true, false, false, true]);
+  assert.deepEqual([0, 1, 2, 4, 5, 6, 7, 10, 11].map((n) => markListIsNew(model, "shared", n)), [true, true, false, false, true, false, false, true, false]);
+  // a count the planner has not read is priced as new
+  assert.equal(markListIsNew(model, "mine", undefined), true);
+  assert.equal(markListIsNew(model, "shared", undefined), true);
+  assert.deepEqual(markListsOf(model, 0, 0), { mineNew: 1, sharedNew: 1 });
+  assert.deepEqual(markListsOf(model, 2, 5), { sharedNew: 1 });
+  assert.deepEqual(markListsOf(model, 6, 7), { mineNew: 1 });
+  assert.deepEqual(markListsOf(model, 3, 3), {});
+  // a first "not this" at a position that exists files nothing: no shared term whatever the count
+  assert.deepEqual(markListsOf(model, 0, null), { mineNew: 1 });
+  assert.deepEqual(markListsOf(model, undefined, undefined), { mineNew: 1, sharedNew: 1 });
+  assert.throws(() => markListIsNew({}, "mine", 0), /no markLists\.mine/);
+  const other = { markLists: { ...model.markLists, mine: { priceAsNew: { entries: [], entriesModulo: 2, remainders: [0] } } } };
+  assert.deepEqual([0, 1, 2, 3].map((n) => markListIsNew(other, "mine", n)), [true, false, true, false]);
+});
+
+/** A folder mark's rows (tools/gas-model.mjs ACTIONS): the first statements, the later ones, and their list tiers. */
+const MARK_FIRST = ["bindMarkFreshRoot", "bindMarkFreshTopic", "bindMarkSecondAuthorRoot", "bindMarkSecondAuthorTopic", "unbindMarkLoneRoot", "unbindMarkLoneTopic", "unbindMarkLoneSecondAuthorRoot", "unbindMarkLoneSecondAuthorTopic"];
+const MARK_TIERED = ["unbindMark", "releaseMark", "restoreMark", "bindMarkAfterNo"];
+const MARK_ROWS = [...MARK_FIRST, ...MARK_TIERED, "bindMarkNumberChange", "bindMarkNumberChangeNewPlace",
+  ...MARK_TIERED.flatMap((k) => [`${k}NewPlace`, `${k}LongNewPlace`, `${k}LongSamePlace`])];
+
+test("a folder mark has no floor row of its own: the kernel's quote is its class row's, a TAG statement's of the same class, and the HEAD surcharge never applies", () => {
+  const model = formula3();
+  const same = [
+    ["bindMarkFreshRoot", "bindTagFresh", true], ["bindMarkSecondAuthorTopic", "bindTagSecondAuthor", true], ["unbindMarkLoneTopic", "unbindTagLone", true],
+    ["bindMarkNumberChange", "bindTagNumberChange", false], ["unbindMark", "unbindTag", false], ["releaseMark", "releaseTag", false],
+    ["restoreMark", "restoreTag", false], ["bindMarkAfterNo", "bindTagAfterNo", false],
+  ];
+  for (const s of schedules(model)) {
+    const pl = plannerAt(model, s);
+    const w = model.profiles[s].floor.workModel;
+    assert.notEqual(PURPOSE.CHILD_MARK, w.surchargePurpose, `${s}: the surcharge is not the mark's`);
+    for (const [mark, tag, first] of same) {
+      // the quote reads the class and the purpose only, never a constant, so it needs no mark row in the model
+      const q = pl.quote([{ kind: "bind", cost: mark, first }]);
+      assert.deepEqual(q, pl.quote([{ kind: "bind", cost: tag, first }]), `${s}: ${mark} is quoted as ${tag}`);
+      const cls = first ? "BindFirst" : isRebind({ cost: mark }) ? "Rebind" : "BindLater";
+      assert.equal(q.freshSlots, Math.ceil((w.freshPerPublication + w[`freshPer${cls}`]) / 10), `${s}: ${mark} pays the ${cls} row alone`);
+      assert.equal(q.rewrites, Math.ceil((w.rwPerPublication + w[`rwPer${cls}`]) / 10));
+    }
+    // the same statement at HEAD pays the surcharge on top, so the two quotes differ
+    assert.notDeepEqual(pl.quote([{ kind: "bind", cost: "bindMarkFreshRoot", first: true }]), pl.quote([{ kind: "bind", cost: "bindHeadFresh", first: true }]));
+  }
+});
+
+test("folder-mark statements are priced from the model alone, on every schedule", (t) => {
+  const model = freeze(formula3());
+  if (!(MARK_ROWS[0] in model.profiles[PRAGUE].constants)) return t.skip("the committed gas/model.json predates the folder-mark rows (regenerate with pnpm run gas:model)");
+  for (const s of schedules(model)) {
+    const p = model.profiles[s];
+    const exec = !isSplit(s) ? p.constants : p.split.executionGas;
+    const pl = plannerAt(model, s);
+    for (const cost of MARK_ROWS) for (const c of [p.constants, exec, p.floor.kernel]) assert.ok(Number.isInteger(c[cost]) && Number.isFinite(c.first[cost]), `${s}: ${cost} and its first use`);
+    const alone = (c, key) => c.fixed + c[key] + c.first[key] + c.first.anyIndexed + c.first.anyBind;
+    // a first statement alone: its row, its own first use and what every indexed action and every bind shares
+    for (const cost of MARK_FIRST) {
+      const one = pl.check([{ kind: "bind", cost, first: true }]);
+      assert.ok(one.fits, `${s} ${cost}`);
+      assert.equal(one.E, alone(exec, cost), `${s}: E of ${cost}`);
+      assert.equal(one.K, alone(p.floor.kernel, cost), `${s}: K of ${cost}`);
+    }
+    // the later statements are tiered as TAG's: the new-place row for the first at a place with a short list, the row
+    // for the rest (with its probes), the long rows for a long or unknown list
+    for (const cost of MARK_TIERED) {
+      const key = (a) => laterKey((k) => k in exec, { kind: "bind", cost, first: false, ...a }, model.laterLists);
+      assert.equal(key({ firstAtPlace: true, entries: 1 }), `${cost}NewPlace`);
+      assert.equal(key({ firstAtPlace: false, entries: 12 }), cost);
+      assert.equal(key({ firstAtPlace: true }), `${cost}LongNewPlace`);
+      assert.equal(key({ firstAtPlace: false, entries: 49 }), `${cost}LongSamePlace`);
+      assert.equal(pl.check([{ kind: "bind", cost, first: false, firstAtPlace: true, entries: 12 }]).E, alone(exec, `${cost}NewPlace`) + 3 * exec.laterProbe, `${s}: ${cost} in a list of 12 takes three probes`);
+    }
+    // a pin never searches the list: no tier and no probe
+    assert.equal(laterKey((k) => k in exec, { kind: "bind", cost: "bindMarkNumberChange", first: false, firstAtPlace: false, entries: 4096 }, model.laterLists), "bindMarkNumberChange");
+    assert.equal(laterProbes((k) => k in exec, { kind: "bind", cost: "bindMarkNumberChange", first: false, entries: 12 }, model.laterLists), 0);
+    // the list terms: each is added once per statement whose list is priced as new, on E and on K
+    const lone = { kind: "bind", cost: "bindMarkFreshTopic", first: true };
+    for (const [lists, terms] of [[{ mineNew: 1 }, ["mineNew"]], [{ mineNew: 1, sharedNew: 1 }, ["mineNew", "sharedNew"]]]) {
+      const [a, b] = [pl.check([lone]), pl.check([{ ...lone, lists }])];
+      assert.equal(b.E - a.E, terms.reduce((t, k) => t + exec.markLists[k], 0), `${s}: E of ${terms}`);
+      assert.equal(b.K - a.K, terms.reduce((t, k) => t + p.floor.kernel.markLists[k], 0), `${s}: K of ${terms}`);
+      assert.deepEqual(pl.quote([lone]), pl.quote([{ ...lone, lists }]), `${s}: the lists are no input of the kernel's quote`);
+    }
+    // the walk of a new path as the shapes plan it: nobody has marked anything at any parent, the root included
+    const shaped = shapes(model).markWalk.of(5);
+    assert.deepEqual(shaped.map((a) => a.cost), ["bindMarkFreshRoot", ...Array(4).fill("bindMarkFreshTopic")]);
+    assert.deepEqual(shaped.map((a) => a.lists), Array(5).fill({ mineNew: 1, sharedNew: 1 }));
+    // k first marks at one parent: the lists grow with the publication's own statements (mine opens a word at 1 and
+    // 6 entries, the shared list at 1 and 5), and a hide files nothing
+    assert.deepEqual(shapes(model).markFirstsTopic.of(7).map((a) => Object.keys(a.lists).join("+")), ["mineNew+sharedNew", "mineNew+sharedNew", "", "", "", "sharedNew", "mineNew"]);
+    assert.deepEqual(shapes(model).markHides.of(7).map((a) => Object.keys(a.lists).join("+")), ["mineNew", "mineNew", "", "", "", "", "mineNew"]);
+    // the walk of a five-word path with the root's lists in use: the planner's E is the model's prediction of the composite
+    const walk = shaped.map((a, j) => (j === 0 ? { ...a, lists: markListsOf(model, 2, 2) } : a));
+    assert.deepEqual(walk[0].lists, {});
+    const v = p.validation.find((x) => x.key === "validate marks of a new 5-word path");
+    assert.ok(v, `${s}: the walk composite is validated`);
+    assert.ok(Math.abs((!isSplit(s) ? v.predicted : v.predictedExecutionGas) - pl.check(walk).E) <= 4, `${s}: the planner's E is the model's prediction up to rounding`);
+  }
 });
 
 test("the planner refuses a work model of another formula", () => {
@@ -382,7 +488,7 @@ test("firstUse counts each distinct key once and each shared term once per publi
 
 test("every constants key a planner can price by has a first-use term, in every constants object of the committed model", () => {
   const model = committed();
-  const NOT_ACTIONS = new Set(["fixed", "perWord", "perByte", "publishNew", "first", "laterProbe", "firstWriteSurcharge", "tagLevel", "historyWordOpen", "create"]);
+  const NOT_ACTIONS = new Set(["fixed", "perWord", "perByte", "publishNew", "first", "laterProbe", "firstWriteSurcharge", "tagLevel", "markLists", "historyWordOpen", "create"]);
   for (const s of schedules(model)) {
     const p = model.profiles[s];
     const objs = { constants: p.constants, kernel: p.floor.kernel, ...(p.split ? { executionGas: p.split.executionGas, stateGas: p.split.stateGas } : {}) };
@@ -502,7 +608,7 @@ test("every later row of the committed model states its measured position, and t
   for (const s of schedules(model)) {
     const c = model.profiles[s].constants;
     for (const k of Object.keys(model.laterRows.rows)) assert.ok(k in c, `${s}: laterRows names ${k}, a constant`);
-    for (const k of Object.keys(c).filter((k) => /^(unbind|release|restore)(Tag|Folder|Property|Same|Broader|Head)|AfterNo|Rebind|NumberChange/.test(k) && k !== "unbindTagLone")) {
+    for (const k of Object.keys(c).filter((k) => /^(unbind|release|restore)(Tag|Folder|Property|Same|Broader|Head|Mark)|AfterNo|Rebind|NumberChange/.test(k) && !/^unbind(Tag|Mark)Lone/.test(k))) {
       assert.ok(k in model.laterRows.rows, `${s}: ${k} has a measured position`);
     }
     const pl = plannerAt(model, s);

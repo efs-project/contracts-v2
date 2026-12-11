@@ -21,9 +21,11 @@
 //   PROPERTY|SAME|BROADER), cost(restore SAME|BROADER), cost(WITHDRAW), plus firstWriteSurcharge once for a principal
 //   that has never written
 //   cost(first folder mark, either sign) = bindMarkFresh<W> | bindMarkSecondAuthor<W> (a yes: fresh | existing position)
-//     or unbindMarkLone<W> | unbindMarkLoneSecondAuthor<W> (a first "not this"), <W> = Root | Topic by the parent; no
-//     per-level term (a mark files at its parent only); its later statements as TAG's (bindMarkNumberChange, unbindMark,
-//     releaseMark, restoreMark, bindMarkAfterNo and their list tiers)
+//     or unbindMarkLone<W> | unbindMarkLoneSecondAuthor<W> (a first "not this"), <W> = Root | Topic by the parent,
+//     + markLists.mineNew when the author's own list at the parent is new + markLists.sharedNew when the statement
+//     files and the shared list at the parent is new (the top-level `markLists` says when a list is priced as new);
+//     no per-level term (a mark files at its parent only); its later statements as TAG's (bindMarkNumberChange,
+//     unbindMark, releaseMark, restoreMark, bindMarkAfterNo and their list tiers)
 //   cost(first TAG on an n-word topic) = bindTagFresh | bindTagSecondAuthor (fresh | existing position)
 //     + Σ over the n − 1 proper ancestors: tagLevel.mine{New|Existing}
 //       + (fresh position or a first yes ? tagLevel.shared{New|Existing} : 0)
@@ -78,10 +80,18 @@ const LIMIT_PERCENT = 15;
 const FRESH_SLOT_STATE_GAS = GAS_SCHEDULES.amsterdam.freshSlot.stateGas;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
 
+/** The most forge output one run may print. `forge test --json` prints one document with every event of every test,
+ *  the unmeasured list-building publications included: about 306 MB for this suite on prague/prague since the
+ *  folder-mark rows (about 250 MB before them, when the buffer was 256 MiB). Node holds it as one string, and a
+ *  string holds at most 2^29 − 24 characters (about 512 MiB), so this cannot be raised much further: a suite that
+ *  outgrows it has to be run in parts (`--match-test`) and the rows merged. */
+const MAX_OUTPUT = 500 << 20;
+
 function run(pair) {
   const profile = pair;
   const env = runEnv(pair);
-  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: 256 << 20 });
+  const r = spawnSync("perl", ["-e", `alarm ${ALARM}; exec @ARGV`, "forge", "test", "--match-path", SUITE, "--json", "-vv"], { cwd: root, env, encoding: "utf8", timeout: ALARM * 1000, maxBuffer: MAX_OUTPUT });
+  assert.ok(r.error?.code !== "ENOBUFS", `forge test (${profile}) printed more than ${MAX_OUTPUT} bytes (MAX_OUTPUT): run the suite in parts`);
   const start = r.stdout.indexOf("{");
   assert.ok(start >= 0, `forge test (${profile}) printed no JSON (exit ${r.status}): ${r.stderr.slice(-3000)}`);
   const json = JSON.parse(r.stdout.slice(start));
@@ -289,6 +299,13 @@ const LATER_ROWS_DOC = {
 const LEVEL_SPAN = 4;
 const LEVEL_ROWS = { allNew: "tag level all new", allExisting: "tag level all existing", mineNew: "tag level mine new", mineExisting: "tag level mine existing" };
 
+// The list terms of a first folder mark (GasModel.t.sol "mark lists"; `markLists`). The first-statement rows are
+// measured with the author's own list and the shared list at the parent in use; each of these pairs is the same
+// statement as the row beside it at parents where a list is new, so its marginal less that row's is what the new lists
+// add: `mineNew` a first "not this" about a child another author marked (it files nothing, so only the author's list
+// is new), `allNew` a first mark at a fresh position under a parent nobody has marked at (both lists new).
+const MARK_LIST_ROWS = { mineNew: ["mark lists mine new", "unbindMarkLoneSecondAuthorTopic"], allNew: ["mark lists all new", "bindMarkFreshTopic"] };
+
 // The composites (GasModel.t.sol `test_model_validate_*`), as the planner would describe them, each in the state it
 // is measured in: "listsNew" (the author's lists at the positions it touches are new), "listsExist" (the ordinary
 // case), and for later statements (section 8) "acrossPlaces" (at distinct places, the author's lists short: at most 48
@@ -296,6 +313,8 @@ const LEVEL_ROWS = { allNew: "tag level all new", allExisting: "tag level all ex
 // the floor's claim) and "beyondClaim" (4,097 entries: reported, never counted in the stated maxima or the bound).
 const pub = (shape, n) => ({ publish: shape, n });
 const levels = (level, n) => ({ level, n });
+/** `n` first folder marks whose list `list` (mineNew | sharedNew) at the parent is priced as new. */
+const markList = (list, n) => ({ markList: list, n });
 /** A later statement as the planner describes it (tools/gas-plan.mjs laterKey). */
 const later = (cost, firstAtPlace, entries, revisionBefore) => ({ later: cost, firstAtPlace, entries, ...(revisionBefore === undefined ? {} : { revisionBefore }) });
 /** k later statements `cost`, each at its own place whose list holds `entries`. */
@@ -429,20 +448,26 @@ const VALIDATION = [
   ...[...new Set(GUARDED.masks)].map((k) => ({ state: MID_LIST, key: `guard ${k} folder masks plain`, what: `the unguarded twin of "validate guarded ${k} folder masks guarding their heads": ${k} masks of root-folder entries, the author's list holding ${k}`, actions: oneK("unbindFolder", k, k) })),
   // folder marks (GasModel.t.sol section 10c): the walk on save, a save with its walk, a new folder, hides, and the later
   // statements across parents, at one parent and in a parent of 1,025 children
-  { state: "listsNew", key: "validate marks of a new 5-word path", what: "the walk of a five-word path nobody has marked: five first marks, the top-level place's under the root and four under topics",
-    actions: ["bindMarkFreshRoot", ...Array(4).fill("bindMarkFreshTopic")] },
-  { state: "listsExist", key: "validate marks of a 5-word path another author marked", what: "the same walk by a second author: five first marks at positions that exist",
-    actions: ["bindMarkSecondAuthorRoot", ...Array(4).fill("bindMarkSecondAuthorTopic")] },
-  { state: "listsNew", key: "validate create file in a new 4-word folder with its marks", what: "a file saved into a new four-word folder (the path registered before): the walk's four first marks, then CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
-    actions: ["bindMarkFreshRoot", ...Array(3).fill("bindMarkFreshTopic"), "create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
-  { state: "listsNew", key: "validate new folder", what: "a new folder under a marked two-word path: PUBLISH topic-word (5 B), PUBLISH topic, BIND its pinned mark (a first mark under a topic)",
-    actions: [pub("topic-word/1", 5), pub("topic/1", 64), "bindMarkFreshTopic"] },
-  { state: "listsExist", key: "validate new folder lists exist", what: "a second new folder beside the first (the author's list at the parent holds one mark): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
+  { state: "listsNew", key: "validate marks of a new 5-word path", what: "the walk of a five-word path nobody has marked: five first marks, the top-level place's under the root (the lists at the root in use), four under topics nobody has marked at (both lists new at each)",
+    actions: ["bindMarkFreshRoot", ...Array(4).fill("bindMarkFreshTopic"), markList("mineNew", 4), markList("sharedNew", 4)] },
+  { state: "listsExist", key: "validate marks of a 5-word path another author marked", what: "the same walk by a second author: five first marks at positions that exist. Its own list holds one entry at the root and none below; the shared list holds four at the root and one at each level below. A list of one entry opens a word on its next append and is priced as new (markLists), so: its own list new at all five, the shared list new at the four below",
+    actions: ["bindMarkSecondAuthorRoot", ...Array(4).fill("bindMarkSecondAuthorTopic"), markList("mineNew", 5), markList("sharedNew", 4)] },
+  { state: "listsNew", key: "validate create file in a new 4-word folder with its marks", what: "a file saved into a new four-word folder (the path registered before; the lists at the root in use): the walk's four first marks, then CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
+    actions: ["bindMarkFreshRoot", ...Array(3).fill("bindMarkFreshTopic"), markList("mineNew", 3), markList("sharedNew", 3), "create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
+  { state: "listsNew", key: "validate new folder", what: "a new folder under a two-word path nobody has marked anything under: PUBLISH topic-word (5 B), PUBLISH topic, BIND its pinned mark (a first mark under a topic, both lists new)",
+    actions: [pub("topic-word/1", 5), pub("topic/1", 64), "bindMarkFreshTopic", markList("mineNew", 1), markList("sharedNew", 1)] },
+  { state: "listsExist", key: "validate new folder beside one", what: "a second new folder beside the first (both lists at the parent hold one entry: each opens a word and is priced as new): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
+    actions: [pub("topic-word/1", 6), pub("topic/1", 64), "bindMarkFreshTopic", markList("mineNew", 1), markList("sharedNew", 1)] },
+  { state: "listsExist", key: "validate new folder lists exist", what: "a third new folder beside those (both lists at the parent hold two entries: in use): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
     actions: [pub("topic-word/1", 6), pub("topic/1", 64), "bindMarkFreshTopic"] },
-  { state: "listsNew", key: "validate mark lone noes at fresh positions", what: "six first \"not this\" statements at positions nobody has stated: three children of the root, three of one topic",
+  { state: "listsExist", key: "validate first marks of 3 children of one parent", what: "three first marks of children of one parent the author holds two marks at (lists in use). The row is measured one statement a parent, so the second and third, which find the parent warm, are over-stated",
+    actions: Array(3).fill("bindMarkFreshTopic") },
+  { state: "listsNew", key: "validate first marks at 3 parents another author marked in", what: "three first marks at fresh positions, one under each of three parents another author holds two marks at: the author's own list new at each, the shared list in use",
+    actions: [...Array(3).fill("bindMarkFreshTopic"), markList("mineNew", 3)] },
+  { state: "listsExist", key: "validate mark lone noes at fresh positions", what: "six first \"not this\" statements at positions nobody has stated: three children of the root, three of one topic, the author holding two marks at each parent (lists in use)",
     actions: [...Array(3).fill("unbindMarkLoneRoot"), ...Array(3).fill("unbindMarkLoneTopic")] },
-  { state: "listsExist", key: "validate mark hides of children another author marked", what: "six hides (first \"not this\" statements) of children another author marked: three of the root, three of one topic",
-    actions: [...Array(3).fill("unbindMarkLoneSecondAuthorRoot"), ...Array(3).fill("unbindMarkLoneSecondAuthorTopic")] },
+  { state: "listsNew", key: "validate mark hides of children another author marked", what: "six hides (first \"not this\" statements) of children another author marked: three of the root, where the author's own list holds one entry, and three of one topic, where it holds none. A hide files nothing; the author's list is priced as new for the first at the root (a list of one) and the first two at the topic (none, then one)",
+    actions: [...Array(3).fill("unbindMarkLoneSecondAuthorRoot"), ...Array(3).fill("unbindMarkLoneSecondAuthorTopic"), markList("mineNew", 3)] },
   ...[
     ["across 32 parents", "one entry", "acrossPlaces", (c) => acrossK(c, 32, 1), true],
     ["of 8 children of 12 at one parent", "12 entries", "acrossPlaces", (c) => oneK(c, 8, 12), true],
@@ -579,7 +604,9 @@ function fit(rows, q) {
   const firstWriteSurcharge = get("first write fresh") - get("first write warm");
   const level = Object.fromEntries(Object.entries(LEVEL_ROWS).map(([k, key]) => [k, marginal(key) / LEVEL_SPAN]));
   const tagLevel = { mineNew: level.mineNew, mineExisting: level.mineExisting, sharedNew: level.allNew - level.mineNew, sharedExisting: level.allExisting - level.mineExisting };
-  return { fixed, perWord, perByte, publishBase, action, first, laterProbe, firstWriteSurcharge, tagLevel, publishBaseBySize, fixedByPair, sharedByPair, sameTarget, guard: fitGuard(rows, q) };
+  const over = Object.fromEntries(Object.entries(MARK_LIST_ROWS).map(([k, [key, row]]) => [k, marginal(key) - action[row]]));
+  const markLists = { mineNew: over.mineNew, sharedNew: over.allNew - over.mineNew };
+  return { fixed, perWord, perByte, publishBase, action, first, laterProbe, firstWriteSurcharge, tagLevel, markLists, publishBaseBySize, fixedByPair, sharedByPair, sameTarget, guard: fitGuard(rows, q) };
 }
 
 function predict(c, actions, guard) {
@@ -598,6 +625,7 @@ function predict(c, actions, guard) {
       probes += laterProbes(has, planned, LATER_LISTS);
     }
     else if (a.level) g += c.tagLevel[a.level] * a.n;
+    else if (a.markList) g += c.markLists[a.markList] * a.n;
     else { g += c.publishBase[a.publish] + c.perWord * words(a.n) + c.perByte * a.n; keys.push(`publishNew ${a.publish}`); }
   }
   return g + firstUse(c.first, keys) + c.laterProbe * probes;
@@ -613,6 +641,7 @@ const rounded = (c) => ({
   laterProbe: round(c.laterProbe),
   firstWriteSurcharge: round(c.firstWriteSurcharge),
   tagLevel: Object.fromEntries(Object.entries(c.tagLevel).map(([k, v]) => [k, round(v)])),
+  markLists: Object.fromEntries(Object.entries(c.markLists).map(([k, v]) => [k, round(v)])),
 });
 
 /** The kernel's quote inputs exactly as the Realm of this schedule activates them (design §10.4), by schedule (a
@@ -749,6 +778,7 @@ function profile({ rows, types }, name) {
   return out;
 }
 
+const MARK_LISTS_METHOD = `a first folder-mark statement (either sign) = its row (method.keys) + markLists.mineNew when the author's own list at the parent is priced as new + markLists.sharedNew when the statement files in the shared list at the parent (a position nobody has stated, either sign, or a first yes at one that exists) and that list is priced as new; the top-level markLists says which counts are priced as new and how a planner reads them. The rows are measured with both lists in use and every measured append inside a word (two entries in each before the pair; under the root the shared list of the second-author rows holds six). Measured: mineNew = (k2 − k1 of row "${MARK_LIST_ROWS.mineNew[0]}": a first "not this" about a child another author marked, under a parent the author has stated nothing at, one statement a parent) − ${MARK_LIST_ROWS.mineNew[1]}; sharedNew = (k2 − k1 of row "${MARK_LIST_ROWS.allNew[0]}": a first mark at a fresh position under a parent nobody has marked at) − ${MARK_LIST_ROWS.allNew[1]} − mineNew. The Topic rows and both pairs are measured one statement a parent (the levels of a walk), so they carry a parent's cold reads; a second first statement at the same parent in one publication finds them warm and is over-stated by that much ("validate first marks of 3 children of one parent")`;
 const TAG_LEVELS_METHOD = `a first TAG statement (either sign) on an n-word topic = bindTagFresh (no author has stated anything at the position) or bindTagSecondAuthor (the position exists; measured as a first yes, which files one place entry, so it is an upper bound for a first no there) + Σ over its n − 1 proper ancestors of tagLevel.mineNew | mineExisting (the author's scope-below list at that ancestor is empty | not) + (a fresh position, either sign, or a first yes at an existing position: every filing) tagLevel.sharedNew | sharedExisting (the place-below list at that ancestor is empty | not); a list with exactly 1 entry or a multiple of 5 takes a fresh word on its next append, so price it as new (tagLists.priceAsNew). Measured: (k2 − k1) / ${LEVEL_SPAN} of a first statement on a 2-word and on a 6-word topic from the same state (rows "tag level all new | all existing": a first tag at a fresh position; "mine new | mine existing": a first no at an existing position, which files nothing below); shared = all − mine`;
 /** The planning rule (tools/gas-plan.mjs implements it; tools/release.mjs reads txGasCap and headroomPercent from here). */
 /** The caps the shanghai/shanghai pair, whose schedule has no protocol cap, is given planned batch sizes at. */
@@ -774,6 +804,12 @@ const PLANNING = {
   headroomPercent: 15,
   headroomCovers: "the model's own error over the validation composites (the 21,000 intrinsic cost and the calldata are inside E, K and V: the model's note; earlier releases listed them here) in both states (the author's lists new and existing). The cap condition is tested against the under-prediction of the gas the cap counts (headroom exists to stop a plan coming out too small; an over-prediction only costs batch size): on prague all gas, profiles.prague.maxUnderErrorPercent; on amsterdam execution gas only, profiles.amsterdam.maxUnderExecutionErrorPercent. The maximum-error fields keep their meaning (maxAbsErrorPercent, and on amsterdam maxAbsExecutionErrorPercent); profiles.amsterdam.maxAbsErrorPercent is the all-gas error (execution + state gas), which bounds the publication's total against the block, never the 2^24 cap. Each figure names its composite (maxAbsErrorComposite, maxUnderErrorComposite, maxAbsExecutionErrorComposite, maxUnderExecutionErrorComposite), each is taken over the composites whose state is not in maximaExcludeStates. The under-prediction fields and the over-prediction of the gas the cap counts (profiles.prague.maxOverErrorPercent, profiles.amsterdam.maxOverExecutionErrorPercent) are at most headroomPercent; profiles.amsterdam.maxOverErrorPercent (all gas) is stated with a per-composite bound (method.maxima)",
   limits: { maxActions: LIMITS.maxActions, maxBindsPerPublication: LIMITS.maxBindsPerPublication, maxBodyBytesPerPublication: LIMITS.maxBodyBytesPerPublication, maxReadSetPrincipals: LIMITS.maxReadSetPrincipals, maxReadSetPositions: LIMITS.maxReadSetPositions, maxReadCount: LIMITS.maxReadCount },
+};
+/** Read by the planner with the markLists terms: when each of the two lists at a folder mark's parent is priced as new. */
+const MARK_LISTS = {
+  mine: { list: "the author's own list at the parent: TopicLookupReader.entryCount(author, CHILD_MARK, parent, below = false).count", priceAsNew: { entries: [0], entriesModulo: 5, remainders: [1] } },
+  shared: { list: "everyone's filings at the parent: TopicLookupReader.placeCount(CHILD_MARK, parent, below = false).filings", priceAsNew: { entries: [1], entriesModulo: 5, remainders: [0] } },
+  note: "A list is priced as new (markLists.mineNew or sharedNew of the constants) when its count is in priceAsNew.entries or count % entriesModulo is in remainders; a count the planner has not read is priced as new; otherwise the term is not added. The count is the list's before the statement, so a publication with several first statements at one parent counts its own earlier ones. The two lists are laid out differently. The author's own list (BitmapStore: the first entry in the head, then five to a word from entry 1) opens a word at 1, 6, 11, ... entries; the shared list (PostingStore: the first entry in the head word, word 0 written with the second, five to a word) opens one at 1, 5, 10, ... entries. A list that opens a word costs a little more than a new list (one slot rewrite, and for the author's list from 6 entries one cold read), inside the headroom and not separately measured. The author's list takes an entry for every first statement at the parent, of either sign; the shared list for a first statement at a position nobody has stated (either sign) and for a first yes at one that exists, never for a first \"not this\" at one that exists.",
 };
 /** Read by the planner with the tagLevel terms (design §10.4). */
 const TAG_LISTS = {
@@ -819,13 +855,15 @@ const model = {
     firstUse: "The first action of a kind in a publication pays cold state that later ones find warm, and a marginal (k2 − k1) is a later one. constants.first prices it once per kind: gas = fixed + Σ cost(action) + firstUse, firstUse = Σ over the DISTINCT constants the actions are priced by of first[key] (first.publishNew[shape] for a new PUBLISH; the constants key for every other action, a later statement's the key its tier selects; CREATE has none) + first.anyIndexed when the publication has any action but CREATE + first.anyPublish when it has any PUBLISH (new or repeat) or REUSE + first.anyBind when it has any BIND, UNBIND or RELEASE (tools/gas-plan.mjs firstUse is the planner's copy). A term may be negative. Fitted: the pair's implied fixed cost over `fixed` is the kind's whole first use; what two kinds share is measured by the `cross <A> + <B>` rows (GasModel.t.sol section 6b: the k1 actions of two pair rows in one publication, so k1(A) + k1(B) − cross − fixed is what they share; fit.sharedByPair), one figure per class, the median of its rows: two new PUBLISHes of different shapes (P), two first binds of different purposes (B), a PUBLISH and a bind (I). anyIndexed = I, anyPublish = P − I, anyBind = B − I, and first[key] is the kind's whole first use less P (a PUBLISH or REUSE), B (a BIND, UNBIND or RELEASE row) or I (WITHDRAW). Known and small: a repeat PUBLISH or a REUSE shares about 4,000 gas less with a new PUBLISH than P (under by that much when they mix); a repeat PUBLISH and a REUSE share nearly all of their first use and are priced as two kinds (over by about 33,000 on amsterdam's execution gas when one publication has both); a WITHDRAW shares about 12,000 more with a PUBLISH than I (over); several rows of one purpose (a mask and a restore, say) are priced as distinct kinds sharing B, and share more (over). The split and floor.<schedule>.kernel carry the same terms, fitted on their own quantity.",
     laterProbe: "(gas of fit.laterProbe.high − gas of fit.laterProbe.low) / statements / probes: 32 TAG masks across 32 topics, each on the last entry of the author's list there, with lists of 48 entries (five bisection probes a statement) against lists of one (one probe). Charged by laterLists.probeRule. The same rows' releases and restores, and the composites at entry 11 of 12, validate it and are never fitted.",
     firstWriteSurcharge: "(CREATE + PUBLISH files-directory/1 as a principal's first publication ever) − (the same shape by a principal that has written once)",
-    keys: "PUBLISH new: publishNew[shape] + perWord·ceil(n/32) + perByte·n, n = body bytes; FOLDER binds run FilesFinalValidator; rebind = CAS to a new target; UNBIND/RELEASE from BOUND; restore = BIND from MASKED to the kept target; PROPERTY binds are a label (labelKey(\"en\") on a word page → an existing text/1; a label with a new text is publishNew[\"text/1\"] + its body terms + bindPropertyFresh, validated by \"validate label new text\"); SAME and BROADER first statements run FilesFinalValidator's topic checks on subject and role (word page to word page; bindSameFreshPath 2-word path to path), their later statements are on word pages; WITHDRAW of one occurrence; a folder mark is BIND(CHILD_MARK, parent, role = child → child) (purpose word efs/purpose/child-mark/1; the constants keys say Mark; docs/design/folder-marks.md). Its first statement (the author's head at (parent, child) is UNSET) is priced by three things a planner knows: the sign, whether any author has stated at the position (TopicLookupReader.authorCount(position).statements > 0, the position-authors list's count), and the parent. A yes: bindMarkFresh<W> at a position nobody has stated, bindMarkSecondAuthor<W> at one that exists. A first \"not this\": unbindMarkLone<W> at a position nobody has stated, unbindMarkLoneSecondAuthor<W> at one that exists (the ordinary hide of a child another author marked; it files nothing in the place list). <W> is Root when the parent is the root place (the child a word page: FilesFinalValidator reads one record) and Topic when it is a registered topic (the child a path record: it reads the parent, the child and the child's parent word). A planner that has not read the position prices it as one nobody has stated (the dearer row). A mark has no per-level term (the index files it at its parent only, in no roll-up) and its target is always its role, so its only re-bind is a change of number (a pin or an unpin: bindMarkNumberChange). Its later statements are selected as laterRows.rule says with <P> = Mark (unbindMark, releaseMark, restoreMark, bindMarkAfterNo, bindMarkNumberChange) and tiered by laterLists; they are measured with the root as the parent and cost the same under a topic (no law reads anything for a later statement)",
+    keys: "PUBLISH new: publishNew[shape] + perWord·ceil(n/32) + perByte·n, n = body bytes; FOLDER binds run FilesFinalValidator; rebind = CAS to a new target; UNBIND/RELEASE from BOUND; restore = BIND from MASKED to the kept target; PROPERTY binds are a label (labelKey(\"en\") on a word page → an existing text/1; a label with a new text is publishNew[\"text/1\"] + its body terms + bindPropertyFresh, validated by \"validate label new text\"); SAME and BROADER first statements run FilesFinalValidator's topic checks on subject and role (word page to word page; bindSameFreshPath 2-word path to path), their later statements are on word pages; WITHDRAW of one occurrence; a folder mark is BIND(CHILD_MARK, parent, role = child → child) (purpose word efs/purpose/child-mark/1; the constants keys say Mark; docs/design/folder-marks.md). Its first statement (the author's head at (parent, child) is UNSET) is priced by three things a planner knows: the sign, whether any author has stated at the position (TopicLookupReader.authorCount(position).statements > 0, the position-authors list's count), and the parent. A yes: bindMarkFresh<W> at a position nobody has stated, bindMarkSecondAuthor<W> at one that exists. A first \"not this\": unbindMarkLone<W> at a position nobody has stated, unbindMarkLoneSecondAuthor<W> at one that exists (the ordinary hide of a child another author marked; it files nothing in the place list). <W> is Root when the parent is the root place (the child a word page: FilesFinalValidator reads one record) and Topic when it is a registered topic (the child a path record: it reads the parent, the child and the child's parent word). A planner that has not read the position prices it as one nobody has stated (the dearer row). The second-author rows are measured at a position one author has stated, where the position's list of authors opens a word: the dear case for any later author. Each row is measured with the two lists at the parent in use; method.markLists adds the terms for new lists. A mark has no per-level term (the index files it at its parent only, in no roll-up) and its target is always its role, so its only re-bind is a change of number (a pin or an unpin: bindMarkNumberChange). Its later statements are selected as laterRows.rule says with <P> = Mark (unbindMark, releaseMark, restoreMark, bindMarkAfterNo, bindMarkNumberChange) and tiered by laterLists; they are measured with the root as the parent and cost the same under a topic (no law reads anything for a later statement)",
     tagLevels: TAG_LEVELS_METHOD,
+    markLists: MARK_LISTS_METHOD,
     laterLists: "later statements are priced by laterLists (the list tiers); the tier rows are their own k1/k2 pairs (GasModel.t.sol section 9: `<row> new place` at three places whose lists hold one entry; `<row> long new place` at three places whose lists hold 1,025 entries, each statement at entry 1,024; `<row> long same place` at one place of 1,025 entries, k1 the entry at 512, k2 those at 256 and 768), never anchors, so no tier row moves `fixed` or an existing row; PROPERTY, SAME and BROADER rows are already measured at distinct subjects, so they carry no `NewPlace` row; folder-mark rows are measured at one parent, so they carry `NewPlace` rows as TAG's and FOLDER's do",
     maxima: "Every maximum is taken over the validation composites whose state is not in maximaExcludeStates (beyondClaim: lists over laterLists.claimEntries, the floor's documented exception; midList: lists of 49 to 1,023 entries, whose over-prediction is stated on its own, profiles.<schedule>.midList and maxMidListOver*, and whose under-prediction is still held to 15%). maxAbsErrorPercent is the largest |error| on all gas (the larger of maxUnderErrorPercent and maxOverErrorPercent), and on amsterdam maxAbsExecutionErrorPercent the same on execution gas; each names its composite. What tools/gas-model.mjs refuses (tools/gas-fit.mjs overBound): an UNDER-prediction above 15% anywhere (prague all gas, amsterdam all gas, amsterdam execution gas: maxUnderErrorPercent, maxUnderExecutionErrorPercent); an OVER-prediction above 15% of the gas the 2^24 cap counts (prague all gas, maxOverErrorPercent; amsterdam execution gas, maxOverExecutionErrorPercent); and on amsterdam an all-gas over-prediction above the composite's own allGasOverBoundPercent = 15 + laterStatements × freshSlot.stateGas (97,920, docs/GAS-SCHEDULES.md) × 100 / measured. That last term is the later rows' worst-case state: each is measured where its target's backlink word and its binding's history word open, which a planner cannot see, and on amsterdam one such word is a fresh slot of state gas only, so a composite whose statements open none is over-stated by up to one slot a statement. So amsterdam's maxAbsErrorPercent and maxOverErrorPercent are stated, not bounded at 15%: they bound a publication's total against the block, never the cap",
   },
   planning: PLANNING,
   tagLists: TAG_LISTS,
+  markLists: MARK_LISTS,
   laterLists: LATER_LISTS,
   laterRows,
   profiles,
@@ -933,7 +971,7 @@ function check(committed) {
   }
   // the target delta is compared when both its pairs were measured
   if (fresh.targetDelta.measured) diff(committed.targetDelta, fresh.targetDelta, "targetDelta", differences);
-  for (const k of ["planning", "tagLists", "laterLists"]) diff(committed[k], fresh[k], k, differences);
+  for (const k of ["planning", "tagLists", "markLists", "laterLists"]) diff(committed[k], fresh[k], k, differences);
   // laterRows: its rows' notes quote every measured schedule, so with a schedule skipped only the positions, the rule
   // and the note are compared (the notes' prague figures are in the compared constants either way)
   const positions = (lr) => lr && { ...lr, rows: Object.fromEntries(Object.entries(lr.rows ?? {}).map(([k, { note, ...v }]) => [k, v])) };
