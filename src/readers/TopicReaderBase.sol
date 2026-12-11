@@ -9,6 +9,7 @@ import {ILedgerViews} from "../interfaces/ILedgerViews.sol";
 import {IReader, PlaceRow, TopicPageInfo} from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Status} from "../interfaces/Results.sol";
 import {Head} from "../interfaces/Views.sol";
+import {FamilyRecipe} from "../lib/FamilyRecipe.sol";
 import {Keys} from "../lib/Keys.sol";
 
 /// A dependency (the ledger, a facet, the index or a store) reverted, ran out of gas or has no code.
@@ -202,6 +203,32 @@ abstract contract TopicReaderBase is IReader {
                 || _profile(r.index, bytes4(keccak256("CALLBACK_PROFILE()"))) != CALLBACK_PROFILE
         ) return Status.UNSUPPORTED;
         return Status.PRESENT;
+    }
+
+    /// Does the live generation file every author's first statement of `purpose` under `family` (of `kind`: place
+    /// 6, position-authors 20, head-authors 22)? Asked wherever the caller chooses the purpose, after `_gate` and
+    /// before the list's head is believed: a generation that never filed the purpose has an empty list for it, and
+    /// under the family's COMPLETE coverage that head would read as "nobody stated anything" (the first release
+    /// files no folder mark; its `place` and `position-authors` are COMPLETE all the same). False is answered as
+    /// UNSUPPORTED, as data.
+    ///   - The generation's own word is its recipe for the family (`IIndexReads.familyRecipe`, `FamilyRecipe`).
+    ///   - The first release's generation has no such function and the call reverts: its recipes are the kind
+    ///     alone, so that is what a failed call is read as.
+    ///   - A family the generation does not declare (recipe 0) passes: its coverage is UNKNOWN and the list's head
+    ///     says so.
+    ///   - A recipe this reader does not know is refused: it never answers from a list whose rule it cannot name.
+    /// The reads that fix the purpose at TAG (`about`, `children`, the lens views) are not gated: every recipe that
+    /// exists files TAG.
+    function _keeps(Run memory r, bytes32 family, uint8 kind, bytes32 purpose)
+        internal
+        view
+        returns (bool)
+    {
+        (bool ok, bytes memory ret) = r.index
+        .staticcall(abi.encodeCall(IIndexReads.familyRecipe, (FamilyId.wrap(family))));
+        bytes32 recipe =
+            ok && ret.length >= 32 ? abi.decode(ret, (bytes32)) : FamilyRecipe.first(kind);
+        return recipe == 0 || FamilyRecipe.covers(recipe, kind, purpose);
     }
 
     function _profile(address index, bytes4 selector) private view returns (bytes32 p) {

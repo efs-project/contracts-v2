@@ -41,6 +41,10 @@ interface IIndexReads {
     /// both zero when the generation keeps no topic lists (their families are then `NOT_MAINTAINED`).
     function topicTypes() external view returns (bytes32 topicTypeId, bytes32 topicWordTypeId);
 
+    /// The recipe the generation declares for `family`, 0 for a family it does not declare (`FamilyRecipe`). The
+    /// first release's generation does not have this function: the call reverts there.
+    function familyRecipe(FamilyId family) external view returns (bytes32);
+
     /// How many of the manifest's digest specs name `typeId`: the ingress charges `freshPerDigestSpec` for each
     /// when it quotes a fresh record of that Type (design §10.4).
     function digestSpecCount(bytes32 typeId) external view returns (uint256);

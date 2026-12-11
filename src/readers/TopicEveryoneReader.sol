@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {BindingNumber, Coordinate, Purpose} from "../interfaces/Actions.sol";
 import {ITopicEveryoneReader, PlaceRow, TopicPageInfo} from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Status} from "../interfaces/Results.sol";
+import {FamilyRecipe} from "../lib/FamilyRecipe.sol";
 import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 
 // Narrowing casts are list indices, lens indices (< 64) and window sizes (≤ 16); the view makes a bounded set of
@@ -17,7 +18,10 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 ///         The lens view is `TopicMineReader`; `about` is on `TopicLookupReader`.
 ///
 ///         `everyone(query, lens)`: the place list `Keys.placeList(purpose, place)` (family 6; TAG, FOLDER or
-///         CHILD_MARK, a place's folder marks: the place is then a topic or the root, `Place.ROOT`) and,
+///         CHILD_MARK, a place's folder marks: under the mark laws the place is a topic or the root, `Place.ROOT`.
+///         Rows filed before a generation that pins the laws was activated carry no such guarantee, so a caller
+///         checks each mark row itself, as `EfsRead.children` does. A generation that files no folder mark is
+///         refused for CHILD_MARK, UNSUPPORTED: the first release's; `FamilyRecipe`) and,
 ///         with `below` (TAG), the roll-up `Keys.placeBelowList(TAG, place)` (family 7), merged newest first. A
 ///         position can be listed more than once (the first statement at a fresh position and every later author's
 ///         first yes), and below one thing can be filed under two child topics: a page shows each thing once, through
@@ -139,6 +143,15 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
                 && ((query.purpose != Purpose.FOLDER && query.purpose != Purpose.CHILD_MARK)
                     || query.below)
         ) st = Status.INVALID;
+        // the place's list and the list of each position's authors, as the live generation files them: one of the
+        // first release keeps both for TAG and FOLDER and files no folder mark (`_keeps`)
+        if (
+            st == Status.PRESENT
+                && (!_keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, query.purpose)
+                    || !_keeps(
+                        r, F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, query.purpose
+                    ))
+        ) st = Status.UNSUPPORTED;
         Coverage cov = Coverage.COMPLETE;
         uint256 left;
         for (uint256 i; i < ls.length && st == Status.PRESENT; ++i) {

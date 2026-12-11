@@ -3,8 +3,9 @@ pragma solidity 0.8.37;
 
 import {IndexProfiles} from "./IndexProfiles.sol";
 import {Layout} from "../core/layout/Layout.sol";
+import {FamilyRecipe} from "../lib/FamilyRecipe.sol";
 import {Keys} from "../lib/Keys.sol";
-import {FamilyId, PostingKey, Purpose, ScopeKey, TypeId} from "../interfaces/Actions.sol";
+import {FamilyId, PostingKey, ScopeKey, TypeId} from "../interfaces/Actions.sol";
 import {Coverage, Phase} from "../interfaces/Results.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ITypeRegistry} from "../interfaces/ITypeRegistry.sol";
@@ -146,37 +147,17 @@ contract IndexReads {
         codehash = data.codehash;
     }
 
-    /// What this generation files under a family of `kind`, as the hash a later generation compares before it
-    /// carries the family's store (`_carriedCheck`): the kind, then every word and constructor value that decides
-    /// which entries the fold appends there. Two generations with one recipe file the same entries for the same
-    /// history; a generation whose recipe differs cannot carry a store the other filled, because the entries the
-    /// other never filed would be missing from a list this one calls complete from admission 1. It needs a fresh
-    /// store, built from history.
-    ///   - a kind with no such input: the kind alone (this is every family's recipe in the first release);
-    ///   - place (6) and position-authors (20): the purposes filed there (TAG, FOLDER, the folder mark);
-    ///   - place-below (7) and scope-below (19): TAG and the two topic Types whose records the roll-up walks;
-    ///   - digest (15): the digest specs, in order (which word of which Type is filed, under which algorithm);
-    ///   - role-places (21): TAG; head-authors (22): HEAD.
-    /// A release that changes what the fold files under a kind changes that kind's inputs here in the same commit
-    /// (`RealmIndex._foldBind`, `_firstStatementLists`, `_authorsList`, `_walk`, and the record fold's digest loop
-    /// are the code this describes). The recipe is this generation's word about its own code: nothing on chain can
-    /// check it against the fold, so it is part of what a release review reads.
+    /// What this generation files under a family of `kind` (`FamilyRecipe.current`: the kind, then every word and
+    /// constructor value that decides which entries the fold appends there). A later generation compares it before
+    /// it carries the family's store (`_carriedCheck`), and a reader before it answers about one purpose from the
+    /// family (`familyRecipe`). Virtual for the suites, which build a generation of another release's recipes.
     function _recipe(
         uint8 kind,
         DigestSpec[] memory specs,
         bytes32 topicTypeId,
         bytes32 topicWordTypeId
-    ) internal pure virtual returns (bytes32 r) {
-        r = keccak256(abi.encodePacked("efs/family-recipe/", kind));
-        if (kind == 6 || kind == 20) {
-            return keccak256(abi.encode(r, Purpose.TAG, Purpose.FOLDER, Purpose.CHILD_MARK));
-        }
-        if (kind == 7 || kind == 19) {
-            return keccak256(abi.encode(r, Purpose.TAG, topicTypeId, topicWordTypeId));
-        }
-        if (kind == 15) return keccak256(abi.encode(r, specs));
-        if (kind == 21) return keccak256(abi.encode(r, Purpose.TAG));
-        if (kind == 22) return keccak256(abi.encode(r, Purpose.HEAD));
+    ) internal pure virtual returns (bytes32) {
+        return FamilyRecipe.current(kind, specs, topicTypeId, topicWordTypeId);
     }
 
     function _declare(
@@ -272,6 +253,15 @@ contract IndexReads {
         if (keccak256(copy) != recorded) return (false, families, units);
         (, families, units) = abi.decode(copy, (bytes32, FamilyEntry[], Unit[]));
         ok = true;
+    }
+
+    /// The recipe this generation declares for `family` (0 for a family it does not declare): what it files there
+    /// (`FamilyRecipe`). A reader asks it before answering about one purpose from a purpose-dependent family. The
+    /// first release's reads contract has no such function, so the call reverts there, and a reader takes that to
+    /// mean the first release's recipes (the kind alone).
+    function familyRecipe(FamilyId family) external view returns (bytes32) {
+        uint256 pos = _familyAt[FamilyId.unwrap(family)];
+        return pos == 0 ? bytes32(0) : _families[pos - 1].recipe;
     }
 
     function digestSpecCount(bytes32 typeId) external view returns (uint256 n) {

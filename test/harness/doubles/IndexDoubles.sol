@@ -254,6 +254,11 @@ abstract contract IndexDoubleCore is IIndexReads {
         digestSpecs = n;
     }
 
+    /// No family is declared with a recipe by a double: 0, which a reader passes on to the coverage read.
+    function familyRecipe(FamilyId) external pure returns (bytes32) {
+        return 0;
+    }
+
     function digestSpecCount(bytes32) external view returns (uint256) {
         return digestSpecs;
     }

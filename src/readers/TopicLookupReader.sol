@@ -21,6 +21,7 @@ import {
 } from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Qualified, Status} from "../interfaces/Results.sol";
 import {AdmissionRow, Head, RecordHeader} from "../interfaces/Views.sol";
+import {FamilyRecipe} from "../lib/FamilyRecipe.sol";
 import {Keys} from "../lib/Keys.sol";
 import {E_TOPIC_INCONSISTENT, E_TOPIC_STATUS, TopicReaderBase} from "./TopicReaderBase.sol";
 
@@ -103,8 +104,9 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
     ) external view returns (TopicPageInfo memory info, AuthorRow[] memory rows) {
         Run memory r;
         r.queryHash = keccak256(abi.encode(DOM_QUERY, LEDGER, VIEW_BY_NAME, position));
-        List memory l = List(F_POSITION_AUTHORS, 0, 0, position, 0, 0, 0, 0);
+        (Status cell, bytes32 purpose, List memory l) = _authorsList(position);
         Status st = _openList(r, expected, continuation, l, info);
+        if (st == Status.PRESENT) st = _authorsKept(r, cell, purpose, l);
         if (st != Status.PRESENT) {
             _refuse(info, st);
             return (info, rows);
@@ -214,8 +216,14 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         // positions here": refused instead, so a count of 0 always means nobody has stated anything
         bool kept = purpose == Purpose.TAG
             || (!below && (purpose == Purpose.FOLDER || purpose == Purpose.CHILD_MARK));
-        if (!kept && q.status == Status.PRESENT) {
-            (q.status, c) = (Status.INVALID, Coverage.UNKNOWN); // a refusal carries coverage UNKNOWN
+        if (q.status == Status.PRESENT) {
+            // a refusal carries coverage UNKNOWN. The exact list is also asked of the live generation: one of the
+            // first release keeps it for TAG and FOLDER and files no folder mark (`_keeps`)
+            if (!kept) {
+                (q.status, c) = (Status.INVALID, Coverage.UNKNOWN);
+            } else if (!below && !_keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, purpose)) {
+                (q.status, c) = (Status.UNSUPPORTED, Coverage.UNKNOWN);
+            }
         }
         if (q.status == Status.PRESENT) (positionsEver, filings) = (l.live, l.count);
     }
@@ -226,15 +234,28 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         view
         returns (Qualified memory q, Coverage c, uint64 statements, uint64 yes)
     {
-        // which list holds a position's authors is decided by the position's purpose, which its cell records (the
-        // kernel writes the cell at the first statement anyone makes there): `position-authors` for TAG, FOLDER and
-        // the folder mark, `head-authors` for HEAD, and no list for any other purpose. With no cell nobody has
-        // stated anything at the position, so the empty head is the true answer whatever the purpose
-        (Status cell, bytes32 purpose,,) = abi.decode(
+        (Status cell, bytes32 purpose, List memory l) = _authorsList(position);
+        Run memory r;
+        (q, c) = _count(r, expected, l);
+        if (q.status != Status.PRESENT) return (q, c, 0, 0);
+        Status st = _authorsKept(r, cell, purpose, l);
+        if (st != Status.PRESENT) return (Qualified(st, q.observed), Coverage.UNKNOWN, 0, 0);
+        (statements, yes) = (l.count, l.live);
+    }
+
+    /// The list that holds `position`'s authors. Which one is decided by the position's purpose, which its cell
+    /// records (the kernel writes the cell at the first statement anyone makes there): `position-authors` for TAG,
+    /// FOLDER and the folder mark, `head-authors` for HEAD, and no list for any other purpose.
+    function _authorsList(bytes32 position)
+        private
+        view
+        returns (Status cell, bytes32 purpose, List memory l)
+    {
+        (cell, purpose,,) = abi.decode(
             _sc(READS, abi.encodeCall(ILedgerReads.positionCell, (LEDGER, position)), 128),
             (Status, bytes32, bytes32, bytes32)
         );
-        List memory l = List(
+        l = List(
             purpose == Purpose.HEAD ? F_HEAD_AUTHORS : F_POSITION_AUTHORS,
             0,
             0,
@@ -244,18 +265,29 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
             0,
             0
         );
-        Run memory r;
-        (q, c) = _count(r, expected, l);
-        if (q.status != Status.PRESENT) return (q, c, 0, 0);
-        if (cell == Status.PRESENT) {
-            bool kept = purpose == Purpose.TAG || purpose == Purpose.FOLDER
-                || purpose == Purpose.CHILD_MARK || purpose == Purpose.HEAD;
-            // a purpose with no authors list: refused, never an empty count beside statements that exist
-            if (!kept) return (Qualified(Status.INVALID, q.observed), Coverage.UNKNOWN, 0, 0);
-        } else if (cell != Status.ABSENT_PROVEN) {
-            return (Qualified(Status.UNKNOWN, q.observed), Coverage.UNKNOWN, 0, 0);
-        }
-        (statements, yes) = (l.count, l.live);
+    }
+
+    /// May `l`'s head be believed as the authors of a position whose cell read `cell` and `purpose`? PRESENT, or the
+    /// refusal:
+    ///   - no cell (proven): nobody has stated anything at the position, so the empty list is the true answer
+    ///     whatever the purpose and whatever the generation files;
+    ///   - a purpose with no authors list: INVALID, never an empty answer beside statements that exist;
+    ///   - a list the live generation does not file for the purpose (`_keeps`): UNSUPPORTED;
+    ///   - a cell that could not be read: UNKNOWN.
+    function _authorsKept(Run memory r, Status cell, bytes32 purpose, List memory l)
+        private
+        view
+        returns (Status)
+    {
+        if (cell == Status.ABSENT_PROVEN) return Status.PRESENT;
+        if (cell != Status.PRESENT) return Status.UNKNOWN;
+        bool head = purpose == Purpose.HEAD;
+        if (
+            !head && purpose != Purpose.TAG && purpose != Purpose.FOLDER
+                && purpose != Purpose.CHILD_MARK
+        ) return Status.INVALID;
+        uint8 kind = head ? FamilyRecipe.KIND_HEAD_AUTHORS : FamilyRecipe.KIND_POSITION_AUTHORS;
+        return _keeps(r, l.family, kind, purpose) ? Status.PRESENT : Status.UNSUPPORTED;
     }
 
     /// @inheritdoc ITopicLookupReader

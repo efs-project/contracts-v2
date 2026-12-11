@@ -395,7 +395,11 @@ interface ITopicEveryoneReader is IReader {
 /// @title ITopicLookupReader — one position's authors, a thing's places, counts, word pages and children (design §5.13,
 ///        §11)
 interface ITopicLookupReader is IReader {
-    /// The authors of one position, newest first-stated first; at most 64 rows per page.
+    /// The authors of one position, newest first-stated first; at most 64 rows per page. Served and refused as
+    /// `authorCount` is: a position of TAG, FOLDER or the folder mark from `position-authors`, a position of HEAD
+    /// from `head-authors` (everyone's versions of a file), a stated position of any other purpose INVALID, a list
+    /// the live generation does not file for the purpose UNSUPPORTED, and a position nobody has stated anything at
+    /// PRESENT with no rows.
     function byName(
         bytes32 position,
         BasisCommit calldata expected,
@@ -417,7 +421,9 @@ interface ITopicLookupReader is IReader {
     /// received a statement (the list's `live`, including positions nobody says yes to now: never the number of rows
     /// a public view returns, and never a loop bound), and `filings` (the list's `count`). Served for TAG, FOLDER
     /// and the folder mark at the place, and for TAG below it. The index keeps no such list for any other purpose:
-    /// refused (INVALID, coverage UNKNOWN), never answered 0.
+    /// refused (INVALID, coverage UNKNOWN), never answered 0. A live generation that does not file the purpose in
+    /// the list (the first release's files no folder mark; `FamilyRecipe`) is refused too: UNSUPPORTED, coverage
+    /// UNKNOWN.
     function placeCount(bytes32 purpose, bytes32 place, bool below, BasisCommit calldata expected)
         external
         view
@@ -426,8 +432,10 @@ interface ITopicLookupReader is IReader {
     /// A position's authors: `statements` who ever stated anything there, `yes` who say yes now. Served for a
     /// position of TAG, FOLDER or the folder mark (the `position-authors` list) and of HEAD (the `head-authors`
     /// list: everyone's versions of a file). The index keeps no authors list for any other purpose: a position of
-    /// another purpose that holds a statement is refused (INVALID, coverage UNKNOWN), never answered 0. A position
-    /// nobody has stated anything at answers PRESENT 0 and 0 for every purpose, which is then true.
+    /// another purpose that holds a statement is refused (INVALID, coverage UNKNOWN), never answered 0, and so is a
+    /// stated position whose list the live generation does not file for its purpose (UNSUPPORTED: the first
+    /// release's generation and a folder mark; `FamilyRecipe`). A position nobody has stated anything at answers
+    /// PRESENT 0 and 0 for every purpose, which is then true.
     function authorCount(bytes32 position, BasisCommit calldata expected)
         external
         view

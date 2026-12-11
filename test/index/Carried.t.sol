@@ -10,6 +10,7 @@ import {MockRegistry} from "../harness/doubles/MockRegistry.sol";
 import {StandInTypes} from "../harness/doubles/StandInTypes.sol";
 import {AcceptAll} from "../harness/doubles/Acceptors.sol";
 import {IndexDoubleDefaults, PrefixAgreement} from "../harness/doubles/IndexDoubles.sol";
+import {FirstRecipeReads} from "../harness/FirstRecipeReads.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
@@ -34,44 +35,6 @@ import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {IRealmIndex} from "../../src/interfaces/IRealmIndex.sol";
 import {E_BUILD, E_INDEX_NOT_READY, E_REPLAY} from "../../src/interfaces/Errors.sol";
-
-/// The reads contract of a generation that files every family under the first release's recipe (the kind alone).
-contract FirstRecipeReads is IndexReads {
-    constructor(
-        address ledger_,
-        bytes32 hotAbiId,
-        address posting,
-        address bitmap,
-        Unit[] memory units,
-        DigestSpec[] memory specs,
-        WorkModel memory work,
-        bytes32 topicTypeId,
-        bytes32 topicWordTypeId,
-        bytes memory liveManifest
-    )
-        IndexReads(
-            ledger_,
-            hotAbiId,
-            posting,
-            bitmap,
-            units,
-            specs,
-            work,
-            topicTypeId,
-            topicWordTypeId,
-            liveManifest
-        )
-    {}
-
-    function _recipe(uint8 kind, DigestSpec[] memory, bytes32, bytes32)
-        internal
-        pure
-        override
-        returns (bytes32)
-    {
-        return keccak256(abi.encodePacked("efs/family-recipe/", kind));
-    }
-}
 
 /// The carried check, answered at a generation's address by its reads contract (through the fallback).
 interface ICarried {

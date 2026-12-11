@@ -209,6 +209,14 @@ abstract contract TopicListsHistory is TopicListsBase {
         internal
         returns (IndexDeployer d, IGeneration1 ix)
     {
+        return _generationWith(posting, bitmap, type(IndexReads).creationCode);
+    }
+
+    /// The same, with the reads contract (the manifest and its family recipes) of `readsInitcode`.
+    function _generationWith(address posting, address bitmap, bytes memory readsInitcode)
+        internal
+        returns (IndexDeployer d, IGeneration1 ix)
+    {
         IndexDeployer.Plan memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
@@ -218,7 +226,7 @@ abstract contract TopicListsHistory is TopicListsBase {
         if (bitmap == address(0)) plan.bitmapInitcode = type(BitmapStore).creationCode;
         plan.bitmapFamilies = IndexDeploy.bitmapFamilies();
         plan.bitmap = bitmap;
-        plan.readsInitcode = type(IndexReads).creationCode;
+        plan.readsInitcode = readsInitcode;
         plan.generationInitcode = type(RealmIndex).creationCode;
         plan.units = _units();
         plan.specs = _specs();
