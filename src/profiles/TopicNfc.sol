@@ -46,8 +46,12 @@ library TopicNfc {
     uint256 private constant T_COUNT = 28;
     uint256 private constant S_COUNT = 11172;
 
-    /// The longest full canonical decomposition of a `PAIRS` composite (the generator asserts it). A longer one
-    /// would overrun the segment buffer and revert: a refusal, never a wrong answer.
+    /// The longest full canonical decomposition of a `PAIRS` composite the segment buffer has room for (the
+    /// longest is 3 at Unicode 18.0.0). The generator stops when the tables hold a longer one: `nfcTables` in
+    /// tools/unicode/derive.mjs, `check(maxDecomposition <= MAX_DECOMPOSITION, ...)`, with the same figure there,
+    /// and tools/test/unicode-nfc-chain.test.mjs compares the two. That check is the whole guard. With tables that
+    /// broke it, `_decompose` would write past the end of the buffer and the call would revert with
+    /// `Panic(0x32)`: the word could not be registered, but by a revert of the rule and not by refusal code 14.
     uint256 private constant MAX_DECOMPOSITION = 4;
 
     // An element of the scalar arrays: the scalar in bits 0..23, then the row's three values as the table holds them:
@@ -92,6 +96,12 @@ library TopicNfc {
                     uint256 before = _ccc(s[end - 1]);
                     if (before != 0 && next < before) return false;
                 }
+                // The segment always starts at the last starter: `: i` is never taken. Each condition above implies
+                // `starter != NONE` (the second says so; the first needs the scalar before `i` to have class 0, and
+                // the bottom of this loop made that scalar the starter). The arm stays because taking it out
+                // changes the rule's runtime code, which is the word Type's identity, for no change in any
+                // answer; with it, a later change to the conditions starts the segment at this scalar and not at
+                // index 0. tools/unicode/nfc-chain.mjs has the same arm.
                 if (!_segmentIsNfc(t, s, starter != NONE ? starterAt : i, end)) return false;
             }
             // a scalar that composes with the last starter and is not blocked from it
