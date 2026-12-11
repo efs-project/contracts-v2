@@ -107,7 +107,9 @@ A new version is a new table, and so new Type ids.
 | `RefusedTable.json` | The same table as JSON | Vectors |
 | `TopicTables.sol` | A complete Solidity source: library `TopicTables` with `REFUSED_WORD` and `REFUSED_TEXT`, six-byte entries `lo (3) \| hi (3)`. ASCII only, at most 120 columns, unchanged by `forge fmt` | Copied unchanged to `src/profiles/TopicTables.sol`. `--check` compares that copy byte for byte when it exists |
 | `WordTable.sol.txt`, `TextTable.sol.txt` | The same two tables as fragments | Review |
-| `tables.json` | `{ word, text }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
+| `NfcTables.sol` | A complete Solidity source: library `NfcTables` with `PROPS`, `PAIRS` and `BY_COMPOSITE` (see "The NFC check"). Same emit rules as `TopicTables.sol` | Copied unchanged to `src/profiles/NfcTables.sol`; `--check` compares that copy when it exists |
+| `tables.json` | `{ word, text, nfc: { props, pairs, byComposite } }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
+| `nfc-vectors.json` | Words split into `nfc` and `notNfc` (see "The NFC check") | The Solidity NFC test and the JS twin |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples | The SDK's NFC and fold tests |
 | `nfc-check.json` | What an exact on-chain "already NFC" check would need (see below) | Sizing only, no code |
@@ -144,5 +146,79 @@ Hangul syllables are algorithmic and have no rows.
 `tools/test/unicode-nfc-ref.mjs` holds two test references, not shipped code:
 - a reference NFC and `toNFKC_Casefold` (each scalar of X as typed mapped through NFKC_CF, then NFC, per UAX #44), built only from `fold.json`. It passes every NormalizationTest row.
 - a reference `isNfc`, built only from `nfc-check.json`.
+
+## The NFC check
+
+The chain checks that a word is already NFC exactly, from three tables in `NfcTables.sol` (also in `tables.json`
+under `nfc`). They cover only scalars the word table admits (ASCII: a word's 39 bytes).
+
+- `PROPS`: sorted, disjoint nine-byte entries `lo (3) | hi (3) | ccc (1) | trail (1) | flags (1)`.
+  - `trail` is the class of the last scalar of the full canonical decomposition (the scalar's own class if it has none).
+  - flags bit 0: NFC_Quick_Check=Maybe, which includes the Hangul V and T jamo.
+  - flags bit 1: the scalar's decomposition starts with a starter that is NFC_QC=Maybe, so it can compose with the
+    starter before it. At 18.0.0 there are twelve: U+113C5, U+113C7, U+113C8, U+16121..U+16128, U+16D68.
+  - Only rows whose (ccc, trail, flags) is not (0, 0, 0). A row may span a gap only when every scalar in the gap is
+    refused by the word table and assigned. No row covers an unassigned code point. A scalar in no row reads (0, 0, 0).
+- `PAIRS`: nine-byte entries `first (3) | second (3) | composite (3)`: the primary composites whose first and second
+  are admitted, sorted by (first, second).
+- `BY_COMPOSITE`: two-byte big-endian indices into `PAIRS`, sorted by composite.
+
+The generator refuses to emit unless:
+- every admitted scalar with a canonical decomposition is a `PAIRS` composite (Hangul is algorithmic);
+- composites are unique;
+- decomposing through `PAIRS` recursively (`decompose(first) + [second]`) gives the full decomposition for every
+  entry;
+- no `PAIRS` first, second or composite is refused by the word table;
+- every admitted non-starter has a trailing class equal to its own;
+- the full decomposition of every composite has at most 4 scalars (3 at 18.0.0);
+- every scalar a `PROPS` row covers is refused, or has exactly that row's values.
+
+The algorithm, which `tools/unicode/nfc-chain.mjs` implements over the packed bytes only:
+
+```
+props(c)     = (ccc, trail, flags) of the covering PROPS row, else (0, 0, 0)
+composes(a,c): Hangul L+V (a in 1100..1112, c in 1161..1175); LV+T (a in AC00..D7A3, (a-AC00)%28==0,
+               c in 11A8..11C2); else PAIRS has (a, c). In the main loop PAIRS is searched only when flags(c)&1.
+isNfc(s): starter = none; starterAt = 0; prevCc = 0; prevTrail = 0
+  for i, c: (cc, tr, fl) = props(c)
+    if cc != 0 and prevCc > cc: return false
+    if (cc != 0 and i > 0 and prevCc == 0 and prevTrail > cc) or ((fl & 2) and starter != none):
+      a = starter != none ? starterAt : i
+      b = i + 1; while b < n and ccc(s[b]) != 0: { if ccc(s[b]) < ccc(s[b-1]) and ccc(s[b-1]) != 0: return false; b++ }
+      if nfcOf(s[a..b)) != s[a..b): return false
+    if starter != none and (prevCc == 0 or prevCc < cc) and composes(starter, c): return false
+    if cc == 0: starter = c; starterAt = i
+    prevCc = cc; prevTrail = tr
+  return true
+nfcOf(seg): decompose each x (a PAIRS composite, found through BY_COMPOSITE, becomes decompose(first) + [second];
+  anything else, Hangul included, stays whole); stable insertion sort by ccc (a non-starter moves left past
+  greater classes, never past a starter); UAX #15 composition (last starter; adjacent or not blocked, blocked
+  meaning an intervening class 0 or >= its own; on composing replace the starter, drop the scalar, and leave the
+  last class unchanged).
+```
+
+The limit: the check is exact for scalars assigned at Unicode 18.0.0. An unassigned code point is admitted by the word
+table (ruled 2026-12-10) and is treated as ccc 0 with no pairs. If a later version assigns it a class or a
+composition, a word containing it may be judged differently than that version's NFC would judge it.
+
+`tools/test/unicode-nfc-chain.test.mjs` requires the twin to agree with both references (`isNfcExact` over
+`nfc-check.json`, and "NFC(s) == s" from `fold.json`) on every NormalizationTest c1..c5 string whose scalars are all
+admitted, on 300,000 seeded random strings from the pools of `nfcPools` (admitted marks, Maybe scalars, `PAIRS`
+firsts, seconds and composites, the twelve, Hangul L, V, T, LV, LVT, and a-z), on 300,000 strings built to compose
+and reorder, and on every entry of `nfc-vectors.json`.
+
+`nfc-vectors.json` is `{ unicode, note, nfc, notNfc }`, each entry `0x` + UTF-8 hex of a word that passes the word
+rule, each list de-duplicated and sorted by hex. It holds every qualifying distinct NormalizationTest c1..c5 string
+(the file stays under 1.5 MB, so none are sampled out), the named cases below, and 3,000 seeded random words (1,500 of
+each verdict). The named cases:
+- U+00E9 U+0323 (not NFC); U+00E9 U+0316, U+00E9 U+0329, U+1EBF U+0329 (NFC); U+1EBF U+0323 (not);
+- e U+0301; e U+0316 U+0301; e U+0301 U+0316; e U+0329 U+0301 (all not);
+- words that start with a mark: U+0301, U+0301 e, U+0323 U+0301 (NFC); U+0301 U+0323 (not);
+- Hangul L+V, LV+T, L+V+T (not); LVT+T, L+L (NFC);
+- U+09C7 U+09BE (not); U+09CB (NFC);
+- each of the twelve alone (NFC), after the starter it joins (not), and after a starter it does not join (NFC);
+- 255 bytes: U+1EBF and 126 two-byte marks in order of class, from U+0334 to U+0360 (NFC: the marks below 230 move
+  before U+0302 U+0301 under NFD, and composition takes both back into U+1EBF);
+- 255 bytes: 85 three-byte CJK scalars U+4E00..U+4E54 (NFC).
 
 `tools/unicode/.gitignore` re-includes `out/`, which the repository's `.gitignore` would otherwise ignore.

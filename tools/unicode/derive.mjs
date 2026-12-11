@@ -10,6 +10,7 @@ import {
 } from "./ucd.mjs";
 import { hex4, inRanges, rangesOf, scalars, tableText, utf8Hex, valueRuns } from "./ranges.mjs";
 import { keccak256 } from "../keccak.mjs";
+import { makeChainNfc } from "./nfc-chain.mjs";
 
 export const UNICODE = "18.0.0";
 
@@ -592,6 +593,7 @@ export function generate(d, sources) {
     for (let c = 0x80; c < SIZE; c++) if (masks[c] & bit) n++;
     return `  rule ${Math.log2(bit) + 1} (${k.toLowerCase()}): ${n} scalars`;
   });
+  const nfcT = nfcTables(d, word);
   const files = new Map([
     ["chain-table.txt", tableText(table)],
     ["chain-table-without-fold.txt", tableText(tableWithoutFold)],
@@ -601,7 +603,15 @@ export function generate(d, sources) {
     ["RefusedTable.json", stableJson(combined.json)],
     ["WordTable.sol.txt", wordT.sol],
     ["TextTable.sol.txt", textT.sol],
-    ["tables.json", JSON.stringify({ unicode: UNICODE, format: "packed: sorted disjoint entries of six bytes, lo (3) hi (3)", word: wordT.json, text: textT.json }, null, 2) + "\n"],
+    ["tables.json", JSON.stringify({
+      unicode: UNICODE,
+      format: "word, text: sorted disjoint entries of six bytes, lo (3) hi (3); nfc (NfcTables.sol): props, nine " +
+        "bytes lo (3) hi (3) ccc (1) trail (1) flags (1); pairs, nine bytes first (3) second (3) composite (3); " +
+        "byComposite, two-byte big-endian indices into pairs, sorted by composite",
+      word: wordT.json,
+      text: textT.json,
+      nfc: nfcT.json,
+    }, null, 2) + "\n"],
     ["TopicTables.sol", topicTablesSol(d, table, textTable, wordT.json, textT.json)],
     ["fold.json", stableJson(fold)],
     ["fold-vectors.json", stableJson(foldVectors)],
@@ -624,8 +634,17 @@ export function generate(d, sources) {
   ].join("\n");
   const nfc_ = nfcCheck(d, word, sources);
   files.set("nfc-check.json", stableJson(nfc_));
-  files.set("summary.txt", summary + `nfc-check.json: ${JSON.stringify(nfc_.sizes)}\n`);
-  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined };
+  files.set("NfcTables.sol", nfcTablesSol(d, nfcT));
+  const nfcV = nfcVectors(d, nfcT);
+  files.set("nfc-vectors.json", nfcV.body);
+  const fig = (k) => `${nfcT.json[k].count} entries, ${nfcT.json[k].bytes} bytes, at most ${nfcT.json[k].probes} probes, keccak256 ${nfcT.json[k].keccak256}`;
+  files.set("summary.txt", summary + `nfc-check.json: ${JSON.stringify(nfc_.sizes)}\n` +
+    `NfcTables PROPS: ${fig("props")}\nNfcTables PAIRS: ${fig("pairs")}\nNfcTables BY_COMPOSITE: ${fig("byComposite")}\n` +
+    `NfcTables maybe-start scalars: ${nfcT.maybeStart.map(U).join(" ")}\n` +
+    `NfcTables longest full decomposition of a PAIRS composite: ${nfcT.maxDecomposition} scalars\n` +
+    `nfc-vectors.json: ${JSON.stringify(nfcV.counts)}\n` +
+    (nfcV.longMarks ? `nfc-vectors.json long marks word: ${JSON.stringify(nfcV.longMarks)}\n` : ""));
+  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined, nfcT, nfcV };
 }
 
 /** Binary-search probes at most over n sorted entries (the loop of TopicProfile._class). */
@@ -790,6 +809,371 @@ export function againstToday(d, gen, today) {
   for (let c = 0x80; c < SIZE; c++) if (gen.word(c) && cls[c] === 0) added++;
   lines.push(`word: admitted today, refused by chain-table.txt: ${added} scalars`);
   return lines.join("\n") + "\n";
+}
+
+// ---- the chain's exact "this word is already NFC" check: NfcTables.sol, tables.json `nfc`, nfc-vectors.json
+
+/** The twelve admitted scalars whose canonical decomposition starts with a starter that is NFC_QC=Maybe (they can
+ *  compose with the starter before them), at Unicode 18.0.0. The generator derives the list and the real-data test
+ *  compares it with this one. */
+export const MAYBE_START_18 = [0x113c5, 0x113c7, 0x113c8, ...range(0x16121, 0x16128), 0x16d68];
+
+/** A packed table's json entry: count, bytes, probes, keccak256, packed. */
+const packedJson = (buf, count) => ({
+  count, bytes: buf.length, probes: probes(count), keccak256: keccak256(buf), packed: `0x${buf.toString("hex")}`,
+});
+
+/** The three NFC tables, restricted to what the word table admits (`word(c)`: refused, c >= U+0080; ASCII is
+ *  admitted when it is one of a word's 39 bytes). Throws unless every stated property holds. */
+export function nfcTables(d, word) {
+  const admitted = (c) => (c < 0x80 ? ASCII_OK.has(c) : !word(c));
+  const full = new Map(fullDecompositions(d));
+
+  // PAIRS: primary composites whose first and second the word table admits
+  const pairs = compositions(d).filter(([a, b]) => admitted(a) && admitted(b));
+  const byComp = new Map();
+  pairs.forEach(([a, b, x], i) => {
+    check(admitted(a) && admitted(b) && admitted(x), `PAIRS ${U(a)} ${U(b)} -> ${U(x)}: the word table refuses one of them`);
+    check(!byComp.has(x), `${U(x)} is the composite of two PAIRS entries`);
+    byComp.set(x, i);
+  });
+  check(pairs.length <= 0xffff, "PAIRS has more entries than a two-byte index reaches");
+  for (const [c] of full) {
+    if (admitted(c)) check(byComp.has(c), `${U(c)} is admitted, has a canonical decomposition, and is not a PAIRS composite`);
+  }
+  const decompose = (x) => (byComp.has(x) ? [...decompose(pairs[byComp.get(x)][0]), pairs[byComp.get(x)][1]] : [x]);
+  for (const [, , x] of pairs) {
+    const want = full.get(x);
+    const got = decompose(x);
+    check(want && got.length === want.length && got.every((v, i) => v === want[i]), `${U(x)}: PAIRS decomposition differs from the full one`);
+  }
+  const maxDecomposition = Math.max(0, ...pairs.map(([, , x]) => full.get(x).length));
+  check(maxDecomposition <= 4, `a PAIRS composite decomposes to ${maxDecomposition} scalars, over 4`);
+  const order = pairs.map((_, i) => i).sort((i, j) => pairs[i][2] - pairs[j][2]);
+
+  // PROPS: (ccc, trail, flags) of admitted scalars, rows where it is not (0, 0, 0)
+  const maybeStart = [];
+  for (const [c, dec] of full) {
+    if (admitted(c) && d.ccc[dec[0]] === 0 && d.nfcQc.get(dec[0]) === "M") maybeStart.push(c);
+  }
+  const maybeSet = new Set(maybeStart);
+  const trailOf = (c) => d.ccc[(full.get(c) ?? [c]).at(-1)];
+  const flagsOf = (c) => (d.nfcQc.get(c) === "M" ? 1 : 0) | (maybeSet.has(c) ? 2 : 0);
+  const key = (c) => (admitted(c) ? d.ccc[c] | (trailOf(c) << 8) | (flagsOf(c) << 16) : 0);
+  for (let c = 0; c < SIZE; c++) {
+    if (admitted(c) && d.ccc[c] !== 0) check(trailOf(c) === d.ccc[c], `${U(c)}: an admitted non-starter whose trailing class differs`);
+  }
+  const rows = [];
+  for (const r of valueRuns(key, 0, 0x10ffff)) {
+    const last = rows[rows.length - 1];
+    // merge across a gap only when every scalar in it is refused by the word table and assigned
+    let merge = last !== undefined && last[2] === r[2];
+    for (let c = last ? last[1] + 1 : 0; merge && c < r[0]; c++) if (admitted(c) || d.gc[c] === GC.Cn) merge = false;
+    if (merge) last[1] = r[1];
+    else rows.push([...r]);
+  }
+  for (const [lo, hi, k] of rows) {
+    for (let c = lo; c <= hi; c++) {
+      check(d.gc[c] !== GC.Cn, `PROPS row ${U(lo)}..${U(hi)} covers the unassigned ${U(c)}`);
+      check(!admitted(c) || key(c) === k, `PROPS row ${U(lo)}..${U(hi)} covers ${U(c)}, admitted with other values`);
+    }
+  }
+  const props = rows.map(([lo, hi, k]) => [lo, hi, k & 0xff, (k >> 8) & 0xff, k >> 16]);
+
+  const pb = Buffer.alloc(props.length * 9);
+  props.forEach(([lo, hi, cc, tr, fl], i) => {
+    pb.writeUIntBE(lo, i * 9, 3);
+    pb.writeUIntBE(hi, i * 9 + 3, 3);
+    pb.writeUInt8(cc, i * 9 + 6);
+    pb.writeUInt8(tr, i * 9 + 7);
+    pb.writeUInt8(fl, i * 9 + 8);
+  });
+  const qb = Buffer.alloc(pairs.length * 9);
+  pairs.forEach(([a, b, x], i) => {
+    qb.writeUIntBE(a, i * 9, 3);
+    qb.writeUIntBE(b, i * 9 + 3, 3);
+    qb.writeUIntBE(x, i * 9 + 6, 3);
+  });
+  const bb = Buffer.alloc(order.length * 2);
+  order.forEach((idx, i) => bb.writeUInt16BE(idx, i * 2));
+  const json = { props: packedJson(pb, props.length), pairs: packedJson(qb, pairs.length), byComposite: packedJson(bb, order.length) };
+  return { admitted, props, pairs, order, maybeStart, maxDecomposition, json };
+}
+
+/** One generated Solidity line: code, then a comment cut at a word boundary so the line stays within 120 columns. */
+function solLine(code, comment) {
+  const MAX = 120;
+  let c = `// ${comment}`;
+  if (code.length + 1 + c.length > MAX) {
+    c = c.slice(0, MAX - code.length - 1);
+    c = c.slice(0, c.lastIndexOf(" ")).replace(/[ ;.,]+$/, "");
+  }
+  const line = `${code} ${c}`;
+  if (line.length > MAX || /[^\x20-\x7e]/.test(line)) throw new Error(`generated Solidity line: ${line}`);
+  return line;
+}
+
+/** The complete Solidity source `NfcTables.sol` (copied unchanged into src/profiles/): PROPS, PAIRS, BY_COMPOSITE. */
+export function nfcTablesSol(d, t) {
+  const MAX = 120;
+  const constant = (name, entries) => entries.map(([h, comment], i) => {
+    const head = i === 0 ? `    bytes internal constant ${name} = hex"${h}"` : `        hex"${h}"`;
+    return solLine(head + (i === entries.length - 1 ? ";" : ""), comment);
+  });
+  const hx = (v, n) => v.toString(16).padStart(n * 2, "0");
+  const props = t.props.map(([lo, hi, cc, tr, fl]) => [
+    hx(lo, 3) + hx(hi, 3) + hx(cc, 1) + hx(tr, 1) + hx(fl, 1),
+    `U+${hex4(lo)}..U+${hex4(hi)} ccc ${cc} trail ${tr} flags ${fl}; ${lo === hi ? nameOf(d, lo) : `${nameOf(d, lo)} .. ${nameOf(d, hi)}`}`,
+  ]);
+  const pairs = t.pairs.map(([a, b, x]) => [hx(a, 3) + hx(b, 3) + hx(x, 3), `U+${hex4(a)} U+${hex4(b)} -> U+${hex4(x)} ${nameOf(d, x)}`]);
+  const by = t.order.map((idx) => {
+    const [a, b, x] = t.pairs[idx];
+    return [hx(idx, 2), `U+${hex4(x)} = PAIRS[${idx}] U+${hex4(a)} U+${hex4(b)}`];
+  });
+  const fig = (name, j) => [
+    `///         ${name}: ${j.count} entries, ${j.bytes} bytes, at most ${j.probes} probes, keccak256`,
+    `///         ${j.keccak256}.`,
+  ];
+  const doc = [
+    "/// @title NfcTables: the data of the exact check that a `topic-word/1` word is already NFC",
+    `/// @notice GENERATED by tools/unicode-tables.mjs from Unicode ${UNICODE} (tools/unicode/${UNICODE}/SOURCES.json). Do not`,
+    "///         edit; regenerate, and `node tools/unicode-tables.mjs --check` compares this file with the generator's",
+    "///         output. Every table covers only scalars the word table (TopicTables.REFUSED_WORD) admits; the check is",
+    "///         exact for scalars assigned at this version, and an unassigned code point reads as ccc 0 with no pairs.",
+    "///         The algorithm and its JS twin: tools/unicode/README.md and tools/unicode/nfc-chain.mjs.",
+    "///         PROPS: sorted disjoint entries of nine bytes lo (3) | hi (3) | ccc (1) | trail (1) | flags (1); trail",
+    "///         is the class of the last scalar of the full canonical decomposition; flags bit 0 NFC_Quick_Check=Maybe,",
+    "///         bit 1 a decomposition that starts with a starter able to compose with the starter before it. A scalar",
+    "///         in no entry has (0, 0, 0). An entry may span scalars the word table refuses, never unassigned ones.",
+    "///         PAIRS: nine bytes first (3) | second (3) | composite (3), the admitted primary composites, sorted by",
+    "///         (first, second). BY_COMPOSITE: two-byte big-endian indices into PAIRS, sorted by composite.",
+    ...fig("PROPS", t.json.props),
+    ...fig("PAIRS", t.json.pairs),
+    ...fig("BY_COMPOSITE", t.json.byComposite),
+  ];
+  for (const l of doc) if (l.length > MAX || /[^\x20-\x7e]/.test(l)) throw new Error(`NfcTables.sol doc line: ${l}`);
+  return [
+    "// SPDX-License-Identifier: MIT",
+    "pragma solidity 0.8.37;",
+    "",
+    ...doc,
+    "library NfcTables {",
+    ...constant("PROPS", props),
+    "",
+    ...constant("PAIRS", pairs),
+    "",
+    ...constant("BY_COMPOSITE", by),
+    "}",
+    "",
+  ].join("\n");
+}
+
+/** A seeded 32-bit generator (mulberry32): the same seed gives the same sequence on every machine. */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The scalar pools of the NFC fuzz and the random vectors: each a non-empty list of admitted scalars. */
+export function nfcPools(d, t) {
+  const { admitted } = t;
+  const all = (pred) => {
+    const out = [];
+    for (let c = 0; c < SIZE; c++) if (admitted(c) && pred(c)) out.push(c);
+    return out;
+  };
+  const lv = range(0, 398).map((k) => 0xac00 + 28 * k);
+  const lvt = [];
+  for (const s of lv) for (let k = 1; k < 28; k++) lvt.push(s + k);
+  const uniq = (xs) => [...new Set(xs)].sort((a, b) => a - b);
+  const pools = {
+    marks: all((c) => d.ccc[c] !== 0),
+    maybe: all((c) => d.nfcQc.get(c) === "M"),
+    firsts: uniq(t.pairs.map((p) => p[0])),
+    seconds: uniq(t.pairs.map((p) => p[1])),
+    composites: uniq(t.pairs.map((p) => p[2])),
+    maybeStart: t.maybeStart.slice(),
+    L: range(0x1100, 0x1112), V: range(0x1161, 0x1175), T: range(0x11a8, 0x11c2), LV: lv, LVT: lvt,
+    ascii: range(0x61, 0x7a),
+  };
+  for (const k of Object.keys(pools)) {
+    pools[k] = pools[k].filter((c) => admitted(c) && d.gc[c] !== GC.Cn);
+    if (!pools[k].length) delete pools[k];
+  }
+  return pools;
+}
+
+/** A random string of 1..8 scalars: each scalar from a uniformly chosen pool, uniformly within it. */
+export function randomScalars(rng, pools) {
+  const names = Object.keys(pools);
+  const n = 1 + Math.floor(rng() * 8);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p = pools[names[Math.floor(rng() * names.length)]];
+    out.push(p[Math.floor(rng() * p.length)]);
+  }
+  return out;
+}
+
+/** The word rule of topic-word/1 on scalars: 1-255 UTF-8 bytes, ASCII only a-z 0-9 - _ ., every other scalar
+ *  admitted by the word table, not ending in '.', not starting with '-', not 0x and 40 hex digits. */
+export function wordRuleOk(cps, admitted) {
+  if (!cps.length) return false;
+  if (cps.some((c) => (c < 0x80 ? !ASCII_OK.has(c) : isSurrogate(c) || !admitted(c)))) return false;
+  const s = String.fromCodePoint(...cps);
+  const n = Buffer.byteLength(s, "utf8");
+  if (n < 1 || n > 255) return false;
+  if (s.endsWith(".") || s.startsWith("-") || /^0x[0-9a-f]{40}$/.test(s)) return false;
+  return true;
+}
+
+/** nfc-vectors.json: every qualifying NormalizationTest string, the named cases, and seeded random words. */
+export function nfcVectors(d, t) {
+  const chain = makeChainNfc({ props: t.json.props.packed, pairs: t.json.pairs.packed, byComposite: t.json.byComposite.packed });
+  const { admitted } = t;
+  const assigned = (cps) => cps.every((c) => d.gc[c] !== GC.Cn);
+  const verdict = new Map(); // hex -> boolean
+  const add = (cps) => {
+    const h = `0x${utf8Hex(cps)}`;
+    const v = chain.isNfc(cps);
+    if (verdict.has(h)) check(verdict.get(h) === v, `two verdicts for ${h}`);
+    verdict.set(h, v);
+    return h;
+  };
+
+  // named cases: [scalars, expected verdict, what]; a case with a scalar unassigned at this pin is left out
+  const named = [];
+  const name = (cps, want, what) => {
+    if (!assigned(cps)) return;
+    check(wordRuleOk(cps, admitted), `named NFC vector ${what} fails the word rule`);
+    const got = chain.isNfc(cps);
+    check(want === null || got === want, `named NFC vector ${what}: isNfc ${got}, expected ${want}`);
+    named.push({ hex: add(cps), nfc: got, what });
+  };
+  const X = (c) => U(c);
+  name([0xe9, 0x323], false, "U+00E9 U+0323");
+  name([0xe9, 0x316], true, "U+00E9 U+0316");
+  name([0xe9, 0x329], true, "U+00E9 U+0329");
+  name([0x1ebf, 0x329], true, "U+1EBF U+0329");
+  name([0x1ebf, 0x323], false, "U+1EBF U+0323");
+  name([0x65, 0x301], false, "e U+0301");
+  name([0x65, 0x316, 0x301], false, "e U+0316 U+0301");
+  name([0x65, 0x301, 0x316], false, "e U+0301 U+0316");
+  name([0x65, 0x329, 0x301], false, "e U+0329 U+0301");
+  name([0x301], true, "U+0301 (a word that starts with a mark)");
+  name([0x301, 0x65], true, "U+0301 e (starts with a mark)");
+  name([0x323, 0x301], true, "U+0323 U+0301 (starts with marks in order)");
+  name([0x301, 0x323], false, "U+0301 U+0323 (starts with marks out of order)");
+  name([0x1100, 0x1161], false, "Hangul L+V");
+  name([0xac00, 0x11a8], false, "Hangul LV+T");
+  name([0xac01, 0x11a8], true, "Hangul LVT+T");
+  name([0x1100, 0x1100], true, "Hangul L+L");
+  name([0x1100, 0x1161, 0x11a8], false, "Hangul L+V+T");
+  name([0x9c7, 0x9be], false, "U+09C7 U+09BE");
+  name([0x9cb], true, "U+09CB");
+  const full = new Map(fullDecompositions(d));
+  for (const x of t.maybeStart) {
+    name([x], true, `${X(x)} alone`);
+    const m = full.get(x)[0];
+    const joins = t.pairs.filter(([, b]) => b === m).map(([a]) => a);
+    check(joins.length > 0, `${X(x)}: no PAIRS entry has its first scalar ${X(m)} as second`);
+    name([joins[0], x], false, `${X(joins[0])} ${X(x)} (after the starter it joins)`);
+    const other = [0x61, 0x62, 0x6e, 0x4e00].find((s) => admitted(s) && !t.pairs.some(([a, b]) => a === s && b === m));
+    name([other, x], true, `${X(other)} ${X(x)} (after a starter it does not join)`);
+  }
+  // 255 bytes: one three-byte precomposed starter and 126 two-byte marks in order of class
+  let longMarks = null;
+  if (admitted(0x1ebf) && assigned([0x1ebf])) {
+    const marks = [];
+    for (let c = 0x80; c < 0x800; c++) if (admitted(c) && d.gc[c] !== GC.Cn && d.ccc[c] !== 0) marks.push(c);
+    marks.sort((a, b) => d.ccc[a] - d.ccc[b] || a - b);
+    if (marks.length) {
+      const pick = range(0, 125).map((k) => marks[Math.floor((k * marks.length) / 126)]);
+      const cps = [0x1ebf, ...pick];
+      check(Buffer.byteLength(String.fromCodePoint(...cps), "utf8") === 255, "the long marks vector is not 255 bytes");
+      name(cps, null, "U+1EBF and 126 two-byte marks in order of class (255 bytes)");
+      longMarks = { distinctMarks: marks.length, nfc: chain.isNfc(cps), first: X(pick[0]), last: X(pick[125]) };
+    }
+  }
+  const cjk = range(0x4e00, 0x4e54);
+  if (assigned(cjk) && cjk.every(admitted)) name(cjk, true, "85 three-byte CJK scalars U+4E00..U+4E54 (255 bytes)");
+
+  // NormalizationTest c1..c5
+  const ntAll = new Set();
+  for (const r of d.normTest) {
+    for (const cps of r.cols) if (wordRuleOk(cps, admitted)) ntAll.add(cps.map((c) => c.toString(16)).join(" "));
+  }
+  const ntList = [...ntAll].sort().map((k) => k.split(" ").map((x) => parseInt(x, 16)));
+
+  // random: 3,000 words, half each verdict where possible
+  const pools = nfcPools(d, t);
+  const rng = mulberry32(0x4e4643);
+  const random = new Map();
+  const want = { true: 1500, false: 1500 };
+  for (let tries = 0; tries < 2_000_000 && (want.true > 0 || want.false > 0); tries++) {
+    const cps = randomScalars(rng, pools);
+    if (!wordRuleOk(cps, admitted)) continue;
+    const h = `0x${utf8Hex(cps)}`;
+    if (random.has(h) || verdict.has(h)) continue;
+    const v = chain.isNfc(cps);
+    if (want[v] <= 0) continue;
+    want[v]--;
+    random.set(h, cps);
+  }
+  for (const cps of random.values()) add(cps);
+
+  const build = (nt) => {
+    const v = new Map(verdict);
+    for (const cps of nt) {
+      const h = `0x${utf8Hex(cps)}`;
+      const b = chain.isNfc(cps);
+      if (v.has(h)) check(v.get(h) === b, `two verdicts for ${h}`);
+      v.set(h, b);
+    }
+    const keys = [...v.keys()].sort();
+    return { nfc: keys.filter((k) => v.get(k)), notNfc: keys.filter((k) => !v.get(k)) };
+  };
+  const render = (lists, note) => {
+    const arr = (xs) => (xs.length ? `[\n${xs.map((x) => `    ${JSON.stringify(x)}`).join(",\n")}\n  ]` : "[]");
+    return `{\n  "unicode": ${JSON.stringify(UNICODE)},\n  "note": ${JSON.stringify(note)},\n  "nfc": ${arr(lists.nfc)},\n  "notNfc": ${arr(lists.notNfc)}\n}\n`;
+  };
+  const noteOf = (kept) =>
+    "Words (0x + UTF-8 hex) that pass the topic-word/1 word rule, split by whether they are already NFC, for the " +
+    "chain's exact NFC check (NfcTables.sol) and its JS twin (tools/unicode/nfc-chain.mjs). Each list is " +
+    "de-duplicated and sorted by hex. Sources: the distinct NormalizationTest.txt c1..c5 strings that pass the word " +
+    `rule (${kept} of ${ntList.length} kept), ${named.length} named cases (tools/unicode/README.md lists them), and ` +
+    `${random.size} seeded random words (mulberry32, seed 0x4e4643) of 1-8 scalars from the fuzz pools.`;
+  let nt = ntList;
+  let body = render(build(nt), noteOf(nt.length));
+  if (body.length > 1_500_000) {
+    // keep the named and random words; sample the NormalizationTest strings evenly
+    let lo = 0, hi = ntList.length;
+    const sample = (k) => range(0, k - 1).map((i) => ntList[Math.floor((i * ntList.length) / k)]);
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (render(build(sample(mid)), noteOf(mid)).length <= 1_500_000) lo = mid;
+      else hi = mid - 1;
+    }
+    nt = sample(lo);
+    body = render(build(nt), noteOf(nt.length));
+  }
+  const lists = build(nt);
+  return {
+    body,
+    named,
+    longMarks,
+    counts: {
+      nfc: lists.nfc.length, notNfc: lists.notNfc.length, normalizationTestKept: nt.length,
+      normalizationTestQualifying: ntList.length, named: named.length, random: random.size,
+      randomNfc: 1500 - want.true, randomNotNfc: 1500 - want.false, bytes: Buffer.byteLength(body),
+    },
+  };
 }
 
 export { inRanges };

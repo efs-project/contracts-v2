@@ -120,11 +120,13 @@ function main(argv) {
       if (!existsSync(path)) bad.push(`${name}: missing`);
       else if (readFileSync(path, "utf8") !== body) bad.push(`${name}: differs from a fresh run`);
     }
-    const src = join(here, "..", "src", "profiles", "TopicTables.sol");
     if (!opt.root && !opt.out) {
-      if (!existsSync(src)) process.stdout.write("src/profiles/TopicTables.sol: absent, skipped\n");
-      else if (readFileSync(src, "utf8") !== gen.files.get("TopicTables.sol")) bad.push("src/profiles/TopicTables.sol: differs from a fresh run");
-      else process.stdout.write("src/profiles/TopicTables.sol: matches\n");
+      for (const name of ["TopicTables.sol", "NfcTables.sol"]) {
+        const src = join(here, "..", "src", "profiles", name);
+        if (!existsSync(src)) process.stdout.write(`src/profiles/${name}: absent, skipped\n`);
+        else if (readFileSync(src, "utf8") !== gen.files.get(name)) bad.push(`src/profiles/${name}: differs from a fresh run`);
+        else process.stdout.write(`src/profiles/${name}: matches\n`);
+      }
     }
     if (bad.length) {
       process.stderr.write(`unicode-tables --check failed:\n${bad.map((b) => `  ${b}\n`).join("")}`);
