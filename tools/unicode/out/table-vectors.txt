@@ -1,4 +1,4 @@
-# <word as UTF-8 hex> <expected: 7 a scalar of chain-table.txt, 0 none of it> <why>
+# <word as UTF-8 hex> <expected: 7 a scalar of chain-table.txt, 0 none of it> <why>; no word here holds U+200D, U+200C or a flag's tag character (emoji-vectors.json)
 61c280 7 U+0080 first or last of 0080-00A8
 61c2a8 7 U+00A8 first or last of 0080-00A8
 61c2a9 0 U+00A9 beside 0080-00A8
@@ -1372,9 +1372,15 @@
 61e28080 7 U+2000 first or last of 2000-2026
 61e280a6 7 U+2026 first or last of 2000-2026
 61e280a7 0 U+2027 beside 2000-2026
-61e280a8 7 U+2028 first or last of 2028-2071
-61e281b1 7 U+2071 first or last of 2028-2071
-61e281b2 0 U+2072 beside 2028-2071
+61e280a8 7 U+2028 first or last of 2028-203B
+61e280bb 7 U+203B first or last of 2028-203B
+61e280bc 0 U+203C beside 2028-203B
+61e280bd 7 U+203D first or last of 203D-2048
+61e28188 7 U+2048 first or last of 203D-2048
+61e28189 0 U+2049 beside 203D-2048
+61e2818a 7 U+204A first or last of 204A-2071
+61e281b1 7 U+2071 first or last of 204A-2071
+61e281b2 0 U+2072 beside 204A-2071
 61e281b4 7 U+2074 first or last of 2074-208E
 61e2828e 7 U+208E first or last of 2074-208E
 61e281b3 0 U+2073 beside 2074-208E
@@ -1393,10 +1399,16 @@
 61e283ab 7 U+20EB first or last of 20EB-20EB
 61e283aa 0 U+20EA beside 20EB-20EB
 61e283ac 0 U+20EC beside 20EB-20EB
-61e28480 7 U+2100 first or last of 2100-214D
-61e2858d 7 U+214D first or last of 2100-214D
-61e283bf 0 U+20FF beside 2100-214D
-61e2858e 0 U+214E beside 2100-214D
+61e28480 7 U+2100 first or last of 2100-2121
+61e284a1 7 U+2121 first or last of 2100-2121
+61e283bf 0 U+20FF beside 2100-2121
+61e284a2 0 U+2122 beside 2100-2121
+61e284a3 7 U+2123 first or last of 2123-2138
+61e284b8 7 U+2138 first or last of 2123-2138
+61e284b9 0 U+2139 beside 2123-2138
+61e284ba 7 U+213A first or last of 213A-214D
+61e2858d 7 U+214D first or last of 213A-214D
+61e2858e 0 U+214E beside 213A-214D
 61e2858f 7 U+214F first or last of 214F-217F
 61e285bf 7 U+217F first or last of 214F-217F
 61e28680 0 U+2180 beside 214F-217F
@@ -1407,10 +1419,10 @@
 61e2868b 7 U+218B first or last of 2189-218B
 61e28688 0 U+2188 beside 2189-218B
 61e2868c 0 U+218C beside 2189-218B
-61e28690 7 U+2190 first or last of 2190-2194
-61e28694 7 U+2194 first or last of 2190-2194
-61e2868f 0 U+218F beside 2190-2194
-61e28695 0 U+2195 beside 2190-2194
+61e28690 7 U+2190 first or last of 2190-2193
+61e28693 7 U+2193 first or last of 2190-2193
+61e2868f 0 U+218F beside 2190-2193
+61e28694 0 U+2194 beside 2190-2193
 61e2869a 7 U+219A first or last of 219A-21A8
 61e286a8 7 U+21A8 first or last of 219A-21A8
 61e28699 0 U+2199 beside 219A-21A8
@@ -1444,10 +1456,13 @@
 61e2918a 7 U+244A first or last of 2440-244A
 61e290bf 0 U+243F beside 2440-244A
 61e2918b 0 U+244B beside 2440-244A
-61e291a0 7 U+2460 first or last of 2460-24EA
-61e293aa 7 U+24EA first or last of 2460-24EA
-61e2919f 0 U+245F beside 2460-24EA
-61e293ab 0 U+24EB beside 2460-24EA
+61e291a0 7 U+2460 first or last of 2460-24C1
+61e29381 7 U+24C1 first or last of 2460-24C1
+61e2919f 0 U+245F beside 2460-24C1
+61e29382 0 U+24C2 beside 2460-24C1
+61e29383 7 U+24C3 first or last of 24C3-24EA
+61e293aa 7 U+24EA first or last of 24C3-24EA
+61e293ab 0 U+24EB beside 24C3-24EA
 61e29480 7 U+2500 first or last of 2500-25A9
 61e296a9 7 U+25A9 first or last of 2500-25A9
 61e293bf 0 U+24FF beside 2500-25A9
@@ -1459,9 +1474,12 @@
 61e296b7 7 U+25B7 first or last of 25B7-25BF
 61e296bf 7 U+25BF first or last of 25B7-25BF
 61e29780 0 U+25C0 beside 25B7-25BF
-61e29781 7 U+25C1 first or last of 25C1-25FF
-61e297bf 7 U+25FF first or last of 25C1-25FF
-61e29880 0 U+2600 beside 25C1-25FF
+61e29781 7 U+25C1 first or last of 25C1-25FA
+61e297ba 7 U+25FA first or last of 25C1-25FA
+61e297bb 0 U+25FB beside 25C1-25FA
+61e297bf 7 U+25FF first or last of 25FF-25FF
+61e297be 0 U+25FE beside 25FF-25FF
+61e29880 0 U+2600 beside 25FF-25FF
 61e29885 7 U+2605 first or last of 2605-260D
 61e2988d 7 U+260D first or last of 2605-260D
 61e29884 0 U+2604 beside 2605-260D
@@ -1654,9 +1672,13 @@
 61e29eb1 7 U+27B1 first or last of 27B1-27BE
 61e29ebe 7 U+27BE first or last of 27B1-27BE
 61e29ebf 0 U+27BF beside 27B1-27BE
-61e29f80 7 U+27C0 first or last of 27C0-2B04
-61e2ac84 7 U+2B04 first or last of 27C0-2B04
-61e2ac85 0 U+2B05 beside 27C0-2B04
+61e29f80 7 U+27C0 first or last of 27C0-2933
+61e2a4b3 7 U+2933 first or last of 27C0-2933
+61e2a4b4 0 U+2934 beside 27C0-2933
+61e2a4b6 7 U+2936 first or last of 2936-2B04
+61e2ac84 7 U+2B04 first or last of 2936-2B04
+61e2a4b5 0 U+2935 beside 2936-2B04
+61e2ac85 0 U+2B05 beside 2936-2B04
 61e2ac88 7 U+2B08 first or last of 2B08-2B1A
 61e2ac9a 7 U+2B1A first or last of 2B08-2B1A
 61e2ac87 0 U+2B07 beside 2B08-2B1A
@@ -1848,13 +1870,14 @@
 61e380a0 7 U+3020 first or last of 3008-3020
 61e38087 0 U+3007 beside 3008-3020
 61e380a1 0 U+3021 beside 3008-3020
-61e380b0 7 U+3030 first or last of 3030-303B
-61e380bb 7 U+303B first or last of 3030-303B
-61e380af 0 U+302F beside 3030-303B
-61e380bc 0 U+303C beside 3030-303B
-61e380bd 7 U+303D first or last of 303D-303F
-61e380bf 7 U+303F first or last of 303D-303F
-61e38180 0 U+3040 beside 303D-303F
+61e380b1 7 U+3031 first or last of 3031-303B
+61e380bb 7 U+303B first or last of 3031-303B
+61e380b0 0 U+3030 beside 3031-303B
+61e380bc 0 U+303C beside 3031-303B
+61e380be 7 U+303E first or last of 303E-303F
+61e380bf 7 U+303F first or last of 303E-303F
+61e380bd 0 U+303D beside 303E-303F
+61e38180 0 U+3040 beside 303E-303F
 61e3829b 7 U+309B first or last of 309B-309C
 61e3829c 7 U+309C first or last of 309B-309C
 61e3829a 0 U+309A beside 309B-309C
@@ -1887,10 +1910,15 @@
 61e388a0 7 U+3220 first or last of 3220-3247
 61e38987 7 U+3247 first or last of 3220-3247
 61e38988 0 U+3248 beside 3220-3247
-61e38990 7 U+3250 first or last of 3250-33FF
-61e38fbf 7 U+33FF first or last of 3250-33FF
-61e3898f 0 U+324F beside 3250-33FF
-61e39080 0 U+3400 beside 3250-33FF
+61e38990 7 U+3250 first or last of 3250-3296
+61e38a96 7 U+3296 first or last of 3250-3296
+61e3898f 0 U+324F beside 3250-3296
+61e38a97 0 U+3297 beside 3250-3296
+61e38a98 7 U+3298 first or last of 3298-3298
+61e38a99 0 U+3299 beside 3298-3298
+61e38a9a 7 U+329A first or last of 329A-33FF
+61e38fbf 7 U+33FF first or last of 329A-33FF
+61e39080 0 U+3400 beside 329A-33FF
 61e4b780 7 U+4DC0 first or last of 4DC0-4DFF
 61e4b7bf 7 U+4DFF first or last of 4DC0-4DFF
 61e4b6bf 0 U+4DBF beside 4DC0-4DFF
@@ -3054,22 +3082,26 @@
 61f09f86ae 7 U+1F1AE first or last of 1F19B-1F1AE
 61f09f869a 0 U+1F19A beside 1F19B-1F1AE
 61f09f86af 0 U+1F1AF beside 1F19B-1F1AE
-61f09f8880 7 U+1F200 first or last of 1F200-1F202
-61f09f8882 7 U+1F202 first or last of 1F200-1F202
-61f09f87bf 0 U+1F1FF beside 1F200-1F202
-61f09f8883 0 U+1F203 beside 1F200-1F202
-61f09f8890 7 U+1F210 first or last of 1F210-1F23B
-61f09f88bb 7 U+1F23B first or last of 1F210-1F23B
-61f09f888f 0 U+1F20F beside 1F210-1F23B
-61f09f88bc 0 U+1F23C beside 1F210-1F23B
+61f09f8880 7 U+1F200 first or last of 1F200-1F200
+61f09f87bf 0 U+1F1FF beside 1F200-1F200
+61f09f8881 0 U+1F201 beside 1F200-1F200
+61f09f8890 7 U+1F210 first or last of 1F210-1F219
+61f09f8899 7 U+1F219 first or last of 1F210-1F219
+61f09f888f 0 U+1F20F beside 1F210-1F219
+61f09f889a 0 U+1F21A beside 1F210-1F219
+61f09f889b 7 U+1F21B first or last of 1F21B-1F22E
+61f09f88ae 7 U+1F22E first or last of 1F21B-1F22E
+61f09f88af 0 U+1F22F beside 1F21B-1F22E
+61f09f88b0 7 U+1F230 first or last of 1F230-1F231
+61f09f88b1 7 U+1F231 first or last of 1F230-1F231
+61f09f88b2 0 U+1F232 beside 1F230-1F231
+61f09f88bb 7 U+1F23B first or last of 1F23B-1F23B
+61f09f88ba 0 U+1F23A beside 1F23B-1F23B
+61f09f88bc 0 U+1F23C beside 1F23B-1F23B
 61f09f8980 7 U+1F240 first or last of 1F240-1F248
 61f09f8988 7 U+1F248 first or last of 1F240-1F248
 61f09f88bf 0 U+1F23F beside 1F240-1F248
 61f09f8989 0 U+1F249 beside 1F240-1F248
-61f09f8990 7 U+1F250 first or last of 1F250-1F251
-61f09f8991 7 U+1F251 first or last of 1F250-1F251
-61f09f898f 0 U+1F24F beside 1F250-1F251
-61f09f8992 0 U+1F252 beside 1F250-1F251
 61f09f89a0 7 U+1F260 first or last of 1F260-1F265
 61f09f89a5 7 U+1F265 first or last of 1F260-1F265
 61f09f899f 0 U+1F25F beside 1F260-1F265
@@ -3419,8 +3451,6 @@ d0bccabcd18fd181d0be 0 folded: Ukrainian, U+02BC
 6861776169cabb69 0 folded: Hawaiian, okina U+02BB
 d983d8aad8a7d8a8 0 folded: Arabic
 d983d8aad980d980d980d8a7d8a8 7 folded: Arabic with tatweel U+0640 (U+0640)
-d985db8cd8aed988d8a7d987d985 0 folded: Persian with ZWNJ (the fold removes it)
-d985db8ce2808cd8aed988d8a7d987d985 7 typed: Persian with ZWNJ (the fold removes it) (U+200C)
 e0a4a1e0a589e0a5b0 7 folded: Devanagari abbreviation sign U+0970 (U+0970)
 d9a4d9a5 0 folded: Arabic-Indic digits
 d9a4dbb5 0 folded: mixed Arabic-Indic and extended Arabic-Indic digits
@@ -3432,19 +3462,13 @@ e29da4 0 folded: emoji with VS16 (the fold removes it)
 e29da4efb88f 7 typed: emoji with VS16 (the fold removes it) (U+FE0F)
 f09f918df09f8fbd 0 folded: emoji with a skin tone
 f09f87baf09f87b8 0 folded: flag (regional indicators)
-f09f91a8f09f91a9f09f91a7 0 folded: ZWJ sequence (the fold removes the joiners)
-f09f91a8e2808df09f91a9e2808df09f91a7 7 typed: ZWJ sequence (the fold removes the joiners) (U+200D)
 31e283a3 0 folded: keycap
 31efb88fe283a3 7 typed: keycap (U+FE0F)
 c2a9 0 folded: copyright sign
-746d 0 folded: trade mark (folds to tm)
-e284a2 7 typed: trade mark (folds to tm) (U+2122)
-e380b0 7 folded: wavy dash U+3030 (emoji, Pd) (U+3030)
-e28694 7 folded: left right arrow U+2194 (emoji, Sm) (U+2194)
+e284a2 0 folded: trade mark (an emoji: the fold keeps it)
+e380b0 0 folded: wavy dash U+3030 (emoji, Pd)
+e28694 0 folded: left right arrow U+2194 (emoji, Sm)
 f09f8fb4 0 folded: black flag
-f09f8fb4f3a081a7f3a081a2f3a081b3f3a081a3f3a081b4f3a081bf 7 typed: Scotland flag (tag characters: refused) (U+E0067)
-f09f8fb4f3a081a7f3a081a2f3a081a5f3a081aef3a081a7f3a081bf 7 typed: England flag (tag characters: refused) (U+E0067)
-f09f8fb4f3a081a7f3a081a2f3a081b7f3a081acf3a081b3f3a081bf 7 typed: Wales flag (tag characters: refused) (U+E0067)
 6ee28b8568 0 folded: Occitan interior dot U+22C5 (Sm)
 73c2b76369c3a0766f 0 folded: Venetian, U+00B7 between s and c
 63e299af 7 folded: music sharp U+266F (So) (U+266F)

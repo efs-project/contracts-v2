@@ -27,7 +27,7 @@ contract TopicNfcVectorsTest is Test {
     }
 
     function test_the_file_is_the_generators() public view {
-        assertEq(nfc.length, 17676);
+        assertEq(nfc.length, 17698);
         assertEq(notNfc.length, 16115);
     }
 

@@ -46,7 +46,7 @@ import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
-import { FOLD_DATA, NFC_VECTORS, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
+import { EMOJI_VECTORS, FOLD_DATA, NFC_VECTORS, emojiVectorsDocument, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
 import { GAS_MODEL_SCHEMA, firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
 import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
 import { SAME_CODE_UNITS, canonical, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
@@ -58,7 +58,7 @@ const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "p
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/emoji.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -323,7 +323,7 @@ emit("test/vectors/numbers.json", toJSON(numberVectors()));
 emit("test/vectors/topics.json", toJSON(topicVectors(plan)));
 // ---- test/vectors/nfc.json: words that are and are not their own NFC (the word rule's code 14) -------------------
 // The generator's file (tools/unicode-tables.mjs), copied byte for byte so the vector directory holds everything a
-// client checks itself against. At Unicode 18.0.0: 33,791 words, which are the 30,763 distinct strings of Unicode's
+// client checks itself against. At Unicode 18.0.0: 33,813 words, which are the 30,785 distinct strings of Unicode's
 // conformance file (NormalizationTest.txt) that pass the word rule, 58 named cases (30 of them also conformance
 // strings) and 3,000 seeded random words. Each answer is Unicode's: the conformance file's own columns, or a
 // textbook NFC that passes every row of that file. None is the chain's check, which the generator holds to them
@@ -334,6 +334,11 @@ emit(NFC_VECTORS.to, nfcVectorsDocument(root));
 // space, the refused sets of the word and text rules, the 93 code points left to a writer's SDK, the unassigned ranges).
 // Not vectors: data. It sits here so that it is a release document under the digest, at a path a client can vendor.
 emit(FOLD_DATA.to, foldDataDocument(root));
+// ---- test/vectors/emoji.json: joiners, flags and emoji in a word (docs/design/emoji-ids.md) ------------------------
+// The generator's emoji-vectors.json, byte for byte: stored words the chain admits, refuses with code 15 (a joiner or
+// a flag's tag character out of context) or with code 7, and [typed, folded] pairs of the word fold, from every
+// sequence of Unicode's three emoji files, named cases and a seeded random search.
+emit(EMOJI_VECTORS.to, emojiVectorsDocument(root));
 // ---- test/vectors/names.json: the files-name/3 grammar's verdicts, roles and record ids -----------------------------
 emit("test/vectors/names.json", toJSON(nameVectors(plan)));
 

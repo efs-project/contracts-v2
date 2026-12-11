@@ -5,17 +5,22 @@
 // reached from UCD files instead of ICU; where the README is not explicit this follows `analyze.py` beside it, and
 // tools/unicode/README.md lists each such place.
 import {
-  GC, GC_NAMES, SIZE, binaryProperty, codePointList, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile,
-  parseUnicodeData,
+  GC, GC_NAMES, SIZE, binaryProperty, codePointList, enumProperty, mappingProperty, parseEmojiSequences, parseEmojiTest,
+  parseNormalizationTest, parsePropertyFile, parseUnicodeData, valueProperty,
 } from "./ucd.mjs";
-import { hex4, inRanges, rangesOf, scalars, tableText, utf8Hex, valueRuns } from "./ranges.mjs";
+import { hex4, inRanges, mulberry32, rangesOf, scalars, tableText, utf8Hex, valueRuns } from "./ranges.mjs";
 import { keccak256 } from "../keccak.mjs";
+import { emojiFacts, emojiVectors } from "./emoji.mjs";
 import { makeChainNfc } from "./nfc-chain.mjs";
 import { makeReferenceNfc } from "./nfc-reference.mjs";
+import { makeChainWord, needsContext } from "./word-chain.mjs";
+import { makeWordFold } from "./word-fold.mjs";
 
 export const UNICODE = "18.0.0";
 
-/** The UCD files the generator reads, as published under https://www.unicode.org/Public/18.0.0/ucd/. */
+/** The Unicode files the generator reads. The first eight are published under
+ *  https://www.unicode.org/Public/18.0.0/ucd/ at the same relative paths; the last three (UTS #51's sequence files)
+ *  under https://www.unicode.org/Public/18.0.0/emoji/ (`EMOJI_DIR_FILES`). */
 export const UCD_FILES = [
   "UnicodeData.txt",
   "DerivedCoreProperties.txt",
@@ -24,7 +29,19 @@ export const UCD_FILES = [
   "CompositionExclusions.txt",
   "emoji/emoji-data.txt",
   "NormalizationTest.txt",
+  "extracted/DerivedJoiningType.txt",
+  "emoji/emoji-sequences.txt",
+  "emoji/emoji-zwj-sequences.txt",
+  "emoji/emoji-test.txt",
 ];
+/** The files of UCD_FILES that Unicode publishes beside the `ucd/` directory, not inside it. */
+export const EMOJI_DIR_FILES = ["emoji/emoji-sequences.txt", "emoji/emoji-zwj-sequences.txt", "emoji/emoji-test.txt"];
+/** Joining_Type as the generator holds it: the index of a value here plus one, 0 for a code point the file does
+ *  not list (Non_Joining). The context table holds D, L, R and T under these numbers. */
+export const JOINING_TYPES = ["D", "L", "R", "T", "C"];
+/** The type_field values of emoji-sequences.txt and of emoji-zwj-sequences.txt. */
+export const SEQUENCE_TYPES = ["Basic_Emoji", "Emoji_Keycap_Sequence", "RGI_Emoji_Flag_Sequence", "RGI_Emoji_Tag_Sequence", "RGI_Emoji_Modifier_Sequence"];
+export const ZWJ_SEQUENCE_TYPES = ["RGI_Emoji_ZWJ_Sequence"];
 /** The SDK's inputs, copied byte for byte (tools/unicode/SDK-INPUTS.json says from where). */
 export const SDK_FILES = ["left-to-sdk.json", "vectors.json"];
 
@@ -122,7 +139,12 @@ export function load(texts) {
     noncharacter: binaryProperty(props, "Noncharacter_Code_Point"),
     regionalIndicator: binaryProperty(props, "Regional_Indicator"),
     extPict: binaryProperty(emoji, "Extended_Pictographic"),
+    emoji: binaryProperty(emoji, "Emoji"),
     emojiModifier: binaryProperty(emoji, "Emoji_Modifier"),
+    joiningType: valueProperty(parsePropertyFile(texts["extracted/DerivedJoiningType.txt"], "extracted/DerivedJoiningType.txt"), JOINING_TYPES, "Non_Joining"),
+    sequences: parseEmojiSequences(texts["emoji/emoji-sequences.txt"], "emoji/emoji-sequences.txt", SEQUENCE_TYPES),
+    zwjSequences: parseEmojiSequences(texts["emoji/emoji-zwj-sequences.txt"], "emoji/emoji-zwj-sequences.txt", ZWJ_SEQUENCE_TYPES),
+    emojiTest: parseEmojiTest(texts["emoji/emoji-test.txt"]),
     nfkcCf: mappingProperty(norm, "NFKC_CF"),
     fce: binaryAny(norm, ["Full_Composition_Exclusion", "Comp_Ex"]),
     nfcQc: enumProperty(norm, "NFC_QC", "Yes"),
@@ -152,8 +174,26 @@ const changesFold = (d, c) => {
   return f !== undefined && !(f.length === 1 && f[0] === c);
 };
 
-/** The mask of RULE bits that refuse `c` (c >= U+0080). */
-export function rulesOf(d, c) {
+/** An emoji of a word (docs/design/emoji-ids.md section 3, exception 1): a scalar above U+007F with Emoji=Yes in the
+ *  pinned emoji-data.txt. Rules 5 and 6 do not refuse it, and the fold maps it to itself. The rule is the property,
+ *  not a list. (ASCII has Emoji=Yes scalars too, the digits, `#` and `*`: they are the byte rule's.) */
+export const isWordEmoji = (d, c) => c > 0x7f && d.emoji[c] === 1;
+
+/** The kept emoji at Unicode 18.0.0: the 31 scalars the rule above admits and the SDK's definition of 2026-11-26
+ *  refused, by rule 6 (NFKC_CF would change it: the first 22, two of which rule 5 refused as well) or by rule 5
+ *  alone (general category Sm, Pd or Po: the last nine, listed apart below). Not the rule: a tripwire. The generator
+ *  derives the set from the data and stops when it is not this one, so a change of data is seen. A fixture smaller
+ *  than Unicode (one that does not assign all 31) passes when its set holds nothing but scalars of this list. */
+export const EMOJI_KEPT_BY_CATEGORY_18 = [0x2194, 0x25fb, 0x25fc, 0x25fd, 0x25fe, 0x2934, 0x2935, 0x3030, 0x303d];
+export const EMOJI_KEPT_18 = [
+  0x203c, 0x2049, 0x2122, 0x2139, 0x24c2, 0x3297, 0x3299, 0x1f201, 0x1f202, 0x1f21a, 0x1f22f, ...range(0x1f232, 0x1f23a),
+  0x1f250, 0x1f251, ...EMOJI_KEPT_BY_CATEGORY_18,
+].sort((a, b) => a - b);
+
+/** The mask of RULE bits that refuse `c` (c >= U+0080). `opts.sdk` gives the SDK's definition as agreed on
+ *  2026-11-26, in which rules 5 and 6 refuse an emoji as they refuse any scalar: the generator computes that table only to show it still reproduces the SDK's
+ *  files byte for byte. */
+export function rulesOf(d, c, opts = {}) {
   let m = 0;
   const g = d.gc[c];
   if (isNoncharacter(c)) m |= RULE.NONCHAR;
@@ -164,8 +204,9 @@ export function rulesOf(d, c) {
     if (g === GC.Cc || g === GC.Co || g === GC.Cs || BIDI.has(c) || INVISIBLE.has(c) || TAGS.has(c)) m |= RULE.NEVER;
     if (COSMETIC.has(c)) m |= RULE.COSMETIC;
     const first = GC_NAMES[g][0];
-    if (first !== "L" && first !== "M" && first !== "N" && !isEmoji(d, c) && !d.leftToSdk.has(c)) m |= RULE.CLASS;
-    if (changesFold(d, c)) m |= RULE.FOLD;
+    const kept = !opts.sdk && isWordEmoji(d, c);
+    if (first !== "L" && first !== "M" && first !== "N" && !isEmoji(d, c) && !d.leftToSdk.has(c) && !kept) m |= RULE.CLASS;
+    if (changesFold(d, c) && !kept) m |= RULE.FOLD;
   }
   return m;
 }
@@ -357,11 +398,14 @@ export function whitespaceStep(s) {
   return out.join("");
 }
 
-/** The SDK's table-vectors.txt for `table` (analyze.py section 6). */
-export function tableVectors(table, refuses, left, curated) {
+/** The SDK's table-vectors.txt for `table` (analyze.py section 6). With `opts.context`, a word holding a scalar
+ *  the context rule is asked about before the table (U+200D, U+200C, a flag's tag characters) is left out: the table
+ *  alone does not say what the chain does with it, and emoji-vectors.json does. */
+export function tableVectors(table, refuses, left, curated, opts = {}) {
   const lines = [];
   const seen = new Set();
   const add = (cps, code, why) => {
+    if (opts.context && cps.some(needsContext)) return;
     const h = utf8Hex(cps);
     if (seen.has(h)) return;
     seen.add(h);
@@ -388,7 +432,51 @@ export function tableVectors(table, refuses, left, curated) {
       add(cps, bad !== undefined ? 7 : 0, `${form}: ${v.note}` + (bad !== undefined ? ` (U+${hex4(bad)})` : ""));
     }
   }
-  return "# <word as UTF-8 hex> <expected: 7 a scalar of chain-table.txt, 0 none of it> <why>\n" + lines.join("");
+  const head = opts.context
+    ? "# <word as UTF-8 hex> <expected: 7 a scalar of chain-table.txt, 0 none of it> <why>; no word here holds U+200D, U+200C or a flag's tag character (emoji-vectors.json)\n"
+    : "# <word as UTF-8 hex> <expected: 7 a scalar of chain-table.txt, 0 none of it> <why>\n";
+  return head + lines.join("");
+}
+
+/** The curated vectors of the SDK's vectors.json whose fold the rule of docs/design/emoji-ids.md changes. The file
+ *  is a byte-for-byte copy and is not edited: `typed` names the vector (its scalars), `was` is the fold the file
+ *  states (ICU's NFKC_Casefold), `now` the fold of section 3. `curatedNow` applies the list and stops unless it is
+ *  exactly the set of curated vectors the new fold changes. */
+export const CURATED_OVERRIDES = [
+  { typed: [0x645, 0x6cc, 0x200c, 0x62e, 0x648, 0x627, 0x647, 0x645], was: [0x645, 0x6cc, 0x62e, 0x648, 0x627, 0x647, 0x645], now: [0x645, 0x6cc, 0x200c, 0x62e, 0x648, 0x627, 0x647, 0x645], note: "Persian with ZWNJ (the fold keeps it: it stands between two joining letters)" },
+  { typed: [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467], was: [0x1f468, 0x1f469, 0x1f467], now: [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467], note: "ZWJ sequence (the fold keeps the joiners: each stands between two pictographs)" },
+  { typed: [0x2122], was: [0x74, 0x6d], now: [0x2122], note: "trade mark (an emoji: the fold keeps it)" },
+  { typed: [0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f], was: [0x1f3f4], now: [0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f], note: "Scotland flag (the fold keeps a flag's tag characters)" },
+  { typed: [0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f], was: [0x1f3f4], now: [0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f], note: "England flag (the fold keeps a flag's tag characters)" },
+  { typed: [0x1f3f4, 0xe0067, 0xe0062, 0xe0077, 0xe006c, 0xe0073, 0xe007f], was: [0x1f3f4], now: [0x1f3f4, 0xe0067, 0xe0062, 0xe0077, 0xe006c, 0xe0073, 0xe007f], note: "Wales flag (the fold keeps a flag's tag characters)" },
+];
+
+/** The curated vectors with the fold of today: each vector's `folded` is the reference fold of its typed word
+ *  (white-space step, fold, white-space step). A vector whose fold differs from the file's must be in `overrides`
+ *  with exactly the old and the new fold, and an override must name a vector whose fold did change. A typed word the
+ *  fold refuses before mapping (a tag character outside a flag, a bidi control, an invisible character) keeps the
+ *  file's fold: the file states what ICU's fold strips, and the rule there has not changed. Returns
+ *  { curated, applied }. */
+export function curatedNow(curated, F, overrides = CURATED_OVERRIDES) {
+  const text = (cps) => String.fromCodePoint(...cps);
+  const byTyped = new Map(overrides.map((o) => [text(o.typed), o]));
+  check(byTyped.size === overrides.length, "CURATED_OVERRIDES names a typed word twice");
+  const applied = [];
+  const out = curated.map((v) => {
+    const o = byTyped.get(v.typed);
+    const r = F.fold(scalars(whitespaceStep(v.typed)));
+    const now = r.ok || r.rule === "refused-character" ? whitespaceStep(text(r.word)) : v.folded;
+    if (o === undefined) {
+      check(now === v.folded, `the fold of the curated vector ${JSON.stringify(v.note)} is now ${scalars(now).map(U).join(" ")}, the file states ${scalars(v.folded).map(U).join(" ")}, and CURATED_OVERRIDES does not list it`);
+      return v;
+    }
+    check(text(o.was) === v.folded, `CURATED_OVERRIDES states another old fold than vectors.json for ${JSON.stringify(v.note)}`);
+    check(text(o.now) === now, `CURATED_OVERRIDES states another new fold than the reference for ${JSON.stringify(v.note)}: ${scalars(now).map(U).join(" ")}`);
+    check(now !== v.folded, `CURATED_OVERRIDES lists ${JSON.stringify(v.note)}, whose fold did not change`);
+    applied.push({ typed: o.typed, was: o.was, now: o.now, note: v.note, newNote: o.note });
+    return { typed: v.typed, folded: now, note: o.note };
+  });
+  return { curated: out, applied };
 }
 
 /** The name of a code point for a comment: its UnicodeData name, its range's name, or what it is. */
@@ -565,6 +653,121 @@ export function topicTablesSol(d, word, text, wordJ, textJ) {
   ].join("\n");
 }
 
+/** The two context tables of docs/design/emoji-ids.md section 4 and the complete Solidity source
+ *  `TopicContextTables.sol` (copied unchanged into src/profiles/). PICTOGRAPH: `pictographRanges` [lo, hi], six
+ *  bytes a row. JOINING: `joiningRows` [lo, hi, class], class 1 D, 2 L, 3 R, 4 T, seven bytes a row. Both sorted
+ *  and disjoint, adjacent ranges (of one class) merged. `code` is the context table contract's code: a zero byte
+ *  (STOP), then PICTOGRAPH, then JOINING. */
+export function contextTables(d, pictographRanges, joiningRows) {
+  const MAX = 120;
+  const pb = Buffer.alloc(pictographRanges.length * 6);
+  pictographRanges.forEach(([lo, hi], i) => {
+    pb.writeUIntBE(lo, i * 6, 3);
+    pb.writeUIntBE(hi, i * 6 + 3, 3);
+  });
+  const jb = Buffer.alloc(joiningRows.length * 7);
+  joiningRows.forEach(([lo, hi, k], i) => {
+    check(k >= 1 && k <= 4, `JOINING row ${U(lo)}..${U(hi)} has class ${k}`);
+    jb.writeUIntBE(lo, i * 7, 3);
+    jb.writeUIntBE(hi, i * 7 + 3, 3);
+    jb.writeUInt8(k, i * 7 + 6);
+  });
+  const sorted = (rows) => rows.every(([lo, hi], i) => hi >= lo && (i === 0 || lo > rows[i - 1][1]));
+  check(sorted(pictographRanges) && sorted(joiningRows), "a context table is not sorted and disjoint");
+  joiningRows.forEach(([lo, , k], i) => check(i === 0 || lo > joiningRows[i - 1][1] + 1 || joiningRows[i - 1][2] !== k, `JOINING rows at ${U(lo)} are adjacent, of one class, and not merged`));
+  const code = Buffer.concat([Buffer.from([0]), pb, jb]);
+  const json = { pictograph: packedJson(pb, pictographRanges.length), joining: packedJson(jb, joiningRows.length), code: { bytes: code.length, keccak256: keccak256(code) } };
+  const hx = (v, n) => v.toString(16).padStart(n * 2, "0");
+  const names = (lo, hi) => (lo === hi ? nameOf(d, lo) : `${nameOf(d, lo)} .. ${nameOf(d, hi)}`);
+  const constant = (name, entries) => entries.map(([h, comment], i) => {
+    const head = i === 0 ? `    bytes internal constant ${name} = hex"${h}"` : `        hex"${h}"`;
+    return solLine(head + (i === entries.length - 1 ? ";" : ""), comment);
+  });
+  const pict = pictographRanges.map(([lo, hi]) => [hx(lo, 3) + hx(hi, 3), `U+${hex4(lo)}..U+${hex4(hi)} ${names(lo, hi)}`]);
+  const join = joiningRows.map(([lo, hi, k]) => [hx(lo, 3) + hx(hi, 3) + hx(k, 1), `U+${hex4(lo)}..U+${hex4(hi)} ${JOINING_TYPES[k - 1]}; ${names(lo, hi)}`]);
+  const doc = [
+    "/// @title TopicContextTables: where a joiner is admitted in a word (`topic-word/1`)",
+    `/// @notice GENERATED by tools/unicode-tables.mjs from Unicode ${UNICODE} (tools/unicode/${UNICODE}/SOURCES.json:`,
+    "///         emoji/emoji-data.txt and extracted/DerivedJoiningType.txt). Do not edit; regenerate, and",
+    "///         `node tools/unicode-tables.mjs --check` compares this file with the generator's output. The rule that",
+    "///         reads them is docs/design/emoji-ids.md; its JS twin is tools/unicode/word-chain.mjs.",
+    "///         PICTOGRAPH: the scalars with Extended_Pictographic, sorted, disjoint rows of six bytes",
+    `///         lo (3) | hi (3), adjacent ranges merged: ${json.pictograph.count} rows, ${json.pictograph.bytes} bytes, at most ${json.pictograph.probes} probes, keccak256`,
+    `///         ${json.pictograph.keccak256}.`,
+    "///         JOINING: Joining_Type, sorted, disjoint rows of seven bytes lo (3) | hi (3) | class (1), where class",
+    "///         is 1 Dual_Joining (D), 2 Left_Joining (L), 3 Right_Joining (R), 4 Transparent (T); adjacent ranges of",
+    `///         one class merged; a scalar in no row is none of them (U or C): ${json.joining.count} rows, ${json.joining.bytes} bytes, at most`,
+    `///         ${json.joining.probes} probes, keccak256 ${json.joining.keccak256}.`,
+    `///         The table contract's code is 0x00 | PICTOGRAPH | JOINING (${json.code.bytes} bytes), keccak256`,
+    `///         ${json.code.keccak256}.`,
+  ];
+  for (const l of doc) if (l.length > MAX || /[^\x20-\x7e]/.test(l)) throw new Error(`TopicContextTables.sol doc line: ${l}`);
+  const sol = [
+    "// SPDX-License-Identifier: MIT",
+    "pragma solidity 0.8.37;",
+    "",
+    ...doc,
+    "library TopicContextTables {",
+    `    uint256 internal constant PICTOGRAPH_BYTES = ${json.pictograph.bytes};`,
+    `    uint256 internal constant JOINING_BYTES = ${json.joining.bytes};`,
+    "",
+    ...constant("PICTOGRAPH", pict),
+    "",
+    ...constant("JOINING", join),
+    "}",
+    "",
+  ].join("\n");
+  return { json, sol };
+}
+
+/** What the context rule and the fold rely on, checked against the data; throws on the first that fails.
+ *  `chain` is the twin over the packed tables, `F` the reference fold over fold.json. */
+export function contextChecks(d, { word, chain, F, emojiKept }) {
+  const ZWNJ = 0x200c, ZWJ = 0x200d, BLACK_FLAG = 0x1f3f4;
+  // a virama is read from the NFC table: every scalar of class 9 is admitted and has a PROPS row of class 9
+  for (let c = 0; c < SIZE; c++) {
+    if (d.ccc[c] !== 9) continue;
+    check(c >= 0x80 && !word(c), `the virama ${U(c)} is refused by the word table`);
+    check(chain.cccOf(c) === 9, `the virama ${U(c)} does not read as class 9 from NfcTables.PROPS`);
+    check(F.cccOf(c) === 9, `the virama ${U(c)} does not read as class 9 from fold.json`);
+  }
+  // the scalars the context rule is asked about before the table: still rows of the word table, no NFC properties,
+  // and no joining class for the two joiners
+  for (let c = 0; c < SIZE; c++) {
+    if (!needsContext(c)) continue;
+    check(word(c), `${U(c)} is asked of the context rule and is not a row of the word table`);
+    const [cc, tr, fl] = chain.nfc.propsOf(c);
+    check(cc === 0 && tr === 0 && fl === 0, `${U(c)} has a row in NfcTables.PROPS`);
+    check(d.ccc[c] === 0 && !d.decomposition.has(c), `${U(c)} has a combining class or a decomposition`);
+  }
+  for (const c of [ZWNJ, ZWJ]) {
+    check(chain.joiningOf(c) === 0, `${U(c)} is in a JOINING row`);
+    check(d.joiningType[c] === 0 || d.joiningType[c] === 5, `${U(c)} has Joining_Type ${JOINING_TYPES[d.joiningType[c] - 1]}`);
+  }
+  for (let c = 0x1f3fb; c <= 0x1f3ff; c++) check(!chain.isPictograph(c) && !F.isPictograph(c), `the skin tone ${U(c)} is in PICTOGRAPH`);
+  for (let c = 0; c < SIZE; c++) if (d.regionalIndicator[c]) check(!chain.isPictograph(c), `the regional indicator ${U(c)} is in PICTOGRAPH`);
+  check(chain.isPictograph(BLACK_FLAG) && F.isPictograph(BLACK_FLAG), "U+1F3F4 is not in PICTOGRAPH");
+  check(BLACK_FLAG < 0x80 || !word(BLACK_FLAG), "the word table refuses U+1F3F4");
+  // the two readings of each table agree on every scalar
+  for (let c = 0; c < SIZE; c++) {
+    check(chain.isPictograph(c) === (d.extPict[c] === 1) && F.isPictograph(c) === (d.extPict[c] === 1), `PICTOGRAPH differs from Extended_Pictographic at ${U(c)}`);
+    const k = d.joiningType[c] >= 1 && d.joiningType[c] <= 4 ? d.joiningType[c] : 0;
+    check(chain.joiningOf(c) === k && F.joinClass(c) === (k ? JOINING_TYPES[k - 1] : "x"), `JOINING differs from Joining_Type at ${U(c)}`);
+  }
+  // the fold: no mapping makes a joiner, a tag character or the black flag; every tag character is one the mapping
+  // removes (so the fold refuses it outside a flag instead of leaving it for the table); the kept emoji map to
+  // themselves
+  for (const [c, m] of d.nfkcCf) {
+    for (const x of m) check(x !== ZWNJ && x !== ZWJ && x !== BLACK_FLAG && !TAGS.has(x), `NFKC_CF maps ${U(c)} to ${U(x)}`);
+  }
+  for (const c of TAGS) check((d.nfkcCf.get(c) ?? [c]).length === 0, `NFKC_CF does not remove the tag character ${U(c)}`);
+  for (const c of emojiKept) {
+    const r = F.fold([c]);
+    check(r.ok && r.word.length === 1 && r.word[0] === c, `the fold changes the kept emoji ${U(c)}`);
+    check(chain.wordRefusal(Buffer.from(String.fromCodePoint(c), "utf8")) === 0, `the chain refuses the kept emoji ${U(c)}`);
+  }
+}
+
 /** Stable JSON: top-level keys in the given order, each array of rows one row per line. */
 export function stableJson(obj) {
   const keys = Object.keys(obj);
@@ -582,9 +785,49 @@ export function stableJson(obj) {
 export function generate(d, sources) {
   checkDefinition(d);
   const masks = new Uint8Array(SIZE);
-  for (let c = 0x80; c < SIZE; c++) masks[c] = rulesOf(d, c);
+  const sdkMasks = new Uint8Array(SIZE);
+  for (let c = 0x80; c < SIZE; c++) {
+    masks[c] = rulesOf(d, c);
+    sdkMasks[c] = rulesOf(d, c, { sdk: true });
+  }
   const NO_FOLD = RULE.NONCHAR | RULE.IGNORABLE | RULE.NEVER | RULE.COSMETIC | RULE.CLASS;
+  // every emoji above U+007F is a word character: none is left in the table by a rule that the emoji exception
+  // does not lift (a noncharacter, a default-ignorable, rule 3 or rule 4). The kept emoji are the ones the SDK's
+  // definition refused: exactly the scalars on which the two definitions differ
+  const ruleNames = (m) => Object.entries(RULE).filter(([, bit]) => (m & bit) !== 0).map(([name]) => name).join(", ");
+  const emojiKept = [];
+  for (let c = 0x80; c < SIZE; c++) {
+    if (isWordEmoji(d, c)) {
+      check(masks[c] === 0, `${U(c)} has Emoji=Yes and the word table still refuses it, by a rule the emoji exception does not lift (${ruleNames(masks[c])}): every emoji is to be a word character (docs/design/emoji-ids.md section 3)`);
+      if (sdkMasks[c] !== 0) {
+        check((sdkMasks[c] & ~(RULE.CLASS | RULE.FOLD)) === 0, `${U(c)} has Emoji=Yes and the SDK's definition refuses it by another rule than 5 or 6 (${ruleNames(sdkMasks[c])})`);
+        emojiKept.push(c);
+      }
+    }
+    check((sdkMasks[c] !== 0 && masks[c] === 0) === emojiKept.includes(c), `${U(c)}: the word table and the SDK's definition differ on it, and it is not a kept emoji (or it is one and they agree)`);
+    check(masks[c] === 0 || sdkMasks[c] !== 0, `${U(c)}: refused now, admitted by the SDK's definition`);
+  }
+  // the tripwire: at this pin the kept emoji are the 31 of EMOJI_KEPT_18
+  for (const c of emojiKept) check(EMOJI_KEPT_18.includes(c), `the kept emoji ${U(c)} is not one of the ${EMOJI_KEPT_18.length} of Unicode ${UNICODE} (EMOJI_KEPT_18): the data changed, or the rule did`);
+  if (EMOJI_KEPT_18.every((c) => d.gc[c] !== GC.Cn)) {
+    for (const c of EMOJI_KEPT_18) check(emojiKept.includes(c), `${U(c)} is one of the ${EMOJI_KEPT_18.length} kept emoji of Unicode ${UNICODE} (EMOJI_KEPT_18) and the data does not make it one: the data changed, or the rule did`);
+  }
+  {
+    // each kept emoji is its own NFC in every word: it has no canonical decomposition and no combining class, and
+    // where it is half of a composition the other half is a scalar no word holds (U+2194 with the overlay U+0338)
+    const pairs = compositions(d);
+    for (const c of emojiKept) {
+      const dec = d.decomposition.get(c);
+      check(!(dec && dec.tag === null) && d.ccc[c] === 0, `the kept emoji ${U(c)} is not its own NFC`);
+      for (const [first, second, composite] of pairs) {
+        check(composite !== c, `the kept emoji ${U(c)} is a composite`);
+        if (first === c) check(masks[second] !== 0, `the kept emoji ${U(c)} composes with ${U(second)}, which a word admits`);
+        if (second === c) check(masks[first] !== 0, `the kept emoji ${U(c)} composes after ${U(first)}, which a word admits`);
+      }
+    }
+  }
   const word = (c) => masks[c] !== 0;
+  const sdkWord = (c) => sdkMasks[c] !== 0;
   const withoutFold = (c) => (masks[c] & NO_FOLD) !== 0;
   const refuseUnassigned = (c) => masks[c] !== 0 || d.gc[c] === GC.Cn;
   const text = (c) => textRefuses(c);
@@ -608,8 +851,20 @@ export function generate(d, sources) {
   }
   const wordT = rangeTable(d, wordRows, "REFUSED_WORD", "the word table, rules 1-6, unassigned code points admitted (option (i), the working default)");
   const textT = rangeTable(d, textTable, "REFUSED_TEXT", "the text rule's refused set: the C1 controls, U+2028, U+2029 and the noncharacters");
+  const keptBy = (c) => ((sdkMasks[c] & RULE.FOLD) !== 0 ? ((sdkMasks[c] & RULE.CLASS) !== 0 ? "rules 5 and 6" : "rule 6") : `rule 5, ${GC_NAMES[d.gc[c]]}`);
   const left = [...d.leftToSdk.keys()].sort((a, b) => a - b);
-  const vectors = tableVectors(table, word, left, d.curated);
+  // the SDK's definition (2026-11-26), computed to compare with the SDK's files and not emitted
+  const sdk = {
+    table: rangesOf(sdkWord),
+    tableWithoutFold: rangesOf((c) => (sdkMasks[c] & NO_FOLD) !== 0),
+    tableRefuseUnassigned: rangesOf((c) => sdkMasks[c] !== 0 || d.gc[c] === GC.Cn),
+  };
+  sdk.vectors = tableVectors(sdk.table, sdkWord, left, d.curated);
+
+  // the context tables (docs/design/emoji-ids.md section 4)
+  const pictographRanges = rangesOf((c) => d.extPict[c] === 1, 0, 0x10ffff);
+  const joiningRows = valueRuns((c) => (d.joiningType[c] >= 1 && d.joiningType[c] <= 4 ? d.joiningType[c] : 0), 0, 0x10ffff);
+  const contextT = contextTables(d, pictographRanges, joiningRows);
 
   const never = neverGroups(d);
   {
@@ -636,7 +891,21 @@ export function generate(d, sources) {
       "refusedText: the text rule's refused set (the C1 controls, the line breaks U+2028 and U+2029, and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. " +
       "unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's " +
       "option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned " +
-      "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3).",
+      "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3). " +
+      "wordContext: the fold of a typed word is toNFKC_Casefold with three exceptions (docs/design/emoji-ids.md " +
+      "section 3). One: an emoji maps to itself, an emoji being a scalar above U+007F with Emoji=Yes; emojiKept lists " +
+      "the ones for which that changes anything, so the trade mark sign stays an emoji and does not become tm. Two: a flag in the typed word is kept whole, U+1F3F4, " +
+      "then 3 to 7 scalars each in U+E0030-E0039 or U+E0061-E007A, then U+E007F; a tag character anywhere else refuses " +
+      "the word. Three: U+200D and U+200C are not removed by the mapping; after the mapping and NFC each is judged " +
+      "where it stands, the ones that fail are removed, and NFC and the judging repeat until none fails. U+200D " +
+      "stays when the scalar after it is in extendedPictographic and before it stands a scalar of " +
+      "extendedPictographic, or a skin tone U+1F3FB-1F3FF directly after one, or the end tag of a flag. U+200D and " +
+      "U+200C stay directly after a scalar whose ccc is 9. U+200C stays where, passing joiningType T scalars only, an " +
+      "L or D scalar stands before it and an R or D scalar after it. nfkcCasefold stays Unicode's own mapping: the " +
+      "exceptions are the algorithm's. extendedPictographic: Extended_Pictographic, ranges from U+0000. joiningType: " +
+      "[lo, hi, class] for Joining_Type D, L, R and T (a code point in no row is none of them). emojiKept: the emoji " +
+      "that rule 5 or rule 6 of the word table's definition would refuse (nfkcCasefold would change it, or its general " +
+      "category is punctuation or a math symbol); the word table admits each, and the fold maps each to itself.",
     sources,
     nfkcCasefold: foldRows(d),
     decomposition: fullDecompositions(d),
@@ -648,6 +917,9 @@ export function generate(d, sources) {
     leftToSdk: left,
     unassigned: rangesOf((c) => d.gc[c] === GC.Cn, 0, 0x10ffff),
     never,
+    extendedPictographic: pictographRanges,
+    joiningType: joiningRows.map(([lo, hi, k]) => [lo, hi, JOINING_TYPES[k - 1]]),
+    emojiKept,
   };
 
   // fold vectors: every NormalizationTest.txt row's c1 -> c2 (NFC), and NFKC_CF samples per code point: both ends of
@@ -673,6 +945,27 @@ export function generate(d, sources) {
     return `  rule ${Math.log2(bit) + 1} (${k.toLowerCase()}): ${n} scalars`;
   });
   const nfcT = nfcTables(d, word);
+  const tablesJson = {
+    unicode: UNICODE,
+    format: "text: sorted disjoint rows of six bytes, lo (3) hi (3), each an inclusive range; word: the same rows, " +
+      "except that bit 23 of lo (0x800000) marks a step row refusing lo, lo+2, ..., hi (rows sorted by lo with the " +
+      "flag masked; count is rows, ranges the expanded ranges of chain-table.txt); nfc (NfcTables.sol): props, nine " +
+      "bytes lo (3) hi (3) ccc (1) trail (1) flags (1); pairs, nine bytes first (3) second (3) composite (3); " +
+      "byComposite, two-byte big-endian indices into pairs, sorted by composite; context (TopicContextTables.sol): " +
+      "pictograph, six bytes lo (3) hi (3); joining, seven bytes lo (3) hi (3) class (1), class 1 D, 2 L, 3 R, 4 T; " +
+      "code, the context table contract's code: a zero byte, then pictograph, then joining",
+    word: wordT.json,
+    text: textT.json,
+    nfc: nfcT.json,
+    context: contextT.json,
+  };
+  // the chain's twin over the packed tables, and the reference fold over the plain data
+  const chain = makeChainWord(tablesJson);
+  const F = makeWordFold(fold);
+  contextChecks(d, { word, chain, F, emojiKept });
+  const { curated, applied: curatedApplied } = curatedNow(d.curated, F);
+  const vectors = tableVectors(table, word, left, curated, { context: true });
+  const emojiV = emojiVectors(d, { UNICODE, chain, F, word, kept: emojiKept });
   const files = new Map([
     ["chain-table.txt", tableText(table)],
     ["chain-table-without-fold.txt", tableText(tableWithoutFold)],
@@ -682,18 +975,11 @@ export function generate(d, sources) {
     ["RefusedTable.json", stableJson(combined.json)],
     ["WordTable.sol.txt", wordT.sol],
     ["TextTable.sol.txt", textT.sol],
-    ["tables.json", JSON.stringify({
-      unicode: UNICODE,
-      format: "text: sorted disjoint rows of six bytes, lo (3) hi (3), each an inclusive range; word: the same rows, " +
-        "except that bit 23 of lo (0x800000) marks a step row refusing lo, lo+2, ..., hi (rows sorted by lo with the " +
-        "flag masked; count is rows, ranges the expanded ranges of chain-table.txt); nfc (NfcTables.sol): props, nine " +
-        "bytes lo (3) hi (3) ccc (1) trail (1) flags (1); pairs, nine bytes first (3) second (3) composite (3); " +
-        "byComposite, two-byte big-endian indices into pairs, sorted by composite",
-      word: wordT.json,
-      text: textT.json,
-      nfc: nfcT.json,
-    }, null, 2) + "\n"],
+    ["tables.json", JSON.stringify(tablesJson, null, 2) + "\n"],
     ["TopicTables.sol", topicTablesSol(d, wordRows, textTable, wordT.json, textT.json)],
+    ["TopicContextTables.sol", contextT.sol],
+    ["emoji-vectors.json", emojiV.body],
+    ["emoji-facts.txt", emojiFacts(d, { UNICODE, nameOf: (c) => nameOf(d, c), word, kept: emojiKept, keptBy, foldOf: (c) => foldOf(d, c), vectors: emojiV })],
     ["fold.json", stableJson(fold)],
     ["fold-vectors.json", stableJson(foldVectors)],
   ]);
@@ -707,7 +993,14 @@ export function generate(d, sources) {
     `RefusedTable (option (i)): ${combined.entries.length} entries, ${combined.bytes.length} bytes, at most ${combined.depth} probes, keccak256 ${combined.hash}`,
     `WordTable (option (i)): ${wordT.json.count} rows (${wordT.json.ranges} ranges, step rows flagged), ${wordT.json.bytes} bytes, at most ${wordT.json.probes} probes, keccak256 ${wordT.json.keccak256}`,
     `TextTable: ${textT.json.count} entries, ${textT.json.bytes} bytes, at most ${textT.json.probes} probes, keccak256 ${textT.json.keccak256}`,
-    `fold.json: ${fold.nfkcCasefold.length} NFKC_CF rows, ${fold.decomposition.length} decompositions, ${fold.ccc.length} ccc rows, ${fold.composition.length} composites`,
+    `the SDK's definition of 2026-11-26 (not emitted): ${sdk.table.length} ranges, ${sum(sdk.table)} scalars; the word table admits ${emojiKept.length} of them, the kept emoji (every scalar above U+007F with Emoji=Yes that the SDK's definition refused; in brackets the rule that refused it): ${emojiKept.map((c) => `${U(c)} (${keptBy(c)})`).join(", ")}`,
+    `emoji the word table refuses (Emoji=Yes above U+007F): none (checked: the generator stops and names one if a rule other than 5 or 6 refuses it)`,
+    `TopicContextTables PICTOGRAPH: ${contextT.json.pictograph.count} rows, ${contextT.json.pictograph.bytes} bytes, at most ${contextT.json.pictograph.probes} probes, keccak256 ${contextT.json.pictograph.keccak256}`,
+    `TopicContextTables JOINING: ${contextT.json.joining.count} rows, ${contextT.json.joining.bytes} bytes, at most ${contextT.json.joining.probes} probes, keccak256 ${contextT.json.joining.keccak256}`,
+    `the context table contract's code (0x00, PICTOGRAPH, JOINING): ${contextT.json.code.bytes} bytes, keccak256 ${contextT.json.code.keccak256}`,
+    `emoji-vectors.json: ${JSON.stringify(emojiV.counts)}`,
+    `curated vectors of vectors.json whose fold changed (CURATED_OVERRIDES): ${curatedApplied.length}: ${curatedApplied.map((o) => JSON.stringify(o.note)).join(", ")}`,
+    `fold.json: ${fold.nfkcCasefold.length} NFKC_CF rows, ${fold.decomposition.length} decompositions, ${fold.ccc.length} ccc rows, ${fold.composition.length} composites, ${fold.extendedPictographic.length} Extended_Pictographic ranges, ${fold.joiningType.length} Joining_Type rows, ${fold.emojiKept.length} kept emoji`,
     `fold-vectors.json: ${nfc.length} NFC rows, ${foldVectors.nfkcCasefold.length} NFKC_CF samples`,
     "scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):",
     ...byRule,
@@ -725,7 +1018,7 @@ export function generate(d, sources) {
     `NfcTables longest full decomposition of a PAIRS composite: ${nfcT.maxDecomposition} scalars\n` +
     `nfc-vectors.json: ${JSON.stringify(nfcV.counts)}\n` +
     (nfcV.longMarks ? `nfc-vectors.json long marks word: ${JSON.stringify(nfcV.longMarks)}\n` : ""));
-  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined, nfcT, nfcV };
+  return { files, table, tableRefuseUnassigned, textTable, word, text, masks, combined, nfcT, nfcV, sdk, emojiKept, contextT, tablesJson, fold, chain, F, emojiV, curatedApplied };
 }
 
 /** Binary-search probes at most over n sorted entries (the loop of TopicProfile._class). */
@@ -1054,18 +1347,6 @@ export function nfcTablesSol(d, t) {
   ].join("\n");
 }
 
-/** A seeded 32-bit generator (mulberry32): the same seed gives the same sequence on every machine. */
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** The scalar pools of the NFC fuzz and the random vectors: each a non-empty list of admitted scalars. */
 export function nfcPools(d, t) {
   const { admitted } = t;
@@ -1283,4 +1564,4 @@ export function nfcVectors(d, t, fold, opts = {}) {
   };
 }
 
-export { inRanges };
+export { inRanges, mulberry32 };

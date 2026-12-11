@@ -23,18 +23,24 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SDK_FILES, UCD_FILES, UNICODE, againstToday, generate, load, parseTodayTable } from "./unicode/derive.mjs";
+import { EMOJI_DIR_FILES, SDK_FILES, UCD_FILES, UNICODE, againstToday, generate, load, parseTodayTable } from "./unicode/derive.mjs";
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
-/** Where Unicode publishes the files of a version, and its licence notice for them. */
+/** Where Unicode publishes the files of a version, and its licence notice for them. UTS #51's three sequence files
+ *  (EMOJI_DIR_FILES) are published beside the `ucd/` directory, under `emoji/`. */
 export const UCD_BASE = `https://www.unicode.org/Public/${UNICODE}/ucd/`;
+export const EMOJI_BASE = `https://www.unicode.org/Public/${UNICODE}/`;
+export const urlOf = (name) => (EMOJI_DIR_FILES.includes(name) ? EMOJI_BASE : UCD_BASE) + name;
+/** The version line of UTS #51's files: major and minor only (`# Version: 18.0`). */
+const EMOJI_VERSION = `# Version: ${UNICODE.split(".").slice(0, 2).join(".")}`;
 export const LICENSE_FILE = "LICENSE-UNICODE.txt";
 export const LICENSE_URL = "https://www.unicode.org/license.txt";
 
 /** What --pin checks inside each file before recording it: that the file says it is this version's.
- *  Five files name the version in their first line. emoji-data.txt does not: its first line is its name, and a
- *  `# Version: <version>` line stands in its header comment. UnicodeData.txt has no header at all, no version and no
+ *  Six files name the version in their first line. emoji-data.txt does not: its first line is its name, and a
+ *  `# Version: <version>` line stands in its header comment; the three sequence files of UTS #51 do the same with
+ *  the major and minor numbers only (`# Version: 18.0`). UnicodeData.txt has no header at all, no version and no
  *  date, so nothing inside it can be checked this way: `null`. What pins it is its sha-256 in SOURCES.json, taken
  *  from a download a person made from the versioned address; and every run ties it to the versioned files, because
  *  the generator stops unless Full_Composition_Exclusion and NFC_Quick_Check of DerivedNormalizationProps.txt equal
@@ -48,6 +54,10 @@ const VERSION_MARK = {
   "CompositionExclusions.txt": { first: `# CompositionExclusions-${UNICODE}.txt` },
   "emoji/emoji-data.txt": { first: "# emoji-data.txt", header: `# Version: ${UNICODE}` },
   "NormalizationTest.txt": { first: `# NormalizationTest-${UNICODE}.txt` },
+  "extracted/DerivedJoiningType.txt": { first: `# DerivedJoiningType-${UNICODE}.txt` },
+  "emoji/emoji-sequences.txt": { first: "# emoji-sequences.txt", header: EMOJI_VERSION },
+  "emoji/emoji-zwj-sequences.txt": { first: "# emoji-zwj-sequences.txt", header: EMOJI_VERSION },
+  "emoji/emoji-test.txt": { first: "# emoji-test.txt", header: EMOJI_VERSION },
 };
 
 function readJson(path) {
@@ -116,7 +126,7 @@ export function pin(root, date) {
       const header = lines.slice(0, lines.findIndex((l) => !l.startsWith("#")));
       if (mark.header && !header.includes(mark.header)) throw new Error(`${path}: its header has no line ${JSON.stringify(mark.header)}`);
     }
-    return { name, url: UCD_BASE + name, retrieved: date, ...hash };
+    return { name, url: urlOf(name), retrieved: date, ...hash };
   });
   const licensePath = join(dataDir, LICENSE_FILE);
   let license = null;
@@ -182,7 +192,7 @@ function main(argv) {
       else if (readFileSync(path, "utf8") !== body) bad.push(`${name}: differs from a fresh run`);
     }
     if (!opt.root && !opt.out) {
-      for (const name of ["TopicTables.sol", "NfcTables.sol"]) {
+      for (const name of ["TopicTables.sol", "NfcTables.sol", "TopicContextTables.sol"]) {
         const src = join(here, "..", "src", "profiles", name);
         if (!existsSync(src)) process.stdout.write(`src/profiles/${name}: absent, skipped\n`);
         else if (readFileSync(src, "utf8") !== gen.files.get(name)) bad.push(`src/profiles/${name}: differs from a fresh run`);

@@ -9,6 +9,10 @@
     {"file":"18.0.0/CompositionExclusions.txt","sha256":"c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e"},
     {"file":"18.0.0/emoji/emoji-data.txt","sha256":"80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1"},
     {"file":"18.0.0/NormalizationTest.txt","sha256":"25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3"},
+    {"file":"18.0.0/extracted/DerivedJoiningType.txt","sha256":"e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed"},
+    {"file":"18.0.0/emoji/emoji-sequences.txt","sha256":"1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4"},
+    {"file":"18.0.0/emoji/emoji-zwj-sequences.txt","sha256":"f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191"},
+    {"file":"18.0.0/emoji/emoji-test.txt","sha256":"8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a"},
     {"file":"left-to-sdk.json","sha256":"3eca35026da381b5d97cdbda50d3a6d7663adaa2e5fa626da0d3e970959e291d"},
     {"file":"vectors.json","sha256":"b82f31417d884533428573c61a2036b19cfd9c4865530d457281d7ac2803deb9"}
   ],

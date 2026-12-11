@@ -5,7 +5,10 @@
     "url": "https://www.unicode.org/license.txt",
     "retrieved": "2026-12-11",
     "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
-    "bytes": 1995
+    "bytes": 1995,
+    "checkedAgain": [
+      "2026-12-11"
+    ]
   },
   "files": [
     {
@@ -74,6 +77,46 @@
       "retrieved": "2026-12-10",
       "sha256": "25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3",
       "bytes": 2863708,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
+    },
+    {
+      "name": "extracted/DerivedJoiningType.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedJoiningType.txt",
+      "retrieved": "2026-12-11",
+      "sha256": "e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed",
+      "bytes": 41024,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
+    },
+    {
+      "name": "emoji/emoji-sequences.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/emoji/emoji-sequences.txt",
+      "retrieved": "2026-12-11",
+      "sha256": "1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4",
+      "bytes": 197000,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
+    },
+    {
+      "name": "emoji/emoji-zwj-sequences.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/emoji/emoji-zwj-sequences.txt",
+      "retrieved": "2026-12-11",
+      "sha256": "f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191",
+      "bytes": 277215,
+      "checkedAgain": [
+        "2026-12-11"
+      ]
+    },
+    {
+      "name": "emoji/emoji-test.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt",
+      "retrieved": "2026-12-11",
+      "sha256": "8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a",
+      "bytes": 671655,
       "checkedAgain": [
         "2026-12-11"
       ]

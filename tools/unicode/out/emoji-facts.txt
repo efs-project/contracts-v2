@@ -1,0 +1,168 @@
+Unicode 18.0.0: the facts the word rule's joiner, flag and emoji handling rests on (tools/unicode-tables.mjs;
+docs/design/emoji-ids.md section 4). Generated; do not edit.
+
+Viramas (canonical combining class 9): 69 scalars. Each is admitted by the word table and reads as class 9 from
+NfcTables.PROPS, where the chain looks for one before a joiner (checked):
+  U+094D DEVANAGARI SIGN VIRAMA
+  U+09CD BENGALI SIGN VIRAMA
+  U+0A4D GURMUKHI SIGN VIRAMA
+  U+0ACD GUJARATI SIGN VIRAMA
+  U+0B4D ORIYA SIGN VIRAMA
+  U+0BCD TAMIL SIGN VIRAMA
+  U+0C4D TELUGU SIGN VIRAMA
+  U+0CCD KANNADA SIGN VIRAMA
+  U+0D3B MALAYALAM SIGN VERTICAL BAR VIRAMA
+  U+0D3C MALAYALAM SIGN CIRCULAR VIRAMA
+  U+0D4D MALAYALAM SIGN VIRAMA
+  U+0DCA SINHALA SIGN AL-LAKUNA
+  U+0E3A THAI CHARACTER PHINTHU
+  U+0EBA LAO SIGN PALI VIRAMA
+  U+0F84 TIBETAN MARK HALANTA
+  U+1039 MYANMAR SIGN VIRAMA
+  U+103A MYANMAR SIGN ASAT
+  U+1714 TAGALOG SIGN VIRAMA
+  U+1715 TAGALOG SIGN PAMUDPOD
+  U+1734 HANUNOO SIGN PAMUDPOD
+  U+17D2 KHMER SIGN COENG
+  U+1A60 TAI THAM SIGN SAKOT
+  U+1B44 BALINESE ADEG ADEG
+  U+1BAA SUNDANESE SIGN PAMAAEH
+  U+1BAB SUNDANESE SIGN VIRAMA
+  U+1BF2 BATAK PANGOLAT
+  U+1BF3 BATAK PANONGONAN
+  U+2D7F TIFINAGH CONSONANT JOINER
+  U+A806 SYLOTI NAGRI SIGN HASANTA
+  U+A82C SYLOTI NAGRI SIGN ALTERNATE HASANTA
+  U+A8C4 SAURASHTRA SIGN VIRAMA
+  U+A953 REJANG VIRAMA
+  U+A9C0 JAVANESE PANGKON
+  U+AAF6 MEETEI MAYEK VIRAMA
+  U+ABED MEETEI MAYEK APUN IYEK
+  U+10A3F KHAROSHTHI VIRAMA
+  U+11046 BRAHMI VIRAMA
+  U+11070 BRAHMI SIGN OLD TAMIL VIRAMA
+  U+1107F BRAHMI NUMBER JOINER
+  U+110B9 KAITHI SIGN VIRAMA
+  U+11133 CHAKMA VIRAMA
+  U+11134 CHAKMA MAAYYAA
+  U+111C0 SHARADA SIGN VIRAMA
+  U+11235 KHOJKI SIGN VIRAMA
+  U+112EA KHUDAWADI SIGN VIRAMA
+  U+1134D GRANTHA SIGN VIRAMA
+  U+113CE TULU-TIGALARI SIGN VIRAMA
+  U+113CF TULU-TIGALARI SIGN LOOPED VIRAMA
+  U+113D0 TULU-TIGALARI CONJOINER
+  U+11442 NEWA SIGN VIRAMA
+  U+114C2 TIRHUTA SIGN VIRAMA
+  U+115BF SIDDHAM SIGN VIRAMA
+  U+1163F MODI SIGN VIRAMA
+  U+116B6 TAKRI SIGN VIRAMA
+  U+1172B AHOM SIGN KILLER
+  U+11839 DOGRA SIGN VIRAMA
+  U+1193D DIVES AKURU SIGN HALANTA
+  U+1193E DIVES AKURU VIRAMA
+  U+119E0 NANDINAGARI SIGN VIRAMA
+  U+11A34 ZANABAZAR SQUARE SIGN VIRAMA
+  U+11A47 ZANABAZAR SQUARE SUBJOINER
+  U+11A99 SOYOMBO SUBJOINER
+  U+11C3F BHAIKSUKI SIGN VIRAMA
+  U+11D44 MASARAM GONDI SIGN HALANTA
+  U+11D45 MASARAM GONDI VIRAMA
+  U+11D97 GUNJALA GONDI VIRAMA
+  U+11F41 KAWI SIGN KILLER
+  U+11F42 KAWI CONJOINER
+  U+1612F GURUNG KHEMA SIGN THOLHOMA
+
+Kept emoji: 31 scalars. An emoji of a word is a scalar above U+007F with Emoji=Yes; the word table admits every
+one, and the fold maps every one to itself. These are the ones the word table's definition would refuse without
+that rule, by rule 6 (NFKC_Casefold would change it) or by rule 5 (its general category is punctuation or a math
+symbol). After each, the rule, and what NFKC_Casefold would make of it where it would change it:
+  U+203C DOUBLE EXCLAMATION MARK (rules 5 and 6; NFKC_Casefold: U+0021 U+0021)
+  U+2049 EXCLAMATION QUESTION MARK (rules 5 and 6; NFKC_Casefold: U+0021 U+003F)
+  U+2122 TRADE MARK SIGN (rule 6; NFKC_Casefold: U+0074 U+006D)
+  U+2139 INFORMATION SOURCE (rule 6; NFKC_Casefold: U+0069)
+  U+2194 LEFT RIGHT ARROW (rule 5, Sm)
+  U+24C2 CIRCLED LATIN CAPITAL LETTER M (rule 6; NFKC_Casefold: U+006D)
+  U+25FB WHITE MEDIUM SQUARE (rule 5, Sm)
+  U+25FC BLACK MEDIUM SQUARE (rule 5, Sm)
+  U+25FD WHITE MEDIUM SMALL SQUARE (rule 5, Sm)
+  U+25FE BLACK MEDIUM SMALL SQUARE (rule 5, Sm)
+  U+2934 ARROW POINTING RIGHTWARDS THEN CURVING UPWARDS (rule 5, Sm)
+  U+2935 ARROW POINTING RIGHTWARDS THEN CURVING DOWNWARDS (rule 5, Sm)
+  U+3030 WAVY DASH (rule 5, Pd)
+  U+303D PART ALTERNATION MARK (rule 5, Po)
+  U+3297 CIRCLED IDEOGRAPH CONGRATULATION (rule 6; NFKC_Casefold: U+795D)
+  U+3299 CIRCLED IDEOGRAPH SECRET (rule 6; NFKC_Casefold: U+79D8)
+  U+1F201 SQUARED KATAKANA KOKO (rule 6; NFKC_Casefold: U+30B3 U+30B3)
+  U+1F202 SQUARED KATAKANA SA (rule 6; NFKC_Casefold: U+30B5)
+  U+1F21A SQUARED CJK UNIFIED IDEOGRAPH-7121 (rule 6; NFKC_Casefold: U+7121)
+  U+1F22F SQUARED CJK UNIFIED IDEOGRAPH-6307 (rule 6; NFKC_Casefold: U+6307)
+  U+1F232 SQUARED CJK UNIFIED IDEOGRAPH-7981 (rule 6; NFKC_Casefold: U+7981)
+  U+1F233 SQUARED CJK UNIFIED IDEOGRAPH-7A7A (rule 6; NFKC_Casefold: U+7A7A)
+  U+1F234 SQUARED CJK UNIFIED IDEOGRAPH-5408 (rule 6; NFKC_Casefold: U+5408)
+  U+1F235 SQUARED CJK UNIFIED IDEOGRAPH-6E80 (rule 6; NFKC_Casefold: U+6E80)
+  U+1F236 SQUARED CJK UNIFIED IDEOGRAPH-6709 (rule 6; NFKC_Casefold: U+6709)
+  U+1F237 SQUARED CJK UNIFIED IDEOGRAPH-6708 (rule 6; NFKC_Casefold: U+6708)
+  U+1F238 SQUARED CJK UNIFIED IDEOGRAPH-7533 (rule 6; NFKC_Casefold: U+7533)
+  U+1F239 SQUARED CJK UNIFIED IDEOGRAPH-5272 (rule 6; NFKC_Casefold: U+5272)
+  U+1F23A SQUARED CJK UNIFIED IDEOGRAPH-55B6 (rule 6; NFKC_Casefold: U+55B6)
+  U+1F250 CIRCLED IDEOGRAPH ADVANTAGE (rule 6; NFKC_Casefold: U+5F97)
+  U+1F251 CIRCLED IDEOGRAPH ACCEPT (rule 6; NFKC_Casefold: U+53EF)
+
+Emoji the word table refuses (Emoji=Yes above U+007F): none (checked).
+
+(i) Extended_Pictographic: 2830 code points in 156 ranges (the PICTOGRAPH table). Of them 1426 are unassigned
+(General_Category Cn), in 34 ranges. The word table admits an unassigned code point, and the context rule reads
+PICTOGRAPH alone, so each of these is a word character today and joins as a pictograph does, and keeps that
+reading in this Realm whatever a later Unicode version assigns there:
+  U+1F02C..U+1F02F (4)
+  U+1F094..U+1F09F (12)
+  U+1F0AF..U+1F0B0 (2)
+  U+1F0C0 (1)
+  U+1F0D0 (1)
+  U+1F0F6..U+1F0FF (10)
+  U+1F1AF..U+1F1E5 (55)
+  U+1F203..U+1F20F (13)
+  U+1F23C..U+1F23F (4)
+  U+1F249..U+1F24F (7)
+  U+1F252..U+1F25F (14)
+  U+1F266..U+1F2FF (154)
+  U+1F6DA..U+1F6DB (2)
+  U+1F6ED..U+1F6EF (3)
+  U+1F6FD..U+1F6FF (3)
+  U+1F7DC..U+1F7DF (4)
+  U+1F7EC..U+1F7EF (4)
+  U+1F80C..U+1F80F (4)
+  U+1F848..U+1F84F (8)
+  U+1F85A..U+1F85F (6)
+  U+1F888..U+1F88F (8)
+  U+1F8AE..U+1F8AF (2)
+  U+1F8BC..U+1F8BF (4)
+  U+1F8C2..U+1F8CF (14)
+  U+1F8D9..U+1F8FF (39)
+  U+1FA58..U+1FA5F (8)
+  U+1FA6E..U+1FA6F (2)
+  U+1FA7D..U+1FA7F (3)
+  U+1FAC7 (1)
+  U+1FAC9..U+1FACB (3)
+  U+1FADE (1)
+  U+1FAEC..U+1FAEE (3)
+  U+1FAFB..U+1FAFF (5)
+  U+1FC00..U+1FFFD (1022)
+
+(ii) Unassigned code points with Default_Ignorable_Code_Point: 3769 in 6 ranges. NFKC_Casefold maps
+every one of them to nothing: yes (so the fold deletes it from a typed word, without refusing: none is in fold.json's
+`never`, which holds assigned code points only). The word table refuses every one of them (rule 2): yes. So no
+stored word holds one, and "a word equals its own fold" holds for them as for every other code point:
+  U+2065 (1)
+  U+FFF0..U+FFF8 (9)
+  U+E0000 (1)
+  U+E0002..U+E001F (30)
+  U+E0080..U+E00FF (128)
+  U+E01F0..U+E0FFF (3600)
+
+The emoji files: 3972 RGI sequences (emoji-sequences.txt 2358, emoji-zwj-sequences.txt 1614) and 5244 lines of
+emoji-test.txt; 5244 distinct typed forms in all. 3970 of the RGI sequences fold to an admitted word; the
+other 2 are the keycaps of # and * (ASCII a word refuses: code 3).
+Two different RGI sequences that fold to one word: 0 pairs. Typed forms of emoji-test.txt that fold to the word of
+another typed form: 1410 pairs in 1180 words, every pair differing only by U+FE0F (checked).

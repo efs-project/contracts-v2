@@ -1,0 +1,21 @@
+# DerivedJoiningType-18.0.0.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+
+# @missing: 0000..10FFFF; Non_Joining
+
+0640 ; C # x
+200D ; C # x
+0628 ; D # x
+07FA ; D # x
+0627 ; R # x
+00AD ; T # x
+0300..0308 ; T # x
+064E ; T # x
+0651 ; T # x
+093C ; T # x
+094D ; T # x
+200B ; T # x
+FE00..FE0F ; T # x
+E0001 ; T # x
+E0020..E007F ; T # x
+E0100..E01EF ; T # x

@@ -418,8 +418,8 @@ test("real data: nfc-vectors.json, every entry three ways, and the named cases",
   assert.equal(S.gen.nfcV.counts.random, 3000);
   assert.equal(S.gen.nfcV.counts.randomNfc, 1500);
   // the figures docs/DESIGN.md section 12.5 and the Solidity test state
-  assert.deepEqual(S.gen.nfcV.counts, { words: 33791, nfc: 17676, notNfc: 16115, conformance: 30763, named: 58, namedAlsoConformance: 30, random: 3000, randomNfc: 1500, randomNotNfc: 1500, bytes: 835135 });
-  assert.equal(c.conformance, 30763);
+  assert.deepEqual(S.gen.nfcV.counts, { words: 33813, nfc: 17698, notNfc: 16115, conformance: 30785, named: 58, namedAlsoConformance: 30, random: 3000, randomNfc: 1500, randomNotNfc: 1500, bytes: 835517 });
+  assert.equal(c.conformance, 30785); // 22 more than before the kept emoji: each is a string of Part 1
 });
 
 test("the pinned Unicode files are present, or their absence is declared", () => {
