@@ -28,7 +28,8 @@ import {Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 ///           - under a live generation that declares the first release's recipes, `placeCount`, `authorCount`,
 ///             `byName` and `everyone` answer UNSUPPORTED for the folder mark, and go on answering for TAG;
 ///           - the same when the generation has no `familyRecipe` read at all (the first release's reads contract:
-///             the call reverts);
+///             the call reverts), by the recipe its manifest records; a failed read alone decides nothing, and
+///             where the manifest does not answer either the answer is UNKNOWN;
 ///           - under a generation of this release the same four reads answer with the marks;
 ///           - a position nobody has stated anything at is a true empty answer under either.
 contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
@@ -36,12 +37,13 @@ contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
 
     bytes32 internal a; // /m-0
     bytes32 internal ab; // /m-0/m-1
-    bytes32 internal thing = keccak256("mark-lists-by-recipe/thing");
+    bytes32 internal thing; // a created subject: a tag names something that exists
 
     function setUp() public override(TopicReadersBase, TopicListsHistory) {
         super.setUp();
         bytes32[] memory t = _path("m", 2);
         (a, ab) = (t[0], t[1]);
+        thing = _things(1)[0];
         // two authors mark /m-0/m-1 at /m-0, one marks /m-0 at the root, and one tags a thing at /m-0
         _say(alice, EfsTopics.mark(a, ab, 0, 0));
         _say(bob, EfsTopics.mark(a, ab, 0, EfsTopics.PINNED));
@@ -209,16 +211,43 @@ contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
         _unstated(true);
     }
 
-    /// The first release's reads contract has no `familyRecipe`: the call reverts at the index's address, and the
-    /// readers take that as the first release's recipes.
-    function test_a_generation_without_the_read_is_refused_for_marks() public {
+    /// The first release's reads contract has no `familyRecipe`: the call reverts at the index's address. The
+    /// readers then read the generation's manifest, which every release has, and go by the recipe it records.
+    function test_a_first_release_generation_without_the_read_is_refused_for_marks() public {
+        address ix = address(_upgradeTo(type(FirstRecipeReads).creationCode));
+        vm.mockCallRevert(ix, abi.encodeWithSelector(IIndexReads.familyRecipe.selector), "");
+        _marksRefused("first recipes, no familyRecipe read");
+        _tagsServed("first recipes, no familyRecipe read");
+        _unstated(false);
+    }
+
+    /// A failed `familyRecipe` call is not taken as "the first release": on a generation of this release the
+    /// manifest gives the true recipe and the marks are served (a call that ran out of gas fails the same way an
+    /// absent function does, and must not turn a generation that files marks into one that does not).
+    function test_a_failed_recipe_read_is_not_read_as_the_first_release() public {
         address ix = r.hot.index();
         vm.mockCallRevert(ix, abi.encodeWithSelector(IIndexReads.familyRecipe.selector), "");
-        _marksRefused("no familyRecipe read");
-        _tagsServed("no familyRecipe read");
-        _unstated(false);
+        _marksServed("this release, the recipe read fails");
+        _tagsServed("this release, the recipe read fails");
+        _unstated(true);
+    }
+
+    /// Neither read answers: the recipe is unknown, and so is every answer that depends on it, the tag's too. A
+    /// position nobody has stated anything at stays a true zero (no cell, whatever the generation files).
+    function test_no_recipe_at_all_is_unknown() public {
+        address ix = r.hot.index();
+        vm.mockCallRevert(ix, abi.encodeWithSelector(IIndexReads.familyRecipe.selector), "");
+        vm.mockCallRevert(ix, abi.encodeWithSelector(IIndexReads.manifest.selector), "");
+        Answers memory x = _ask(CHILD_MARK, a, ab);
+        _all(x, Status.UNKNOWN, "no recipe, mark");
+        assertEq(x.authors + x.rows, 0, "an unknown carries no rows");
+        _all(_ask(Purpose.TAG, a, thing), Status.UNKNOWN, "no recipe, tag");
+        (Qualified memory q,, uint64 statements, uint64 yes) =
+            lookup.authorCount(Keys.position(CHILD_MARK, ab, a), _unbound());
+        assertEq(uint8(q.status), uint8(Status.PRESENT), "no cell: a true zero");
+        assertEq(statements + yes, 0);
         vm.clearMockedCalls();
-        _marksServed("the read is back");
+        _marksServed("the reads are back");
     }
 
     /// A recipe the reader does not know is refused for every purpose: it never answers from a list whose rule it

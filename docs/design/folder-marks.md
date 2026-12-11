@@ -88,7 +88,7 @@ reviews are with the integration owner.
 
 | Part | Value |
 |---|---|
-| Purpose | `CHILD_MARK = keccak256("efs/purpose/child-mark/1")` = `0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018` |
+| Purpose | `CHILD_MARK = keccak256("efs/purpose/child-mark/1")` = `0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2` |
 | Subject | the parent place |
 | Role | the child place |
 | Target | the child place again (a record, target kind 1) |

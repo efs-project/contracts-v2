@@ -6,6 +6,7 @@ import {IIndexReads} from "../interfaces/IIndexReads.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
 import {ILedgerViews} from "../interfaces/ILedgerViews.sol";
+import {FamilyEntry} from "../interfaces/Index.sol";
 import {IReader, PlaceRow, TopicPageInfo} from "../interfaces/Readers.sol";
 import {BasisCommit, Coverage, Status} from "../interfaces/Results.sol";
 import {Head} from "../interfaces/Views.sol";
@@ -209,11 +210,15 @@ abstract contract TopicReaderBase is IReader {
     /// 6, position-authors 20, head-authors 22)? Asked wherever the caller chooses the purpose, after `_gate` and
     /// before the list's head is believed: a generation that never filed the purpose has an empty list for it, and
     /// under the family's COMPLETE coverage that head would read as "nobody stated anything" (the first release
-    /// files no folder mark; its `place` and `position-authors` are COMPLETE all the same). False is answered as
-    /// UNSUPPORTED, as data.
-    ///   - The generation's own word is its recipe for the family (`IIndexReads.familyRecipe`, `FamilyRecipe`).
-    ///   - The first release's generation has no such function and the call reverts: its recipes are the kind
-    ///     alone, so that is what a failed call is read as.
+    /// files no folder mark; its `place` and `position-authors` are COMPLETE all the same).
+    ///   - PRESENT: it does. UNSUPPORTED, as data: it does not. UNKNOWN: its recipe could not be read.
+    ///   - The generation's own word is the recipe its manifest records for the family (`FamilyRecipe`). A
+    ///     generation of this release answers it in one read (`IIndexReads.familyRecipe`).
+    ///   - Where that read does not answer, the reader takes NOTHING from the failure: the first release's reads
+    ///     contract has no such function, and a call that ran out of gas fails the same way. It reads the same
+    ///     word from `manifest()`, which every release has, and so the first release is known by the recipe it
+    ///     recorded (the kind alone), never by a revert. Where the manifest does not answer either, the answer is
+    ///     UNKNOWN, for every purpose.
     ///   - A family the generation does not declare (recipe 0) passes: its coverage is UNKNOWN and the list's head
     ///     says so.
     ///   - A recipe this reader does not know is refused: it never answers from a list whose rule it cannot name.
@@ -222,13 +227,28 @@ abstract contract TopicReaderBase is IReader {
     function _keeps(Run memory r, bytes32 family, uint8 kind, bytes32 purpose)
         internal
         view
-        returns (bool)
+        returns (Status)
     {
         (bool ok, bytes memory ret) = r.index
         .staticcall(abi.encodeCall(IIndexReads.familyRecipe, (FamilyId.wrap(family))));
-        bytes32 recipe =
-            ok && ret.length >= 32 ? abi.decode(ret, (bytes32)) : FamilyRecipe.first(kind);
-        return recipe == 0 || FamilyRecipe.covers(recipe, kind, purpose);
+        bytes32 recipe;
+        if (ok && ret.length == 32) {
+            recipe = bytes32(ret);
+        } else {
+            (ok, ret) = r.index.staticcall(abi.encodeCall(IIndexReads.manifest, ()));
+            // seven head words at least: shorter is no manifest (an empty answer from an address with no code)
+            if (!ok || ret.length < 7 * 32) return Status.UNKNOWN;
+            (, FamilyEntry[] memory families) = abi.decode(ret, (bytes32, FamilyEntry[]));
+            for (uint256 i; i < families.length; ++i) {
+                if (families[i].familyId == family) {
+                    recipe = families[i].recipe;
+                    break;
+                }
+            }
+        }
+        return recipe == 0 || FamilyRecipe.covers(recipe, kind, purpose)
+            ? Status.PRESENT
+            : Status.UNSUPPORTED;
     }
 
     function _profile(address index, bytes4 selector) private view returns (bytes32 p) {
