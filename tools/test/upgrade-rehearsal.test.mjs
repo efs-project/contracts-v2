@@ -227,7 +227,8 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   const r = await upgrade({ ...opts, out: join(tmp, "upgrade") });
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   const ids = r.transactions.map((x) => x.id);
-  assert.deepEqual([ids.slice(0, 3), ids.at(-1), r.transactions.every((x) => x.status === "success")], [["validator", "deployer", "run"], "activate", true]);
+  // the bitmap store is carried, so the deployer has no step for it
+  assert.deepEqual([ids.slice(0, 5), ids.at(-1), r.transactions.every((x) => x.status === "success")], [["validator", "deployer", "step-posting", "step-reads", "step-generation"], "activate", true]);
   // the single-transaction rule: every transaction, the deployer's run and each walk included, fits one transaction
   // with the tools' headroom (an estimate × 21 at most 2^24 × 20)
   for (const x of r.transactions) assert.ok(x.gasUsed < 15_978_300 && Number(x.gasLimit) <= 2 ** 24, `${x.id} used ${x.gasUsed} gas (limit ${x.gasLimit})`);

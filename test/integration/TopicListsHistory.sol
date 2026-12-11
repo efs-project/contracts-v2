@@ -8,6 +8,7 @@ import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {ExecutionSets} from "../harness/ExecutionSets.sol";
 import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -217,7 +218,7 @@ abstract contract TopicListsHistory is TopicListsBase {
         internal
         returns (IndexDeployer d, IGeneration1 ix)
     {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         if (posting == address(0)) plan.postingInitcode = type(PostingStore).creationCode;
@@ -234,8 +235,8 @@ abstract contract TopicListsHistory is TopicListsBase {
         plan.topicTypeId = typeIds[T_TOPIC];
         plan.topicWordTypeId = typeIds[T_TOPIC_WORD];
         plan.liveManifest = ManifestCopy.ofLive(address(r.ledger));
-        d = new IndexDeployer(address(r.ledger), keccak256(abi.encode(plan)));
-        ix = IGeneration1(d.run(plan));
+        d = IndexPlan.create(address(r.ledger), plan);
+        ix = IGeneration1(IndexPlan.run(d, plan));
         assertEq(ix.manifestHash() == r.g.index.manifestHash(), false, "a new generation");
     }
 

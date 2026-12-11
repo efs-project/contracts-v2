@@ -304,28 +304,33 @@ contract TopicRulesTest is Test {
         }
     }
 
-    /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),
-    /// because some language writes words with them and which words is a rule about the characters around them
-    /// that the chain does not hold. Every SDK writer refuses them today, each outside its context; the chain
-    /// admits them anywhere, so a writer that does not use an SDK can register these (docs/DESIGN.md §12.5).
-    /// The rules are contracts of their own and each must fit one (EIP-170: 24,576 bytes of runtime code). A test
-    /// run does not enforce that limit, so an oversize rule passes every other test here and fails only at
-    /// `forge build --sizes` in CI and at the first real deployment (measured: a 25,152-byte word rule passed 37
-    /// tests and a node refused its creation). The word rule carries the Unicode tables and is the largest: 22,747
-    /// bytes when this was written, 1,829 to spare.
-    function test_each_rule_fits_one_contract() public {
+    /// The three Topics rules are contracts of their own and each must fit one (EIP-170: 24,576 bytes of runtime
+    /// code). A test run does not enforce that limit, so an oversize rule passes every other test here and fails
+    /// only at `forge build --sizes` in CI and at the first real deployment (measured: a 25,152-byte word rule
+    /// passed 37 tests and a node refused its creation). The word rule carries the Unicode tables and is the
+    /// largest: 22,747 bytes when this was written, 1,829 to spare. (The Files rules are far smaller and are held
+    /// by `forge build --sizes` alone.)
+    function test_each_topics_rule_fits_one_contract() public {
         uint256 limit = 24_576;
-        emit log_named_uint("TopicWordRule runtime bytes", address(wordRule).code.length);
-        emit log_named_uint("  bytes to spare", limit - address(wordRule).code.length);
-        assertLe(address(wordRule).code.length, limit, "TopicWordRule is over EIP-170");
+        uint256 word = address(wordRule).code.length;
+        emit log_named_uint("TopicWordRule runtime bytes", word);
+        assertLe(word, limit, "TopicWordRule is over EIP-170");
+        emit log_named_uint("  bytes to spare", limit - word);
         assertLe(address(topicRule).code.length, limit, "TopicRule is over EIP-170");
         assertLe(address(textRule).code.length, limit, "TextRule is over EIP-170");
     }
 
+    /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),
+    /// because some language writes words with them and which words is a rule about the characters around them
+    /// that the chain does not hold. The SDK's written rule refuses them, each outside its context (not switched on
+    /// when this was written: the SDK admitted all 93); the
+    /// chain admits them anywhere, so a writer that does not use an SDK can register these (docs/DESIGN.md §12.5).
     function test_word_admits_the_punctuation_left_to_the_sdk() public view {
         assertEq(_code(hex"6cc2b76c"), 0, "l, middle dot, l: the Catalan context");
         assertEq(
-            _code(hex"73c2b763"), 0, "s, middle dot, c: no SDK writer admits this context today"
+            _code(hex"73c2b763"),
+            0,
+            "s, middle dot, c: a context the SDK's written rule does not admit"
         );
         assertEq(_code(hex"c2b7c2b7c2b7"), 0, "three middle dots and nothing else");
         assertEq(_code(hex"c2b7"), 0, "a middle dot alone");

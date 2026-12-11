@@ -12,6 +12,7 @@ import {StandInTypes} from "../harness/doubles/StandInTypes.sol";
 import {AcceptAll} from "../harness/doubles/Acceptors.sol";
 import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -200,7 +201,7 @@ contract ReplayTest is Test {
     }
 
     function _gen2With(Unit[] memory units) internal returns (IndexDeployer d, IGeneration1 ix) {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         plan.postingInitcode = type(PostingStore).creationCode;
@@ -213,8 +214,8 @@ contract ReplayTest is Test {
         plan.specs = _specs();
         plan.work = IndexDoubleDefaults.workModel();
         plan.liveManifest = ManifestCopy.ofLive(k.proxy);
-        d = new IndexDeployer(k.proxy, keccak256(abi.encode(plan)));
-        ix = IGeneration1(d.run(plan));
+        d = IndexPlan.create(k.proxy, plan);
+        ix = IGeneration1(IndexPlan.run(d, plan));
     }
 
     function _replayAll(IGeneration1 ix) internal returns (uint256 publications) {

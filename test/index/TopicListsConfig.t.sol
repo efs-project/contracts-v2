@@ -8,6 +8,7 @@ import {IndexDeploy} from "../harness/IndexDeploy.sol";
 import {MockRegistry} from "../harness/doubles/MockRegistry.sol";
 import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -211,7 +212,7 @@ contract TopicListsConfigTest is Test {
     }
 
     function test_the_index_deployer_cannot_build_a_misconfigured_generation() public {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         plan.postingInitcode = type(PostingStore).creationCode;
@@ -226,10 +227,14 @@ contract TopicListsConfigTest is Test {
         plan.topicTypeId = TOPIC;
         plan.topicWordTypeId = WORD;
         plan.liveManifest = ManifestCopy.ofLive(k.proxy);
-        IndexDeployer d = new IndexDeployer(k.proxy, keccak256(abi.encode(plan)));
-        // the reads contract's creation reverts, which the deployer reports as a failed creation
+        IndexDeployer d = IndexPlan.create(k.proxy, plan);
+        // the stores are created; the reads contract's creation reverts, which the deployer reports as a failed
+        // creation, and the plan stays at that step
+        IndexPlan.runBefore(d, plan, d.STEP_READS());
+        IndexDeployer.Plan memory pinned = IndexPlan.head(plan);
         vm.expectRevert(abi.encodeWithSelector(E_DEPLOYER.selector, uint8(2)));
-        d.run(plan);
+        d.step(pinned, plan.readsInitcode);
+        assertEq(d.pending(pinned), d.STEP_READS());
     }
 
     // ---- zero topic ids: no topic lists, reported as such ----------------------------------------------------------

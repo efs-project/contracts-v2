@@ -22,6 +22,16 @@ export const GENERATED_SOL = ["TopicTables.sol", "NfcTables.sol"];
 /** The generator's NFC vector file, and the path a release carries it under. */
 export const NFC_VECTORS = { from: "tools/unicode/out/nfc-vectors.json", to: "test/vectors/nfc.json" };
 
+/** The generator's plain Unicode data (the fold, decompositions, classes, compositions and the code-point sets the
+ *  word and text rules are derived from), and the path a release carries it under. A client that folds or checks a
+ *  word off the chain loads this file, so it is a release document under the release digest, not a build output. */
+export const FOLD_DATA = { from: "tools/unicode/out/fold.json", to: "test/vectors/fold.json" };
+
+/** The fold data document, byte for byte the generator's file. */
+export function foldDataDocument(root) {
+  return readFileSync(join(root, FOLD_DATA.from), "utf8");
+}
+
 /** The NFC vectors document, byte for byte the generator's file, so the vector directory holds everything a client
  *  checks itself against. Its answers are Unicode's (the conformance file's columns, and a textbook NFC checked
  *  against that file), never the chain's check: tools/unicode/README.md, "The NFC check". */

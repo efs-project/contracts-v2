@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GENERATED_SOL, NFC_VECTORS, nfcVectorsDocument, unicodeRecord } from "../release-unicode.mjs";
+import { FOLD_DATA, GENERATED_SOL, NFC_VECTORS, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "../release-unicode.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (rel) => readFileSync(join(root, rel), "utf8");
@@ -61,6 +61,18 @@ test("the release names the Unicode version, the seven data files by sha-256, th
   assert.equal(r.refused.word.keccak256, t.word.keccak256);
   assert.equal(r.refused.text.keccak256, t.text.keccak256);
   for (const k of ["props", "pairs", "byComposite"]) assert.equal(r.nfc[k].keccak256, t.nfc[k].keccak256, k);
+});
+
+test("the release's fold data is the generator's, byte for byte, and the committed copy is current", real, () => {
+  assert.equal(FOLD_DATA.to, "test/vectors/fold.json");
+  const doc = foldDataDocument(root);
+  assert.equal(doc, read("tools/unicode/out/fold.json"));
+  assert.equal(read(FOLD_DATA.to), doc, "test/vectors/fold.json is not tools/unicode/out/fold.json: regenerate the release (tools/README.md)");
+  const d = JSON.parse(doc);
+  assert.equal(d.unicode, "18.0.0");
+  // the fields a client's fold loads (sdk-v2 word-fold.ts); a field renamed or dropped here breaks that loader
+  for (const k of ["nfkcCasefold", "decomposition", "ccc", "composition", "whiteSpace", "refusedWord", "refusedText", "leftToSdk", "unassigned", "never"]) assert.ok(k in d, `fold.json has no ${k}`);
+  assert.equal(d.leftToSdk.length, 93);
 });
 
 test("the release's NFC vector file is the generator's, byte for byte, and the committed copy is current", real, () => {

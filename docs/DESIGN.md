@@ -149,7 +149,7 @@ Budgets: ≤ 19,660 B runtime per deployable (20 % under EIP-170) measured again
 | 21 | `ProxyAdmin` ×2, `TransparentUpgradeableProxy` ×2 | OZ 5.6.1 stock | ERC-1967 slots | — | controller | 879 / 761 B (measured, `AN/followup-3.md` §4) | admins renounced at freeze |
 | 22 | `SignatureStore` (S2b) | immutable write-once store for ERC-1271 bytes (≤ `limits.maxWitness`), namespaced by calling proxy | carriers | — | ingress (the S2b ingress build's `SIGNATURE_STORE` immutable; listed in `release.json` and `dependencyRoot`) | ≈ 2,000 (measured 1,824 B) | never |
 | 23 | `BodyStore` (reserved; C1 alternative) | immutable CREATE2 factory of `0x00 ‖ body` blobs | blobs | — | anyone | ≈ 600 | never |
-| 24 | `IndexDeployer` | immutable, single-use CREATE2 contract per later generation that needs fresh stores; creates the stores and then the generation by its own nonces (the `RealmGenesis` pattern, §10.1) | deployment journal | `CREATE` × (fresh stores + 1) | anyone (one `run()`; idempotent) | **2,500 / 2,900** | never |
+| 24 | `IndexDeployer` | immutable, single-use CREATE2 contract per later generation that needs fresh stores; creates the stores, then the generation's reads contract, then the generation by its own nonces (the `RealmGenesis` pattern, §10.1), one creation per call: the plan it is pinned to names each creation code by hash, and the code arrives with its step (created in one call the four contracts used 92.4% of what one transaction may use on a capped schedule, measured 2026-12-10) | deployment journal | `CREATE` × (fresh stores + 2) | anyone (`step()`, in a fixed order; a step after the last reverts) | **2,500 / 2,900** | never |
 | L1 | `Keys` | internal library (consumer closure) | — | — | everyone | inline ≈ 0.4 KB | tags are one-way doors |
 | L2 | `Layout` | internal library generated from the committed `storageLayout` snapshot; lives in `src/core/layout/` | — | — | `core/`, `control/`, `index/`, `readers/LedgerReads`, `readers/LedgerViews`, tests; the SDK gets `vectors/layout.json` and a generated TypeScript twin (lint: `checks.mjs` allows `core/layout/` to be imported from `index/` and the two facets by a path allowlist, keeps every other `core/` import limited to `core/` and `control/`, and refuses any other importer of `Layout`; S0) | inline | re-versioned with `layoutId` |
 | L3 | `Actions`, `Results`, `Errors`, `Limits` | internal libraries / interfaces (consumer closure) | — | — | everyone | inline | ABI snapshot in CI |
@@ -1565,7 +1565,8 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
      (`tools/unicode/nfc-chain.mjs`) give Unicode's answer on all of its 33,791 words: the 30,763 conformance
      strings, 58 named cases (30 of them are conformance strings too) and 3,000 random words. No answer in the
      file comes from the contract or the twin: a conformance string's is the conformance file's own, a named or
-     random word's is a textbook NFC that first passes every row of that file, and the generator stops, writing
+     random word's is a textbook NFC (its code is its own; its Unicode data is parsed by the generator's helpers, as
+     the chain's tables are) that first passes every row of that file, and the generator stops, writing
      nothing, when the twin disagrees on one word (`tools/unicode/README.md`, "The NFC check"). A word of ASCII
      alone skips checks 2 and 3 and costs what it cost before them.
 - **93 punctuation marks and symbols the chain admits and leaves to a writer's SDK.** The word table leaves out 93
@@ -1586,8 +1587,10 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   the other 88 everywhere.
 
   What that means, plainly: **the chain admits them; an SDK writer refuses them; a reader shows a word the chain
-  admitted.** The only protection is the writer's SDK. A writer that sends its own transaction can register
-  `l·l`, `s·c` (a context no SDK writer admits), or a word that is nothing but middle dots, and every reader
+  admitted.** The only protection is the writer's SDK, by its written rule. As built on 2026-12-11 that rule is
+  written and not switched on: the SDK (sdk-v2 main, b3f9792) admits all 93 anywhere, so today no writer is held
+  on them. Whether the SDK should refuse any of them is open. A writer that sends its own transaction can register
+  `l·l`, `s·c` (a context the SDK's written rule does not admit), or a word that is nothing but middle dots, and every reader
   decodes it with the chain's grammar and shows it as written. A middle dot can pass for a full stop or a hyphen
   to the eye, so these are look-alike words the chain does not stop. `test/profiles/TopicRules.t.sol`
   (`test_word_admits_the_punctuation_left_to_the_sdk`) holds this behaviour. Whether the chain should instead

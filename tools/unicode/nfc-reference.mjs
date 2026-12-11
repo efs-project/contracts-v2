@@ -5,6 +5,10 @@
 // fold.json): full canonical decomposition, canonical ordering, canonical composition, and the Hangul arithmetic of
 // Unicode chapter 3.12. Never String.prototype.normalize: the JS engine's Unicode version is not the pin.
 //
+// Its DATA is not independent of the generator: the fields of fold.json are parsed from the Unicode files by the same
+// derive.mjs helpers that parse them for the chain's tables, so a parsing mistake would be in both. The conformance
+// run below is what would show it.
+//
 // The generator trusts it only after `conformance` has passed: every row of NormalizationTest.txt, all ten NFC and
 // NFD invariants the file's header states.
 

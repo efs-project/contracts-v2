@@ -7,6 +7,7 @@ import {IGeneration1, IndexDeploy} from "../harness/IndexDeploy.sol";
 import {ManifestCopy} from "../harness/ManifestCopy.sol";
 import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {RealmIndex} from "../../src/index/RealmIndex.sol";
 import {IndexReads} from "../../src/index/IndexReads.sol";
@@ -81,7 +82,7 @@ contract HeadAuthorsHooksTest is HeadAuthorsBase {
 
     /// Generation 1's code over the two genesis stores (both carried: it walks nothing) with `units`, a current copy.
     function _repinWith(Unit[] memory units) internal returns (IGeneration1 ix) {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         plan.postingFamilies = IndexDeploy.postingFamilies();
@@ -96,8 +97,8 @@ contract HeadAuthorsHooksTest is HeadAuthorsBase {
         plan.topicTypeId = typeIds[T_TOPIC];
         plan.topicWordTypeId = typeIds[T_TOPIC_WORD];
         plan.liveManifest = ManifestCopy.ofLive(address(r.ledger));
-        IndexDeployer d = new IndexDeployer(address(r.ledger), keccak256(abi.encode(plan)));
-        ix = IGeneration1(d.run(plan));
+        IndexDeployer d = IndexPlan.create(address(r.ledger), plan);
+        ix = IGeneration1(IndexPlan.run(d, plan));
     }
 
     /// Option A's refusal: the carried check fails, `build` 7, readiness claims nothing, activation 8.

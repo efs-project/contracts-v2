@@ -10,6 +10,7 @@ import {Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {
     E_FOLDERS_HAS_DATA,
+    E_FOLDERS_NO_PAGES,
     E_FOLDERS_NOT_A_PLACE,
     E_FOLDERS_NOT_STATED,
     E_FOLDERS_READ,
@@ -300,6 +301,10 @@ contract FolderCascadeTest is OnchainFoldersBase {
         (known,) = writer.liveAt(g);
         assertFalse(known);
         assertEq(writer.sweep(g, MAX), 0);
+        // the folder's own mark is kept on unknown too, and the caller is told the reader failed, not that the
+        // folder holds data
+        vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_READ.selector, Status.UNKNOWN));
+        writer.removeOwnMark(g, MAX);
         vm.clearMockedCalls();
         assertEq(writer.sweep(g, MAX), 2, "the counts are back");
     }
@@ -371,6 +376,9 @@ contract FolderCascadeTest is OnchainFoldersBase {
         // ...and the cursor read before it is refused, never served from a list that moved
         vm.expectRevert(abi.encodeWithSelector(E_FOLDERS_READ.selector, Status.BASIS_STALE));
         writer.readMine(b, FOLDER, afterFirst, 1, 1);
+        // no pages asked for: a revert, never "more" with the same cursor
+        vm.expectRevert(E_FOLDERS_NO_PAGES.selector);
+        writer.readMine(b, FOLDER, cursor, 1, 0);
         // starting again with the same small bound reads the released f again and finds nothing
         assertEq(writer.releaseMine(b, FOLDER, 1, 1), 0);
         assertTrue(writer.more(), "and says the list goes on");
@@ -511,6 +519,12 @@ contract FolderCascadeTest is OnchainFoldersBase {
         assertEq(next, bytes32(0), "not a place a later step starts from");
         assertEq(writer.sweep(d, MAX), 0);
         (releases, next) = writer.planCascade(keccak256("nowhere"), new Action[](0), MAX);
+        assertEq(releases.length, 0);
+        assertEq(next, bytes32(0));
+        // a file's record is no place either: the same answer, which is why it proves nothing about the id
+        writer.saveAt(home, "h", "data");
+        (,, bytes32 file) = EfsRead.ownEntry(_realm(), writerId, home, "h");
+        (releases, next) = writer.planCascade(file, new Action[](0), MAX);
         assertEq(releases.length, 0);
         assertEq(next, bytes32(0));
         // the functions that are about a place's own mark still refuse

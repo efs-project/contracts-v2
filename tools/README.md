@@ -67,7 +67,9 @@ What a release records of the Unicode-derived tables, read by `tools/release.mjs
 `release/release.json`: `refused` and `nfc` (the Unicode version and each generated table's size and keccak256), and
 `unicodeSources` (the seven Unicode data files the tables were made from, each with its address, download date,
 sha-256 and size, and the licence notice, all from `tools/unicode/<version>/SOURCES.json`). It also gives the release
-its NFC vector file: `test/vectors/nfc.json` is `tools/unicode/out/nfc-vectors.json` byte for byte. Before it answers
+its NFC vector file: `test/vectors/nfc.json` is `tools/unicode/out/nfc-vectors.json` byte for byte. The plain Unicode
+data a client folds and checks words with is a release document too: `test/vectors/fold.json` is
+`tools/unicode/out/fold.json` byte for byte. Before it answers
 it checks that what it names is what is on disk: the two generated `.sol` files in `src/profiles/` equal the
 generator's output, every data file and the licence notice has the size and sha-256 its pin records, and the
 committed outputs were generated from those files. It reads no build, so `tools/test/release-unicode.test.mjs` runs
@@ -377,9 +379,9 @@ the generation for the Realm's own Types and decides store by store what happens
   activation. This is the case for a release that changes only laws.
 - **Fresh, built from history.** Some list is kept another way (the places release files marks in `place` and
   `position-authors`). The store cannot be carried: old entries of the new kind would be missing from lists that
-  say they are complete. One `IndexDeployer.run` creates the fresh store, the reads contract and the generation, and
-  `build` then folds every publication since the first into the fresh store, one transaction per walk of at most
-  `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
+  say they are complete. An `IndexDeployer` creates the fresh store, the reads contract and the generation, one per
+  transaction (`IndexDeployer.step`), and `build` then folds every publication since the first into the fresh
+  store, one transaction per walk of at most `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
   old index meanwhile; the activation is sent once the generation has caught up.
 
 The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
@@ -390,21 +392,25 @@ What an operator sees. The dry run (and the start of a real run) prints one line
 FRESH, built from the whole history: the live index does not keep place, position-authors as this generation does (another recipe, or not from admission 1)`
 or `the bitmap store is carried (0x…)`, then one row per step. With a fresh store the steps are: `validator` (a new
 FilesFinalValidator, when the laws changed; the decoder likewise, only when its code changed), `deployer` (an
-IndexDeployer created for this one plan), `run` (its one `IndexDeployer.run`), `build` and `activate`. The dry run
-estimates only the creations: `run` and `build` cannot be estimated before the contracts they call exist (and the
-number of walks shows only as the build goes); until the generation is built the activation shows the figure of the
-gas reference for the deployment's target and schedule (its step G20b) when there is one. A step with no figure is
-never left out silently: its row says `NOT PRICED`, one line per such step says
-`efs-upgrade: NOT PRICED: <id> (<what>): <why>. It is estimated when it is sent.`, and the total line says
-`about N gas for the priced steps only, EXCLUDING K step(s) not priced (run, build)` and that the balance asked for
-does not count them. With `--json` the same is in `estimate.notPriced` (`id`, `what`, `why` for each) and
-`estimate.totalExcludes` (their ids; empty when every step is priced). Each of them is estimated when it is sent; a run
-that stops for funds, or for any other reason, goes on from where it stopped when the same command is run again. A real run then
+IndexDeployer created for this one plan), `step-posting`, `step-bitmap`, `step-reads` and `step-generation` (one
+`IndexDeployer.step` per contract it creates, in that order; a carried store has no step), `build` and `activate`.
+The dry run estimates only the creations sent to the factory: the deployer's steps and `build` cannot be estimated
+before the contracts they call exist (and the number of walks shows only as the build goes); until the generation is
+built the activation shows the figure of the gas reference for the deployment's target and schedule (its step G20b)
+when there is one. A step with no figure is never left out silently: its row says `NOT PRICED`, one line per such
+step says `efs-upgrade: NOT PRICED: <id> (<what>): <why>. It is estimated when it is sent.`, and the total line says
+`about N gas for the priced steps only, EXCLUDING K step(s) not priced (<their ids>)` and that the balance asked for does not count them. With `--json` the same is in `estimate.notPriced` (`id`, `what`,
+`why` for each) and `estimate.totalExcludes` (their ids; empty when every step is priced). Each of them is estimated
+when it is sent; a run that stops for funds, or for any other reason, goes on from where it stopped when the same
+command is run again. A real run then
 logs every transaction (`build the generation (walk N, from admission A, at most F facts)` for each walk) and the
 summary's `index` field (`fresh`, `notCarried`, `deployer`, the new stores) and the journal's `transactions` (`id`,
-`gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule; `IndexDeployer.run` with a
-fresh posting store is the largest (14,760,113 gas on prague, measured by the rehearsal below, under the 15,978,300
-the tools allow), and a walk that would not fit is retried with half the facts.
+`gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule. The deployer's steps are
+one creation each for that reason: in one call, the three creations of a fresh posting store, the reads contract and
+the generation used 14,760,113 gas on prague, 92.4% of the 15,978,300 the tools allow. As steps (measured on a local
+prague chain, 2026-12-11): the posting store 2,059,376, the reads contract 7,923,816, the generation 5,356,575, so the
+dearest step is under half of what one transaction may use. The tool's own test fails when a step passes three
+quarters of it. The rehearsal below logs what each step uses. A walk that would not fit is retried with half the facts.
 
 The deployer comes from the committed artifacts like every other contract (`IndexDeployer` is a release unit), so on a
 network the fresh-store case uses only this checkout's `artifacts/<target>/`.
