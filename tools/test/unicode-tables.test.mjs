@@ -371,6 +371,8 @@ test("real data: reference NFC passes every NormalizationTest row; Part 1 invari
     assert.ok(eq(f, F.foldOf(c)), `U+${c.toString(16)}`);
     if (!eq(f, [c])) assert.ok(real.gen.word(c), `U+${c.toString(16)} folds but the word table admits it`);
   }
+  assert.deepEqual(F.nfkcCasefold([0x1fb3, 0x301]), [0x3b1, 0x3af], "map as typed, then NFC (UAX #44)");
+  assert.deepEqual(F.nfc(F.nfd([0x1fb3, 0x301]).flatMap(F.foldOf)), [0x3ac, 0x3b9], "the NFD-first order differs");
   for (const v of real.d.curated) {
     assert.equal(whitespaceStep(String.fromCodePoint(...F.nfkcCasefold(Array.from(v.typed, (x) => x.codePointAt(0))))), v.folded, v.note);
   }

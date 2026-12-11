@@ -125,6 +125,10 @@ and the header gives the entry count, the byte size, the binary-search depth and
   - `[lo, hi, [first], step]` (step >= 1) is a run covering `lo`, `lo+step`, ... up to `hi`, where code point `c` maps
     to `first + (c - lo)`. With step 2, the code points in between are not in the row.
 
+  A run row can have single rows inside its gaps: 15 step-2 runs do, for example `[688, 690, [104], 2]` with
+  `[689, 689, [614]]` between. So rows ascend by `lo` and never overlap in the code points they cover, but a consumer
+  must not assume a run's `[lo, hi]` span is free of other rows.
+
   The generator picks, at each code point, the longest of the three (identical lists, step 1, step 2), and checks that
   the rows expand back to the property file's map.
 - `decomposition`: canonical mappings, fully expanded.
@@ -139,7 +143,7 @@ and the header gives the entry count, the byte size, the binary-search depth and
 Hangul syllables are algorithmic and have no rows.
 
 `tools/test/unicode-nfc-ref.mjs` holds two test references, not shipped code:
-- a reference NFC and `toNFKC_Casefold`, built only from `fold.json`. It passes every NormalizationTest row.
+- a reference NFC and `toNFKC_Casefold` (each scalar of X as typed mapped through NFKC_CF, then NFC, per UAX #44), built only from `fold.json`. It passes every NormalizationTest row.
 - a reference `isNfc`, built only from `nfc-check.json`.
 
 `tools/unicode/.gitignore` re-includes `out/`, which the repository's `.gitignore` would otherwise ignore.

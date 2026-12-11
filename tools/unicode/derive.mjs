@@ -506,7 +506,7 @@ export function generate(d, sources) {
       "recursively expanded, not reordered; ccc: non-zero canonical combining classes; composition: primary composites " +
       "(two-scalar canonical mappings minus Full_Composition_Exclusion). Hangul syllables U+AC00-D7A3 are algorithmic " +
       "(Unicode chapter 3.12): no rows for them in decomposition or composition. toNFKC_Casefold(X) = NFC(each scalar " +
-      "of NFD(X) mapped through nfkcCasefold). refusedWord: the chain's word table (rules 1-6, unassigned admitted); " +
+      "of X, as typed, mapped through nfkcCasefold) (UAX #44; not NFD first). refusedWord: the chain's word table (rules 1-6, unassigned admitted); " +
       "refusedText: the text rule's refused set; both from U+0080. whiteSpace: White_Space, ASCII included. " +
       "unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's " +
       "option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned " +

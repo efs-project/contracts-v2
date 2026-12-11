@@ -88,7 +88,9 @@ export function makeFold(fold) {
   const decompose = (cps) => cps.flatMap((c) => (isS(c) ? hangulDecompose(c) : dec.get(c) ?? [c]));
   const nfd = (cps) => reorder(decompose(cps));
   const nfc = (cps) => compose(nfd(cps));
-  const nfkcCasefold = (cps) => nfc(nfd(cps).flatMap((c) => cf.get(c) ?? [c]));
+  // UAX #44: map each scalar of X as typed to its NFKC_Casefold value, then normalize the result to NFC (not NFD
+  // first: U+1FB3 U+0301 gives U+03B1 U+03AF this way, U+03AC U+03B9 the other way)
+  const nfkcCasefold = (cps) => nfc(cps.flatMap((c) => cf.get(c) ?? [c]));
   return { nfd, nfc, nfkcCasefold, foldOf: (c) => cf.get(c) ?? [c], cccOf };
 }
 
