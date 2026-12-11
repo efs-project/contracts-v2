@@ -3,7 +3,10 @@
 // command then replaces the code behind its two proxies, one activation at a time.
 //
 //   - what --swap asks for and what follows from it, as arithmetic;
-//   - an RPC that is not loopback: refused before anything is fetched, unless it is Sepolia with the long flag;
+//   - the hold (NETWORK_HOLD): an RPC that is not a rehearsal is refused, a dry run and the long flag too; a host
+//     that is not loopback is never asked anything, a loopback node that is not anvil or Hardhat only who it is;
+//   - a deployment file whose index or index manifest hash is not the chain's record is refused before any send;
+//   - a dry run names every step it does not price, and says the total leaves them out;
 //   - the gas limit rule of the manifest's fee schedule, or --fee-schedule's: a step that cannot fit one
 //     transaction is refused before anything is sent; on amsterdam a creation's code deposit is state gas;
 //   - a dry run sends nothing and needs no key; code that is already live is "nothing to swap";
@@ -21,6 +24,7 @@
 //   node --test tools/test/efs-upgrade.test.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +34,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ACTION, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, validate } from "../deploy-plan.mjs";
 import { deploy } from "../efs-deploy.mjs";
 import { LIVE_FLAG } from "../efs-deploy.mjs";
-import { SWAPPABLE, UPGRADE_NETWORKS, swapClosure, upgrade } from "../efs-upgrade.mjs";
+import { NETWORK_HOLD, SWAPPABLE, UPGRADE_NETWORKS, swapClosure, upgrade } from "../efs-upgrade.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
 
 const CHAIN_ID = 3133711;
@@ -79,7 +83,7 @@ before(async () => {
   try { await buildPlan(); } catch (e) { planError = e.message.split("\n")[0]; return; }
   const home = join(tmp, "registry");
   for (let attempt = 0; attempt < 5 && !anvil; attempt++) {
-    const lease = await allocate({ kind: "chain", name: `efs-upgrade-test-${attempt}`, range: [18900, 18999], ttl: 900, home });
+    const lease = await allocate({ kind: "chain", name: `efs-upgrade-test-${attempt}`, range: [18940, 18959], ttl: 900, home });
     const fd = openSync(join(tmp, `anvil-${attempt}.log`), "w");
     // perl execs anvil, so the pid is anvil's own and it ends after 900 s whatever happens to this test
     const child = spawn("perl", ["-e", "alarm 900; exec @ARGV", "anvil", "--host", "127.0.0.1", "--port", String(lease.port), "--chain-id", String(CHAIN_ID), "--hardfork", "prague", "--gas-limit", "60000000", "--disable-default-create2-deployer"], { detached: true, stdio: ["ignore", fd, fd] });
@@ -95,7 +99,7 @@ before(async () => {
     release(lease.name, home);
     if (!anvil) { try { process.kill(child.pid, "SIGKILL"); } catch { /* it never started: the port was taken */ } }
   }
-  assert.ok(anvil, "anvil did not start on any port from 18900 to 18999");
+  assert.ok(anvil, "anvil did not start on any port from 18940 to 18959");
   await rpc("anvil_setCode", [FACTORIES.arachnid.address, FACTORY_RUNTIME()]);
   const r = await deploy({ rpc: url, chainId: CHAIN_ID, owner: OWNER, realmSalt: DEFAULTS.realmSalt, env, out: join(tmp, "deploy") });
   assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
@@ -129,12 +133,39 @@ test("--swap: what is asked for and what follows from it", () => {
   assert.deepEqual(Object.values(SWAPPABLE), ["LedgerIngress", "LedgerApply", "LedgerControl", "LedgerCore", "TypeRegistry"]);
 });
 
-test("an RPC that is not loopback is refused before anything is fetched; Sepolia is the one network", { timeout: 60_000 }, async (t) => {
+/** A node on a loopback port of this file's range that is not anvil: it answers web3_clientVersion with `reply` (an
+ *  object merged into the JSON-RPC reply, or a string sent as the raw body) and records every method it is asked. */
+async function fakeNode(reply) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      // no kept-alive socket: the next fake node on the same port must not get a request meant for this one
+      res.setHeader("connection", "close");
+      let call = {};
+      try { call = JSON.parse(body); } catch { /* not JSON: answered as an unknown method */ }
+      seen.push(call.method);
+      if (call.method === "web3_clientVersion" && typeof reply === "string") { res.end(reply); return; }
+      const answer = call.method === "web3_clientVersion" ? reply : { error: { code: -32601, message: "the fake node answers only web3_clientVersion" } };
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: call.id ?? null, ...answer }));
+    });
+  });
+  for (let port = 18959; port >= 18940; port--) {
+    const ok = await new Promise((done) => { server.once("error", () => done(false)); server.listen(port, "127.0.0.1", () => done(true)); });
+    if (ok) return { url: `http://127.0.0.1:${port}`, port, seen, close: () => new Promise((done) => { server.close(done); server.closeAllConnections(); }) };
+  }
+  throw new Error("no free port from 18940 to 18959 for the fake node");
+}
+
+test("the hold: a host that is not loopback is refused with NETWORK_HOLD before anything is fetched, whatever the flags", { timeout: 60_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  assert.equal(NETWORK_HOLD, true);
   assert.deepEqual(UPGRADE_NETWORKS, { 11155111: "Sepolia" });
   const real = globalThis.fetch;
   let fetched = 0;
-  // the same manifest, said to be on another chain: the chain checks come before the node is asked anything
+  // the same manifest, said to be on another chain
   const on = (chainId) => {
     const path = join(tmp, `manifest-${chainId}.json`);
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), chainId }));
@@ -142,34 +173,83 @@ test("an RPC that is not loopback is refused before anything is fetched; Sepolia
   };
   globalThis.fetch = async () => { fetched++; throw new Error("the test forbids any request"); };
   try {
-    const remote = "https://rpc.example.org/v2/SECRET";
-    const live = await refused(upgrade(options({ rpc: remote, chainId: 11155111, deployment: on(11155111), swap: "none", out: join(tmp, "net") })), "LIVE_NETWORK");
-    assert.match(live.message, new RegExp(LIVE_FLAG));
-    for (const chainId of [1, 5, 31337]) {
-      const e = await refused(upgrade(options({ rpc: remote, chainId, deployment: on(chainId), swap: "none", dryRun: true, env: {} })), "BAD_OPTION");
-      assert.match(e.message, /only on Sepolia \(11155111\)\. Nothing was fetched or sent/);
-      assert.ok(!e.message.includes("SECRET"));
+    // 192.0.2.1 is TEST-NET-1 (RFC 5737): no route, and nothing is asked of it anyway; 0.0.0.0 reaches this machine
+    // on most systems but is not a loopback address by the deploy tool's test
+    for (const remote of ["http://192.0.2.1:8545/v2/SECRET", "https://192.0.2.1/SECRET", "http://0.0.0.0:18959"]) {
+      for (const chainId of [11155111, 1, CHAIN_ID]) {
+        for (const more of [{ out: join(tmp, "net") }, { dryRun: true, env: {} }, { live: true, out: join(tmp, "net") }, { dryRun: true, live: true, env: {} }, { dryRun: true, env: {}, feeSchedule: "prague", target: "shanghai", artifacts: "out" }]) {
+          const e = await refused(upgrade(options({ rpc: remote, chainId, deployment: on(chainId), swap: "none", ...more })), "NETWORK_HOLD");
+          assert.equal(e.exitCode, 2);
+          assert.match(e.message, /is not a loopback address, so it is not a rehearsal .*The hold is in the code \(NETWORK_HOLD in tools\/efs-upgrade\.mjs\), not an option: no flag lifts it, only a reviewed commit does\. Nothing was fetched or sent\.$/);
+          assert.ok(!e.message.includes("SECRET"));
+        }
+      }
     }
-    await refused(upgrade(options({ rpc: remote, chainId: 1, deployment: on(1), swap: "none", out: join(tmp, "net"), live: true })), "BAD_OPTION");
-    // the target and the fee schedule are chains/sepolia.json's (prague, amsterdam), never a manifest's or a flag's:
-    // an efs-deployment/1 manifest given --target shanghai, and an edited /2 one, are refused before any fetch
-    const doc = JSON.parse(readFileSync(manifest, "utf8"));
-    const write = (name, d) => { const path = join(tmp, name); writeFileSync(path, JSON.stringify(d)); return path; };
-    const { target: _t, pair: _p, pairNote: _n, ...chain1 } = doc.chain;
-    const v1 = write("manifest-v1-sepolia.json", { ...doc, schema: "efs-deployment/1", chainId: 11155111, chain: { ...chain1, feeSchedule: "amsterdam", gasModelSchedule: "amsterdam" } });
-    const net = { rpc: remote, chainId: 11155111, swap: "none", dryRun: true, env: {} };
-    let e = await refused(upgrade(options({ ...net, deployment: v1, target: "shanghai" })), "BAD_OPTION");
-    assert.match(e.message, /target shanghai \(--target\) is refused on .*chains\/sepolia\.json runs the prague target\. Nothing was fetched or sent\./);
-    const v2 = write("manifest-v2-sepolia-shanghai.json", { ...doc, chainId: 11155111, chain: { ...doc.chain, target: "shanghai", feeSchedule: "amsterdam", pair: null, pairNote: "edited" } });
-    e = await refused(upgrade(options({ ...net, deployment: v2 })), "BAD_OPTION");
-    assert.match(e.message, /target shanghai \(--deployment's chain\.target\) is refused .*runs the prague target/);
-    const prague = write("manifest-v2-sepolia-prague.json", { ...doc, chainId: 11155111, chain: { ...doc.chain, target: "prague", feeSchedule: "prague", pair: "prague/prague" } });
-    e = await refused(upgrade(options({ ...net, deployment: prague })), "BAD_OPTION");
-    assert.match(e.message, /fee schedule prague \(--deployment's chain\.feeSchedule\) is refused .*prices the amsterdam schedule/);
-    e = await refused(upgrade(options({ ...net, deployment: v1, target: "prague", feeSchedule: "prague" })), "BAD_OPTION");
-    assert.match(e.message, /fee schedule prague \(--fee-schedule\) is refused/);
     assert.equal(fetched, 0);
   } finally { globalThis.fetch = real; }
+  assert.ok(!existsSync(join(tmp, "net")), "no --out was made");
+});
+
+test("the hold: a loopback node that is not anvil or Hardhat is refused, asked nothing but who it is; an anvil rehearsal runs", { timeout: 60_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const before = await nonce();
+  const flagSets = [{ out: join(tmp, "held") }, { dryRun: true, env: {} }, { live: true, out: join(tmp, "held") }, { dryRun: true, live: true, env: {} }];
+  const replies = [
+    [{ result: "Geth/v1.17.9-stable-abcdef12/linux-amd64/go1.24.0" }, /answers web3_clientVersion with "Geth\/v1\.17\.9/],
+    [{ result: "reth/v2.10.0" }, /answers web3_clientVersion with "reth/],
+    [{ result: { name: "anvil/v1.8.3" } }, /does not answer web3_clientVersion with a name/],
+    [{ error: { code: -32601, message: "the method web3_clientVersion does not exist" } }, /could not be asked what it is \(web3_clientVersion: the method web3_clientVersion does not exist\)/],
+    ["this is not JSON", /could not be asked what it is/],
+  ];
+  let last = null;
+  for (const [reply, why] of replies) {
+    const node = await fakeNode(reply);
+    try {
+      for (const more of flagSets) {
+        const e = await refused(upgrade(options({ rpc: node.url, swap: "none", ...more })), "NETWORK_HOLD");
+        assert.match(e.message, why);
+        assert.match(e.message, /is a loopback address, but its node .*so it is not a rehearsal .*only a reviewed commit does\. Nothing was sent\.$/);
+      }
+      assert.deepEqual([...new Set(node.seen)], ["web3_clientVersion"], "nothing but who it is");
+    } finally { await node.close(); }
+    last = node;
+  }
+  // the same port with nothing listening: the node cannot be asked, so it is refused
+  for (const more of flagSets) {
+    const e = await refused(upgrade(options({ rpc: last.url, swap: "none", ...more })), "NETWORK_HOLD");
+    assert.match(e.message, /could not be asked what it is/);
+  }
+  assert.ok(!existsSync(join(tmp, "held")), "no --out was made");
+  assert.equal(await nonce(), before);
+  // the anvil itself is a rehearsal: a dry run goes through, with the long flag too (it changes nothing there)
+  for (const more of [{}, { live: true }]) {
+    const r = await upgrade(options({ env: {}, swap: "none", dryRun: true, ...more }));
+    assert.deepEqual([r.ok, r.rehearsal, /^anvil\//.test(r.client)], [true, true, true]);
+  }
+});
+
+test("a deployment file whose index or index manifest hash is not the chain's is refused before anything is sent", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const before = [await nonce(), Number(await rpc("eth_blockNumber"))];
+  const doc = JSON.parse(readFileSync(manifest, "utf8"));
+  const write = (name, d) => { const path = join(tmp, name); writeFileSync(path, JSON.stringify(d)); return path; };
+  // an index that holds code but is not the Realm's (its own reads contract), and a manifest hash that is not the kernel's
+  const staleIndex = write("stale-index.json", { ...doc, index: { ...doc.index, address: doc.index.reads.address } });
+  const staleHash = write("stale-hash.json", { ...doc, index: { ...doc.index, manifestHash: keccak256(stringToHex("a stale manifest hash")) } });
+  for (const [deployment, shown] of [[staleIndex, `the index: the file names ${doc.index.reads.address}, the chain has ${doc.index.address}`], [staleHash, `the index manifest hash: the file has ${keccak256(stringToHex("a stale manifest hash"))}, the chain has ${doc.index.manifestHash}`]]) {
+    // real runs, each of which would send creations first: a new registry, and a new index generation
+    for (const [swap, s] of [["registry", 8], ["index", 8]]) {
+      const out = join(tmp, `stale-${swap}`);
+      const e = await refused(upgrade(options({ deployment, swap, salt: salt(s), out })), "STALE_DEPLOYMENT");
+      assert.equal(e.exitCode, 1);
+      assert.ok(e.message.toLowerCase().includes(shown.toLowerCase()), e.message);
+      assert.match(e.message, /Nothing was sent\.$/);
+      assert.ok(!existsSync(join(out, "upgrade-journal.json")), "no journal: nothing was begun");
+    }
+    // and a dry run says the same
+    await refused(upgrade(options({ deployment, swap: "none", dryRun: true, env: {} })), "STALE_DEPLOYMENT");
+  }
+  assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], before, "the signer's nonce did not move: nothing was sent");
 });
 
 test("the gas limit rule: a step that cannot fit one transaction is refused before anything is sent; amsterdam's reservoir", { timeout: 120_000 }, async (t) => {
@@ -204,6 +284,8 @@ test("a dry run sends nothing and needs no key; live code is nothing to swap; a 
   assert.deepEqual(dry.swap, { asked: ["ingress"], units: ["LedgerIngress", "LedgerControl", "LedgerCore"], added: ["LedgerControl", "LedgerCore"], index: false });
   // anvil takes a state override, so every step has the node's own estimate before any contract exists
   assert.deepEqual(dry.estimate.steps.map((s) => [s.id, s.basis, s.gas > 0]), [["ingress", "eth_estimateGas", true], ["control", "eth_estimateGas", true], ["ledger", "eth_estimateGas", true], ["activate", "eth_estimateGas", true]]);
+  // every step priced: nothing is listed as not priced, and the total excludes nothing
+  assert.deepEqual([dry.estimate.notPriced, dry.estimate.totalExcludes], [[], []]);
   // without a salt the artifacts give the live address
   for (const swap of ["ledger", "registry", "ingress"]) {
     const e = await refused(upgrade(options({ swap, out: join(tmp, "nothing") })), "NOTHING_TO_SWAP");
@@ -329,6 +411,8 @@ test("a new index generation over the same stores: two contracts, one build call
   const out = join(tmp, "r-index");
   const dry = await upgrade(options({ swap: "index", salt: salt(6), dryRun: true }));
   assert.deepEqual([dry.sent, dry.index.fresh, dry.index.deployer, dry.wouldStop], [0, { posting: false, bitmap: false }, null, []]);
+  // the build cannot be priced before the generation exists: it is named, with why, and the total leaves it out
+  assert.ok(dry.estimate.totalExcludes.includes("build"), JSON.stringify(dry.estimate.notPriced));
   const r = await upgrade(options({ swap: "index", salt: salt(6), out }));
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   // the validator and the decoder are the ones that are there (the same code at salt 0): nothing is created for them
@@ -360,6 +444,19 @@ test("a new index generation with a fresh posting store: one deployer run, the b
   const was = JSON.parse(readFileSync(manifest, "utf8"));
   const out = join(tmp, "r-index-fresh");
   const history = Number((await describe(was)).admissions);
+  // the dry run names what it does not price, in the lines the operator reads and in the JSON
+  const lines = [];
+  const dry = await upgrade(options({ env: {}, swap: "index", salt: salt(7), dryRun: true, testFreshStores: ["posting"], buildFacts: 16, log: (l) => lines.push(l) }));
+  const unpriced = dry.estimate.steps.filter((s) => s.gas === null || s.gas === undefined).map((s) => s.id);
+  assert.ok(unpriced.includes("run") && unpriced.includes("build"), unpriced.join(", "));
+  assert.deepEqual(dry.estimate.notPriced.map((s) => s.id), unpriced);
+  assert.deepEqual(dry.estimate.totalExcludes, unpriced);
+  for (const s of dry.estimate.notPriced) assert.ok(s.why.length > 20 && s.what, s.id);
+  assert.match(dry.estimate.notPriced.find((s) => s.id === "run").why, /cannot estimate a call into code that is not on the chain yet/);
+  assert.match(dry.estimate.notPriced.find((s) => s.id === "build").why, /walks of at most 16 facts/);
+  assert.ok(lines.some((l) => /^efs-upgrade: NOT PRICED: run \(IndexDeployer\.run\): .+\. It is estimated when it is sent\.$/.test(l)), lines.join("\n"));
+  assert.ok(lines.some((l) => /^efs-upgrade: NOT PRICED: build \(build from history\): /.test(l)), lines.join("\n"));
+  assert.ok(lines.some((l) => new RegExp(`^efs-upgrade: about [\\d,]+ gas for the priced steps only, EXCLUDING ${unpriced.length} step\\(s\\) not priced \\(${unpriced.join(", ")}\\), .*\\(not counting them\\)`).test(l)), lines.join("\n"));
   // stopped before the activation: the generation exists and is built, the Realm is unchanged
   await refused(upgrade(options({ swap: "index", salt: salt(7), out, testFreshStores: ["posting"], buildFacts: 16, testStopBeforeActivate: true })), "TEST_STOP");
   assert.equal((await describe(was)).index, was.index.address);
