@@ -1,29 +1,49 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.27;
 
-import {Action, Native, Place, Purpose} from "../src/interfaces/Actions.sol";
+import {Action, Coordinate, Native, Purpose} from "../src/interfaces/Actions.sol";
 import {ILedger} from "../src/interfaces/ILedger.sol";
+import {ILedgerHot} from "../src/interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../src/interfaces/ILedgerReads.sol";
 import {Cursor, IFilesPageReader, ILensReader} from "../src/interfaces/Readers.sol";
 import {EfsFiles} from "../src/lib/EfsFiles.sol";
+import {EfsFolders} from "../src/lib/EfsFolders.sol";
 import {EfsNative} from "../src/lib/EfsNative.sol";
 import {EfsRead} from "../src/lib/EfsRead.sol";
 import {EfsTopics} from "../src/lib/EfsTopics.sol";
 
-/// @title FilesKeeper — a contract that keeps files and folders in EFS as itself
+/// @title FilesKeeper — a contract that keeps files and folders in its own home only (never at a shared place)
 /// @notice Every write is one publication authored by this contract (its contract principal on the Realm,
-///         `principal()`), built with `EfsFiles` and `EfsTopics` and sent with `EfsNative`. A place is a folder
-///         this contract made, its home (`home()`, its left-padded address) or a shared path (a registered topic's
-///         id, or `Place.ROOT`). No access control: it is an example of the calls, not an app.
+///         `principal()`), built with `EfsFiles` and `EfsTopics` and sent with `EfsNative`. Named entries (save,
+///         make a folder, move, remove, hide) go only to its home (`home()`, its left-padded address) or to a folder
+///         (a `files-directory/1` record): any other place reverts `NotHomeOrFolder` before anything is read or sent.
+///         A named entry at a shared place is data there, and the folder-mark rules then ask for the walk on save
+///         and, when the data goes, the cascade (docs/design/folder-marks.md section 7; `EfsFolders`); this example
+///         does not do that work, so it does not write there. `test/consumer/OnchainFolders.t.sol` shows a contract
+///         that does.
+///         Shared places appear here in two ways only: `makePlace` (New folder, `EfsFolders.newFolder`: the
+///         registrations, the walk's marks above and the pinned mark of the new place) and `tag`, whose yes is data
+///         at the topic and so runs the walk (`EfsFolders.walk`) in the same publication. No access control: it is an
+///         example of the calls, not an app.
 /// @dev Before each write it reads its own statement at the position (`EfsRead.own`), because a write must expect
 ///      the revision the position has: 0 the first time, and whatever it is now after a rename, a removal or an
 ///      earlier save. It cannot write from its constructor (the ledger refuses a caller with no code yet,
-///      `E_NATIVE_AMBIGUOUS`).
+///      `E_NATIVE_AMBIGUOUS`). A place is told apart by one hot read of the ledger: its record header's Type.
 contract FilesKeeper {
     using EfsNative for ILedger;
 
     error NothingThere(bytes name);
     error NotMyFile(bytes name);
+    /// `place` is neither this contract's home nor a `files-directory/1` record (a shared place, the root, or
+    /// anything else): named entries are written only at the home and in folders.
+    error NotHomeOrFolder(bytes32 place);
+    /// A level above the place says "not this" in this contract's own name, so the walk leaves it hidden. This
+    /// contract never says "not this" to a mark, so it is only reached after another contract with the same
+    /// principal did.
+    error PlaceHidden(bytes32 parent, bytes32 child);
+
+    /// The deepest shared place this contract writes below (the caller's bound for the walk and New folder).
+    uint256 internal constant MAX_LEVELS = 16;
 
     ILedger public immutable LEDGER;
     // The Type ids and the ledger are the same for the life of the Realm, so they are immutables: a write or a read
@@ -56,21 +76,22 @@ contract FilesKeeper {
         return bytes32(uint256(uint160(address(this))));
     }
 
-    // ---- files ----------------------------------------------------------------------------------------------------
+    // ---- files and folders, at the home and in folders only -------------------------------------------------------
 
-    /// Save `document` as the file called `name` at `place`: a new file the first time, a new revision of this
-    /// contract's file after that.
+    /// Save `document` as the file called `name` at `place` (the home or a folder): a new file the first time, a new
+    /// revision of this contract's file after that.
     function save(bytes32 place, bytes calldata name, bytes calldata document)
         external
         returns (bytes32 file)
     {
+        _homeOrFolder(place);
         bytes32 me = principal();
         (uint8 state, uint64 revision, bytes32 target) = EfsRead.ownEntry(_realm(), me, place, name);
         Action[] memory a;
         bytes[] memory b;
         if (state == 1) {
             (uint8 headState, uint64 headRevision, bytes32 parent) =
-                EfsRead.own(_realm(), me, Purpose.HEAD, target, 0);
+                EfsRead.own(_realm(), me, Coordinate(Purpose.HEAD, target, 0));
             if (headState != 1) revert NotMyFile(name);
             (a, b,) = EfsFiles.edit(_files(), target, parent, document, headRevision);
             file = target;
@@ -83,8 +104,9 @@ contract FilesKeeper {
         _send(a, b);
     }
 
-    /// Make a folder called `name` inside `parent`.
+    /// Make a folder called `name` inside `parent` (the home or a folder).
     function makeFolder(bytes32 parent, bytes calldata name) external returns (bytes32 directory) {
+        _homeOrFolder(parent);
         bytes32 me = principal();
         (, uint64 revision,) = EfsRead.ownEntry(_realm(), me, parent, name);
         Action[] memory a;
@@ -95,10 +117,12 @@ contract FilesKeeper {
     }
 
     /// Rename (`from == to`) or move this contract's entry `oldName` at `from` to `newName` at `to`, in one
-    /// publication.
+    /// publication. Both places are the home or a folder.
     function move(bytes32 from, bytes calldata oldName, bytes32 to, bytes calldata newName)
         external
     {
+        _homeOrFolder(from);
+        _homeOrFolder(to);
         bytes32 me = principal();
         (uint8 state, uint64 revision, bytes32 target) =
             EfsRead.ownEntry(_realm(), me, from, oldName);
@@ -109,16 +133,19 @@ contract FilesKeeper {
         _send(a, b);
     }
 
-    /// Remove this contract's entry `name` at `place` (another author's entry of that name shows through).
+    /// Remove this contract's entry `name` at `place` (the home or a folder; another author's entry of that name
+    /// shows through).
     function remove(bytes32 place, bytes calldata name) external {
+        _homeOrFolder(place);
         (uint8 state, uint64 revision,) = EfsRead.ownEntry(_realm(), principal(), place, name);
         if (state != 1) revert NothingThere(name);
         (Action[] memory a, bytes[] memory b) = EfsFiles.remove(place, name, revision);
         _send(a, b);
     }
 
-    /// Hide the name `name` at `place` from every reader who ranks this contract first.
+    /// Hide the name `name` at `place` (the home or a folder) from every reader who ranks this contract first.
     function hide(bytes32 place, bytes calldata name) external {
+        _homeOrFolder(place);
         (, uint64 revision,) = EfsRead.ownEntry(_realm(), principal(), place, name);
         (Action[] memory a, bytes[] memory b) = EfsFiles.hide(place, name, revision);
         _send(a, b);
@@ -126,36 +153,59 @@ contract FilesKeeper {
 
     // ---- shared places and tags -----------------------------------------------------------------------------------
 
-    /// Make the shared place `word` under the shared place `parent` (`Place.ROOT` for a top-level one) and show it
-    /// there: register it, then mark it, in one publication. Registering a place that exists is allowed.
+    /// New folder: the shared place `word` under the shared place `parent` (`Place.ROOT` for a top-level one), made
+    /// on purpose, in one publication (`EfsFolders.newFolder`): the registrations the path is missing, a mark of
+    /// every level above it that this contract does not show yet, and the new place's own mark, pinned. Sends
+    /// nothing when all of that is there already.
     function makePlace(bytes32 parent, bytes calldata word) external returns (bytes32 child) {
-        Action[] memory reg;
-        bytes[] memory regBodies;
-        if (parent == Place.ROOT) {
-            (reg, regBodies, child) = EfsTopics.registerWord(_topics(), word);
-        } else {
-            (reg, regBodies, child) = EfsTopics.registerChild(_topics(), parent, word, true);
-        }
-        (, uint64 revision,) = EfsRead.own(_realm(), principal(), Purpose.CHILD_MARK, parent, child);
-        Action[] memory one = new Action[](1);
-        one[0] = EfsTopics.mark(parent, child, revision, 0);
-        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(reg, regBodies, one, new bytes[](1));
-        _send(a, b);
+        bytes[] memory words = new bytes[](1);
+        words[0] = word;
+        (Action[] memory a, bytes[] memory b, bytes32 place, EfsFolders.Hidden[] memory hidden) =
+            EfsFolders.newFolder(_folders(), principal(), parent, words, MAX_LEVELS);
+        _shown(hidden);
+        // the place made and pinned before, with every level above it shown: nothing to say (the ledger refuses an
+        // empty publication)
+        if (a.length != 0) _send(a, b);
+        return place;
     }
 
-    /// Tag `thing` with `topic` (`yes`), or say "not this".
+    /// Tag `thing` with `topic` (`yes`), or say "not this". A yes is data at `topic`: the walk's marks
+    /// (`EfsFolders.walk`) go first in the same publication, so the topic and every level above it show in this
+    /// contract's name. "Not this" is not data (it is not a yes), so it runs no walk. Neither runs the cascade:
+    /// after a yes is turned into "not this", the walk's marks stay, and the topic shows in this contract's name
+    /// with nothing of it there (`EfsFolders.cascade` takes them back; `test/consumer/OnchainFolders.t.sol`).
     function tag(bytes32 topic, bytes32 thing, bool yes) external {
-        (, uint64 revision,) = EfsRead.own(_realm(), principal(), Purpose.TAG, topic, thing);
-        Action[] memory a = new Action[](1);
-        a[0] = yes
+        bytes32 me = principal();
+        (, uint64 revision,) = EfsRead.own(_realm(), me, Coordinate(Purpose.TAG, topic, thing));
+        Action[] memory one = new Action[](1);
+        one[0] = yes
             ? EfsTopics.tag(topic, thing, revision, 0)
             : EfsTopics.deny(topic, thing, revision, 0);
-        _send(a, new bytes[](1));
+        Action[] memory marks;
+        if (yes) {
+            EfsFolders.Hidden[] memory hidden;
+            (marks, hidden) = EfsFolders.walk(_folders(), me, topic, MAX_LEVELS);
+            _shown(hidden);
+        }
+        (Action[] memory a, bytes[] memory b) =
+            EfsFiles.concat(marks, new bytes[](marks.length), one, new bytes[](1));
+        _send(a, b);
     }
 
     function _send(Action[] memory a, bytes[] memory b) private {
         Native memory ctx = LEDGER.currentContext(a);
         EfsNative.execute(LEDGER, a, b, ctx);
+    }
+
+    /// The home, or a `files-directory/1` record (one hot read: its Type). Anything else reverts.
+    function _homeOrFolder(bytes32 place) private view {
+        if (place == home()) return;
+        (bytes32 typeId,,,,) = ILedgerHot(address(LEDGER)).recordHeader(place);
+        if (typeId == 0 || typeId != DIRECTORY_TYPE) revert NotHomeOrFolder(place);
+    }
+
+    function _shown(EfsFolders.Hidden[] memory hidden) private pure {
+        if (hidden.length != 0) revert PlaceHidden(hidden[0].parent, hidden[0].child);
     }
 
     /// The four Files Types this contract writes (the others stay zero: it stores no large content).
@@ -166,9 +216,11 @@ contract FilesKeeper {
         t.name = NAME_TYPE;
     }
 
-    function _topics() private view returns (EfsTopics.Types memory t) {
-        t.word = WORD_TYPE;
-        t.topic = TOPIC_TYPE;
+    /// The walk and New folder read the ledger only (raw heads and record headers): no reader is needed.
+    function _folders() private view returns (EfsFolders.Places memory f) {
+        f.ledger = address(LEDGER);
+        f.wordType = WORD_TYPE;
+        f.topicType = TOPIC_TYPE;
     }
 
     /// Reading its own statements needs the ledger only.
@@ -247,16 +299,19 @@ contract ConfigUser {
         return EfsRead.exists(_realm(), place, entryName, authors);
     }
 
-    function page(bytes32 place, bytes calldata continuation, uint32 limit)
+    /// One page of the entries at `place`: at most `maxRows` rows from the reader, `skipped` of them dropped as
+    /// breaking a Files law (`EfsRead.list`; none on a Realm whose entries were all admitted under the laws).
+    function page(bytes32 place, bytes calldata continuation, uint32 maxRows)
         external
         view
-        returns (IFilesPageReader.Row[] memory rows, bytes memory next)
+        returns (IFilesPageReader.Row[] memory rows, bytes memory next, uint256 skipped)
     {
-        return EfsRead.list(_realm(), place, authors, continuation, limit);
+        return EfsRead.list(_realm(), place, authors, continuation, maxRows);
     }
 
     /// The sub-folders the authors show at `parent` (`Place.ROOT` or a shared place), first page: each a child of
-    /// `parent` by id, whatever marks older than the laws say.
+    /// `parent` by id, whatever marks older than the laws say. Reverts `E_EFS_NOT_A_PLACE` for a home or a folder
+    /// (no shared place is below either).
     function places(bytes32 parent, uint32 budget)
         external
         view

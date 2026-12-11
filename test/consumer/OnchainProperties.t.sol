@@ -215,7 +215,9 @@ contract OnchainPropertiesTest is TopicReadersBase {
         keeper.setAddress(market, "payee", payee1);
         console2.log("write: set an address property on a shared place", g - gasleft());
 
-        // (b) a file the keeper saved in its home
+        // (b) a file the keeper saved in its home (the only place it saves a file)
+        vm.expectRevert(abi.encodeWithSelector(PropertyKeeper.NotMyHome.selector, market));
+        keeper.save(market, "report", "q4 numbers");
         bytes32 file = keeper.save(keeper.home(), "report", "q4 numbers");
         _fresh();
         g = gasleft();
@@ -662,32 +664,43 @@ contract OnchainPropertiesTest is TopicReadersBase {
         uint64 live;
         (c, count, live,,) =
             idx.postingHeadOf(backlink, TypeId.wrap(Purpose.PROPERTY), 0, _word(payee1));
+        assertEq(
+            uint8(c), uint8(Coverage.COMPLETE), "the counts are an answer only when vouched for"
+        );
         assertEq(count, 3, "entries are never removed");
         assertEq(live, 2, "the live count says one no longer stands");
     }
 
-    /// binding ordinal -> position -> (purpose, subject, role): two reads of the ledger facet.
+    /// binding ordinal -> position -> (purpose, subject, role): two reads of the ledger facet. Each read must be
+    /// PRESENT (else the helper reverts), so a refused read is never taken for a zero subject.
     function _subjectOfBinding(uint64 ordinal) internal view returns (bytes32 subject) {
         (Status st, bytes32 position) = reads.bindingPosition(address(r.ledger), ordinal);
-        assertEq(uint8(st), uint8(Status.PRESENT));
+        require(st == Status.PRESENT, "binding position");
         bytes32 purpose;
         (st, purpose, subject,) = reads.positionCell(address(r.ledger), position);
+        require(st == Status.PRESENT, "position cell");
         assertEq(purpose, Purpose.PROPERTY);
     }
 
-    /// admission ordinal -> admission row (binding ordinal, publication) -> author, subject, key.
+    /// admission ordinal -> admission row (binding ordinal, publication) -> author, subject, key. Each of the four
+    /// reads must be PRESENT (else the helper reverts), so a refused read is never taken for a zero author or key.
     function _statementOfAdmission(uint64 admission)
         internal
         view
         returns (bytes32 who, bytes32 subject, bytes32 key)
     {
         (Status st, AdmissionRow memory row) = reads.admission(address(r.ledger), admission);
-        assertEq(uint8(st), uint8(Status.PRESENT));
-        (, bytes32 position) = reads.bindingPosition(address(r.ledger), row.bindingOrdinal);
+        require(st == Status.PRESENT, "admission row");
+        bytes32 position;
+        (st, position) = reads.bindingPosition(address(r.ledger), row.bindingOrdinal);
+        require(st == Status.PRESENT, "binding position");
         bytes32 purpose;
-        (, purpose, subject, key) = reads.positionCell(address(r.ledger), position);
+        (st, purpose, subject, key) = reads.positionCell(address(r.ledger), position);
+        require(st == Status.PRESENT, "position cell");
         assertEq(purpose, Purpose.PROPERTY);
-        (, Evidence memory ev) = reads.evidence(address(r.ledger), row.publication);
+        Evidence memory ev;
+        (st, ev) = reads.evidence(address(r.ledger), row.publication);
+        require(st == Status.PRESENT, "evidence row");
         who = ev.principalId;
     }
 }

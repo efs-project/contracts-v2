@@ -5,6 +5,7 @@ import {console2} from "forge-std/Test.sol";
 import {TopicReadersBase} from "../readers/TopicReadersBase.sol";
 import {Action, Purpose} from "../../src/interfaces/Actions.sol";
 import {PlaceCount, PlaceRow, TopicPageInfo} from "../../src/interfaces/Readers.sol";
+import {Coverage} from "../../src/interfaces/Results.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 
@@ -40,6 +41,15 @@ contract FoundByAnyoneTest is TopicReadersBase {
         }
     }
 
+    /// The page is the whole list only when the reader served it (PRESENT) and it began at the origin and read to
+    /// the end (`completeFromOrigin`, coverage COMPLETE): a count of its rows is "all of them" only then, so
+    /// anything else fails here.
+    function _whole(TopicPageInfo memory info) internal pure {
+        _ok(info);
+        assertTrue(info.completeFromOrigin, "the page is the whole list");
+        assertEq(uint8(info.listingCoverage), uint8(Coverage.COMPLETE));
+    }
+
     function _word(uint256 i) internal view returns (bytes memory) {
         return bytes(string.concat("game-", vm.toString(i)));
     }
@@ -64,7 +74,7 @@ contract FoundByAnyoneTest is TopicReadersBase {
             lookup.children(games, _unbound(), "", uint16(N));
         g -= gasleft();
         console2.log("read: one page of 20 records that reference the place", g);
-        _ok(info);
+        _whole(info);
         assertEq(rows.length, N);
     }
 
@@ -87,7 +97,7 @@ contract FoundByAnyoneTest is TopicReadersBase {
             _everyone(games, false, _lens1(alice), false, 0, "", uint32(N));
         g -= gasleft();
         console2.log("read: one page of 20 things tagged at the place by anyone", g);
-        _ok(info);
+        _whole(info);
         assertEq(rows.length, N);
     }
 

@@ -95,7 +95,7 @@ library EfsProperties {
         view
         returns (uint8 state, uint64 revision, bytes32 value)
     {
-        return EfsRead.own(r, author, Purpose.PROPERTY, subject, key);
+        return EfsRead.own(r, author, Coordinate(Purpose.PROPERTY, subject, key));
     }
 
     // ---- one key, as the list decides it ---------------------------------------------------------------------------
@@ -210,10 +210,14 @@ library EfsProperties {
 
     /// One page of the properties the authors give `subject`, as the list decides each key: a row per key whose
     /// first speaker gives a value (a key hidden by "not this" has no row). `rows[i].role` is the key hash (its
-    /// text is not recoverable), `rows[i].selection` the author and the value. `budget` bounds the statements
-    /// scanned (1 to 256, summed over the authors' own lists); a page may hold fewer rows than it scanned. `more`
-    /// says the listing goes on: pass `next` back as `cursor` (an all-zero `cursor` starts it). Reverts
-    /// `E_EFS_NOT_WHOLE` when the index does not vouch for every author's list.
+    /// text is not recoverable), `rows[i].selection` the author and the value. `budget` (1 to 256; the reader
+    /// clamps a larger one) bounds the entries this page reads from the authors' own property lists at `subject`,
+    /// summed over the authors: every entry read counts, whether it becomes a row or is decided by a higher author
+    /// or hidden. So a page may hold fewer rows than `budget`, or none, while entries remain. `more` says the
+    /// listing goes on: pass `next` back as `cursor` (an all-zero `cursor` starts it). Reverts `E_EFS_NOT_WHOLE`
+    /// when the index does not vouch for every author's list, and `E_EFS_READ(WHAT_STATEMENT, status)` when the
+    /// reader refuses the page (BASIS_STALE for a continuation after a listed author's properties at `subject`
+    /// changed: start again).
     function list(
         EfsRead.Realm memory r,
         bytes32 subject,

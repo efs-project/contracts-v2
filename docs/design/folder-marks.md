@@ -20,11 +20,16 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
   (`src/interfaces/Actions.sol`); `EfsTopics.mark`, `denyMark` and `releaseMark` build the statements. The
   validator refuses a mark that is not "a child in its own parent" (codes 17, 18, 19:
   [TAG-DESIGN.md](../TAG-DESIGN.md) section 2) and admits a named entry at the root. So on a Realm of that release:
-  - section 5's reader check never finds a bad row among marks made under the laws. It stays, for a Realm whose
-    history is older than its laws
-    ([`test/integration/MarkLawsFromHistory.t.sol`](../../test/integration/MarkLawsFromHistory.t.sol));
+  - section 5's reader check never finds a bad row among first statements made under the laws. Laws 17 and 18 judge
+    only a position's first statement. A later statement at a position first stated before the laws (a new number,
+    a hide, a release, saying it again) meets only law 19 on a bind (the target is the role, and a record), so a
+    mark that names no child of its parent can go on being said under the laws
+    ([`test/integration/MarkLawsFromHistory.t.sol`](../../test/integration/MarkLawsFromHistory.t.sol),
+    `test_an_author_keeps_control_of_what_they_said_before_the_laws`). The readers' row check is therefore
+    permanent, not a step to drop later;
   - a file may be named at the root (section 2's "Today" paragraph no longer holds);
-  - the count of marks that name a child (section 5) is exact: only the child's own parent can hold one;
+  - the count of marks that name a child (section 5) is exact for positions first stated under the laws: only the
+    child's own parent can hold one. A position first stated before the laws may still name the child elsewhere;
   - a first yes and a first "not this" cost about 20,000 gas more than the same statement at `PROPERTY` (the laws'
     reads); the seven later statements cost the same within 500. Section 8's rows are remeasured in the gas step.
 - **Step 2, landed: everyone's marks.** The index keeps for marks the two all-authors lists it keeps for named
@@ -285,20 +290,54 @@ When a publication makes one of the author's statements at a path P stop standin
 moved away), the same publication carries the cascade:
 
 1. X = P.
-2. X is the root, or the author has data at X (7.1, counting this publication's own actions): stop.
-3. The author's mark (parent(X), X) is yes with strength exactly 0: add a RELEASE expecting its revision, set
-   X = parent(X), go to 2.
-4. Anything else (any other strength, hidden, released, never set, or a state this spec does not know): stop.
+2. X is the root, or the author has data at X (7.1, counting this publication's own actions, below): stop.
+3. The author's mark (parent(X), X) is yes with strength exactly 0, and the publication itself makes no statement
+   at that mark: add a RELEASE expecting its revision, set X = parent(X), go to 2.
+4. Anything else (any other strength, hidden, released, never set, a mark the publication itself states, or a
+   state this spec does not know): stop.
+
+**Counting this publication's own actions.** The counts of 7.1 are the chain's, read before the publication. The
+author has data at X when `live(X) + delta(X) > 0`:
+
+- `live(X)` is the sum of the three counts of 7.1. Any of them unknown: the author has data (stop).
+- `delta(X)` goes over every action of the publication whose subject is X and whose purpose is a named entry, a
+  tag or a mark, in order:
+  - a BIND at a position whose head is not a yes before it: +1;
+  - an UNBIND or RELEASE at a position whose head is a yes before it: -1;
+  - anything else: 0. A BIND over a yes (a change of number, a re-bind) adds nothing.
+- "Before it" is the result of an earlier action of the same publication at the same position, else the author's
+  head on the chain, read raw (7.1).
+- The cascade's own releases count as they are added: the release of (X, child) is -1 at X.
+
+What the publication adds counts as much as what it removes. The author's only file moves from `/a/b` to `/a/x` in
+one publication: at `/a/b`, 1 - 1 = 0, so its mark is released. At `/a`, the chain's count is 1 (the mark of
+`/a/b`), the release is -1 and the walk's new mark of `/a/x` is +1: 1, so `/a` stays. A writer that counted
+removals only would release `/a` while `/a/x` holds the file. Tested for a move to a sibling, into a sub-folder and
+up one level, and for a tag added where the last file is removed (`test/consumer/FolderCascade.t.sol`).
+
+**One bounded step.** A publication has room for only so many releases. The cascade is a step: it releases the
+deepest levels that fit, in order, and reports the place it had reached without examining it. That is not a
+failure: an empty folder that still shows hides nothing.
+
+- A later step is the same rule started at that place with no other actions, from a fresh read. It is safe on its
+  own at any place and at any time, because it releases only "the author has no data here and their mark here is
+  yes with strength 0". The repair of a half-finished cascade is therefore not a second rule, and any client may
+  run it for any empty folder nobody pinned.
+- Nothing planned from an earlier read is ever sent later. What did not ride with the removal is computed again.
 
 Rules on the reads:
 
 - The counts and heads are read at the latest admission, immediately before the publication is built. Never from an
   older cached basis.
 - A count that is not PRESENT and COMPLETE stops the cascade (7.1): never release on unknown.
-- The releases ride in the same publication as the removal. A cascade is never sent on its own later, from counts
-  read earlier.
+- The step's releases ride in the same publication as the removal. A release is never sent from counts read
+  earlier.
 
 So an emptied folder nobody pinned stops showing for that author, level by level, and a pinned one stays.
+
+On chain this is `EfsFolders.cascade(realm, author, place, others, maxLevels)`: `others` is the publication's other
+actions, the library does the count, and `next` is the place a later step starts from (0 when the cascade ended by
+its own rule). The SDK's plans carry the same step, and its repair is the same step from a fresh read.
 
 **What can still go wrong, and what it costs.** The RELEASE is guarded by the mark's own revision, not by the
 counts. One author with two clients: client 1 saves a new file into `/a/b/` (the mark is already yes, so it writes
