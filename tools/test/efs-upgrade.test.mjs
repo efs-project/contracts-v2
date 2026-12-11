@@ -355,7 +355,7 @@ test("a new index generation over the same stores: two contracts, one build call
   manifest = r.manifest;
 });
 
-test("a new index generation with a fresh posting store: one deployer run, the build from history, the activation", { timeout: 240_000 }, async (t) => {
+test("a new index generation with a fresh posting store: the deployer's steps, the build from history, the activation", { timeout: 240_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const was = JSON.parse(readFileSync(manifest, "utf8"));
   const out = join(tmp, "r-index-fresh");
@@ -366,13 +366,15 @@ test("a new index generation with a fresh posting store: one deployer run, the b
   const r = await upgrade(options({ swap: "index", salt: salt(7), out, testFreshStores: ["posting"], buildFacts: 16 }));
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   const ids = r.transactions.map((x) => x.id);
-  assert.deepEqual([ids[0], ids[1], ids.at(-1), r.transactions.every((x) => x.status === "success")], ["deployer", "run", "activate", true]);
+  // the deployer, then one step per creation in the deployer's order (the bitmap store is carried: no step)
+  assert.deepEqual([...ids.slice(0, 4), ids.at(-1), r.transactions.every((x) => x.status === "success")], ["deployer", "step-posting", "step-reads", "step-generation", "activate", true]);
   const walks = ids.filter((x) => x.startsWith("build-")).length;
   assert.ok(walks >= 2, `the history of ${history} admissions took ${walks} walk(s) of 16 facts`);
-  // the deployer's one run fits a transaction under the 2^24 cap with the tool's headroom
-  const run = r.transactions.find((x) => x.id === "run");
-  assert.ok(run.gasUsed < 15_978_300, `IndexDeployer.run used ${run.gasUsed} gas`);
-  t.diagnostic(`IndexDeployer.run (fresh posting store): ${run.gasUsed} gas; ${walks} walks of at most 16 facts over ${history} admissions: ${r.transactions.filter((x) => x.id.startsWith("build-")).map((x) => x.gasUsed).join(", ")} gas`);
+  // every step of the deployer is far under what one transaction may use under the 2^24 cap with the tool's headroom
+  // (15,978,300): created in one call the three were 14,760,113 gas, 92.4% of it
+  const steps = r.transactions.filter((x) => x.id.startsWith("step-"));
+  for (const x of steps) assert.ok(x.gasUsed < 8_000_000, `${x.id} used ${x.gasUsed} gas`);
+  t.diagnostic(`IndexDeployer steps (fresh posting store): ${steps.map((x) => `${x.id} ${x.gasUsed}`).join(", ")} gas, ${steps.reduce((a, x) => a + Number(x.gasUsed), 0)} in all; ${walks} walks of at most 16 facts over ${history} admissions: ${r.transactions.filter((x) => x.id.startsWith("build-")).map((x) => x.gasUsed).join(", ")} gas`);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
   assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   assert.notEqual(dep.index.stores.posting, was.index.stores.posting);

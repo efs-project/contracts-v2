@@ -14,6 +14,7 @@ import {AcceptAll} from "../harness/doubles/Acceptors.sol";
 import {RealmController} from "../../src/control/RealmController.sol";
 import {RealmGenesis} from "../../src/control/RealmGenesis.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -185,7 +186,7 @@ contract ReentrancyTest is Test, IRelay {
 
     /// A later generation with fresh stores naming it as INITIAL_WRITER (design §10.1), plus a decoder.
     function _deployCandidate() internal {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         plan.postingInitcode = type(PostingStore).creationCode;
@@ -198,8 +199,8 @@ contract ReentrancyTest is Test, IRelay {
         plan.specs = new DigestSpec[](0);
         plan.work = IndexDoubleDefaults.workModel();
         plan.liveManifest = ManifestCopy.ofLive(k.proxy);
-        IndexDeployer d = new IndexDeployer(k.proxy, keccak256(abi.encode(plan)));
-        candidate = IGeneration1(d.run(plan));
+        IndexDeployer d = IndexPlan.create(k.proxy, plan);
+        candidate = IGeneration1(IndexPlan.run(d, plan));
         candidatePosting = PostingStore(d.postingStore());
         candidateBitmap = BitmapStore(d.bitmapStore());
     }

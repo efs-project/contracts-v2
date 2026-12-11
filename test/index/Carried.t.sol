@@ -12,6 +12,7 @@ import {AcceptAll} from "../harness/doubles/Acceptors.sol";
 import {IndexDoubleDefaults, PrefixAgreement} from "../harness/doubles/IndexDoubles.sol";
 import {FirstRecipeReads} from "../harness/FirstRecipeReads.sol";
 import {IndexDeployer} from "../../src/control/IndexDeployer.sol";
+import {IndexPlan} from "../harness/IndexPlan.sol";
 import {IndexReplayDecoder} from "../../src/index/IndexReplayDecoder.sol";
 import {PostingStore} from "../../src/index/PostingStore.sol";
 import {BitmapStore} from "../../src/index/BitmapStore.sol";
@@ -304,7 +305,7 @@ contract CarriedTest is Test {
         bytes memory readsInitcode,
         DigestSpec[] memory specs
     ) internal returns (IndexDeployer d, IGeneration1 ix) {
-        IndexDeployer.Plan memory plan;
+        IndexPlan.Full memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
         if (posting == address(0)) plan.postingInitcode = type(PostingStore).creationCode;
@@ -319,8 +320,8 @@ contract CarriedTest is Test {
         plan.specs = specs;
         plan.work = IndexDoubleDefaults.workModel();
         plan.liveManifest = ManifestCopy.ofLive(R.k.proxy);
-        d = new IndexDeployer(R.k.proxy, keccak256(abi.encode(plan)));
-        ix = IGeneration1(d.run(plan));
+        d = IndexPlan.create(R.k.proxy, plan);
+        ix = IGeneration1(IndexPlan.run(d, plan));
     }
 
     /// A generation that carries both of generation 1's stores (docs INDEX-BUILD case (a)).
