@@ -180,3 +180,15 @@ data; it can never run, so it can never change or be destroyed).
 
 To be filled from measurement when built: gas per joiner and per flag, the dearest 255-byte word against the
 grammar's gas ceiling, the rule's and the table's size, the deploy cost of the table.
+
+## 8. A later word Type
+
+The law (ruled 2026-12-11; `docs/EVOLUTION.md` has it with what a later Type needs on a live Realm):
+
+**A later word Type is accepted as a topic only for bytes that every earlier word rule refuses. A word that an
+earlier rule admits keeps its one id forever.**
+
+This rule's reach, so the law is rarely needed: a new emoji of a shape §2 knows (a new pictograph in the reserved
+ranges, a new family, a new subdivision flag) is a word on the contracts as deployed. A later Type is needed only
+for a new kind of sequence, a joiner in a script encoded after the pin, or a newer table. The earlier rule is an
+immutable contract the later validator can ask, which is what makes the law checkable.
