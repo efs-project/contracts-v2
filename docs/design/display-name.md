@@ -49,8 +49,16 @@ function displayName(
   - Known cost: `emoji-test.txt` lists 1,270 forms that are not fully qualified (every way a recommended emoji can
     miss a selector), and each is kept under this rule: 207 single symbols typed bare (the case above), 1,053 joined
     sequences with a selector missing inside, where the missing selector changes nothing a person sees, and 10
-    digit keycaps. Whether an SDK declines the second and third kinds by default is open with the integration
-    owner; the rule itself does not tell them apart.
+    digit keycaps. The rule itself does not tell them apart; the default does.
+  - **The default** (the same working ruling). When the typed form differs from `show(word)` only because
+    selectors are absent that `show` adds next to a joiner (the scalar has U+200D directly before or after it in
+    the word) or between a digit and U+20E3, a writer does not keep the typed form unless it is asked to
+    (`keepTyped: true` still stores it), and a review says nothing. Everything else is kept by default, as for a
+    capital: a single symbol typed bare, a U+FE0E anywhere (inside a joined sequence too), a selector typed where
+    `show` puts none, a removed character. The reason for the line: in ordinary text a single symbol is always
+    typed bare, so the missing selector is the person's text style; inside a joined sequence or a keycap nobody
+    types a selector by hand, so its absence says nothing about the person, and both forms name the same emoji.
+    The exception is structural (the fold already knows a joined sequence and a keycap) and needs no list.
   - A typed form that differs by a character the fold removed is **kept**: a capital letter, and also a direction
     mark, a joiner out of context, the Mongolian vowel separator, a zero width space. Some of these change what is
     drawn and some do not, and the rule does not try to tell them apart: visible text is kept as raw as it can be,

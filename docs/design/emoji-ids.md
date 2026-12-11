@@ -174,7 +174,8 @@ and no exception. What it means here:
   typed form is kept.
 
 An earlier form of the rule the same day ("not kept when it differs only by variation selectors") is replaced by
-this one; `docs/design/display-name.md`, "When the typed form is kept", has the counts.
+this one. A writer's default has one structural exception (selectors absent next to a joiner or in a keycap are not
+kept unless asked for); `docs/design/display-name.md`, "When the typed form is kept", has it and the counts.
 
 ### 2.5 No other new rule
 
