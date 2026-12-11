@@ -61,6 +61,19 @@ derivation, the purposes, and the ABI encodings (`actionsHash`, `bodiesHash`) of
 `pnpm release:check` compares it byte for byte, and `test/profiles/TopicVectors.t.sol` asserts every vector against the
 rules, `TopicProfile`, `EfsTopics` and `Keys`; `node tools/topic-vectors.mjs` writes it alone from the current build.
 
+## release-unicode.mjs
+
+What a release records of the Unicode-derived tables, read by `tools/release.mjs` into `constants.topics` of
+`release/release.json`: `refused` and `nfc` (the Unicode version and each generated table's size and keccak256), and
+`unicodeSources` (the seven Unicode data files the tables were made from, each with its address, download date,
+sha-256 and size, and the licence notice, all from `tools/unicode/<version>/SOURCES.json`). It also gives the release
+its NFC vector file: `test/vectors/nfc.json` is `tools/unicode/out/nfc-vectors.json` byte for byte. Before it answers
+it checks that what it names is what is on disk: the two generated `.sol` files in `src/profiles/` equal the
+generator's output, every data file and the licence notice has the size and sha-256 its pin records, and the
+committed outputs were generated from those files. It reads no build, so `tools/test/release-unicode.test.mjs` runs
+it on the repository as it stands; the same test checks that `tools/release.mjs` reads no top-level `const` above the
+line that declares it (a mistake that `node --check` passes and that stops a release only when it is run on a build).
+
 ## folder-mark-vectors.mjs
 
 Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks/1`; the spec is

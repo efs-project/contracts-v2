@@ -434,7 +434,15 @@ characters, direction overrides, punctuation and symbols: a client that skips th
 full-width `ｔesla` is refused, character by character. And the word must be its own composed normal form (NFC):
 `é` typed as `e` followed by a combining accent is refused with its own code (14), and the one precomposed `é` is
 the spelling. The second check is exact: it gives Unicode's answer on every string of Unicode's own conformance
-file that a word can contain (33,663 strings, 0 wrong, the contract and its JS twin both).
+file that a word can contain (30,763 strings), and on 58 named cases and 3,000 random words beside them (33,791
+words, 0 wrong, the contract and its JS twin both). The expected answers are Unicode's, never the contract's or the
+twin's: the generator stops when the twin differs on one word.
+
+One part of the word rule is not on chain. The table leaves out 93 punctuation marks and symbols that some language
+writes inside words (the Catalan middle dot is one). The chain admits them anywhere; an SDK writer refuses them, or
+admits them only in their context; a reader shows a word the chain admitted. So for these 93 the client is the
+only guard, and a writer without an SDK can register a word of middle dots (docs/DESIGN.md §12.5; question 59 of
+docs/QUESTIONS-FOR-JAMES.md).
 
 What it costs. The rule's contract is 22,747 bytes of the 24,576 allowed, the same on both targets (the tables are
 constants in its code, so they are part of the Type's identity and cannot be changed under it). A word is checked
@@ -451,11 +459,27 @@ once, when it is registered. Whole registrations, each a transaction of its own
 | 85 Hangul syllables (255 bytes) | 848,675 | 871,966 | 878,535 | 901,814 |
 | 85 Chinese characters (255 bytes) | 848,713 | 871,790 | 878,573 | 901,638 |
 | a letter and 126 combining marks (255 bytes) | 897,974 | 1,596,398 | 927,834 | 1,626,246 |
+| U+16127 sixty-three times and `aaa` (255 bytes) | not measured | 3,219,572 | not measured | not measured |
+| the dearest word found (255 bytes) | not measured | 3,267,813 | not measured | not measured |
 
 A word of ASCII alone pays nothing (it measures 255 gas less on prague, 267 on shanghai). An ordinary word outside
-ASCII pays about 10,000 to 13,000 more, a full-length one about 23,000, and the dearest word the rule admits about
-700,000 more: a letter under 126 combining marks, which no one writes by accident and which still fits one
-transaction many times over.
+ASCII pays about 10,000 to 13,000 more, and a full-length one about 23,000.
+
+A word built to be dear pays far more. A letter under 126 combining marks pays about 700,000 more: one check of the
+whole word. A word in which every character starts a check of its own pays about 2.5 million more than 255 bytes
+of ASCII: the dearest found is 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve characters that are
+starters and can also join the character before them) behind U+0DDD, U+0334 and with one U+0301. It was found by
+search over about 187,000 admitted words, and it is not proved that no admitted word costs more. The check alone
+uses 2,539,590 gas on it, and `test/profiles/TopicNfcVectors.t.sol` fails if the check ever uses more than 2,600,000
+on an admitted 255-byte word of the dear shapes. No one writes such a word by accident, and it fits one transaction
+five times over. The last two rows were measured on prague only, after the check existed; the earlier rule was
+not run on them.
+
+One thing follows for the planner. The gas model prices a new word as a constant plus the cost of storing its
+bytes (`publishNew["topic-word/1"]`, fitted on ASCII words of 12 and 40 bytes), with nothing for what the check
+does outside ASCII. For a short ordinary word that is about 14,000 gas short, for 255 bytes of Chinese about
+140,000, and for the dearest word 2.5 million. The estimate made on the exact call before sending catches it, so
+nothing is lost, but a publication of six such words is planned as one transaction and cannot be sent as one.
 
 What "exact for Unicode 18.0" leaves open, with an example from history. A code point Unicode 18.0 does not assign
 is admitted and treated for ever as a plain letter: never a capital, never part of a composed form. Unicode keeps

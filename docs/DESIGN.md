@@ -1555,14 +1555,44 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   2. *The word table* (code 7, `TopicTables.REFUSED_WORD`): every scalar the fold would change (a capital of any
      cased script, a final sigma, a ligature, a full-width form, a superscript), every scalar the fold removes
      (default ignorables: joiners, variation selectors), controls, private use, surrogates, noncharacters, and every
-     assigned scalar that is not a letter, a mark, a number or an emoji (so all punctuation, spaces and symbols).
+     assigned scalar that is not a letter, a mark, a number or an emoji: all spaces, and all punctuation and
+     symbols but the 93 code points of the next item.
      Letters of scripts without case, combining marks, digits of any script and single emoji are word characters.
   3. *The normal form* (code 14, `TopicNfc`): the word must be its own NFC, exactly: marks in canonical order, and
      no sequence that has a composed form (`e` + U+0301 is refused; U+00E9 is the spelling). Exact means the answer
      is Unicode's for every word of scalars Unicode 18.0 assigns: `test/vectors/nfc.json` holds every string of
      Unicode's own conformance file whose scalars a word may contain, and both the contract and its JS twin
-     (`tools/unicode/nfc-chain.mjs`) agree with it on all 33,663. A word of ASCII alone skips checks 2 and 3 and
-     costs what it cost before them.
+     (`tools/unicode/nfc-chain.mjs`) give Unicode's answer on all of its 33,791 words: the 30,763 conformance
+     strings, 58 named cases (30 of them are conformance strings too) and 3,000 random words. No answer in the
+     file comes from the contract or the twin: a conformance string's is the conformance file's own, a named or
+     random word's is a textbook NFC that first passes every row of that file, and the generator stops, writing
+     nothing, when the twin disagrees on one word (`tools/unicode/README.md`, "The NFC check"). A word of ASCII
+     alone skips checks 2 and 3 and costs what it cost before them.
+- **93 punctuation marks and symbols the chain admits and leaves to a writer's SDK.** The word table leaves out 93
+  code points that are punctuation or symbols (`tools/unicode/left-to-sdk.json`: 22 of class Po, 68 So, 2 Sc and
+  1 Sm), so the chain admits each of them anywhere in a word. They are:
+  - five characters some language writes inside its words, each only in a context, which is a rule about the
+    characters on either side: the middle dot U+00B7 (Catalan `col·lecció`, between two `l`), the katakana middle
+    dot U+30FB, the Hebrew geresh and gershayim U+05F3 and U+05F4, and the Tibetan tsheg U+0F0B;
+  - two dots other languages use inside words, U+22C5 and U+2027;
+  - 86 that Unicode's language data (CLDR) lists among some language's letters, though their class is punctuation
+    or symbol: Syriac and Shan marks, the Bengali currency numerators, Ethiopic tonal marks, Yi radicals and others.
+
+  Why the chain leaves them alone. A refusal on chain is part of the word Type's code: taking one back later would
+  be another Type, and every word would get another id. A rule kept in a writer's SDK can be widened in any
+  release and moves no id. So the context rules are not on chain. They are written in the SDK's repository
+  (sdk-v2, `docs/design/word-characters/README.md`, "Contextual exceptions"), and an SDK writer applies them
+  after the fold: by that rule it admits each of the five contextual characters only in its context and refuses
+  the other 88 everywhere.
+
+  What that means, plainly: **the chain admits them; an SDK writer refuses them; a reader shows a word the chain
+  admitted.** The only protection is the writer's SDK. A writer that sends its own transaction can register
+  `l·l`, `s·c` (a context no SDK writer admits), or a word that is nothing but middle dots, and every reader
+  decodes it with the chain's grammar and shows it as written. A middle dot can pass for a full stop or a hyphen
+  to the eye, so these are look-alike words the chain does not stop. `test/profiles/TopicRules.t.sol`
+  (`test_word_admits_the_punctuation_left_to_the_sdk`) holds this behaviour. Whether the chain should instead
+  hold the context rules, or refuse the 93 and close the door on those languages, is question 59 of
+  `docs/QUESTIONS-FOR-JAMES.md`.
 - **The tables are generated and are part of the Type.** `tools/unicode-tables.mjs` derives the word table, the text
   table and the three NFC tables from the Unicode Character Database, version 18.0.0, whose files are pinned by hash
   (`tools/unicode/18.0.0/SOURCES.json`); `tools/unicode/README.md` states the six rules of the word table.

@@ -159,6 +159,19 @@ async function fakeNode(reply) {
   throw new Error("no free port from 18940 to 18959 for the fake node");
 }
 
+// Needs no chain and no build, so it runs wherever this file does. When it fails, read its message before changing it.
+test("the hold is set; the commit that lifts it brings back the network tests the hold made unreachable", () => {
+  assert.equal(NETWORK_HOLD, true, [
+    "NETWORK_HOLD is false: the upgrade command can now be run against a network.",
+    "That needs James's yes for that network and the integration owner's review of this commit.",
+    "The same commit must bring back, in this file, the tests the hold made unreachable:",
+    "(1) 'an RPC that is not loopback is refused before anything is fetched; Sepolia is the one network': without the long flag a Sepolia run is refused LIVE_NETWORK, and any chain id but 11155111 is refused BAD_OPTION ('only on Sepolia (11155111). Nothing was fetched or sent'), the RPC's secret never in the message;",
+    "(2) the target and schedule refusals against chains/sepolia.json, each before any fetch: --target shanghai on an efs-deployment/1 manifest, a manifest whose chain.target is shanghai, a manifest whose chain.feeSchedule is prague, and --fee-schedule prague.",
+    "Their last text is this file at commit 877b0f9, lines 132 to 174. Then replace this test with one that names what is still held.",
+  ].join(" "));
+  assert.deepEqual(UPGRADE_NETWORKS, { 11155111: "Sepolia" }, "the one network the command may ever send to once the hold is lifted");
+});
+
 test("the hold: a host that is not loopback is refused with NETWORK_HOLD before anything is fetched, whatever the flags", { timeout: 60_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   assert.equal(NETWORK_HOLD, true);

@@ -3,14 +3,21 @@
 // its JS twin tools/unicode/nfc-chain.mjs, and nfc-vectors.json. The twin reads only the packed tables; it must agree
 // with two independent references (tools/test/unicode-nfc-ref.mjs): isNfcExact over nfc-check.json, and
 // "NFC(s) == s" with NFC built only from fold.json. Any string on which they disagree fails the test and is printed.
+// The answers of nfc-vectors.json are Unicode's, never the twin's: the tests here re-derive each conformance string's
+// answer from NormalizationTest.txt's columns, and show the generator stopping on a wrong twin, on wrong tables, on a
+// reference that fails the conformance file and on a file over the size limit.
+//
+// The real-data tests need the pinned Unicode files (tools/unicode/18.0.0/). When they are absent the tests FAIL: a
+// checkout or a CI job without them has not checked the tables. Only EFS_UNICODE_REAL_DATA=skip skips them, for a
+// person working on the parsers with the mini fixture alone.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../unicode-tables.mjs";
-import { ASCII_OK, MAYBE_START_18, mulberry32, nfcPools, randomScalars, wordRuleOk } from "../unicode/derive.mjs";
+import { ASCII_OK, MAX_DECOMPOSITION, MAYBE_START_18, NFC_VECTORS_MAX_BYTES, mulberry32, nfcPools, nfcTables, nfcVectors, randomScalars, wordRuleOk } from "../unicode/derive.mjs";
 import { makeChainNfc } from "../unicode/nfc-chain.mjs";
 import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
 
@@ -19,7 +26,9 @@ const TOOL = join(here, "..", "unicode-tables.mjs");
 const MINI = join(here, "fixtures", "unicode-mini");
 const REAL = join(here, "..", "unicode");
 const pinned = existsSync(join(REAL, "18.0.0", "SOURCES.json"));
-const skip = pinned ? false : "tools/unicode/18.0.0/SOURCES.json is absent (tools/unicode/README.md)";
+const skip = !pinned && process.env.EFS_UNICODE_REAL_DATA === "skip"
+  ? "EFS_UNICODE_REAL_DATA=skip and tools/unicode/18.0.0/SOURCES.json is absent (tools/unicode/README.md)"
+  : false;
 const hexOf = (cps) => `0x${Buffer.from(String.fromCodePoint(...cps), "utf8").toString("hex")}`;
 const U = (c) => `U+${c.toString(16).toUpperCase().padStart(4, "0")}`;
 
@@ -200,7 +209,29 @@ function checkVectors(S) {
     }
   }
   assert.deepEqual(bad.slice(0, 20), [], `${bad.length} vectors disagree`);
-  return { nfc: v.nfc.length, notNfc: v.notNfc.length };
+  // Unicode's own answer for every conformance string, read here from the file's columns: c1, c2 and c3 are NFC
+  // exactly when equal to c2, c4 and c5 exactly when equal to c4
+  const nfc = new Set(v.nfc), notNfc = new Set(v.notNfc);
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const conformance = new Set();
+  for (const r of S.d.normTest) {
+    const [c1, c2, c3, c4, c5] = r.cols;
+    for (const [s, want] of [[c1, same(c1, c2)], [c2, true], [c3, same(c3, c2)], [c4, true], [c5, same(c5, c4)]]) {
+      if (!wordRuleOk(s, S.admitted)) continue;
+      const h = hexOf(s);
+      conformance.add(h);
+      assert.ok((want ? nfc : notNfc).has(h), `${h}: NormalizationTest.txt says ${want ? "NFC" : "not NFC"}`);
+    }
+  }
+  const c = S.gen.nfcV.counts;
+  assert.equal(c.conformance, conformance.size);
+  assert.equal(c.words, v.nfc.length + v.notNfc.length);
+  assert.equal(c.words, c.conformance + c.named - c.namedAlsoConformance + c.random, "the three sources add up");
+  assert.equal(S.gen.nfcV.named.filter((n) => conformance.has(n.hex)).length, c.namedAlsoConformance);
+  assert.ok(v.note.includes(`${c.words} words: the ${c.conformance} distinct strings of NormalizationTest.txt`), v.note);
+  assert.ok(v.note.includes(`${c.named} named cases`) && v.note.includes(`${c.namedAlsoConformance} of which are also`) && v.note.includes(`${c.random} seeded random words`), v.note);
+  assert.ok(Buffer.byteLength(S.files.get("nfc-vectors.json")) <= NFC_VECTORS_MAX_BYTES);
+  return { nfc: v.nfc.length, notNfc: v.notNfc.length, conformance: conformance.size };
 }
 
 // ---- mini fixtures
@@ -222,6 +253,62 @@ test("the twin agrees with both references (mini): NormalizationTest strings, 20
     assert.equal(S.chain.isNfc(s), want, s.map(U).join(" "));
   }
   checkVectors(S);
+});
+
+test("the generator stops unless the twin gives Unicode's answer on every vector (mini)", () => {
+  const S = setup(MINI);
+  const { d, gen, fold } = S;
+  const t = gen.nfcT;
+  const twin = S.chain;
+  // as generated: passes, and is the committed body
+  assert.equal(nfcVectors(d, t, fold).body, S.files.get("nfc-vectors.json"));
+  // a twin wrong on one word (e U+0301, a named case): stops, and says which word
+  const oneWrong = { isNfc: (s) => (s.length === 2 && s[0] === 0x65 && s[1] === 0x301 ? true : twin.isNfc(s)) };
+  assert.throws(() => nfcVectors(d, t, fold, { chain: oneWrong }), /differs from Unicode on 1 of \d+ words; nothing is written\. First: 0x65cc81 \(U\+0065 U\+0301\): Unicode false, the twin true/);
+  // a twin that skips the segment rule (the two-rule check, which misses U+00E9 U+0323): stops
+  const twoRules = { isNfc: (s) => S.C.isNfcSimple(s) };
+  assert.throws(() => nfcVectors(d, t, fold, { chain: twoRules }), /differs from Unicode on \d+ of \d+ words/);
+  // a twin that admits everything, and one that refuses everything
+  assert.throws(() => nfcVectors(d, t, fold, { chain: { isNfc: () => true } }), /differs from Unicode/);
+  assert.throws(() => nfcVectors(d, t, fold, { chain: { isNfc: () => false } }), /differs from Unicode/);
+  // the real twin over a wrong table: the class of U+0301 changed from 230 to 220 in PROPS
+  const P = Buffer.from(t.json.props.packed.slice(2), "hex");
+  let hit = false;
+  for (let i = 0; i < P.length; i += 9) {
+    if (P.readUIntBE(i, 3) <= 0x301 && 0x301 <= P.readUIntBE(i + 3, 3)) {
+      assert.equal(P[i + 6], 230);
+      P[i + 6] = 220;
+      hit = true;
+    }
+  }
+  assert.ok(hit, "U+0301 has a PROPS row");
+  const wrongTable = { ...t, json: { ...t.json, props: { ...t.json.props, packed: `0x${P.toString("hex")}` } } };
+  assert.throws(() => nfcVectors(d, wrongTable, fold), /differs from Unicode on \d+ of \d+ words/);
+  // a reference that does not pass the conformance file is not trusted: one composition taken away
+  const lessFold = { ...fold, composition: fold.composition.slice(1) };
+  assert.throws(() => nfcVectors(d, t, lessFold), /the reference NFC \(nfc-reference\.mjs\) fails \d+ rows of NormalizationTest\.txt/);
+  // a file over the size limit stops; nothing is sampled out
+  assert.throws(() => nfcVectors(d, t, fold, { maxBytes: 5000 }), /over the limit of 5000 .* never drop strings/);
+});
+
+test("the generator's longest decomposition is the contract's buffer factor; a longer one stops the generator", () => {
+  const sol = readFileSync(join(here, "..", "..", "src", "profiles", "TopicNfc.sol"), "utf8");
+  const m = /uint256 private constant MAX_DECOMPOSITION = (\d+);/.exec(sol);
+  assert.ok(m, "TopicNfc.sol declares MAX_DECOMPOSITION");
+  assert.equal(Number(m[1]), MAX_DECOMPOSITION);
+  assert.ok(sol.includes("new uint256[]((to - from) * MAX_DECOMPOSITION)"), "the segment buffer is sized by it");
+  // a chain of composites five scalars deep (e, then four marks, each composite the last plus a mark)
+  const S = setup(MINI);
+  const d = { ...S.d, decomposition: new Map(S.d.decomposition), gc: S.d.gc.slice(), fce: S.d.fce.slice() };
+  const letter = S.d.gc[0xe9];
+  for (const [c, first, second] of [[0x1f01, 0xe9, 0x307], [0x1f02, 0x1f01, 0x308], [0x1f03, 0x1f02, 0x30a]]) {
+    assert.equal(d.gc[c], 0, "unused in the mini data");
+    d.gc[c] = letter;
+    d.decomposition.set(c, { tag: null, mapping: [first, second] });
+  }
+  assert.throws(() => nfcTables(d, S.gen.word), /a PAIRS composite decomposes to 5 scalars, over 4 \(MAX_DECOMPOSITION of src\/profiles\/TopicNfc\.sol/);
+  d.decomposition.delete(0x1f03);
+  assert.equal(nfcTables(d, S.gen.word).maxDecomposition, 4);
 });
 
 test("the twin refuses malformed tables", () => {
@@ -330,4 +417,11 @@ test("real data: nfc-vectors.json, every entry three ways, and the named cases",
   assert.equal(longest, 255);
   assert.equal(S.gen.nfcV.counts.random, 3000);
   assert.equal(S.gen.nfcV.counts.randomNfc, 1500);
+  // the figures docs/DESIGN.md section 12.5 and the Solidity test state
+  assert.deepEqual(S.gen.nfcV.counts, { words: 33791, nfc: 17676, notNfc: 16115, conformance: 30763, named: 58, namedAlsoConformance: 30, random: 3000, randomNfc: 1500, randomNotNfc: 1500, bytes: 835135 });
+  assert.equal(c.conformance, 30763);
+});
+
+test("the pinned Unicode files are present, or their absence is declared", () => {
+  assert.ok(pinned || process.env.EFS_UNICODE_REAL_DATA === "skip", "tools/unicode/18.0.0/SOURCES.json is absent, so the tables are unchecked here; set EFS_UNICODE_REAL_DATA=skip only to work without the Unicode files on purpose");
 });

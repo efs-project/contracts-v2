@@ -198,6 +198,32 @@ contract TopicRulesTest is Test {
         assertEq(_code("0xsplits"), 0, "only 0x and 40 hex is refused");
     }
 
+    // ---- word: which refusal is reported when a word earns two ------------------------------------------------
+
+    /// The scan of the bytes runs first and to the end (2 malformed UTF-8, 3 an ASCII byte outside the 39, 7 a
+    /// refused code point), then the normal form (14), then the shapes of the whole word (4 ends with `.`, 9 starts
+    /// with `-`, 6 an address). So a word that is not NFC is reported as 14 before its shape, and after anything the
+    /// scan refuses, wherever in the word that is.
+    function test_word_refusal_order_around_the_normal_form() public view {
+        // e U+0301: not NFC (the one spelling is U+00E9)
+        assertEq(_code(hex"65cc81"), 14);
+        // not NFC, then malformed UTF-8 after it: 2
+        assertEq(_code(hex"65cc81c3"), 2, "a lone lead byte after");
+        assertEq(_code(hex"65cc8180"), 2, "a stray continuation after");
+        assertEq(_code(hex"65cc81eda080"), 2, "a surrogate after");
+        // not NFC, then an ASCII byte outside the 39, or a refused code point: the scan's code
+        assertEq(_code(hex"65cc8141"), 3, "a capital after");
+        assertEq(_code(hex"65cc81e2808b"), 7, "U+200B after");
+        // starts with `-` and is not NFC: 14, not 9
+        assertEq(_code(hex"2d65cc81"), 14);
+        assertEq(_code(hex"2dc3a9"), 9, "the same word in NFC is refused for its first character");
+        // ends with `.` and is not NFC: 14, not 4
+        assertEq(_code(hex"65cc812e"), 14);
+        assertEq(_code(hex"c3a92e"), 4, "the same word in NFC is refused for its last character");
+        // forty hex digits after 0x is an address (6) only when every byte is ASCII, so it never meets 14
+        assertEq(_code(bytes.concat("0x", _repeat("f", 38), hex"65cc81")), 14);
+    }
+
     function testFuzz_word_never_answers_5(bytes memory w) public view {
         uint256 code = probe.wordRefusal(w);
         assertTrue(code != 5 && code != 8, "5 is unused and 8 is the rule's");
@@ -275,6 +301,39 @@ contract TopicRulesTest is Test {
         for (uint256 i; i < refused.length; ++i) {
             assertEq(_code(bytes.concat("a", _utf8(refused[i]))), 7);
             assertEq(_text(bytes.concat("a", _utf8(refused[i]))), 0);
+        }
+    }
+
+    /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),
+    /// because some language writes words with them and which words is a rule about the characters around them
+    /// that the chain does not hold. Every SDK writer refuses them today, each outside its context; the chain
+    /// admits them anywhere, so a writer that does not use an SDK can register these (docs/DESIGN.md §12.5).
+    /// The rules are contracts of their own and each must fit one (EIP-170: 24,576 bytes of runtime code). A test
+    /// run does not enforce that limit, so an oversize rule passes every other test here and fails only at
+    /// `forge build --sizes` in CI and at the first real deployment (measured: a 25,152-byte word rule passed 37
+    /// tests and a node refused its creation). The word rule carries the Unicode tables and is the largest: 22,747
+    /// bytes when this was written, 1,829 to spare.
+    function test_each_rule_fits_one_contract() public {
+        uint256 limit = 24_576;
+        emit log_named_uint("TopicWordRule runtime bytes", address(wordRule).code.length);
+        emit log_named_uint("  bytes to spare", limit - address(wordRule).code.length);
+        assertLe(address(wordRule).code.length, limit, "TopicWordRule is over EIP-170");
+        assertLe(address(topicRule).code.length, limit, "TopicRule is over EIP-170");
+        assertLe(address(textRule).code.length, limit, "TextRule is over EIP-170");
+    }
+
+    function test_word_admits_the_punctuation_left_to_the_sdk() public view {
+        assertEq(_code(hex"6cc2b76c"), 0, "l, middle dot, l: the Catalan context");
+        assertEq(
+            _code(hex"73c2b763"), 0, "s, middle dot, c: no SDK writer admits this context today"
+        );
+        assertEq(_code(hex"c2b7c2b7c2b7"), 0, "three middle dots and nothing else");
+        assertEq(_code(hex"c2b7"), 0, "a middle dot alone");
+        uint256[9] memory left =
+            [uint256(0xb7), 0x5f3, 0x5f4, 0xf0b, 0x2027, 0x22c5, 0x30fb, 0x9f2, 0x1390];
+        for (uint256 i; i < left.length; ++i) {
+            assertEq(_code(_utf8(left[i])), 0);
+            assertEq(_code(bytes.concat("a", _utf8(left[i]), "a")), 0);
         }
     }
 

@@ -7,8 +7,10 @@
 //      named at a shared path, a tag, marks of child places, a "not this", and three marks no law judged then (the
 //      child is not a child of the place; the target is not the role; the target is an address).
 //   3. `tools/efs-upgrade.mjs --swap index` of this checkout moves the Realm to this release's index. The two
-//      all-authors lists are kept another way in this release (the mark of a child place is filed in them), so the
-//      posting store cannot be carried: the tool builds a fresh one from the whole history. The bitmap store is carried.
+//      all-authors lists are kept another way in this release (the mark of a child place is filed in them), and every
+//      list the fold decides by purpose, Type or digest spec declares a recipe the earlier index does not (seven lists
+//      in all), so the posting store cannot be carried: the tool builds a fresh one from the whole history. The bitmap
+//      store is carried.
 //   4. Everything is read back: what was written is still there, the lists built from history hold the marks made
 //      before the upgrade (the junk ones too: a law judges from its activation on), and the next mark is filed live.
 //   5. The new laws refuse from the activation on: each kind of junk mark, and restating the inherited one whose
@@ -220,7 +222,7 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   const chainNow = async () => [Number(await rpc("eth_getTransactionCount", [OWNER, "latest"])), Number(await rpc("eth_blockNumber"))];
   const untouched = await chainNow();
   const dry = await upgrade({ ...opts, dryRun: true });
-  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["place", "position-authors"], bitmap: [] }, []]);
+  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["digest", "place", "place-below", "scope-below", "position-authors", "role-places", "head-authors"], bitmap: [] }, []]);
   assert.deepEqual(await chainNow(), untouched, "the dry run sent nothing");
   const r = await upgrade({ ...opts, out: join(tmp, "upgrade") });
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
