@@ -40,8 +40,9 @@ import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 ///         The duty this leaves with whoever shows a name or writes a link to one. The chain stores a name as its
 ///         author wrote it and does not make it safe to show. A name may hold direction controls, invisible
 ///         characters and spaces at its ends (never a line break or a control). A link writer
-///         percent-encodes them, and whoever shows a name beside other text escapes it for that place and puts it
-///         inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in.
+///         percent-encodes them, and whoever shows a name beside other text escapes it for that place. A listing
+///         isolates and balances a name the same way a reader does a text (`TopicProfile.textRefusal`): each name
+///         in its own isolating element, and its direction controls balanced in the drawn copy only.
 ///
 ///         The ASCII fast path and the one-word
 ///         scalar decoder are those of the measured experiment arm `NameV2F`

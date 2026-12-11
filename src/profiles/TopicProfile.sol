@@ -159,8 +159,17 @@ library TopicProfile {
     /// break. Whoever puts a text somewhere else must still escape it for that place: HTML, a JSON string, an HTTP
     /// header, a log line, a terminal, or a prompt given to a model. A `text/1` cannot start a new header or a new
     /// log entry, since it holds no line break, but a later text Type will hold line breaks, so a consumer escapes
-    /// now. A text shown beside other text goes inside its own direction isolate (HTML `bdi` or `dir="auto"`), or
-    /// it can reorder the line it sits in.
+    /// now.
+    ///
+    /// A reader that shows a stored text beside other text does two things. (1) It draws every stored text in its own
+    /// isolating element (HTML `bdi`, or `dir="auto"` with `unicode-bidi: isolate`). (2) It balances the text for
+    /// display: it opens what the text closes without opening and closes what the text opens without closing (the
+    /// direction controls U+202A to U+202E and U+2066 to U+2069). The balancing marks are added to the drawn copy
+    /// only; nothing is removed and the stored bytes are unchanged. Isolation alone is not enough: measured in
+    /// Chromium, Firefox and WebKit on 2026-12-11, a text holding a lone U+2069 followed by U+202E, drawn inside a
+    /// `bdi` element, ends the isolation early and reverses the words after it, while an unclosed U+202E or U+2067
+    /// alone is held. This is a browser measurement, not what UAX #9 requires (UAX #9 says an unmatched U+2069 is
+    /// ignored).
     function textRefusal(bytes calldata x) internal pure returns (uint256) {
         uint256 n = x.length;
         if (n == 0 || n > TEXT_MAX) return 20;

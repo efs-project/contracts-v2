@@ -1502,8 +1502,9 @@ characters.
 safe to show. A name may hold direction controls, invisible characters and spaces at its ends (never a line break or
 a control), and a link writer percent-encodes them. A trailing space or full stop needs care in a pasted
 link: an auto-linker drops a full stop after a link and a URL parser drops a space at the end of its input, so a
-link writer writes them as `%2E` and `%20`. Whoever shows a name beside other text escapes it for that place and puts
-it inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in.
+link writer writes them as `%2E` and `%20`. Whoever shows a name beside other text escapes it for that place. A listing
+isolates and balances a name the same way a reader does a text (§12.5): each name in its own isolating element, and
+its direction controls balanced in the drawn copy only.
 
 `test/vectors/names.json` (`tools/name-vectors.mjs`) carries the verdicts for the SDK, and `NameVectors.t.sol` checks
 every one against the rule.
@@ -1654,9 +1655,15 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   it safe to show. A text may hold a tab, direction controls and characters nobody can see, but no line break.
   Whoever puts a text somewhere else must still escape it for that place: HTML, a JSON string, an HTTP header, a log
   line, a terminal, or a prompt given to a model. A `text/1` cannot start a new header or a new log entry, since it
-  holds no line break, but a later text Type will hold line breaks, so a consumer escapes now. A text shown beside
-  other text goes inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits
-  in.
+  holds no line break, but a later text Type will hold line breaks, so a consumer escapes now.
+- **Showing a text beside other text.** A reader that shows a stored text beside other text does two things. (1) It
+  draws every stored text in its own isolating element (HTML `bdi`, or `dir="auto"` with `unicode-bidi: isolate`). (2)
+  It balances the text for display: it opens what the text closes without opening and closes what the text opens
+  without closing (the direction controls U+202A to U+202E and U+2066 to U+2069). The balancing marks are added to the
+  drawn copy only; nothing is removed and the stored bytes are unchanged. Isolation alone is not enough: measured in
+  Chromium, Firefox and WebKit on 2026-12-11, a text holding a lone U+2069 followed by U+202E, drawn inside a `bdi`
+  element, ends the isolation early and reverses the words after it, while an unclosed U+202E or U+2067 alone is held.
+  This is a browser measurement, not what UAX #9 requires (UAX #9 says an unmatched U+2069 is ignored).
 - **The ASCII of a word (James, 2026-11-26, the two statements of §12.1.1).** After the fold a word's ASCII is exactly
   `a`–`z`, `0`–`9`, `-`, `_` and `.`, so a word never needs escaping in a link and leaves every delimiter free: `c++`,
   `c#`, `r&b` and `don't` are not words (the word is `cpp`, and a label shows "C++"), `~` appears nowhere in a word (the
