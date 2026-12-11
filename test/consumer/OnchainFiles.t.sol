@@ -98,8 +98,8 @@ contract OnchainFilesTest is TopicReadersBase {
         keeper = new FilesKeeper(r.ledger, ft, _topicTypes());
         // the author list is made on this Realm, after the keeper has code
         keeperId = EfsNative.principalOf(r.ledger, address(keeper));
-        user = new ConfigUser(_realm(), _by(keeperId), market, "fee");
-        atHome = new ConfigUser(_realm(), _by(keeperId), keeper.home(), "fee");
+        user = new ConfigUser(_realm(), _topicTypes(), _by(keeperId), market, "fee");
+        atHome = new ConfigUser(_realm(), _topicTypes(), _by(keeperId), keeper.home(), "fee");
     }
 
     function _realm() internal view returns (EfsRead.Realm memory) {
@@ -197,11 +197,13 @@ contract OnchainFilesTest is TopicReadersBase {
         assertEq(user.feeBps(), 250);
 
         // a reader's list decides: one that ranks the outsider first reads the outsider's file
-        ConfigUser other =
-            new ConfigUser(_realm(), _by(Keys.principal(alice), keeperId), market, "fee");
+        ConfigUser other = new ConfigUser(
+            _realm(), _topicTypes(), _by(Keys.principal(alice), keeperId), market, "fee"
+        );
         assertEq(other.feeBps(), 9_999);
-        ConfigUser keeperFirst =
-            new ConfigUser(_realm(), _by(keeperId, Keys.principal(alice)), market, "fee");
+        ConfigUser keeperFirst = new ConfigUser(
+            _realm(), _topicTypes(), _by(keeperId, Keys.principal(alice)), market, "fee"
+        );
         assertEq(keeperFirst.feeBps(), 250);
 
         // the outsider points her own HEAD of the keeper's file at another number: the file is the keeper's
@@ -393,7 +395,8 @@ contract OnchainFilesTest is TopicReadersBase {
         keeper.save(reports, "q4", "numbers");
         assertEq(string(probe.read(_realm(), reports, "q4", _by(keeperId), 100)), "numbers");
         bytes32 top = keeper.makePlace(Place.ROOT, "onchain");
-        ConfigUser atRoot = new ConfigUser(_realm(), _by(keeperId), Place.ROOT, "fee");
+        ConfigUser atRoot =
+            new ConfigUser(_realm(), _topicTypes(), _by(keeperId), Place.ROOT, "fee");
         (shown, more) = atRoot.places(Place.ROOT, 16);
         assertEq(shown.length, 1);
         assertEq(shown[0], top);
@@ -441,8 +444,9 @@ contract OnchainFilesTest is TopicReadersBase {
         assertFalse(user.tagged(market, thing));
 
         // two authors: any of them tags it; the list's own verdict is its first speaker's
-        ConfigUser both =
-            new ConfigUser(_realm(), _by(keeperId, Keys.principal(alice)), market, "fee");
+        ConfigUser both = new ConfigUser(
+            _realm(), _topicTypes(), _by(keeperId, Keys.principal(alice)), market, "fee"
+        );
         _fresh();
         vm.cool(address(both));
         g = gasleft();

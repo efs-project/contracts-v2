@@ -192,6 +192,8 @@ contract ConfigUser {
     address internal immutable LENS;
     bytes32 internal immutable ROOT_TYPE;
     bytes32 internal immutable CHILD_TYPE;
+    bytes32 internal immutable WORD_TYPE;
+    bytes32 internal immutable TOPIC_TYPE;
     bytes32 public immutable PLACE;
     bytes32[] internal authors;
     bytes internal name;
@@ -199,6 +201,7 @@ contract ConfigUser {
 
     constructor(
         EfsRead.Realm memory realm_,
+        EfsTopics.Types memory topics_,
         bytes32[] memory authors_,
         bytes32 place_,
         bytes memory name_
@@ -209,6 +212,8 @@ contract ConfigUser {
         LENS = address(realm_.lens);
         ROOT_TYPE = realm_.rootType;
         CHILD_TYPE = realm_.childType;
+        WORD_TYPE = topics_.word;
+        TOPIC_TYPE = topics_.topic;
         authors = authors_;
         PLACE = place_;
         name = name_;
@@ -250,13 +255,25 @@ contract ConfigUser {
         return EfsRead.list(_realm(), place, authors, continuation, limit);
     }
 
+    /// The sub-folders the authors show at `parent` (`Place.ROOT` or a shared place), first page: each a child of
+    /// `parent` by id, whatever marks older than the laws say.
     function places(bytes32 parent, uint32 budget)
         external
         view
         returns (bytes32[] memory out, bool more)
     {
         Cursor memory start;
-        (out,, more) = EfsRead.children(_realm(), parent, authors, start, budget);
+        EfsRead.SubFolder[] memory rows;
+        (rows,, more,) = EfsRead.children(_realm(), _topics(), parent, authors, start, budget);
+        out = new bytes32[](rows.length);
+        for (uint256 i; i < rows.length; ++i) {
+            out[i] = rows[i].place;
+        }
+    }
+
+    function _topics() private view returns (EfsTopics.Types memory t) {
+        t.word = WORD_TYPE;
+        t.topic = TOPIC_TYPE;
     }
 
     function taggedByAny(bytes32 topic, bytes32 thing) external view returns (bool) {

@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.27;
 
-import {Coordinate, Purpose} from "../interfaces/Actions.sol";
+import {Coordinate, Place, Purpose} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
-import {Cursor, IFilesPageReader, ILensReader, Page, Selection} from "../interfaces/Readers.sol";
+import {
+    Cursor,
+    Entry,
+    IFilesPageReader,
+    ILensReader,
+    Page,
+    Selection
+} from "../interfaces/Readers.sol";
 import {BasisCommit, Qualified, Status} from "../interfaces/Results.sol";
 import {RecordHeader} from "../interfaces/Views.sol";
+import {EfsTopics} from "./EfsTopics.sol";
 import {Keys} from "./Keys.sol";
 
 /// A reader did not answer the question: it refused the call or could not vouch for its answer. `what`: 1 a name
@@ -49,8 +57,9 @@ error E_EFS_NOT_WHOLE(bytes32 place); // none
 ///
 ///         A place is what `EfsFiles` calls one: a folder (`files-directory/1` record id), a home (a left-padded
 ///         address) or a shared path (a registered topic's id, `EfsTopics.pathId`; the root is `Place.ROOT`).
-/// @dev Consumer closure: internal functions only, no storage, imports only `src/interfaces/` and `Keys`. Each
-///      function is one or two external calls to an immutable reader; none loops over a list it does not bound.
+/// @dev Consumer closure: internal functions only, no storage, imports only `src/interfaces/`, `Keys` and the
+///      Type-id structs of `EfsTopics` and `EfsFiles`. Each function is a few external calls to an immutable reader
+///      or the ledger's hot getters; every loop is bounded by a number the caller passes (or the page it read).
 library EfsRead {
     /// Where to read: one Realm's ledger, and readers bound to it (their addresses come from the deployment
     /// manifest, or the Realm's advisory `readerDirectory()`; check `IReader(reader).ledger()` when taking them
@@ -64,6 +73,15 @@ library EfsRead {
         bytes32 childType; // files-child/1
     }
 
+    /// One sub-folder of `children`: the child place, the author whose mark shows it, that mark's number and its
+    /// bit 0 (pinned: made on purpose, shown even when empty; clear: added by a save's walk).
+    struct SubFolder {
+        bytes32 place;
+        bytes32 author;
+        uint16 strength;
+        bool pinned;
+    }
+
     uint8 internal constant WHAT_NAME = 1;
     uint8 internal constant WHAT_HEADER = 2;
     uint8 internal constant WHAT_BYTES = 3;
@@ -72,7 +90,10 @@ library EfsRead {
     uint8 internal constant WHAT_MARKS = 6;
     uint8 internal constant WHAT_STATEMENT = 7;
 
+    uint8 private constant TARGET_RECORD = 1;
     uint8 private constant TARGET_SUBJECT = 2;
+    /// Bit 0 of a folder mark's number (`EfsTopics.PINNED`).
+    uint16 private constant PINNED = 1;
     uint8 private constant ROW_INVALID = 4;
     uint8 private constant SCAN_EXHAUSTED = 1;
     /// F_NAME | F_HEADER | F_KIND of `IFilesPageReader.Query`.
@@ -197,28 +218,99 @@ library EfsRead {
         return (page.rows, page.next);
     }
 
-    /// One page of the child places the authors show at the shared place `parent` (their marks, `EfsTopics.mark`):
-    /// `children[i]` is a child place's id. `budget` bounds the marks scanned (1 to 256). `more` says the listing
-    /// goes on: pass `next` back as `cursor` (an all-zero `cursor` starts it). A Realm that began with this release
-    /// admits only a mark of the place's own child; one upgraded from an earlier release may hold older marks, which
-    /// `isChild` tells apart.
+    /// One page of the sub-folders the authors show at `parent` (`Place.ROOT` or a shared place): the folder list.
+    /// A row is a sub-folder only when every check of docs/design/folder-marks.md section 5 holds:
+    ///   1. the authors decide yes: the first author with a yes or a "not this" at the position says yes (the
+    ///      Lens reader's listing under MASK_BEATS_FALLTHROUGH gives only such rows, and only BOUND heads);
+    ///   2. the target is a record (kind 1) and equals the role;
+    ///   3. the role is the parent's own child: at the root a `topic-word/1` record, elsewhere a `topic/1` record
+    ///      whose word 0 is `parent` (its word 1 is a `topic-word/1` page by that Type's own rule, so it is not read);
+    ///   4. the parent is a place: the caller's, and implied by 3 below the root (a `topic/1` record's parent is a
+    ///      topic).
+    /// A row that fails is skipped without an error and counted in `skipped`. On a Realm whose marks were all made
+    /// under the laws (`FilesFinalValidator` codes 17 to 19) nothing is ever skipped; a Realm upgraded from an
+    /// earlier release can hold older marks that fail. `t` is the Topics Type ids (`word`, `topic`; `text` unused).
+    /// `budget` bounds the marks scanned (1 to 256), so a page may hold fewer rows than it scanned, or none, while
+    /// marks remain: `more` says the listing goes on; pass `next` back as `cursor` (an all-zero `cursor` starts it).
+    /// Reverts `E_EFS_READ(WHAT_MARKS, status)` when the reader refuses and `E_EFS_NOT_WHOLE` when the index does
+    /// not vouch for every author's list. The order is each author's first statement, author by author.
     function children(
+        Realm memory r,
+        EfsTopics.Types memory t,
+        bytes32 parent,
+        bytes32[] memory authors,
+        Cursor memory cursor,
+        uint32 budget
+    )
+        internal
+        view
+        returns (SubFolder[] memory out, Cursor memory next, bool more, uint256 skipped)
+    {
+        Page memory page = _marks(r, parent, authors, cursor, budget);
+        out = new SubFolder[](page.rows.length);
+        uint256 n;
+        for (uint256 i; i < page.rows.length; ++i) {
+            Entry memory e = page.rows[i];
+            if (!isChildMark(r, t, parent, e.role, e.selection.target, e.selection.targetKind)) {
+                continue;
+            }
+            out[n++] = SubFolder(
+                e.role,
+                e.selection.principalId,
+                e.selection.strength,
+                e.selection.strength & PINNED != 0
+            );
+        }
+        skipped = page.rows.length - n;
+        assembly ("memory-safe") {
+            mstore(out, n)
+        }
+        return (out, page.next, page.scanStatus != SCAN_EXHAUSTED, skipped);
+    }
+
+    /// NOT the folder list: one page of the targets of the marks the authors decide yes at `parent`, unchecked
+    /// (`children` is the folder list). Kept for a caller that inspects marks as stated: on a Realm upgraded from
+    /// an earlier release a row here may name a place that is no child of `parent`, or a target that is not its
+    /// role (`rows[i]` is the role; `isChildMark` tells the rows apart). Same paging and reverts as `children`.
+    function rawMarks(
         Realm memory r,
         bytes32 parent,
         bytes32[] memory authors,
         Cursor memory cursor,
         uint32 budget
-    ) internal view returns (bytes32[] memory out, Cursor memory next, bool more) {
-        BasisCommit memory unpinned;
-        Page memory page =
-            r.lens.list(authors, Purpose.CHILD_MARK, parent, cursor, budget, MASK_HIDES, unpinned);
-        if (page.q.status != Status.PRESENT) revert E_EFS_READ(WHAT_MARKS, page.q.status);
-        if (!page.scopesComplete) revert E_EFS_NOT_WHOLE(parent);
-        out = new bytes32[](page.rows.length);
-        for (uint256 i; i < out.length; ++i) {
-            out[i] = page.rows[i].role;
+    ) internal view returns (bytes32[] memory rows, Cursor memory next, bool more) {
+        Page memory page = _marks(r, parent, authors, cursor, budget);
+        rows = new bytes32[](page.rows.length);
+        for (uint256 i; i < rows.length; ++i) {
+            rows[i] = page.rows[i].role;
         }
-        return (out, page.next, page.scanStatus != SCAN_EXHAUSTED);
+        return (rows, page.next, page.scanStatus != SCAN_EXHAUSTED);
+    }
+
+    /// Checks 2 and 3 of `children` for one mark: its target is the record `role`, and `role` is `parent`'s own
+    /// child (two hot reads of the ledger: the role's record header and, below the root, its word 0).
+    function isChildMark(
+        Realm memory r,
+        EfsTopics.Types memory t,
+        bytes32 parent,
+        bytes32 role,
+        bytes32 target,
+        uint8 targetKind
+    ) internal view returns (bool) {
+        if (targetKind != TARGET_RECORD || target != role) return false;
+        return isChildOf(r, t, parent, role);
+    }
+
+    /// Is `child` the shared place one word below `parent` (by id): at the root a `topic-word/1` record, elsewhere a
+    /// `topic/1` record whose word 0 is `parent`.
+    function isChildOf(Realm memory r, EfsTopics.Types memory t, bytes32 parent, bytes32 child)
+        internal
+        view
+        returns (bool)
+    {
+        (bytes32 typeId,,,,) = ILedgerHot(r.ledger).recordHeader(child);
+        if (parent == Place.ROOT) return typeId == t.word && typeId != 0;
+        return typeId == t.topic && typeId != 0 && ILedgerHot(r.ledger).bodyWord(child, 0) == parent;
     }
 
     // ---- tags -----------------------------------------------------------------------------------------------------
@@ -298,6 +390,20 @@ library EfsRead {
     }
 
     // ---- private --------------------------------------------------------------------------------------------------
+
+    function _marks(
+        Realm memory r,
+        bytes32 parent,
+        bytes32[] memory authors,
+        Cursor memory cursor,
+        uint32 budget
+    ) private view returns (Page memory page) {
+        BasisCommit memory unpinned;
+        page =
+            r.lens.list(authors, Purpose.CHILD_MARK, parent, cursor, budget, MASK_HIDES, unpinned);
+        if (page.q.status != Status.PRESENT) revert E_EFS_READ(WHAT_MARKS, page.q.status);
+        if (!page.scopesComplete) revert E_EFS_NOT_WHOLE(parent);
+    }
 
     function _lookup(Realm memory r, bytes32 place, bytes memory name, bytes32[] memory authors)
         private
