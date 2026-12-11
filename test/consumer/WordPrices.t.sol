@@ -20,13 +20,19 @@ contract WordPricesTest is PricesBase {
         _execAs(alice, a, b);
     }
 
+    /// One registration, measured, then undone. Undone because a forge test is one transaction: a slot written
+    /// earlier in it is cheaper to write again (the kernel's counters and list heads, about 47,000 gas over one
+    /// registration), so only the first write of a test pays what a transaction of its own pays. Each figure here
+    /// is that first write.
     function _register(bytes memory word) internal returns (uint256 g) {
         (Action[] memory a, bytes[] memory b, bytes32 page) =
             EfsTopics.registerWord(_topicTypes(), word);
+        uint256 before = vm.snapshotState();
         g = _gas(alice, a, b);
         (bytes32 typeId, uint64 first,,,) = r.hot.recordHeader(page);
         assertEq(typeId, _topicTypes().word);
         assertTrue(first != 0);
+        assertTrue(vm.revertToState(before));
     }
 
     function _repeat(bytes memory unit, uint256 n) internal pure returns (bytes memory w) {
