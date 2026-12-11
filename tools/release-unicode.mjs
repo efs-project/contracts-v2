@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
-// What a release records of the Unicode-derived tables (tools/release.mjs, `constants.topics`), and the NFC vector
-// file it carries (test/vectors/nfc.json). Kept apart from tools/release.mjs so that it reads no build and can be
-// imported: tools/test/release-unicode.test.mjs runs it on the repository as it stands.
+// What a release records of the Unicode-derived tables (tools/release.mjs, `constants.topics`), and the three
+// documents it carries from the generator: the NFC vectors (test/vectors/nfc.json), the fold data
+// (test/vectors/fold.json) and the joiner, flag and emoji vectors (test/vectors/emoji.json). Kept apart from
+// tools/release.mjs so that it reads no build and can be imported: tools/test/release-unicode.test.mjs runs it on
+// the repository as it stands.
 //
-// A release names its inputs: the Unicode version, the seven data files of that version by sha-256 (and where and when
+// A release names its inputs: the Unicode version, the data files of that version by sha-256 (and where and when
 // each was downloaded: tools/unicode/<version>/SOURCES.json), Unicode's licence notice, and the keccak256 of each
 // generated table. Everything named is checked to be what is on disk, so a release cannot name a file it was not
 // made from:
-//   - src/profiles/TopicTables.sol and NfcTables.sol are the generator's output, byte for byte;
+//   - src/profiles/TopicTables.sol, NfcTables.sol and TopicContextTables.sol are the generator's output, byte for
+//     byte;
 //   - each data file, and the licence notice, has the size and sha-256 its pin records;
 //   - the generator's committed outputs were made from those files (fold.json lists the hashes it was run on).
 import assert from "node:assert/strict";
@@ -18,7 +21,7 @@ import { join } from "node:path";
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 /** The generator's files the chain compiles, as generated and as committed in src/profiles/. */
-export const GENERATED_SOL = ["TopicTables.sol", "NfcTables.sol"];
+export const GENERATED_SOL = ["TopicTables.sol", "NfcTables.sol", "TopicContextTables.sol"];
 /** The generator's NFC vector file, and the path a release carries it under. */
 export const NFC_VECTORS = { from: "tools/unicode/out/nfc-vectors.json", to: "test/vectors/nfc.json" };
 
@@ -26,6 +29,18 @@ export const NFC_VECTORS = { from: "tools/unicode/out/nfc-vectors.json", to: "te
  *  word and text rules are derived from), and the path a release carries it under. A client that folds or checks a
  *  word off the chain loads this file, so it is a release document under the release digest, not a build output. */
 export const FOLD_DATA = { from: "tools/unicode/out/fold.json", to: "test/vectors/fold.json" };
+
+/** The generator's vectors for the joiner, flag and emoji rules of a word (docs/design/emoji-ids.md), and the path a
+ *  release carries them under. The chain's Solidity tests, this repository's JS twin and an SDK's fold are all held
+ *  to this one file. */
+export const EMOJI_VECTORS = { from: "tools/unicode/out/emoji-vectors.json", to: "test/vectors/emoji.json" };
+
+/** The emoji vectors document, byte for byte the generator's file. Its verdicts on stored words are those of the
+ *  chain's JS twin over the packed tables (tools/unicode/word-chain.mjs) and its folds those of the reference fold
+ *  over fold.json (tools/unicode/word-fold.mjs); tools/unicode/emoji.mjs states the named cases by hand. */
+export function emojiVectorsDocument(root) {
+  return readFileSync(join(root, EMOJI_VECTORS.from), "utf8");
+}
 
 /** The fold data document, byte for byte the generator's file. */
 export function foldDataDocument(root) {
@@ -39,7 +54,9 @@ export function nfcVectorsDocument(root) {
   return readFileSync(join(root, NFC_VECTORS.from), "utf8");
 }
 
-/** `constants.topics.refused`, `.nfc` and `.unicodeSources` of a release, read and checked from `root`. */
+/** `constants.topics.refused`, `.nfc` and `.unicodeSources` of a release, read and checked from `root`; and
+ *  `context`, the same record for the two context tables (src/profiles/TopicContextTables.sol), which a release
+ *  may name beside them. */
 export function unicodeRecord(root) {
   const src = (rel) => readFileSync(join(root, rel), "utf8");
   for (const name of GENERATED_SOL) {
@@ -68,6 +85,7 @@ export function unicodeRecord(root) {
   return {
     refused: { unicode: t.unicode, format: t.format, word: { ...brief(t.word), ranges: t.word.ranges }, text: brief(t.text), source: "src/profiles/TopicTables.sol", generator: "tools/unicode-tables.mjs" },
     nfc: { unicode: t.unicode, props: brief(t.nfc.props), pairs: brief(t.nfc.pairs), byComposite: brief(t.nfc.byComposite), source: "src/profiles/NfcTables.sol", generator: "tools/unicode-tables.mjs", twin: "tools/unicode/nfc-chain.mjs", vectors: NFC_VECTORS.to },
+    context: { unicode: t.unicode, pictograph: brief(t.context.pictograph), joining: brief(t.context.joining), code: { bytes: t.context.code.bytes, keccak256: t.context.code.keccak256 }, source: "src/profiles/TopicContextTables.sol", generator: "tools/unicode-tables.mjs", twin: "tools/unicode/word-chain.mjs", spec: "docs/design/emoji-ids.md", vectors: EMOJI_VECTORS.to },
     unicodeSources: {
       unicode: t.unicode,
       pin: pinPath,

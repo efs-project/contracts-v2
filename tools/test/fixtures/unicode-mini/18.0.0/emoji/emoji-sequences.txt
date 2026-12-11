@@ -1,0 +1,15 @@
+# emoji-sequences.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+# Version: 18.0
+
+1F600 ; Basic_Emoji ; x # x
+1F3F4 ; Basic_Emoji ; x # x
+1F3FB..1F3FC ; Basic_Emoji ; x # x
+00A9 FE0F ; Basic_Emoji ; x # x
+24C2 FE0F ; Basic_Emoji ; x # x
+2194 FE0F ; Basic_Emoji ; x # x
+0023 FE0F 20E3 ; Emoji_Keycap_Sequence ; x # x
+0031 FE0F 20E3 ; Emoji_Keycap_Sequence ; x # x
+1F1E6 1F1E7 ; RGI_Emoji_Flag_Sequence ; x # x
+1F600 1F3FB ; RGI_Emoji_Modifier_Sequence ; x # x
+1F3F4 E0067 E0062 E0065 E006E E0067 E007F ; RGI_Emoji_Tag_Sequence ; x # x

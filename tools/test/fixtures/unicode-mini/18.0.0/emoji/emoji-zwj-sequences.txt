@@ -1,0 +1,8 @@
+# emoji-zwj-sequences.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+# Version: 18.0
+
+1F600 200D 1F600 ; RGI_Emoji_ZWJ_Sequence ; x # x
+1F600 1F3FB 200D 1F600 1F3FC ; RGI_Emoji_ZWJ_Sequence ; x # x
+1F3F4 200D 00A9 FE0F ; RGI_Emoji_ZWJ_Sequence ; x # x
+1F600 200D 2194 FE0F ; RGI_Emoji_ZWJ_Sequence ; x # x

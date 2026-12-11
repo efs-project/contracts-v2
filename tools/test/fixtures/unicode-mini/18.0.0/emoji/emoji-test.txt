@@ -1,0 +1,14 @@
+# emoji-test.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+# Version: 18.0
+
+# group: x
+# subgroup: x
+1F600 ; fully-qualified # x
+1F3FB ; component # x
+00A9 FE0F ; fully-qualified # x
+00A9 ; unqualified # x
+1F3F4 200D 00A9 FE0F ; fully-qualified # x
+1F3F4 200D 00A9 ; minimally-qualified # x
+1F600 200D 2194 FE0F ; fully-qualified # x
+1F600 200D 2194 ; minimally-qualified # x

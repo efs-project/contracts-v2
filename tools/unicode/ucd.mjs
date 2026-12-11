@@ -11,6 +11,13 @@
 //     `XXXX` or `XXXX..YYYY`, then ';'-separated fields, then an optional `# comment`; a `# @missing: range; ...` line
 //     gives the default value of a property for code points the file does not list.
 //   - NormalizationTest.txt: `@PartN` lines, and rows of five columns `c1;c2;c3;c4;c5;` of space-separated scalars.
+//   - extracted/DerivedJoiningType.txt: a property file whose lines carry one value and no property name
+//     (`0628 ; D # ...`), under `# @missing: 0000..10FFFF; Non_Joining`.
+//   - emoji/emoji-sequences.txt and emoji/emoji-zwj-sequences.txt (UTS #51): `code_point(s) ; type_field ;
+//     description # comments`, where code_point(s) is one code point, a range `XXXX..YYYY` or a space-separated
+//     sequence.
+//   - emoji/emoji-test.txt (UTS #51): `code points ; status # emoji name`, status one of component, fully-qualified,
+//     minimally-qualified, unqualified.
 
 export const MAX = 0x10ffff;
 export const SIZE = MAX + 1;
@@ -260,4 +267,88 @@ export function parseNormalizationTest(text, file = "NormalizationTest.txt") {
   }
   if (!rows.length) fail(file, 0, "no rows");
   return rows;
+}
+
+/** A property file whose lines carry one value and no property name (extracted/DerivedJoiningType.txt):
+ *  Map-free, as a Uint8Array(SIZE) of indices into `values` plus one (0 = not listed, the `@missing` default, which
+ *  must be `dflt`). Each line must read `range ; value` with a value of `values`; no code point twice. */
+export function valueProperty(parsed, values, dflt) {
+  const out = new Uint8Array(SIZE);
+  let seen = 0;
+  for (const r of parsed.records) {
+    const k = values.indexOf(r.fields[0]);
+    if (r.fields.length !== 1 || k < 0) fail(parsed.file, r.line, `expected one value of ${values.join(", ")}, found ${JSON.stringify(r.fields)}`);
+    for (let c = r.lo; c <= r.hi; c++) {
+      if (out[c]) fail(parsed.file, r.line, `U+${c.toString(16).toUpperCase()} listed twice`);
+      out[c] = k + 1;
+    }
+    seen++;
+  }
+  if (!seen) fail(parsed.file, 0, "no rows");
+  if (parsed.missing.length !== 1 || parsed.missing[0].lo !== 0 || parsed.missing[0].hi !== MAX || parsed.missing[0].fields.length !== 1 || parsed.missing[0].fields[0] !== dflt) {
+    fail(parsed.file, parsed.missing[0]?.line ?? 0, `expected one line "# @missing: 0000..10FFFF; ${dflt}"`);
+  }
+  return out;
+}
+
+const SEQ = /^[0-9A-F]{4,6}(?: [0-9A-F]{4,6})*$/;
+
+/** emoji-sequences.txt and emoji-zwj-sequences.txt: [{ cps, type, line }], one entry per sequence; a range line
+ *  `XXXX..YYYY` gives one single-scalar entry per code point. `types` are the type_field values the file may use;
+ *  no sequence may be listed twice. */
+export function parseEmojiSequences(text, file, types) {
+  const out = [];
+  const seen = new Set();
+  const lines = linesOf(text, file);
+  for (let i = 0; i < lines.length; i++) {
+    const n = i + 1;
+    const raw = lines[i];
+    if (raw.trim() === "" || raw.startsWith("#")) continue;
+    const parts = raw.split("#")[0].split(";").map((x) => x.trim());
+    if (parts.length !== 3 || parts[2] === "") fail(file, n, "expected `code points ; type ; description`");
+    if (!types.includes(parts[1])) fail(file, n, `type ${JSON.stringify(parts[1])}`);
+    const add = (cps) => {
+      const key = cps.join(" ");
+      if (seen.has(key)) fail(file, n, `sequence listed twice: ${cps.map((c) => c.toString(16).toUpperCase()).join(" ")}`);
+      seen.add(key);
+      out.push({ cps, type: parts[1], line: n });
+    };
+    const r = /^([0-9A-F]{4,6})\.\.([0-9A-F]{4,6})$/.exec(parts[0]);
+    if (r) {
+      const lo = parseCp(r[1], file, n), hi = parseCp(r[2], file, n);
+      if (hi < lo) fail(file, n, "range ends before it starts");
+      for (let c = lo; c <= hi; c++) add([c]);
+    } else {
+      if (!SEQ.test(parts[0])) fail(file, n, `not a code point, a range or a sequence: ${JSON.stringify(parts[0])}`);
+      add(parseSeq(parts[0], file, n));
+    }
+  }
+  if (!out.length) fail(file, 0, "no rows");
+  return out;
+}
+
+export const EMOJI_TEST_STATUS = ["component", "fully-qualified", "minimally-qualified", "unqualified"];
+
+/** emoji-test.txt: [{ cps, status, line }]. Each line must read `code points ; status # ...`; no sequence twice. */
+export function parseEmojiTest(text, file = "emoji/emoji-test.txt") {
+  const out = [];
+  const seen = new Set();
+  const lines = linesOf(text, file);
+  for (let i = 0; i < lines.length; i++) {
+    const n = i + 1;
+    const raw = lines[i];
+    if (raw.trim() === "" || raw.startsWith("#")) continue;
+    const at = raw.indexOf("#");
+    if (at < 0) fail(file, n, "no `# emoji name` after the status");
+    const parts = raw.slice(0, at).split(";").map((x) => x.trim());
+    if (parts.length !== 2 || !SEQ.test(parts[0])) fail(file, n, "expected `code points ; status # name`");
+    if (!EMOJI_TEST_STATUS.includes(parts[1])) fail(file, n, `status ${JSON.stringify(parts[1])}`);
+    const cps = parseSeq(parts[0], file, n);
+    const key = cps.join(" ");
+    if (seen.has(key)) fail(file, n, "sequence listed twice");
+    seen.add(key);
+    out.push({ cps, status: parts[1], line: n });
+  }
+  if (!out.length) fail(file, 0, "no rows");
+  return out;
 }

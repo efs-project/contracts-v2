@@ -3,8 +3,8 @@
   "files": [
     {
       "name": "UnicodeData.txt",
-      "sha256": "4553356f19f5f54a1faced93f1b5d2e35a41dc93205b69ba45a5869aff1f6de4",
-      "bytes": 24928
+      "sha256": "62381270ead133fe14de447fae92db787567fbea9b52a5c77d6e269db08b5fa7",
+      "bytes": 25336
     },
     {
       "name": "DerivedCoreProperties.txt",
@@ -18,8 +18,8 @@
     },
     {
       "name": "DerivedNormalizationProps.txt",
-      "sha256": "2ff542900a60f9f8b7eea66d2c92451e23bddc9fd302455c7b2cb755d5a7f9ff",
-      "bytes": 1413
+      "sha256": "2167f29721fab78b0498dced24b082a4736771710ce88b686a703c02725f41c5",
+      "bytes": 1438
     },
     {
       "name": "CompositionExclusions.txt",
@@ -28,13 +28,33 @@
     },
     {
       "name": "emoji/emoji-data.txt",
-      "sha256": "964557632ffe9d48dee2d765c6f25d8916dcf2298c29c6200462873f52a6c7e7",
-      "bytes": 326
+      "sha256": "13e7cafda9bd1331ad72e4fd77d577a9ff749dc5d04a8a5999d55ca05b635d96",
+      "bytes": 428
     },
     {
       "name": "NormalizationTest.txt",
       "sha256": "38bb3866ee4135ac9292a2d3fc109e786874cf59c27998641edda378b177ea48",
       "bytes": 852
+    },
+    {
+      "name": "extracted/DerivedJoiningType.txt",
+      "sha256": "af9f560497ef6af95b2d1379d4991775d0c865869147c53283681133b3bba0f1",
+      "bytes": 398
+    },
+    {
+      "name": "emoji/emoji-sequences.txt",
+      "sha256": "78e58170919f8917d5938d2f7727c00a412af876cf9234ba7397b0ba8aa7b3b9",
+      "bytes": 580
+    },
+    {
+      "name": "emoji/emoji-zwj-sequences.txt",
+      "sha256": "4ecf7b514cdcd8bb69cbed8cafe4482f1227545e380fed8ddf88a17c61a734ce",
+      "bytes": 352
+    },
+    {
+      "name": "emoji/emoji-test.txt",
+      "sha256": "55d0d35739ae99c87413b57f78ad59c8a802c7cdad8588533584d83fc6d6ed8f",
+      "bytes": 423
     }
   ]
 }
