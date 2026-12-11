@@ -450,7 +450,10 @@ generation's word about its own code, which the kernel cannot check, and the gen
 whose kernel is older than the rule. And nothing on chain ties the recipe to the fold: a release that changes what
 the fold files under a kind must change that kind's inputs in `_recipe` in the same commit, and a generation that
 declares one recipe and files by another is not caught on chain. That is what the release review reads and what
-the choice of who may activate protects. The inputs are the words and values themselves, so renaming a filed
+the choice of who may activate protects. One test stands in for the missing check
+(`test/readers/MarkListsByRecipe.t.sol`, `test_the_fold_files_exactly_what_the_recipe_covers`): it makes a first
+statement under every purpose word of the release and one unknown word, and fails unless what the fold filed in
+`place`, `position-authors` and `file-versions` is exactly what `FamilyRecipe.covers` says of the declared recipe. The inputs are the words and values themselves, so renaming a filed
 purpose or changing a spec moves the recipe without anyone remembering to.
 
 So the build step does two things: it walks history for the built families, and, for a generation with no built
