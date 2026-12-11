@@ -21,4 +21,36 @@ Maintained copy of [DESIGN.md](DESIGN.md) §19: every class of change the contra
 | E15 | Gas repricing | floors re-tuned by a limits activation before freeze; after freeze, satisfied by `tx.gas` | no | no | no | controller / nobody needed |
 | E16 | Hot read additions | a new `HOT_ABI_ID`; `SUPPORTED_HOT_ABI_IDS` grows by one and never shrinks; existing selectors and layouts never change | additive | no | no | controller |
 
+
+## A later word Type (law, ruled 2026-12-11)
+
+**A later word Type is accepted as a topic only for bytes that every earlier word rule refuses. A word that an
+earlier rule admits keeps its one id forever.**
+
+Why it is a law and not a hope: a word's id is `keccak256(domain, Type id, keccak256(bytes))`
+(`EfsTopics.recordId`), so the same bytes under two word Types are two ids. Without the law, a second word rule
+would give every old word a second id. What makes the law checkable: an earlier word rule is an immutable contract
+(`TopicWordRule`), so the validator of a later generation can ask it whether it refuses the bytes, and must.
+No code implements this today, because there is one word Type. Whoever builds the second builds this check into
+its validator, and a test that a word the first rule admits is refused as a topic under the second.
+
+What a new kind of emoji needs on a live Realm, as built:
+
+| What | Who can do it | Why it is needed |
+|---|---|---|
+| Nothing, for a new emoji of a shape the rule knows | nobody | The word rule recognises emoji by shape, and the pinned table already marks the unassigned code points of the emoji blocks as pictographs (`docs/design/emoji-ids.md`). |
+| A new word Type (a newer table, a new kind of sequence, a joiner in a script encoded after the pin) | anyone (`TypeRegistry.registerDescribed` has no caller check; rows E3 and E7) | A Type's rule is immutable. |
+| A new path Type | anyone | `TopicRule` holds the first word Type's id and refuses a path whose word is of another Type (code 13). |
+| A new validator with a new index generation | the controller, before the freeze (row E4) | `FilesFinalValidator._topic` accepts as a tag's topic only a record of the two Type ids it was built with. |
+
+After the freeze, as built, the last row is not possible: `freeze` refuses a set that names a steward
+(`E_FREEZE_PRECHECK(5)`, `LedgerControl`), and no generation can be activated on a frozen ledger (DESIGN §8.10).
+The steward is a reserved seam, not a built role: freeze posture B of DESIGN §20 item 3 ("append-only steward for
+replayed generations and codec/verifier additions") is an open decision. So on a frozen Realm, "accepts future
+emoji" holds for every emoji of a shape the rule knows, and a new kind has two routes: posture B, if it is designed
+and built before the freeze; or a successor Realm. A third route needs no generation but gives up the validator's
+laws: a new word Type and a new purpose for statements at its words (the validator judges only the purposes it
+names; the lists exist for every purpose; readers can be deployed after the freeze, row E6), with readers checking
+what the validator would have. That third route is a reading of the design, not something a test shows today.
+
 ---
