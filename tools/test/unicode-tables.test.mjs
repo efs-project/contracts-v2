@@ -151,14 +151,59 @@ test("range merging and the flags split", () => {
   assert.match(sol, new RegExp(`Entries: ${entries.length}; bytes: ${entries.length * 7};`));
 });
 
-test("tables.json and the six-byte Solidity tables equal the text tables", () => {
+/** Six-byte rows decoded: [lo, hi, step], lo with bit 23 masked off. */
+function decodeRows(packed) {
+  const p = Buffer.from(packed.slice(2), "hex");
+  assert.equal(p.length % 6, 0);
+  const rows = [];
+  for (let i = 0; i < p.length; i += 6) {
+    const raw = p.readUIntBE(i, 3);
+    rows.push([raw & 0x7fffff, p.readUIntBE(i + 3, 3), (raw & 0x800000) !== 0]);
+  }
+  return rows;
+}
+/** Rows expanded to ranges: a step row becomes its single scalars. */
+const expandRows = (rows) => rows.flatMap(([lo, hi, step]) => (step ? Array.from({ length: (hi - lo) / 2 + 1 }, (_, k) => [lo + 2 * k, lo + 2 * k]) : [[lo, hi]]));
+/** The chain's test: the last row whose masked lo is <= s; refused when s <= hi and (flag clear or (s - lo) even). */
+function chainRefuses(rows, s) {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid][0] > s) hi = mid;
+    else lo = mid + 1;
+  }
+  if (lo === 0) return false;
+  const [a, b, step] = rows[lo - 1];
+  return s <= b && (!step || (s - a) % 2 === 0);
+}
+/** Word rows against chain-table.txt: sorted, disjoint spans, step rows well formed, expansion exact, and every
+ *  scalar from U+0080 the same verdict the chain's way as from the ranges. */
+function checkWordRows(gen, t) {
+  const ranges = gen.files.get("chain-table.txt").trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
+  const rows = decodeRows(t.word.packed);
+  assert.equal(t.word.count, rows.length);
+  assert.equal(t.word.ranges, ranges.length);
+  let prevHi = -1;
+  for (const [lo, hi, step] of rows) {
+    assert.ok(lo > prevHi && hi >= lo, `rows sorted, spans disjoint at U+${lo.toString(16)}`);
+    if (step) assert.ok(hi - lo >= 2 && (hi - lo) % 2 === 0, `step row U+${lo.toString(16)}`);
+    prevHi = hi;
+  }
+  assert.deepEqual(expandRows(rows), ranges);
+  for (let c = 0x80; c <= 0x10ffff; c++) {
+    if (chainRefuses(rows, c) !== gen.word(c)) assert.fail(`U+${c.toString(16)}: rows ${chainRefuses(rows, c)}, ranges ${gen.word(c)}`);
+  }
+  return rows;
+}
+
+test("tables.json and the six-byte Solidity tables equal the text tables; word step rows (mini)", () => {
   const t = JSON.parse(mini.gen.files.get("tables.json"));
+  const rows = checkWordRows(mini.gen, t);
+  assert.ok(rows.some((r) => r[2]), "the mini data has a step row");
   for (const [key, file, sol] of [["word", "chain-table.txt", "WordTable.sol.txt"], ["text", "text-table.txt", "TextTable.sol.txt"]]) {
-    const rows = mini.gen.files.get(file).trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
-    const p = Buffer.from(t[key].packed.slice(2), "hex");
-    assert.equal(p.length, rows.length * 6, key);
-    assert.equal(t[key].count, rows.length);
-    rows.forEach(([a, b], i) => assert.deepEqual([p.readUIntBE(i * 6, 3), p.readUIntBE(i * 6 + 3, 3)], [a, b], key));
+    const ranges = mini.gen.files.get(file).trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
+    assert.deepEqual(expandRows(decodeRows(t[key].packed)), ranges, key);
+    if (key === "text") assert.ok(decodeRows(t.text.packed).every((r) => !r[2]), "the text table has no step rows");
     const body = mini.gen.files.get(sol);
     assert.ok(body.includes(t[key].keccak256), `${sol} carries the keccak256`);
     assert.equal([...body.matchAll(/hex"([0-9a-f]{12})"/g)].map((m) => m[1]).join(""), t[key].packed.slice(2), sol);
@@ -194,6 +239,9 @@ test("TopicTables.sol: a complete source whose two tables equal tables.json; ASC
     assert.equal(`0x${p.REFUSED_WORD}`, t.word.packed);
     assert.equal(`0x${p.REFUSED_TEXT}`, t.text.packed);
     assert.ok(sol.includes(t.word.keccak256) && sol.includes(t.text.keccak256));
+    for (const m of sol.matchAll(/hex"([0-9a-f]{12})";? \/\/ (.*)$/gm)) {
+      assert.equal(/ step 2 /.test(m[2]), (parseInt(m[1].slice(0, 6), 16) & 0x800000) !== 0, `step comment: ${m[0]}`);
+    }
     for (const line of sol.split("\n")) {
       assert.ok(line.length <= 120, `over 120 columns: ${line}`);
       assert.ok(/^[\x20-\x7e]*$/.test(line), `not ASCII: ${line}`);
@@ -389,6 +437,10 @@ test("real data: the SDK's three tables and table-vectors.txt, byte for byte; co
   assert.equal(real.gen.files.has("chain-table-refuse-unassigned.txt"), false, "option (ii) is ruled out: not emitted");
   const p = parseTopicTables(real.gen.files.get("TopicTables.sol"));
   const t = JSON.parse(real.gen.files.get("tables.json"));
+  const rows = checkWordRows(real.gen, t);
+  assert.equal(t.word.ranges, 1183);
+  assert.equal(rows.length, 674);
+  assert.equal(t.word.bytes, 4044);
   assert.equal(`0x${p.REFUSED_WORD}`, t.word.packed);
   assert.equal(`0x${p.REFUSED_TEXT}`, t.text.packed);
   const r = cli("--check");

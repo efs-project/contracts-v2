@@ -5,7 +5,7 @@ option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1440 ranges,
 text-table.txt: 42 ranges, 4045 scalars (a subset of chain-table.txt: checked)
 table-vectors.txt: 3477 vectors
 RefusedTable (option (i)): 1213 entries, 8491 bytes, at most 11 probes, keccak256 0xd6afdc88fb521b89354b35cd0bda6f1b7c31723875ae547e71213986bffa8afd
-WordTable (option (i)): 1183 entries, 7098 bytes, at most 11 probes, keccak256 0x00b2a6af039f97677ed0170fcefb3b771a4478dc834282e38dfe0cd6d6b22481
+WordTable (option (i)): 674 rows (1183 ranges, step rows flagged), 4044 bytes, at most 10 probes, keccak256 0xb83fd3c653dc797185c7a4f8f73961330e44bfbe8bbba167713523c85186807b
 TextTable: 42 entries, 252 bytes, at most 6 probes, keccak256 0x1abc31d900266f025aeaa2cfb2af9e065e75ac8d9caa00a8810607f925eedc1c
 fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
 fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples

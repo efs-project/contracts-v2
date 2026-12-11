@@ -105,15 +105,25 @@ A new version is a new table, and so new Type ids.
 | `text-table.txt` | The text rule's refused set | Review |
 | `RefusedTable.sol.txt` | The combined table as a `bytes internal constant` (see below) | `TopicProfile` (the coordinator wires it in by hand) |
 | `RefusedTable.json` | The same table as JSON | Vectors |
-| `TopicTables.sol` | A complete Solidity source: library `TopicTables` with `REFUSED_WORD` and `REFUSED_TEXT`, six-byte entries `lo (3) \| hi (3)`. ASCII only, at most 120 columns, unchanged by `forge fmt` | Copied unchanged to `src/profiles/TopicTables.sol`. `--check` compares that copy byte for byte when it exists |
+| `TopicTables.sol` | A complete Solidity source: library `TopicTables` with `REFUSED_WORD` and `REFUSED_TEXT`, six-byte rows `lo (3) \| hi (3)`; `REFUSED_WORD` also has step rows (see below). ASCII only, at most 120 columns, unchanged by `forge fmt` | Copied unchanged to `src/profiles/TopicTables.sol`. `--check` compares that copy byte for byte when it exists |
 | `WordTable.sol.txt`, `TextTable.sol.txt` | The same two tables as fragments | Review |
 | `NfcTables.sol` | A complete Solidity source: library `NfcTables` with `PROPS`, `PAIRS` and `BY_COMPOSITE` (see "The NFC check"). Same emit rules as `TopicTables.sol` | Copied unchanged to `src/profiles/NfcTables.sol`; `--check` compares that copy when it exists |
-| `tables.json` | `{ word, text, nfc: { props, pairs, byComposite } }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
+| `tables.json` | `{ word, text, nfc: { props, pairs, byComposite } }`, each `{ count, bytes, probes, keccak256, packed }`; `word` adds `ranges`, and its `count` is rows | The Solidity test and the vector tool |
 | `nfc-vectors.json` | Words split into `nfc` and `notNfc` (see "The NFC check") | The Solidity NFC test and the JS twin |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples | The SDK's NFC and fold tests |
 | `nfc-check.json` | What an exact on-chain "already NFC" check would need (see below) | Sizing only, no code |
 | `summary.txt` | Counts, sizes, the combined tables' keccak256 | Review |
+
+The word table's packed form (`REFUSED_WORD` in `TopicTables.sol` and `WordTable.sol.txt`, `word.packed` in
+`tables.json`) has step rows; `chain-table.txt` and the SDK acceptance keep the plain ranges. Scalars need 21 bits, so
+bit 23 of a row's `lo` field (0x800000) is a flag: set means the row refuses every second scalar `lo, lo+2, ..., hi`
+(`hi - lo` even and at least 2); clear means every scalar `lo..hi`. The generator builds the rows greedily from the
+ranges in ascending order: a maximal run of two or more consecutive single-scalar ranges exactly two apart becomes one
+step row, and every other range stays a plain row. Rows are sorted by `lo` with the flag masked and their spans do not
+overlap. The chain's test: take the last row whose masked `lo` is <= s; s is refused when s <= hi and either the flag is
+clear or `s - lo` is even. At 18.0.0: 1,183 ranges become 674 rows (4,044 bytes, at most 10 probes). The tests expand
+the rows back to the ranges and sweep every scalar from U+0080 to U+10FFFF both ways. `REFUSED_TEXT` has no step rows.
 
 `RefusedTable.sol.txt` holds sorted, disjoint seven-byte entries `lo (3) | hi (3) | flags (1)`. Flags bit 0 means
 refused in a word, bit 1 refused in a text. Entries split only where the flags change. Each line carries a comment,
