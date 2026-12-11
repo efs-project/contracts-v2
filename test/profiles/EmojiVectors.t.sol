@@ -37,8 +37,11 @@ contract EmojiProbe {
 ///         - Neither a text nor a name checks that a sequence is well formed: a joiner between two letters, a
 ///           style mark after a letter and (in a name) a lone tag letter are all admitted.
 ///         - A name admits 3,913 code points that a text refuses, the invisible tag characters and the Hangul
-///           fillers among them (`test_a_name_admits_invisible_characters_a_text_refuses`). That is a gap, not
-///           a ruling: an invisible character in a name is text a person cannot see and a program reads.
+///           fillers among them (`test_a_name_admits_invisible_characters_a_text_refuses`). Neither side has a
+///           technical reason for the difference: the two lists were written at different times. James,
+///           2026-12-10: "I don't want to police text or content unless there's a good technical reason for it
+///           like URI syntax". Every refusal of the three grammars is under review on that test, and these
+///           vectors are expected to change with it (the flag of Scotland admitted in a text).
 contract EmojiVectorsTest is Test {
     uint256 internal constant OK = 0;
     uint256 internal constant WORD_REFUSED_SCALAR = 7; // a scalar of the refused table
@@ -175,11 +178,11 @@ contract EmojiVectorsTest is Test {
         _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), 23, true, 7);
     }
 
-    /// A gap, held here so that closing it changes this test: `files-name/3` refuses a hand-written list of
-    /// invisible characters (ported from the 2026-09 naming experiment, which kept the tag characters so that a
-    /// flag could be a name), while `text/1` refuses a class derived from Unicode's properties. So a name admits
-    /// 3,913 code points a text refuses, and among them are characters nobody can see: the tag block (U+E0000
-    /// to U+E007F, whose letters can spell hidden ASCII), the Hangul fillers (U+115F,
+    /// A difference, held here so that a change of either rule changes this test: `files-name/3` refuses a
+    /// hand-written list of invisible characters (ported from the 2026-09 naming experiment, which kept the tag
+    /// characters so that a flag could be a name), while `text/1` refuses a class derived from Unicode's
+    /// properties. So a name admits 3,913 code points a text refuses, and among them are characters nobody can
+    /// see: the tag block (U+E0000 to U+E007F, whose letters can spell hidden ASCII), the Hangul fillers (U+115F,
     /// U+1160, U+3164, U+FFA0), two invisible Khmer vowels, the shorthand and musical format controls, and the
     /// reserved default-ignorable code points.
     function test_a_name_admits_invisible_characters_a_text_refuses() public view {
