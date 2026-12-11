@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+import {console2} from "forge-std/Test.sol";
+import {PricesBase} from "./PricesBase.sol";
+import {EfsTopics} from "../../src/lib/EfsTopics.sol";
+import {Action} from "../../src/interfaces/Actions.sol";
+
+/// @notice What registering a word costs, whole: one `execute` that publishes one `topic-word/1` record, from a cold
+///         Realm (`PricesBase._gas`: the call's own gas, no 21,000 base, no calldata), by an author who has published
+///         before. The word rule runs once, here; the rest of the figure is the record (its header and its body, one
+///         fresh slot per 32 bytes) and the lists it is filed in. The words: ASCII alone, short and at the 255-byte
+///         limit; three ordinary words outside ASCII; and the two dearest shapes the rule admits at 255 bytes.
+///         No figure is asserted: the suite prints them, for both targets, and asserts only that each word is one.
+contract WordPricesTest is PricesBase {
+    function setUp() public override {
+        super.setUp();
+        (Action[] memory a, bytes[] memory b,) =
+            EfsTopics.registerWord(_topicTypes(), "hello-alice");
+        _execAs(alice, a, b);
+    }
+
+    function _register(bytes memory word) internal returns (uint256 g) {
+        (Action[] memory a, bytes[] memory b, bytes32 page) =
+            EfsTopics.registerWord(_topicTypes(), word);
+        g = _gas(alice, a, b);
+        (bytes32 typeId, uint64 first,,,) = r.hot.recordHeader(page);
+        assertEq(typeId, _topicTypes().word);
+        assertTrue(first != 0);
+    }
+
+    function _repeat(bytes memory unit, uint256 n) internal pure returns (bytes memory w) {
+        for (uint256 i; i < n; ++i) {
+            w = bytes.concat(w, unit);
+        }
+    }
+
+    function test_ascii_words() public {
+        console2.log("tesla (5 bytes)", _register("tesla"));
+        console2.log("32 ASCII bytes", _register(_repeat("a", 32)));
+        bytes memory long = _repeat("a", 255);
+        console2.log("255 ASCII bytes", _register(long));
+    }
+
+    function test_ordinary_words_outside_ascii() public {
+        console2.log(unicode"москва (12 bytes)", _register(bytes(unicode"москва")));
+        console2.log(unicode"café (5 bytes)", _register(bytes(unicode"café")));
+        console2.log(unicode"日本語 (9 bytes)", _register(bytes(unicode"日本語")));
+    }
+
+    function test_the_dearest_words_at_255_bytes() public {
+        // 85 Hangul syllables (U+AC01, each three bytes)
+        console2.log("85 Hangul syllables", _register(_repeat(hex"eab081", 85)));
+        // 85 Chinese characters (U+65E5)
+        console2.log("85 Chinese characters", _register(_repeat(hex"e697a5", 85)));
+        // a letter with two accents (U+1EBF) and 126 overlay marks of class 1 (U+0334 to U+0336): the marks sort
+        // before the letter's own accents, so a rule that checks the normal form must take the word apart, order
+        // it, put it together and compare
+        bytes memory w = hex"e1babf";
+        for (uint256 i; i < 126; ++i) {
+            w = bytes.concat(w, bytes2(uint16(0xccb4 + (i % 3))));
+        }
+        assertEq(w.length, 255);
+        console2.log("a letter and 126 combining marks", _register(w));
+    }
+}
