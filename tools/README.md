@@ -392,8 +392,10 @@ logs every transaction (`build the generation (walk N, from admission A, at most
 summary's `index` field (`fresh`, `notCarried`, `deployer`, the new stores) and the journal's `transactions` (`id`,
 `gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule. The deployer's steps are
 one creation each for that reason: in one call, the three creations of a fresh posting store, the reads contract and
-the generation used 14,760,113 gas on prague, 92.4% of the 15,978,300 the tools allow. The rehearsal below logs what
-each step uses. A walk that would not fit is retried with half the facts.
+the generation used 14,760,113 gas on prague, 92.4% of the 15,978,300 the tools allow. As steps (measured on a local
+prague chain, 2026-12-11): the posting store 2,059,376, the reads contract 7,923,816, the generation 5,356,575, so the
+dearest step is under half of what one transaction may use. The tool's own test fails when a step passes three
+quarters of it. The rehearsal below logs what each step uses. A walk that would not fit is retried with half the facts.
 
 The deployer comes from the committed artifacts like every other contract (`IndexDeployer` is a release unit), so on a
 network the fresh-store case uses only this checkout's `artifacts/<target>/`.

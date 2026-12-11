@@ -470,9 +470,11 @@ test("a new index generation with a fresh posting store: the deployer's steps, t
   const walks = ids.filter((x) => x.startsWith("build-")).length;
   assert.ok(walks >= 2, `the history of ${history} admissions took ${walks} walk(s) of 16 facts`);
   // every step of the deployer is far under what one transaction may use under the 2^24 cap with the tool's headroom
-  // (15,978,300): created in one call the three were 14,760,113 gas, 92.4% of it
+  // (15,978,300): created in one call the three were 14,760,113 gas, 92.4% of it. Three quarters of it is the line: a
+  // step past that has no room left for one more list. Measured 2026-12-11 on the places line with its review fixes:
+  // step-posting 2,059,376, step-reads 7,923,816 (the dearest, 49.6%), step-generation 5,356,575
   const steps = r.transactions.filter((x) => x.id.startsWith("step-"));
-  for (const x of steps) assert.ok(x.gasUsed < 8_000_000, `${x.id} used ${x.gasUsed} gas`);
+  for (const x of steps) assert.ok(Number(x.gasUsed) * 4 < 15_978_300 * 3, `${x.id} used ${x.gasUsed} gas, over three quarters of what one transaction may use`);
   t.diagnostic(`IndexDeployer steps (fresh posting store): ${steps.map((x) => `${x.id} ${x.gasUsed}`).join(", ")} gas, ${steps.reduce((a, x) => a + Number(x.gasUsed), 0)} in all; ${walks} walks of at most 16 facts over ${history} admissions: ${r.transactions.filter((x) => x.id.startsWith("build-")).map((x) => x.gasUsed).join(", ")} gas`);
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
   assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
