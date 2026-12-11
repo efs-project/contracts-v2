@@ -14,6 +14,7 @@ import {
 } from "../interfaces/Readers.sol";
 import {BasisCommit, Qualified, Status} from "../interfaces/Results.sol";
 import {RecordHeader} from "../interfaces/Views.sol";
+import {EfsFiles} from "./EfsFiles.sol";
 import {EfsTopics} from "./EfsTopics.sol";
 import {Keys} from "./Keys.sol";
 
@@ -38,6 +39,20 @@ error E_EFS_NOT_INLINE(bytes32 revision, uint256 form); // none
 error E_EFS_TOO_LONG(bytes32 revision, uint256 length, uint256 max); // none
 /// The index does not vouch for the whole list (a generation still being built): a page of it is not the folder.
 error E_EFS_NOT_WHOLE(bytes32 place); // none
+/// A path has more names than the caller allowed.
+error E_EFS_TOO_DEEP(uint256 names, uint256 max); // none
+/// A name on the way down a path is a file (or anything that is not a folder): `position` is its entry.
+error E_EFS_NOT_A_FOLDER(bytes32 position, bytes32 target); // none
+/// The file's bytes are not on the chain: its revision names a `files-external/1` location (only the length, the
+/// sha256 and the location are on chain; `content` and `location` read them) or a `files-content/1` descriptor of
+/// the remote carrier (1).
+error E_EFS_OFF_CHAIN(bytes32 revision, bytes32 descriptor); // none
+/// The file's bytes are encrypted (`cipher` is the descriptor's cipher word): a range of them is not the document.
+error E_EFS_ENCRYPTED(bytes32 revision, uint256 cipher); // none
+/// The range asked for runs past the file's end (`size` bytes).
+error E_EFS_RANGE(bytes32 revision, uint256 offset, uint256 length, uint256 size); // none
+/// Reading the range needs more record reads in the file's span tree than the caller allowed.
+error E_EFS_TOO_MANY_NODES(bytes32 revision, uint256 maxNodes); // none
 
 /// @title EfsRead — reads for a contract: the bytes, or a revert that says why (the read half of the Solidity SDK)
 /// @notice `EfsFiles`, `EfsTopics` and `EfsNative` build and send what a contract writes; this reads it back. Every
@@ -183,6 +198,133 @@ library EfsRead {
         assembly ("memory-safe") {
             document := add(document, 32)
             mstore(document, length)
+        }
+    }
+
+    // ---- a path of names -------------------------------------------------------------------------------------------
+
+    /// The entry at the path `names` below `place` ("resolve a/b/c.txt" from `place`): every name but the last must
+    /// be a folder entry, each looked up in the folder the name before it names, under the same list of authors; the
+    /// last is returned as `entry` returns it. At most `maxNames` names (the caller's bound), else
+    /// `E_EFS_TOO_DEEP`. A name on the way that is a file reverts `E_EFS_NOT_A_FOLDER`; one that is missing or
+    /// hidden reverts as `entry` does. Shared places are not names: start below one by its id (`EfsTopics.pathId`).
+    function resolvePath(
+        Realm memory r,
+        bytes32 place,
+        bytes[] memory names,
+        bytes32[] memory authors,
+        uint256 maxNames
+    ) internal view returns (bytes32 target, bool isFile) {
+        bytes32 folder = _down(r, place, names, authors, maxNames);
+        return entry(r, folder, names[names.length - 1], authors);
+    }
+
+    /// The bytes of the file at the path `names` below `place` (`resolvePath`, then `read` with `maxBytes`).
+    function readPath(
+        Realm memory r,
+        bytes32 place,
+        bytes[] memory names,
+        bytes32[] memory authors,
+        uint256 maxNames,
+        uint32 maxBytes
+    ) internal view returns (bytes memory document) {
+        bytes32 folder = _down(r, place, names, authors, maxNames);
+        return read(r, folder, names[names.length - 1], authors, maxBytes);
+    }
+
+    // ---- bytes kept in chunks, and bytes kept elsewhere -------------------------------------------------------------
+
+    /// Where a revision's bytes are. `kind`: 0 in the revision record itself, 1 in on-chain chunks (a
+    /// `files-content/1` descriptor of carrier 0 or 2), 2 nowhere on chain (a `files-content/1` descriptor of the
+    /// remote carrier), 3 at a location outside the chain (a `files-external/1` record: its URI is `location`).
+    /// `length` is the file's length in bytes; `sha256` and `cipher` are the descriptor's words (zero for kind 0;
+    /// the sha256 of a chunked file is the author's claim, checked only by reading the whole file).
+    struct Content {
+        uint8 kind;
+        bytes32 descriptor;
+        uint256 length;
+        bytes32 sha256;
+        uint256 cipher;
+    }
+
+    uint8 internal constant CONTENT_INLINE = 0;
+    uint8 internal constant CONTENT_CHUNKS = 1;
+    uint8 internal constant CONTENT_REMOTE = 2;
+    uint8 internal constant CONTENT_EXTERNAL = 3;
+
+    /// Where the bytes of the revision record `revision` are, and their length and digest (`Content`). `t` is the
+    /// Files Type ids (`content`, `external_` used here). Reverts `E_EFS_READ(WHAT_HEADER, INVALID)` for a record
+    /// that is not a revision or a descriptor that breaks its layout.
+    function content(Realm memory r, EfsFiles.Types memory t, bytes32 revision)
+        internal
+        view
+        returns (Content memory c)
+    {
+        (, uint256 size, bytes32 d) = _revision(r, revision);
+        if (d == 0) {
+            c.length = size;
+            return c;
+        }
+        (c,) = _descriptor(r, t, d);
+    }
+
+    /// The location (a URI, byte for byte) of a revision whose bytes are kept outside the chain (`files-external/1`),
+    /// at most `maxBytes` of it (`E_EFS_TOO_LONG` otherwise). Reverts `E_EFS_NOT_INLINE(revision, 0)` for a revision
+    /// whose bytes are on chain or that names no location.
+    function location(Realm memory r, EfsFiles.Types memory t, bytes32 revision, uint32 maxBytes)
+        internal
+        view
+        returns (bytes memory locator)
+    {
+        (,, bytes32 d) = _revision(r, revision);
+        if (d == 0) revert E_EFS_NOT_INLINE(revision, 0);
+        (bytes32 typeId,, uint32 len,,) = ILedgerHot(r.ledger).recordHeader(d);
+        if (typeId != t.external_ || typeId == 0) revert E_EFS_NOT_INLINE(revision, 0);
+        uint256 n = uint256(_words(r, d, 6, 1)[0]);
+        if (n == 0 || len <= 224 || n > len - 224) revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        if (n > maxBytes) revert E_EFS_TOO_LONG(revision, n, maxBytes);
+        return _slice(r, d, 224, n);
+    }
+
+    /// `length` bytes of the revision record `revision` from byte `offset`, wherever on chain they are: in the
+    /// record itself, or in the chunks of a `files-content/1` descriptor (one chunk, or a span tree descended by its
+    /// lengths, as the web3 gateway does: docs/LARGE-FILES.md). `maxNodes` is the caller's bound on the record reads
+    /// in the tree: every chunk the range touches costs the reads from the root down to it, so a canonical tree of
+    /// `n` chunks costs about `log2(n) + 1` per chunk touched (a range inside one chunk of a 1 GiB file: 18 levels).
+    /// More reverts `E_EFS_TOO_MANY_NODES`. Every node's Type and length is checked against what its parent says
+    /// it covers; a tree that breaks that reverts `E_EFS_READ(WHAT_BYTES, INVALID)` (the Types' rules make it
+    /// impossible on chain). The chunks were verified at admission and a span's id commits to every chunk below
+    /// it, so the bytes are the file's; the whole-file sha256 is not checked (a range cannot check it).
+    /// Refusals: `E_EFS_RANGE` past the end, `E_EFS_OFF_CHAIN` for bytes kept outside the chain,
+    /// `E_EFS_ENCRYPTED` for encrypted bytes.
+    function readRange(
+        Realm memory r,
+        EfsFiles.Types memory t,
+        bytes32 revision,
+        uint256 offset,
+        uint256 length,
+        uint256 maxNodes
+    ) internal view returns (bytes memory out) {
+        (uint256 start, uint256 size, bytes32 d) = _revision(r, revision);
+        if (d == 0) {
+            _inRange(revision, offset, length, size);
+            return _slice(r, revision, start + 32 + offset, length);
+        }
+        (Content memory c, bytes32[] memory head) = _descriptor(r, t, d);
+        if (c.kind != CONTENT_CHUNKS) revert E_EFS_OFF_CHAIN(revision, d);
+        if (c.cipher != 0) revert E_EFS_ENCRYPTED(revision, c.cipher);
+        _inRange(revision, offset, length, c.length);
+        out = new bytes(length);
+        // head: [bytesRef (the tree's root), version, carrier, …]
+        bool span = uint256(head[2]) == EfsFiles.CARRIER_SPAN;
+        Walk memory w = Walk(r, t, revision, maxNodes, 0);
+        for (uint256 at = offset; at < offset + length;) {
+            (bytes32 chunk, uint256 base, uint256 chunkSize) =
+                _locate(w, head[0], span, c.length, at);
+            uint256 end = base + chunkSize;
+            if (end > offset + length) end = offset + length;
+            _copy(out, at - offset, _slice(r, chunk, 32 + at - base, end - at));
+            at = end;
         }
     }
 
@@ -390,6 +532,172 @@ library EfsRead {
     }
 
     // ---- private --------------------------------------------------------------------------------------------------
+
+    /// One tree read's context: where, which Types, the bound and the reads so far.
+    struct Walk {
+        Realm r;
+        EfsFiles.Types t;
+        bytes32 revision;
+        uint256 maxNodes;
+        uint256 used;
+    }
+
+    /// The folder the last name of `names` sits in: every earlier name followed as a folder entry.
+    function _down(
+        Realm memory r,
+        bytes32 place,
+        bytes[] memory names,
+        bytes32[] memory authors,
+        uint256 maxNames
+    ) private view returns (bytes32 folder) {
+        uint256 n = names.length;
+        if (n == 0 || n > maxNames) revert E_EFS_TOO_DEEP(n, maxNames);
+        folder = place;
+        for (uint256 i; i + 1 < n; ++i) {
+            IFilesPageReader.Row memory row = _present(r, folder, names[i], authors);
+            if (row.targetKind != TARGET_RECORD) {
+                revert E_EFS_NOT_A_FOLDER(row.position, row.target);
+            }
+            folder = row.target;
+        }
+    }
+
+    /// A revision record's layout: where its bytes start (after the file word, or the parent and file words) and
+    /// how many there are inline, or the descriptor its one word names (form 1). Two hot reads, three for form 1.
+    function _revision(Realm memory r, bytes32 revision)
+        private
+        view
+        returns (uint256 start, uint256 size, bytes32 descriptor)
+    {
+        (bytes32 typeId,, uint32 len,,) = ILedgerHot(r.ledger).recordHeader(revision);
+        if (typeId == 0) revert E_EFS_READ(WHAT_HEADER, Status.ABSENT_PROVEN);
+        if (typeId == r.rootType) start = 32;
+        else if (typeId == r.childType) start = 64;
+        else revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        if (len < start + 32) revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        uint256 form = uint256(ILedgerHot(r.ledger).bodyWord(revision, start / 32));
+        if (form == EfsFiles.FORM_INLINE) return (start, len - start - 32, 0);
+        if (form != EfsFiles.FORM_CONTENT || len != start + 64) {
+            revert E_EFS_NOT_INLINE(revision, form);
+        }
+        return (start, 0, ILedgerHot(r.ledger).bodyWord(revision, start / 32 + 1));
+    }
+
+    /// A descriptor record `d`'s `Content` and its first seven words (one read): `files-external/1` (kind 3) or
+    /// `files-content/1` (kind 1 or 2 by its carrier). Anything else reverts `E_EFS_READ(WHAT_HEADER, INVALID)`.
+    function _descriptor(Realm memory r, EfsFiles.Types memory t, bytes32 d)
+        private
+        view
+        returns (Content memory c, bytes32[] memory w)
+    {
+        (bytes32 typeId,, uint32 len,,) = ILedgerHot(r.ledger).recordHeader(d);
+        c.descriptor = d;
+        bool ext = typeId == t.external_ && typeId != 0;
+        if (!ext && (typeId != t.content || typeId == 0)) {
+            revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        }
+        if (ext ? len <= 224 : len < 320) revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        // [bytesRef, version, carrier, hashAlg, length, sha256, cipher | locatorLength]
+        w = _words(r, d, 0, 7);
+        c.length = uint256(w[4]);
+        c.sha256 = w[5];
+        if (ext) {
+            c.kind = CONTENT_EXTERNAL;
+            return (c, w);
+        }
+        uint256 carrier = uint256(w[2]);
+        if (carrier > EfsFiles.CARRIER_SPAN) revert E_EFS_READ(WHAT_HEADER, Status.INVALID);
+        c.kind = carrier == EfsFiles.CARRIER_REMOTE ? CONTENT_REMOTE : CONTENT_CHUNKS;
+        c.cipher = uint256(w[6]);
+    }
+
+    function _inRange(bytes32 revision, uint256 offset, uint256 length, uint256 size) private pure {
+        if (offset > size || length > size - offset) {
+            revert E_EFS_RANGE(revision, offset, length, size);
+        }
+    }
+
+    /// The chunk holding byte `offset` of the tree `node` (`size` bytes; a span root when `span`), its first byte's
+    /// offset in the file and its length: down the span tree by the left child's length.
+    function _locate(Walk memory w, bytes32 node, bool span, uint256 size, uint256 offset)
+        private
+        view
+        returns (bytes32, uint256 base, uint256)
+    {
+        for (bool top = true;; top = false) {
+            (bytes32 typeId, uint32 len) = _node(w, node);
+            if (typeId == w.t.bytes_ && !(top && span)) {
+                if (len < 32 || len - 32 != size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
+                return (node, base, size);
+            }
+            if (typeId != w.t.span || len != 96 || (top && !span)) {
+                revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
+            }
+            bytes32[] memory lr = _words(w.r, node, 0, 3); // [left, right, length]
+            if (uint256(lr[2]) != size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
+            uint256 left = _childLength(w, lr[0]);
+            if (left == 0 || left >= size) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
+            if (offset < left) {
+                (node, size) = (lr[0], left);
+            } else {
+                (node, offset, base, size) = (lr[1], offset - left, base + left, size - left);
+            }
+        }
+    }
+
+    /// The payload length a tree child covers; 0 when it is neither a chunk nor a span.
+    function _childLength(Walk memory w, bytes32 child) private view returns (uint256) {
+        (bytes32 typeId, uint32 len) = _node(w, child);
+        if (typeId == w.t.bytes_) return len < 32 ? 0 : len - 32;
+        if (typeId == w.t.span && len == 96) return uint256(_words(w.r, child, 2, 1)[0]);
+        return 0;
+    }
+
+    /// One counted record read of the tree.
+    function _node(Walk memory w, bytes32 id) private view returns (bytes32 typeId, uint32 len) {
+        if (++w.used > w.maxNodes) revert E_EFS_TOO_MANY_NODES(w.revision, w.maxNodes);
+        (typeId,, len,,) = ILedgerHot(w.r.ledger).recordHeader(id);
+        if (typeId == 0) revert E_EFS_READ(WHAT_BYTES, Status.INVALID);
+    }
+
+    function _words(Realm memory r, bytes32 id, uint256 from, uint256 count)
+        private
+        view
+        returns (bytes32[] memory w)
+    {
+        Status st;
+        (st, w) = r.reads.bodyWords(r.ledger, id, uint32(from), uint16(count));
+        if (st != Status.PRESENT || w.length != count) revert E_EFS_READ(WHAT_BYTES, st);
+    }
+
+    function _slice(Realm memory r, bytes32 id, uint256 offset, uint256 length)
+        private
+        view
+        returns (bytes memory out)
+    {
+        if (length == 0) return out;
+        Status st;
+        (st, out) = r.reads.bodySlice(r.ledger, id, uint32(offset), uint32(length));
+        if (st != Status.PRESENT || out.length != length) revert E_EFS_READ(WHAT_BYTES, st);
+    }
+
+    /// Copies `src` into `dst` at byte `at` (which `src` fits in); the bytes of `dst` around it are kept.
+    function _copy(bytes memory dst, uint256 at, bytes memory src) private pure {
+        uint256 n = src.length;
+        uint256 i;
+        for (; i + 32 <= n; i += 32) {
+            assembly ("memory-safe") {
+                mstore(add(add(add(dst, 32), at), i), mload(add(add(src, 32), i)))
+            }
+        }
+        if (i < n) {
+            assembly ("memory-safe") {
+                let p := add(add(add(dst, 32), at), i)
+                let keep := sub(shl(mul(sub(32, sub(n, i)), 8), 1), 1)
+                mstore(p, or(and(mload(add(add(src, 32), i)), not(keep)), and(mload(p), keep)))
+            }
+        }
+    }
 
     function _marks(
         Realm memory r,
