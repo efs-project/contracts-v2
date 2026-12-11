@@ -1562,7 +1562,7 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
      no sequence that has a composed form (`e` + U+0301 is refused; U+00E9 is the spelling). Exact means the answer
      is Unicode's for every word of scalars Unicode 18.0 assigns: `test/vectors/nfc.json` holds every string of
      Unicode's own conformance file whose scalars a word may contain, and both the contract and its JS twin
-     (`tools/unicode/nfc-chain.mjs`) give Unicode's answer on all of its 33,791 words: the 30,763 conformance
+     (`tools/unicode/nfc-chain.mjs`) give Unicode's answer on all of its 33,813 words: the 30,785 conformance
      strings, 58 named cases (30 of them are conformance strings too) and 3,000 random words. No answer in the
      file comes from the contract or the twin: a conformance string's is the conformance file's own, a named or
      random word's is a textbook NFC (its code is its own; its Unicode data is parsed by the generator's helpers, as
