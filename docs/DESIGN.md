@@ -1568,7 +1568,7 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
      random word's is a textbook NFC that first passes every row of that file, and the generator stops, writing
      nothing, when the twin disagrees on one word (`tools/unicode/README.md`, "The NFC check"). A word of ASCII
      alone skips checks 2 and 3 and costs what it cost before them.
-- **93 punctuation marks and symbols the chain admits and every SDK writer refuses.** The word table leaves out 93
+- **93 punctuation marks and symbols the chain admits and leaves to a writer's SDK.** The word table leaves out 93
   code points that are punctuation or symbols (`tools/unicode/left-to-sdk.json`: 22 of class Po, 68 So, 2 Sc and
   1 Sm), so the chain admits each of them anywhere in a word. They are:
   - five characters some language writes inside its words, each only in a context, which is a rule about the
