@@ -249,6 +249,24 @@ contract DisplayNameTest is TopicReadersBase {
         probe.label(_realm(), _topicTypes().text, market, "en", _ab(), 255);
     }
 
+    /// "Not this" hides nothing wherever it stands in the list: before the label, between a value that is no text and
+    /// the label, or after the label.
+    function test_not_this_anywhere_in_the_list_hides_nothing() public {
+        bytes32 C = Keys.principal(carol);
+        bytes32[] memory abc = new bytes32[](3);
+        (abc[0], abc[1], abc[2]) = (A, B, C);
+        _set(alice, market, enKey, _word(alice));
+        _notThis(bob, market, enKey);
+        _label(carol, market, "en", "Carol's market");
+        _expect(market, _langs("en"), abc, "Carol's market", LABEL, 0, C);
+        // after the label: the label stands
+        bytes32[] memory cb = new bytes32[](2);
+        (cb[0], cb[1]) = (C, B);
+        _expect(market, _langs("en"), cb, "Carol's market", LABEL, 0, C);
+        // every listed author said "not this" or nothing: the word
+        _expect(market, _langs("en"), _ab(), "market", WORD, 0, 0);
+    }
+
     /// (e) the first author's "en" value is an address: passed over. `label` reverts on the same data.
     function test_e_an_address_value_is_passed_over() public {
         _set(alice, market, enKey, _word(alice));
@@ -376,6 +394,12 @@ contract DisplayNameTest is TopicReadersBase {
 
     /// (h) no label at all on a path: the LAST word's bytes, at two words and at three.
     function test_h_a_path_with_no_label_is_its_last_word() public {
+        _fresh();
+        uint256 g = gasleft();
+        _name(market, _langs("en"), _ab(), 255);
+        console2.log(
+            "displayName: the last word of a path, no label (1 language, 2 authors)", g - gasleft()
+        );
         _expect(market, _langs("en"), _ab(), "market", WORD, 0, 0);
         bytes32 stalls = _child(market, "stalls", true);
         _expect(stalls, _langs("en"), _ab(), "stalls", WORD, 0, 0);
