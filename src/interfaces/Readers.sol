@@ -415,13 +415,19 @@ interface ITopicLookupReader is IReader {
 
     /// An "about" count of a place at `purpose`, or below it (TAG): `positionsEver`, the distinct positions that ever
     /// received a statement (the list's `live`, including positions nobody says yes to now: never the number of rows
-    /// a public view returns, and never a loop bound), and `filings` (the list's `count`).
+    /// a public view returns, and never a loop bound), and `filings` (the list's `count`). Served for TAG, FOLDER
+    /// and the folder mark at the place, and for TAG below it. The index keeps no such list for any other purpose:
+    /// refused (INVALID, coverage UNKNOWN), never answered 0.
     function placeCount(bytes32 purpose, bytes32 place, bool below, BasisCommit calldata expected)
         external
         view
         returns (Qualified memory, Coverage, uint64 positionsEver, uint64 filings);
 
-    /// A position's authors: `statements` who ever stated anything there, `yes` who say yes now.
+    /// A position's authors: `statements` who ever stated anything there, `yes` who say yes now. Served for a
+    /// position of TAG, FOLDER or the folder mark (the `position-authors` list) and of HEAD (the `head-authors`
+    /// list: everyone's versions of a file). The index keeps no authors list for any other purpose: a position of
+    /// another purpose that holds a statement is refused (INVALID, coverage UNKNOWN), never answered 0. A position
+    /// nobody has stated anything at answers PRESENT 0 and 0 for every purpose, which is then true.
     function authorCount(bytes32 position, BasisCommit calldata expected)
         external
         view

@@ -209,7 +209,12 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
                 : List(F_PLACE, purpose, 0, place, 0, 0, 0, 0);
         Run memory r;
         (q, c) = _count(r, expected, l);
-        if (below && purpose != Purpose.TAG && q.status == Status.PRESENT) {
+        // the index keeps this list for TAG, FOLDER and the folder mark only (and the roll-up for TAG only). For any
+        // other purpose the list is never filed, and the family's COMPLETE would make its empty head read as "no
+        // positions here": refused instead, so a count of 0 always means nobody has stated anything
+        bool kept = purpose == Purpose.TAG
+            || (!below && (purpose == Purpose.FOLDER || purpose == Purpose.CHILD_MARK));
+        if (!kept && q.status == Status.PRESENT) {
             (q.status, c) = (Status.INVALID, Coverage.UNKNOWN); // a refusal carries coverage UNKNOWN
         }
         if (q.status == Status.PRESENT) (positionsEver, filings) = (l.live, l.count);
@@ -221,10 +226,36 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         view
         returns (Qualified memory q, Coverage c, uint64 statements, uint64 yes)
     {
-        List memory l = List(F_POSITION_AUTHORS, 0, 0, position, 0, 0, 0, 0);
+        // which list holds a position's authors is decided by the position's purpose, which its cell records (the
+        // kernel writes the cell at the first statement anyone makes there): `position-authors` for TAG, FOLDER and
+        // the folder mark, `head-authors` for HEAD, and no list for any other purpose. With no cell nobody has
+        // stated anything at the position, so the empty head is the true answer whatever the purpose
+        (Status cell, bytes32 purpose,,) = abi.decode(
+            _sc(READS, abi.encodeCall(ILedgerReads.positionCell, (LEDGER, position)), 128),
+            (Status, bytes32, bytes32, bytes32)
+        );
+        List memory l = List(
+            purpose == Purpose.HEAD ? F_HEAD_AUTHORS : F_POSITION_AUTHORS,
+            0,
+            0,
+            position,
+            0,
+            0,
+            0,
+            0
+        );
         Run memory r;
         (q, c) = _count(r, expected, l);
-        if (q.status == Status.PRESENT) (statements, yes) = (l.count, l.live);
+        if (q.status != Status.PRESENT) return (q, c, 0, 0);
+        if (cell == Status.PRESENT) {
+            bool kept = purpose == Purpose.TAG || purpose == Purpose.FOLDER
+                || purpose == Purpose.CHILD_MARK || purpose == Purpose.HEAD;
+            // a purpose with no authors list: refused, never an empty count beside statements that exist
+            if (!kept) return (Qualified(Status.INVALID, q.observed), Coverage.UNKNOWN, 0, 0);
+        } else if (cell != Status.ABSENT_PROVEN) {
+            return (Qualified(Status.UNKNOWN, q.observed), Coverage.UNKNOWN, 0, 0);
+        }
+        (statements, yes) = (l.count, l.live);
     }
 
     /// @inheritdoc ITopicLookupReader

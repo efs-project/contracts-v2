@@ -70,6 +70,7 @@ abstract contract TopicReaderBase is IReader {
     bytes32 internal constant F_PLACE_BELOW = keccak256("efs/family/place-below/1");
     bytes32 internal constant F_SCOPE_BELOW = keccak256("efs/family/scope-below/1");
     bytes32 internal constant F_POSITION_AUTHORS = keccak256("efs/family/position-authors/1");
+    bytes32 internal constant F_HEAD_AUTHORS = keccak256("efs/family/head-authors/1");
     bytes32 internal constant F_ROLE_PLACES = keccak256("efs/family/role-places/1");
     bytes32 internal constant F_REFERENCE = keccak256("efs/family/reference-position/1");
     bytes32 internal constant F_LIVE_SCOPE = keccak256("efs/family/live-scope/1");

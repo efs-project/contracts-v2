@@ -5,7 +5,7 @@ import {TopicReadersBase} from "./TopicReadersBase.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {Purpose} from "../../src/interfaces/Actions.sol";
+import {Action, Purpose} from "../../src/interfaces/Actions.sol";
 import {Coverage, Qualified, Status} from "../../src/interfaces/Results.sol";
 import {AuthorRow, PlaceCount, TopicPageInfo} from "../../src/interfaces/Readers.sol";
 
@@ -201,6 +201,63 @@ contract TopicLookupTest is TopicReadersBase {
         (q, c, a,) = lookup.placeCount(Purpose.TAG, t[0], true, _unbound());
         assertEq(uint8(q.status), uint8(Status.PRESENT));
         assertEq(uint8(c), uint8(Coverage.COMPLETE));
+    }
+
+    /// A count of 0 always means "nobody has stated anything". The index keeps the place and authors lists for TAG,
+    /// FOLDER and the folder mark, and an authors list of its own for HEAD; for any other purpose the lists are never
+    /// filed, and the family's COMPLETE coverage would make their empty heads read as a true zero beside statements
+    /// that exist. Those reads are refused instead. A position nobody stated anything at is a true zero for every
+    /// purpose (the kernel wrote no cell for it), and a file's HEAD position answers from `head-authors`.
+    function test_counts_refuse_a_purpose_whose_list_is_not_kept() public {
+        bytes32[] memory t = _regPath("nl", 1);
+        bytes32 key = keccak256("label:en");
+        bytes32[4] memory purposes = [
+            Purpose.PROPERTY, Purpose.SAME, Purpose.BROADER, keccak256("example/purpose/app-word/1")
+        ];
+        for (uint256 i; i < purposes.length; ++i) {
+            Action[] memory a = new Action[](1);
+            a[0] = EfsFiles.bind(purposes[i], t[0], key, things[0], 0);
+            _execAs(alice, a, new bytes[](1));
+            (Qualified memory q, Coverage c, uint64 x, uint64 y) =
+                lookup.placeCount(purposes[i], t[0], false, _unbound());
+            assertEq(uint8(q.status), uint8(Status.INVALID), "placeCount: no list for this purpose");
+            assertEq(uint8(c), uint8(Coverage.UNKNOWN));
+            assertEq(x + y, 0);
+            (q, c, x, y) = lookup.authorCount(Keys.position(purposes[i], t[0], key), _unbound());
+            assertEq(
+                uint8(q.status), uint8(Status.INVALID), "authorCount: no list for this purpose"
+            );
+            assertEq(uint8(c), uint8(Coverage.UNKNOWN));
+            assertEq(x + y, 0);
+            // nobody stated anything at this position: no cell, and the empty count is true
+            (q, c, x, y) = lookup.authorCount(
+                Keys.position(purposes[i], t[0], keccak256("unset")), _unbound()
+            );
+            assertEq(uint8(q.status), uint8(Status.PRESENT), "an unstated position");
+            assertEq(uint8(c), uint8(Coverage.COMPLETE));
+            assertEq(x + y, 0);
+        }
+        // the kept purposes at the same place are served
+        _tag(alice, t[0], things[1]);
+        (Qualified memory qt,, uint64 ever,) =
+            lookup.placeCount(Purpose.TAG, t[0], false, _unbound());
+        assertEq(uint8(qt.status), uint8(Status.PRESENT));
+        assertEq(ever, 1);
+        // everyone's versions of a file: two authors with a HEAD on one file
+        bytes32 file = _attach(alice, home, "doc.txt");
+        bytes32 head = Keys.position(Purpose.HEAD, file, 0);
+        (Qualified memory qh, Coverage ch, uint64 statements, uint64 yes) =
+            lookup.authorCount(head, _unbound());
+        assertEq(uint8(qh.status), uint8(Status.PRESENT), "HEAD answers from head-authors");
+        assertEq(uint8(ch), uint8(Coverage.COMPLETE));
+        assertEq(statements, 1);
+        assertEq(yes, 1);
+        Action[] memory no = new Action[](1);
+        no[0] = EfsFiles.loneNegative(Purpose.HEAD, file, 0, 0);
+        _execAs(bob, no, new bytes[](1));
+        (qh,, statements, yes) = lookup.authorCount(head, _unbound());
+        assertEq(statements, 2, "a first no is a statement");
+        assertEq(yes, 1);
     }
 
     // ---- word pages and children ------------------------------------------------------------------------------
