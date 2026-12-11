@@ -139,8 +139,10 @@ planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), 
 a topic, one mark alone, the walk of a path, a second author's first marks, first "not this" statements and hides,
 and masks, releases, restores, pins and marks after a lone "not this" at one parent). A folder mark's rows say `Mark`
 in their constants key (`bindMarkFreshTopic`, `unbindMark`, ...; `purposeOf` reads the purpose word from it), a first
-mark adds `markLists.mineNew` and `markLists.sharedNew` when a list at its parent is priced as new (`markListIsNew`,
-`markListsOf`, from the model's `markLists`; an action's `lists`), and the floor quotes a mark by the three class rows
+TAG, FOLDER or folder-mark statement adds the list terms of its two lists at the place (`firstListsOf`: `lists.ownNew`
+or `ownOpen`, `lists.postingNew` or `postingOpen`, from the model's `lists`; an action's `lists`), every record the
+terms of its record lists (`withRecordLists`), a topic word the terms of its bytes (`wordOf`, `wordRuleCost`), and the
+floor quotes a mark by the three class rows
 every purpose shares. `pnpm release` writes `test/vectors/floor-plan.json`
 (`efs/vectors/floor-plan/2`) from it (`planVectors`): every per-pair figure (`schedules`, `caps`, `deepestPaths`,
 `txGasCap`) is keyed `"<target>/<schedule>"`; shanghai/shanghai has no cap of its own (`cap: null`) and is planned at
@@ -300,7 +302,7 @@ any `idCode` unit's runtime or creation code differs (it names the unit, the two
 `tools/test/release-shared.test.mjs` doctors one byte of a runtime and of a creation code, and one shared field per
 test, and checks that every name of `compat/id-code.json` is in the committed `shared.idCode`.
 
-`gas/model.json` is `efs-gas-model/3`: `profiles` keyed by pair, `reads.recommended` by pair,
+`gas/model.json` is `efs-gas-model/4` (the name is written once, `GAS_MODEL_SCHEMA` in `tools/gas-plan.mjs`): `profiles` keyed by pair, `reads.recommended` by pair,
 `planning.txGasCapBySchedule` by pair (`{cap, parameter, rule, plannedAt}`), `plannedAtCaps` for a pair without a
 cap of its own, and `targetDelta`: shanghai/shanghai minus prague/prague per row (`minGas`, `medianGas`, `maxGas`,
 the worst row), for the measured rows, the frame gas and the kernel frame gas.
@@ -314,7 +316,7 @@ For both targets, in this order. Each step reads what the one before wrote; none
    `FOUNDRY_PROFILE=shanghai FOUNDRY_OUT=out/shanghai/release-ast FOUNDRY_CACHE_PATH=cache/shanghai/release-ast forge
    build --ast`.
 3. `pnpm layout`, `pnpm abi:snapshot` (unchanged unless the sources changed; the release refuses differing ABIs).
-4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/3`).
+4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/4`).
 5. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
    `deploy/<t>/plan.json` and the vectors, among them `test/vectors/floor-plan.json` (`efs/vectors/floor-plan/2`).
 6. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,

@@ -16,7 +16,7 @@ const code = (u, kind) => `0x${Buffer.from(`${kind}:${u}`).toString("hex")}`;
 const idCodeFrom = (runtime, creation) => Object.fromEntries(units.map((u) => [u, { runtimeCodehash: keccak256(runtime(u)), initcodeHash: keccak256(creation(u)), runtimeBytes: (runtime(u).length - 2) / 2 }]));
 const flipLastByte = (hex) => `${hex.slice(0, -2)}${(parseInt(hex.slice(-2), 16) ^ 1).toString(16).padStart(2, "0")}`;
 const sharedOf = () => ({ typeIds: [{ type: "files-root/1", typeId: `0x${"11".repeat(32)}` }], hotAbiId: `0x${"22".repeat(32)}`, hotAbiIdName: "efs/hot", limits: { maxActions: 64 }, limitsProfileId: `0x${"33".repeat(32)}`, layoutId: `0x${"44".repeat(32)}`, abis: { LedgerCore: `0x${"55".repeat(32)}` }, errors: { count: 3 } });
-const commonOf = () => ({ constants: { status: { id: `0x${"66".repeat(32)}` }, maxActions: 64 }, gasModel: { schema: "efs-gas-model/3", sha256: "77".repeat(32) }, abi: { units: "artifacts/<target>/" }, dependencyRoot: null });
+const commonOf = () => ({ constants: { status: { id: `0x${"66".repeat(32)}` }, maxActions: 64 }, gasModel: { schema: "efs-gas-model/4", sha256: "77".repeat(32) }, abi: { units: "artifacts/<target>/" }, dependencyRoot: null });
 const part = (target, over = {}) => ({
   target,
   shared: sharedOf(),

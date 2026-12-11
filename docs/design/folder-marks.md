@@ -334,7 +334,7 @@ runs; a first "not this" about one is `E_FILES_FINAL(18, leaf)`.
 index now keeps the two lists a named entry has for a mark (everyone's marks at a parent, and everyone who marked or
 refused one child), so a first mark costs more than the table below says, and the test this section cites no longer
 exists. The rows, the rule that selects them and how they were measured are in
-[tools/RELEASE.md](../../tools/RELEASE.md), "Folder marks"; `gas/model.json` `method.keys` and `method.markLists` carry
+[tools/RELEASE.md](../../tools/RELEASE.md), "Folder marks"; `gas/model.json` `method.keys` and `method.lists` carry
 the rule. In short, on prague (measured on the branch that added the rows; a publication of that one statement by an
 author who has written before is the row, its first use and the shared terms on top of `fixed`):
 
@@ -344,8 +344,8 @@ author who has written before is the row, its first use and the shared terms on 
 | A first yes, another author has | never set | `bindMarkSecondAuthorTopic` (`...Root`) | 337,731 (308,398) |
 | A first "not this", nobody has stated anything about the child there | never set | `unbindMarkLoneTopic` (`...Root`) | 326,692 (297,335) |
 | A hide: a first "not this" about a child another author marked | never set | `unbindMarkLoneSecondAuthorTopic` (`...Root`) | 254,032 (234,311) |
-| Added to a first statement when the author's own list at the parent is new | | `markLists.mineNew` | 11,551 |
-| Added to it when it files and the shared list at the parent is new | | `markLists.sharedNew` | 11,759 |
+| Added to a first statement when the author's own list at the parent is empty (when its next entry opens a word: 1, 6, 11, ... entries) | | `lists.ownNew` (`lists.ownOpen`) | 11,503 (19,100) |
+| Added to it when it files and the shared list at the parent is empty (opens a word: 1 entry, or a multiple of 5) | | `lists.postingNew` (`lists.postingOpen`) | 11,771 (17,100) |
 | A change of number (pin, unpin) | yes | `bindMarkNumberChange` | 152,377 |
 | "Not this" on a yes | yes | `unbindMark` | 156,871 |
 | Release of a yes (the cascade), or of a first "not this" | yes, or "not this" | `releaseMark` | 155,551 |

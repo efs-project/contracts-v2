@@ -57,7 +57,7 @@ test("every pricing row names rows of the gas model that are measured on marks, 
   if (!("bindMarkFreshTopic" in model.profiles["prague/prague"].constants)) return t.skip("gas/model.json has no mark rows yet: waits for regeneration");
   for (const [pair, profile] of Object.entries(model.profiles)) {
     for (const r of v.pricing.rows) for (const k of named(r)) assert.ok(Number.isFinite(profile.constants[k]), `${pair} has no ${k}`);
-    for (const k of ["mineNew", "sharedNew"]) assert.ok(Number.isFinite(profile.constants.markLists?.[k]), `${pair} has no markLists.${k}`);
+    for (const k of ["ownNew", "ownOpen", "postingNew", "postingOpen"]) assert.ok(Number.isFinite(profile.constants.lists?.[k]), `${pair} has no lists.${k}`);
   }
-  for (const k of ["mine", "shared"]) assert.ok(model.markLists?.[k]?.priceAsNew, `the model has no markLists.${k}.priceAsNew`);
+  for (const k of ["own", "posting"]) assert.ok(model.lists?.[k]?.new && model.lists[k].open, `the model has no lists.${k} rule`);
 });

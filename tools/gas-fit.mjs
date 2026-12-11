@@ -26,7 +26,7 @@ export function allGasOverBoundPercent(v, limitPercent, freshSlotStateGas) {
 export function overBound(profiles, { limitPercent, freshSlotStateGas, underOnlyStates = [] }) {
   const out = [];
   for (const [name, p] of Object.entries(profiles)) {
-    // a profile is keyed "<target>/<schedule>" (gas/model.json efs-gas-model/3); the schedule decides what the cap counts
+    // a profile is keyed "<target>/<schedule>" (gas/model.json, since efs-gas-model/3); the schedule decides what the cap counts
     const amsterdam = (name.includes("/") ? name.split("/")[1] : name) === "amsterdam";
     for (const k of ["maxUnderErrorPercent", "maxUnderExecutionErrorPercent", ...(amsterdam ? ["maxOverExecutionErrorPercent"] : ["maxOverErrorPercent"])]) {
       if (p[k] !== undefined && p[k] > limitPercent) out.push(`${name} ${k} ${p[k]}% exceeds ${limitPercent}%`);

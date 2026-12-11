@@ -26,7 +26,12 @@
 // F + T to the ingress, which spends at most dispatchOverhead before forwarding 63/64 of what it has to the index.
 //
 // Planner actions (one per signed action, in order):
-//   { kind: "publish", shape, bytes, fresh }  shape = a publishNew key ("files-root/1 form 0"); fresh = the record is new
+//   { kind: "publish", shape, bytes, fresh, lists, wide }
+//                                             shape = a publishNew key ("files-root/1 form 0"); fresh = the record is
+//                                             new; lists = the list terms of its record lists (withRecordLists below
+//                                             adds them to a whole publication; left out, none is added); wide = for a
+//                                             topic-word/1 word with a
+//                                             byte outside ASCII, { asciiBytes, scalars, plain } (wordOf below)
 //   { kind: "reuse", type }                   REUSE of an existing record of `type`
 //   { kind: "create" } | { kind: "withdraw" }
 //   { kind: "bind", cost, first, levels, lists, purpose, firstAtPlace, entries }
@@ -40,10 +45,10 @@
 //                                             position is UNSET (a first statement of either sign; false for every
 //                                             later statement, a RELEASE always), levels = the
 //                                             tagLevel counts of a first TAG statement ({ mineNew, mineExisting,
-//                                             sharedNew, sharedExisting }; see tagLists.priceAsNew), lists = the
-//                                             markLists terms of a first folder-mark statement ({ mineNew: 1,
-//                                             sharedNew: 1 }, each present when that list at the parent is priced
-//                                             as new: markListsOf below).
+//                                             sharedNew, sharedExisting }; rollUpsOf below), lists = the list terms
+//                                             of a first TAG, FOLDER or folder-mark statement ({ ownNew, ownOpen,
+//                                             postingNew, postingOpen }, counts of constants.lists; firstListsOf and
+//                                             rollUpsOf below; left out, none is added).
 //                                             A later statement (first false) is priced by the list tiers
 //                                             (laterLists, laterKey below): firstAtPlace = no earlier later
 //                                             statement of this publication is at the same place (purpose, subject)
@@ -72,7 +77,7 @@ import assert from "node:assert/strict";
 // with it. Changing the version is this line, a rename of that schema file with its `$id`, title and `schema` const,
 // and the `gasModel.schema` const of schemas/efs-contracts-release-2.schema.json (tools/test/gas-plan.test.mjs names
 // each of them when one is left behind).
-export const GAS_MODEL_SCHEMA = "efs-gas-model/3";
+export const GAS_MODEL_SCHEMA = "efs-gas-model/4";
 export const GAS_MODEL_SCHEMA_FILE = `${GAS_MODEL_SCHEMA.replace("/", "-")}.schema.json`;
 
 const ceilDiv = (a, b) => Math.floor((a + b - 1) / b);
@@ -198,30 +203,124 @@ export function guardCost(g, x) {
     + g.guardMemoryQuadratic * guardX(x.principals, x.positions) ** 2;
 }
 
-/** `tagLists.priceAsNew`: whether a roll-up list holding `entries` entries is priced as a new list. */
-export function priceAsNew(model, entries) {
-  const r = model.tagLists.priceAsNew;
-  return r.entries.includes(entries) || entries % r.entriesMultipleOf === 0;
+// ---- lists (model.lists; constants.lists) ----------------------------------------------------------------------------
+// Every row of the model that appends to a list is measured with that list in use and the append inside a word. An
+// append to an empty list, and one that opens a word, cost more; the model prices them with four constants
+// (constants.lists) chosen by the list's count before the append (model.lists.posting, model.lists.own).
+
+/** The state of a list's next append: "new" (the list is empty), "open" (the append opens a word) or "inside".
+ *  `kind` = "posting" (a list of the posting store: a place's shared list, a roll-up, a record list) or "own" (an
+ *  author's own list at a place, in the bitmap store). */
+export function listState(model, kind, entries) {
+  const r = model.lists?.[kind];
+  assert.ok(r, `the model has no lists.${kind}`);
+  assert.ok(Number.isInteger(entries) && entries >= 0, `a list count is a non-negative integer, not ${entries}`);
+  if (r.new.entries.includes(entries)) return "new";
+  const o = r.open;
+  if ((o.entries ?? []).includes(entries)) return "open";
+  if (o.entriesMultipleOf && entries % o.entriesMultipleOf === 0) return "open";
+  if (o.entriesModulo && o.remainders.includes(entries % o.entriesModulo)) return "open";
+  return "inside";
+}
+/** The list terms of `n` appends, one after another, to one list holding `start` entries before the first:
+ *  { <kind>New: a, <kind>Open: b } (zero counts left out). A count the planner has not read (`start` undefined) is
+ *  priced at the dearest start there is (model.lists.unread): from an empty list, or from one entry (the first append
+ *  opens a word), whichever costs more by the constants `c`; every other start opens no more words than the second.
+ *  Without `c` the choice is the one that holds while an opening costs at least what an empty list does (the measured
+ *  relation): from one entry when the count `n` itself opens a word, else from empty. */
+export function appendsOf(model, c, kind, start, n = 1) {
+  const from = (s0) => {
+    const t = {};
+    for (let j = 0; j < n; j++) {
+      const st = listState(model, kind, s0 + j);
+      if (st !== "inside") t[`${kind}${st === "new" ? "New" : "Open"}`] = (t[`${kind}${st === "new" ? "New" : "Open"}`] ?? 0) + 1;
+    }
+    return t;
+  };
+  if (n === 0) return {};
+  if (start !== undefined && start !== null) return from(start);
+  if (!c) return listState(model, kind, n) === "open" ? from(1) : from(0);
+  const price = (t) => Object.entries(t).reduce((g, [k, x]) => g + c.lists[k] * x, 0);
+  return price(from(0)) > price(from(1)) ? from(0) : from(1);
+}
+/** Sums list-term objects. */
+export function addLists(...terms) {
+  const out = {};
+  for (const t of terms) for (const [k, n] of Object.entries(t ?? {})) if (n) out[k] = (out[k] ?? 0) + n;
+  return out;
+}
+/** The `lists` of one first TAG, FOLDER or folder-mark statement (either sign): `own` = the entries of the author's
+ *  own list at the place before it (TopicLookupReader.entryCount(author, purpose, place, below = false).count),
+ *  `shared` = the place's shared count before it (placeCount(purpose, place, below = false).filings), or null when the
+ *  statement files nothing there (a first "not this" at a position another author has stated). Both counts include
+ *  the publication's own earlier first statements at that place; undefined = not read. */
+export function firstListsOf(model, c, own, shared) {
+  return addLists(appendsOf(model, c, "own", own), shared === null ? {} : appendsOf(model, c, "posting", shared));
+}
+/** The roll-up terms of one first TAG statement on a topic with `mine.length` proper ancestors: `mine[a]` = the
+ *  entries of the author's roll-up list at ancestor a before it (entryCount(author, TAG, ancestor, below = true)),
+ *  `shared[a]` = the shared roll-up's (placeCount(TAG, ancestor, below = true).filings), `shared` null when the
+ *  statement files nothing there (a first "not this" at a position another author has stated). Returns { levels,
+ *  lists }: a level is priced as new when its list is empty and as existing otherwise (model.lists.rollUps), and a
+ *  roll-up whose append opens a word adds lists.postingOpen. */
+export function rollUpsOf(model, mine, shared) {
+  const levels = {};
+  let opens = 0;
+  const one = (count, which) => {
+    const st = listState(model, "posting", count);
+    const k = `${which}${st === "new" ? "New" : "Existing"}`;
+    levels[k] = (levels[k] ?? 0) + 1;
+    if (st === "open") opens++;
+  };
+  mine.forEach((count) => one(count, "mine"));
+  (shared ?? []).forEach((count) => one(count, "shared"));
+  return { levels, lists: opens ? { postingOpen: opens } : {} };
+}
+/** Planner actions with the list terms of their records added (model.lists.records): every PUBLISH and REUSE appends
+ *  to the author's record list and to its Type's, and a new record also to its Type's list of distinct records.
+ *  `counts` = what the planner has read of those lists before the publication: { byAuthor, byType: { <type>: n },
+ *  distinct: { <type>: n } } (IIndexReads.postingHeadOf; a count left out is unread and priced by appendsOf's rule).
+ *  The terms of a list go on the first action that appends to it. A topic/1 record is filed in two more lists (its
+ *  parent's children, its word's paths): the caller adds appendsOf(model, c, "posting", count) for each. */
+export function withRecordLists(model, c, actions, counts = {}) {
+  const lists = new Map(); // list name -> { first: index of the first action that appends, n, start }
+  const note = (name, i, start) => { const l = lists.get(name) ?? { first: i, n: 0, start }; l.n++; lists.set(name, l); };
+  actions.forEach((a, i) => {
+    if (a.kind !== "publish" && a.kind !== "reuse") return;
+    const type = a.kind === "publish" ? typeOf(a.shape) : a.type;
+    note("byAuthor", i, counts.byAuthor);
+    note(`byType ${type}`, i, counts.byType?.[type]);
+    if (a.kind === "publish" && a.fresh) note(`distinct ${type}`, i, counts.distinct?.[type]);
+  });
+  const out = actions.map((a) => ({ ...a }));
+  for (const l of lists.values()) out[l.first].lists = addLists(out[l.first].lists, appendsOf(model, c, "posting", l.start, l.n));
+  return out;
 }
 
-/** `markLists.<which>.priceAsNew` (`which` = "mine": the author's own list at a folder mark's parent; "shared":
- *  everyone's filings there): whether a list holding `entries` entries is priced as a new list. A count the planner
- *  has not read (undefined) is priced as new. */
-export function markListIsNew(model, which, entries) {
-  assert.ok(model.markLists?.[which], `the model has no markLists.${which}`);
-  if (entries === undefined) return true;
-  const r = model.markLists[which].priceAsNew;
-  return r.entries.includes(entries) || r.remainders.includes(entries % r.entriesModulo);
+// ---- a topic word's bytes (constants.wordRule; model.wordRule) -----------------------------------------------------------
+export const WORD_SHAPE = "topic-word/1";
+/** What a topic-word/1 word's bytes cost in the word rule, beyond publishNew["topic-word/1"] and the body terms:
+ *  wordRule.perByte × bytes for every word; for a word with a byte outside ASCII (`wide` given) also wordRule.wideFixed
+ *  and, when the planner has classified the word as plain (`wide.plain`: no combining mark and no conjoining jamo in
+ *  it, model.wordRule.plain), wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; for every other
+ *  wide word, and for a planner that does not classify, wideByteBound × all of its bytes (an upper bound). */
+export function wordRuleCost(c, bytes, wide) {
+  assert.ok(c.wordRule, "the model has no constants.wordRule");
+  const w = c.wordRule;
+  let g = w.perByte * bytes;
+  if (wide) g += w.wideFixed + (wide.plain ? w.wideScalar * wide.scalars + w.wideAscii * wide.asciiBytes : w.wideByteBound * bytes);
+  return g;
 }
-/** The `lists` of one first folder-mark statement: `mine` = the entries of the author's own list at the parent before
- *  it, `shared` = the filings at the parent before it, or null when the statement files nothing (a first "not this"
- *  at a position another author has stated). Both counts include the publication's own earlier first statements at
- *  that parent. */
-export function markListsOf(model, mine, shared) {
-  return {
-    ...(markListIsNew(model, "mine", mine) ? { mineNew: 1 } : {}),
-    ...(shared !== null && markListIsNew(model, "shared", shared) ? { sharedNew: 1 } : {}),
-  };
+/** The planner fields of a word from its text: { bytes, wide }, `wide` undefined for an ASCII word, else
+ *  { asciiBytes, scalars, plain }: its ASCII bytes, its scalars outside ASCII, and whether no scalar of it is a
+ *  combining mark (General_Category M) or a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF). `classify` false
+ *  leaves `plain` false: the word is priced by its bytes alone. */
+export function wordOf(text, { classify = true } = {}) {
+  const utf8 = new TextEncoder().encode(text);
+  let asciiBytes = 0, scalars = 0;
+  for (const b of utf8) { if (b < 0x80) asciiBytes++; else if (b >= 0xc0) scalars++; }
+  if (scalars === 0) return { bytes: utf8.length };
+  return { bytes: utf8.length, wide: { asciiBytes, scalars, plain: classify && !/[\p{M}\u1160-\u11FF\uD7B0-\uD7FF]/u.test(text) } };
 }
 
 /** The per-transaction gas cap a (target, schedule) pair is planned at (`planning.txGasCapBySchedule["<target>/
@@ -250,11 +349,17 @@ export function planner(model, schedule, { txGasCap } = {}) {
   const { floor } = p;
   const { workModel: wm, limits, kernel } = floor;
   const plan = model.planning;
+  const listCost = (c, lists) => Object.entries(lists ?? {}).reduce((g, [k, n]) => {
+    assert.ok(Number.isFinite(c.lists?.[k]), `no constant lists.${k}`);
+    return g + c.lists[k] * n;
+  }, 0);
   const cost = (c, a) => {
     switch (a.kind) {
       case "publish":
-        return a.fresh ? c.publishNew[a.shape] + c.perWord * words(a.bytes) + c.perByte * a.bytes : c.publishExisting;
-      case "reuse": return c.reuse;
+        if (!a.fresh) return c.publishExisting + listCost(c, a.lists);
+        return c.publishNew[a.shape] + c.perWord * words(a.bytes) + c.perByte * a.bytes
+          + (a.shape === WORD_SHAPE ? wordRuleCost(c, a.bytes, a.wide) : 0) + listCost(c, a.lists);
+      case "reuse": return c.reuse + listCost(c, a.lists);
       case "create": return c.create;
       case "withdraw": return c.withdraw;
       case "bind": {
@@ -263,11 +368,7 @@ export function planner(model, schedule, { txGasCap } = {}) {
         let g = c[key];
         if (!a.first) g += historyWordAdds(model.laterRows, key, a.revisionBefore) * (c.historyWordOpen ?? 0);
         for (const [k, n] of Object.entries(a.levels ?? {})) g += c.tagLevel[k] * n;
-        for (const [k, n] of Object.entries(a.lists ?? {})) {
-          assert.ok(Number.isFinite(c.markLists?.[k]), `no constant markLists.${k}`);
-          g += c.markLists[k] * n;
-        }
-        return g;
+        return g + listCost(c, a.lists);
       }
       default: throw new Error(`unknown planner action ${a.kind}`);
     }
@@ -399,9 +500,8 @@ const range = (k) => [...Array(k).keys()];
  *  stated there), the author's and the shared roll-ups at each proper ancestor holding `mine0` + j and j entries before
  *  tag j (case i: everything new, mine0 = 0). */
 const firstTagsNew = (model, depth) => (k) => range(k).map((j) => {
-  const mine = priceAsNew(model, j) ? "mineNew" : "mineExisting";
-  const shared = priceAsNew(model, j) ? "sharedNew" : "sharedExisting";
-  return { kind: "bind", cost: "bindTagFresh", first: true, levels: depth > 1 ? { [mine]: depth - 1, [shared]: depth - 1 } : {} };
+  const up = rollUpsOf(model, Array(depth - 1).fill(j), Array(depth - 1).fill(j));
+  return { kind: "bind", cost: "bindTagFresh", first: true, levels: up.levels, lists: addLists(firstListsOf(model, null, j, j), up.lists) };
 });
 /** The first tags another author states before the second-author shapes: one at each of their positions. */
 export const OTHER_FIRST_TAGS = 64;
@@ -410,16 +510,18 @@ export const OTHER_FIRST_TAGS = 64;
  *  author's roll-up at each proper ancestor holds mine0 + j entries and the shared one OTHER_FIRST_TAGS + mine0 + j (a
  *  first yes files there at an existing position too). Case iii: mine0 = 0; case iv: mine0 = 6. */
 const firstTagsSecond = (model, depth, mine0) => (k) => range(k).map((j) => {
-  const mine = priceAsNew(model, mine0 + j) ? "mineNew" : "mineExisting";
-  const shared = priceAsNew(model, OTHER_FIRST_TAGS + mine0 + j) ? "sharedNew" : "sharedExisting";
-  return { kind: "bind", cost: "bindTagSecondAuthor", first: true, levels: depth > 1 ? { [mine]: depth - 1, [shared]: depth - 1 } : {} };
+  const up = rollUpsOf(model, Array(depth - 1).fill(mine0 + j), Array(depth - 1).fill(OTHER_FIRST_TAGS + mine0 + j));
+  return { kind: "bind", cost: "bindTagSecondAuthor", first: true, levels: up.levels, lists: addLists(firstListsOf(model, null, mine0 + j, OTHER_FIRST_TAGS + mine0 + j), up.lists) };
 });
+/** k first statements `a` at ONE place nobody has stated anything at, each at a fresh position: before statement j the
+ *  author's own list and the shared list there hold j entries. */
+const firstsAtFreshPlace = (model, a) => (k) => range(k).map((j) => ({ ...a, lists: firstListsOf(model, null, j, j) }));
 const repeat = (a) => (k) => range(k).map(() => ({ ...a }));
 /** What another author marks at FloorPlan.t.sol's topic before a second author's first statements there. */
 export const OTHER_FIRST_MARKS = 64;
 /** k first folder-mark statements `cost` at ONE parent, each about another child: before statement j the author's own
  *  list there holds j entries and the shared list `others + j` (`others` null: the statement files nothing). */
-const markFirsts = (model, cost, others) => (k) => range(k).map((j) => ({ kind: "bind", cost, first: true, lists: markListsOf(model, j, others === null ? null : others + j) }));
+const markFirsts = (model, cost, others) => (k) => range(k).map((j) => ({ kind: "bind", cost, first: true, lists: firstListsOf(model, null, j, others === null ? null : others + j) }));
 /** k later statements `cost` at ONE place (FloorPlan.t.sol's topic or root folder) whose author's list holds
  *  min(k + 1, 64) entries before them (the builder states one more thing than it later changes, at most 64): the first
  *  is the first later statement at that place, the rest are not. */
@@ -441,9 +543,10 @@ export const REMOVED_NAMES = { create: 13, createNoName: 17, move: 22, moveNoNam
 
 /** FloorPlan.t.sol's moves: the root folder holds min(k + 1, 32) of the author's files before them (the builder creates
  *  one more than it moves, at most 32), and every destination name record exists. */
-const movesToFresh = (k) => range(k).flatMap((j) => [
+const movesToFresh = (model) => (k) => range(k).flatMap((j) => [
   { kind: "bind", cost: "releaseFolder", first: false, firstAtPlace: j === 0, entries: Math.min(k + 1, 32) },
-  { kind: "bind", cost: "bindFolderFreshFile", first: true },
+  // the destination folder is new: its lists hold this publication's earlier moves
+  { kind: "bind", cost: "bindFolderFreshFile", first: true, lists: firstListsOf(model, null, j, j) },
 ]);
 /** FloorPlan.t.sol's edit document: files-child/1 form 0, a 96-byte header and an 18-byte document. */
 export const EDIT_CHILD_BYTES = 96 + 18;
@@ -454,9 +557,14 @@ const edits = (k) => range(k).flatMap(() => [
 /** The lens of the guarded edits: the author and 63 other authors. */
 export const LENS_PRINCIPALS = 64;
 
+/** The shapes, each with the list terms of its records added as a planner that has read no record count prices them
+ *  (withRecordLists, every count unread). */
 export function shapes(model) {
+  return Object.fromEntries(Object.entries(bareShapes(model)).map(([name, sh]) => [name, { ...sh, of: (k) => withRecordLists(model, null, sh.of(k)) }]));
+}
+function bareShapes(model) {
   return {
-    loneNegatives: { what: "lone negatives (first masks) on a one-word topic", units: 1, of: repeat({ kind: "bind", cost: "unbindTagLone", first: true }) },
+    loneNegatives: { what: "lone negatives (first masks) on a one-word topic", units: 1, of: firstsAtFreshPlace(model, { kind: "bind", cost: "unbindTagLone", first: true }) },
     firstTagsDepth8New: { what: "first tags on one new 8-word path, every position and roll-up new (case i)", units: 1, depth: 8, of: firstTagsNew(model, 8) },
     firstTagsDepth64New: { what: "first tags on one new 64-word path, every position and roll-up new (case i)", units: 1, depth: 64, of: firstTagsNew(model, 64) },
     firstTagsDepth8Existing: { what: "first tags at existing positions of an 8-word topic, the author's roll-ups existing (case iv)", units: 1, depth: 8, of: firstTagsSecond(model, 8, 6) },
@@ -472,12 +580,12 @@ export function shapes(model) {
     nameRecords: { what: "fresh 10-byte files-name/3 records (publish-heavy)", units: 1, of: repeat({ kind: "publish", shape: "files-name/3", bytes: NAME_BYTES, fresh: true }) },
     publishesAndTags: {
       what: "a fresh 10-byte name record and a first tag on a one-word topic per unit (2 actions each)", units: 2,
-      of: (k) => range(k).flatMap(() => [
+      of: (k) => range(k).flatMap((j) => [
         { kind: "publish", shape: "files-name/3", bytes: NAME_BYTES, fresh: true },
-        { kind: "bind", cost: "bindTagFresh", first: true, levels: {} },
+        { kind: "bind", cost: "bindTagFresh", first: true, levels: {}, lists: firstListsOf(model, null, j, j) },
       ]),
     },
-    registrationChunk: { what: "a registration chunk: fresh 12-byte topic-word/1 pages", units: 1, of: repeat({ kind: "publish", shape: "topic-word/1", bytes: WORD_PAGE_BYTES, fresh: true }) },
+    registrationChunk: { what: "a registration chunk: fresh 12-byte topic-word/1 pages", units: 1, of: repeat({ kind: "publish", shape: WORD_SHAPE, bytes: WORD_PAGE_BYTES, fresh: true }) },
     tagYesesAfterLoneNoes: { what: "yeses after lone noes on a one-word topic (a BIND on a head that never bound: bindTagAfterNo)", units: 1, of: atOnePlace("bindTagAfterNo") },
     createFilesAtRemovedNames: {
       what: "create-file recipes at names the author removed from the root folder (5 actions each: the name PUBLISH a repeat, the folder bind a restore to the new file)", units: 5,
@@ -515,8 +623,8 @@ export function shapes(model) {
     },
     // ---- guarded publications (design §5.1): each shape beside its unguarded twin; the guard names every head the
     // batch writes with one principal (the author), except the lens edits
-    movesToFresh: { what: "moves of root-folder files to fresh names in another folder, the names published before (2 actions each: RELEASE at the root, BIND FOLDER fresh)", units: 2, of: movesToFresh },
-    movesToFreshGuarded: { what: "the same moves guarded over both heads of every move (1 principal × 2k positions, all written)", units: 2, of: movesToFresh, guard: (k) => ({ principals: 1, positions: 2 * k, written: 2 * k, writtenUnread: 0, twoWords: 0, oneWord: 0 }) },
+    movesToFresh: { what: "moves of root-folder files to fresh names in another folder, the names published before (2 actions each: RELEASE at the root, BIND FOLDER fresh)", units: 2, of: movesToFresh(model) },
+    movesToFreshGuarded: { what: "the same moves guarded over both heads of every move (1 principal × 2k positions, all written)", units: 2, of: movesToFresh(model), guard: (k) => ({ principals: 1, positions: 2 * k, written: 2 * k, writtenUnread: 0, twoWords: 0, oneWord: 0 }) },
     folderMasks: { what: "masks of root-folder entries (UNBIND of BOUND heads)", units: 1, of: atOnePlace("unbindFolder") },
     folderMasksGuarded: { what: "the same masks guarded over their heads (1 × k, all written)", units: 1, of: atOnePlace("unbindFolder"), guard: (k) => ({ principals: 1, positions: k, written: k, writtenUnread: 0, twoWords: 0, oneWord: 0 }) },
     folderRestores: { what: "restores of masked root-folder entries to their kept files (BIND of MASKED heads with a kept target; priced by restoreFolder)", units: 1, of: atOnePlace("restoreFolder") },
@@ -532,13 +640,13 @@ export function shapes(model) {
     // under the root and under FloorPlan.t.sol's one-word topic, the walk of one path, and the later statements at
     // that topic. A mark is priced by the floor's three class rows like every other purpose (no surcharge)
     // folder marks. The j-th first statement of a publication at one parent finds the lists there j entries longer
-    // (markListsOf); OTHER_FIRST_MARKS is what the other author filed there first.
+    // (firstListsOf); OTHER_FIRST_MARKS is what the other author filed there first.
     markFirstsRoot: { what: "first marks of top-level places (children of the root), nobody having marked anything at the root", units: 1, of: markFirsts(model, "bindMarkFreshRoot", 0) },
     markFirstsTopic: { what: "first marks of children of a one-word topic nobody has marked anything at", units: 1, of: markFirsts(model, "bindMarkFreshTopic", 0) },
     markFirstOne: { what: "one first mark of a child of a one-word topic nobody has marked anything at; fixed at one mark", units: 1, fixedK: 1, of: markFirsts(model, "bindMarkFreshTopic", 0) },
     markWalk: {
       what: "the walk of one new path (folder-marks.md 7.2): the first mark of each of its k levels, the top level's under the root, top level first; nobody has marked anything at any of its parents", units: 1,
-      of: (k) => range(k).map((j) => ({ kind: "bind", cost: j === 0 ? "bindMarkFreshRoot" : "bindMarkFreshTopic", first: true, lists: markListsOf(model, 0, 0) })),
+      of: (k) => range(k).map((j) => ({ kind: "bind", cost: j === 0 ? "bindMarkFreshRoot" : "bindMarkFreshTopic", first: true, lists: firstListsOf(model, null, 0, 0) })),
     },
     markFirstsSecondAuthor: { what: `a second author's first marks of children of a one-word topic, another author having marked ${OTHER_FIRST_MARKS} of its children first`, units: 1, of: markFirsts(model, "bindMarkSecondAuthorTopic", OTHER_FIRST_MARKS) },
     markLoneNoes: { what: "first \"not this\" statements about children of a one-word topic nobody has stated anything at", units: 1, of: markFirsts(model, "unbindMarkLoneTopic", 0) },
@@ -550,12 +658,13 @@ export function shapes(model) {
     markYesesAfterLoneNoes: { what: "marks after lone \"not this\" statements about children of a one-word topic (a BIND on a head that never bound: bindMarkAfterNo)", units: 1, of: atOnePlace("bindMarkAfterNo") },
     createFiles: {
       what: "create-file recipes into the root folder (5 actions each)", units: 5,
-      of: (k) => range(k).flatMap(() => [
+      of: (k) => range(k).flatMap((j) => [
         { kind: "create" },
         { kind: "publish", shape: "files-root/1 form 0", bytes: CREATE_FILE_ROOT_BYTES, fresh: true },
         { kind: "publish", shape: "files-name/3", bytes: CREATE_FILE_NAME_BYTES, fresh: true },
         { kind: "bind", cost: "bindHeadFresh", first: true },
-        { kind: "bind", cost: "bindFolderFreshFile", first: true },
+        // the root folder holds none of the author's files before the first
+        { kind: "bind", cost: "bindFolderFreshFile", first: true, lists: firstListsOf(model, null, j, j) },
       ]),
     },
   };

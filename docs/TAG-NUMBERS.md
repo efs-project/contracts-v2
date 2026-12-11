@@ -240,8 +240,8 @@ two suites' create rows are not comparable with each other. An edit is a HEAD re
 For an n-word topic: the fresh-position or later-author term, plus, per proper ancestor, mine new or existing and (at
 every filing: a fresh position of either sign, or a later author's first yes) shared new or existing; a later
 author's first no pays no shared term, and `bindTagSecondAuthor` (measured as a yes) is an upper bound for it. A list
-holding exactly one entry or a multiple of five takes a fresh word on its next append: price that append as new
-(`tagLists.priceAsNew`). On amsterdam an existing list costs more execution gas than a new one: a rewrite is 12,100
+holding exactly one entry or a multiple of five takes a fresh word on its next append: price it as existing plus
+`lists.postingOpen` (`gas/model.json` `lists.rollUps`; until `efs-gas-model/3` it was priced as new). On amsterdam an existing list costs more execution gas than a new one: a rewrite is 12,100
 of execution gas under EIP-8038, while a new slot's 110,020 is mostly state gas.
 
 ## The largest publication per shape (`FloorPlan.t.sol`; `gas/model.json` `planning`)

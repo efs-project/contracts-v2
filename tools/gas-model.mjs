@@ -22,10 +22,14 @@
 //   that has never written
 //   cost(first folder mark, either sign) = bindMarkFresh<W> | bindMarkSecondAuthor<W> (a yes: fresh | existing position)
 //     or unbindMarkLone<W> | unbindMarkLoneSecondAuthor<W> (a first "not this"), <W> = Root | Topic by the parent,
-//     + markLists.mineNew when the author's own list at the parent is new + markLists.sharedNew when the statement
-//     files and the shared list at the parent is new (the top-level `markLists` says when a list is priced as new);
+//     + the list terms of its two lists at the parent (below);
 //     no per-level term (a mark files at its parent only); its later statements as TAG's (bindMarkNumberChange,
 //     unbindMark, releaseMark, restoreMark, bindMarkAfterNo and their list tiers)
+//   lists: every row that appends to a list is measured with the list in use and the append inside a word; an append
+//     to an empty list adds lists.ownNew | postingNew and one that opens a word lists.ownOpen | postingOpen (the
+//     top-level `lists` says which lists an action appends to, which counts are which, and how a planner reads them)
+//   cost(PUBLISH new topic-word/1) adds wordRule.perByte·n, and for a word with a byte outside ASCII wordRule.wideFixed
+//     + (a plain word: wideScalar·scalars + wideAscii·ASCII bytes | any other: wideByteBound·n)   (gas-plan wordRuleCost)
 //   cost(first TAG on an n-word topic) = bindTagFresh | bindTagSecondAuthor (fresh | existing position)
 //     + Σ over the n − 1 proper ancestors: tagLevel.mine{New|Existing}
 //       + (fresh position or a first yes ? tagLevel.shared{New|Existing} : 0)
@@ -67,7 +71,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, floorPrices, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
 import { allGasOverBoundPercent, median, overBound as overBoundOf, targetDeltaOf } from "./gas-fit.mjs";
-import { GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes } from "./gas-plan.mjs";
+import { GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, WORD_SHAPE, firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes, wordOf, wordRuleCost } from "./gas-plan.mjs";
 import { ALARM, PAIRS, PAIR_KEYS, measuredPairs, parsePair, runEnv } from "./targets.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "pairs", "target", "check"]);
@@ -104,6 +108,13 @@ function run(pair) {
         const t = line.match(/^model type (\S+) (refs|specs): (\d+)$/);
         if (t) {
           (types[t[1]] ??= {})[t[2]] = Number(t[3]);
+          continue;
+        }
+        // the list facts of a measured publication (GasModel.t.sol `_listFacts`), logged before its gas
+        const f = line.match(/^model (.*?) lists (ownNew|ownOpen|postingNew|postingOpen): (\d+)$/);
+        if (f) {
+          rows[f[1]] ??= { key: f[1], test };
+          (rows[f[1]].lists ??= {})[f[2]] = Number(f[3]);
           continue;
         }
         const m = line.match(/^model (.*?) (kernel frame gas|frame state gas|frame gas|gas): (-?\d+)$/);
@@ -299,32 +310,85 @@ const LATER_ROWS_DOC = {
 const LEVEL_SPAN = 4;
 const LEVEL_ROWS = { allNew: "tag level all new", allExisting: "tag level all existing", mineNew: "tag level mine new", mineExisting: "tag level mine existing" };
 
-// The list terms of a first folder mark (GasModel.t.sol "mark lists"; `markLists`). The first-statement rows are
-// measured with the author's own list and the shared list at the parent in use; each of these pairs is the same
-// statement as the row beside it at parents where a list is new, so its marginal less that row's is what the new lists
-// add: `mineNew` a first "not this" about a child another author marked (it files nothing, so only the author's list
-// is new), `allNew` a first mark at a fresh position under a parent nobody has marked at (both lists new).
-const MARK_LIST_ROWS = { mineNew: ["mark lists mine new", "unbindMarkLoneSecondAuthorTopic"], allNew: ["mark lists all new", "bindMarkFreshTopic"] };
+// The list terms (GasModel.t.sol "lists"; constants.lists). Every row that appends to a list is measured with the list
+// in use and the append inside a word; these five single publications are one first FOLDER statement from five states
+// of its two lists, and their differences are what an empty list and a new word add. The author's own list (the
+// bitmap store): ownNew = "own new" − "inside", ownOpen = "own open" − "inside" (at six entries, the dearer opening).
+// A list of the posting store (a place's shared list, a roll-up, a record list): postingNew = "all new" − "own new",
+// postingOpen = "posting open" − "inside" (at five entries, the dearer opening).
+const LIST_ROWS = { inside: "list inside", ownNew: "list own new", ownOpen: "list own open", allNew: "list all new", postingOpen: "list posting open" };
+const LIST_KEYS = ["ownNew", "ownOpen", "postingNew", "postingOpen"];
+
+// A topic word's bytes (GasModel.t.sol "a word's shape"; constants.wordRule): single topic-word/1 publications from one
+// state. `ascii` fits wordRule.perByte (what the word rule's scan adds a byte, beyond the body terms) and the line an
+// ASCII word of n bytes costs; every other row is read as its excess over that line at its own length.
+// wideFixed and the cost of one more scalar of the same script: the two runs of one kanji (12 and 85 scalars).
+// wideScalar: 84 scalars of four scripts in turn (each in another stretch of the tables than the one before: the dearest
+// plain word found), less wideFixed, a scalar. wideAscii: (abc + one accented letter) − (the accented letter), an ASCII
+// byte. wideByteBound: the dearest word found (51 times a letter with two accents and an overlay mark, 255 bytes), less
+// wideFixed, a byte.
+const WORD_ROWS = {
+  ascii: [["word ascii 2", 2], ["word ascii 5", 5], ["word ascii 36", 36], ["word ascii 210", 210], ["word ascii 255", 255]],
+  one: ["word e-acute", 2],
+  withAscii: ["word abc e-acute", 5],
+  withAsciiBytes: 3,
+  runs: [["word 12 kanji", 36, 12], ["word 85 kanji", 255, 85]],
+  mixed: ["word four scripts 21 times", 210, 84],
+  dearest: ["word 51 times e-circumflex-acute overlay", 255],
+};
 
 // The composites (GasModel.t.sol `test_model_validate_*`), as the planner would describe them, each in the state it
 // is measured in: "listsNew" (the author's lists at the positions it touches are new), "listsExist" (the ordinary
 // case), and for later statements (section 8) "acrossPlaces" (at distinct places, the author's lists short: at most 48
 // entries), "acrossPlacesBitsWord" (at entry 48 of 49, alone in its bits word), "longLists" (lists of 1,025 entries,
 // the floor's claim) and "beyondClaim" (4,097 entries: reported, never counted in the stated maxima or the bound).
-const pub = (shape, n) => ({ publish: shape, n });
+const pub = (shape, n, wide) => ({ publish: shape, n, ...(wide ? { wide } : {}) });
+/** A topic-word/1 PUBLISH of `text`, classified as the planner does (gas-plan wordOf); `classify` false prices a wide
+ *  word by its bytes alone. */
+const word = (text, classify = true) => { const w = wordOf(text, { classify }); return pub(WORD_SHAPE, w.bytes, w.wide); };
+const utf8 = (hex) => Buffer.from(hex, "hex").toString("utf8");
 const levels = (level, n) => ({ level, n });
-/** `n` first folder marks whose list `list` (mineNew | sharedNew) at the parent is priced as new. */
-const markList = (list, n) => ({ markList: list, n });
 /** A later statement as the planner describes it (tools/gas-plan.mjs laterKey). */
 const later = (cost, firstAtPlace, entries, revisionBefore) => ({ later: cost, firstAtPlace, entries, ...(revisionBefore === undefined ? {} : { revisionBefore }) });
 /** k later statements `cost`, each at its own place whose list holds `entries`. */
 const acrossK = (cost, k, entries) => Array.from({ length: k }, () => later(cost, true, entries));
 /** k later statements `cost` at one place whose list holds `entries`. */
 const oneK = (cost, k, entries) => Array.from({ length: k }, (_, i) => later(cost, i === 0, entries));
+/** The text posts of test_model_validate_text_posts: [state, key, what, the text, the thread's words when the post
+ *  registers them, the roll-up levels' state]. A thread is a three-word path, so the tag has two proper ancestors. */
+const thread = (seed) => [`texts${seed}`, `talk${seed}`, `poll${seed}`];
+const TEXT_POSTS = [
+  ["listsNew", "validate text tagged at a new 3-word topic", "a text tagged at a new three-word topic on a chain with no topic yet, one publication by an author who has written before: three topic-word/1 pages (13, 12 and 12 bytes), two topic/1 paths, a 61-byte text/1, its first TAG at the path. Twelve of its appends land on an empty list and six open a word (the three record lists of each Type, the paths' reference lists, the tag's lists)",
+    "First post (k3j9x2ab): the paper theme reads best on a phone.", thread("k3j9x2ab"), "New"],
+  ["listsExist", "validate text tagged at that topic, a second post", "the same author's second text at that topic: a 43-byte text/1 and its first TAG at a fresh position. Every list holds one entry, so every append opens a word: the author's own list and the shared list at the topic, four roll-ups, the text Type's two lists",
+    "Second post (k3j9x2ab), by the same author.", null, "Existing"],
+  ["listsExist", "validate text tagged at that topic, a third post", "the same author's third text there (24 bytes): every list in use, every append inside a word",
+    "Third post, same author.", null, "Existing"],
+  ["listsExist", "validate text tagged at that topic, a fourth post", "the same author's fourth text there (24 bytes): every list in use",
+    "Fourth post, same author", null, "Existing"],
+  ["listsNew", "validate text tagged at a second new 3-word topic", "a text tagged at a second new three-word topic on the chain that holds the first: three pages, two paths, a 60-byte text, its first TAG. The record lists are in use; the new paths' reference lists and the tag's lists are new",
+    "First post (zz81qq07): another thread, all of it new today..", thread("zz81qq07"), "New"],
+];
+/** The words of test_model_validate_words: [label, the word]. */
+const WORDS = [
+  ["cafe", "caf\u00e9"], ["moskva", "\u043c\u043e\u0441\u043a\u0432\u0430"], ["nihongo", "\u65e5\u672c\u8a9e"], ["hiragana", "\u306b\u307b\u3093\u3054"],
+  ["katakana voiced", "\u30ac\u30ae\u30b0\u30b2\u30b4"], ["greek", "\u03b5\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac"], ["angstrom", "\u00e5ngstr\u00f6m"], ["naive-cafe", "na\u00efve-caf\u00e9"],
+  ["hangul", "\ud55c\uad6d\uc5b4"], ["tieng-viet", "ti\u1ebfng-vi\u1ec7t"], ["arabic", "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"], ["hebrew", "\u05e2\u05d1\u05e8\u05d9\u05ea"],
+  ["japanese mixed", "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8"], ["thai", "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22"], ["thai tone mark", utf8("e0b899e0b989e0b8b2")],
+  ["hindi", utf8("e0a4b9e0a4bfe0a4a8e0a58de0a4a6e0a580")], ["hebrew points", utf8("d7a9d6b8d7812dd79cd795d79d")], ["x 10 acutes", `x${"\u0301".repeat(10)}`],
+  ["85 hangul", "\uac01".repeat(85)], ["127 e-acute", "\u00e9".repeat(127)], ["126 e-acute cyrillic", "\u00e9\u043c".repeat(63)], ["63 four-byte", "\u{20000}".repeat(63)],
+  ["42 hangul with trailing jamo", "\uac01\u11a8".repeat(42)], ["85 x acute", "x\u0301".repeat(85)], ["36 e-circumflex-acute 2 overlays", "\u1ebf\u0334\u0335".repeat(36)],
+  ["e-circumflex-acute 126 overlays", `\u1ebf${"\u0334\u0335\u0336".repeat(42)}`], ["ascii 100", "abcde".repeat(20)], ["ascii 255 dots", "a.b".repeat(85)],
+];
+const WIDE_WORDS_NOTE = "wideWords: a topic word with a byte outside ASCII is priced by an upper bound (constants.wordRule: wideScalar and wideAscii for a plain word, wideByteBound for every other), fitted on the dearest word of each class found so far, so every other word is over-predicted: stated here (maxOverErrorPercent, maxOverGas), excluded from the profile's maxima, and still held to 15% of under-prediction (minOverGas is the smallest margin; negative when a word costs more than its price).";
 const BEYOND_CLAIM = "beyondClaim";
 /** A composite whose later statements run in a list of more than laterLists.shortTierMaxEntries and fewer than
  *  laterLists.claimEntries entries (assigned from its actions, whatever state it names). */
 const MID_LIST = "midList";
+/** Words with a byte outside ASCII: wordRule prices them by an upper bound (the dearest word of their class), so their
+ *  over-prediction is stated on its own (profiles.<pair>.wideWords) and only their under-prediction is held to the
+ *  bound. */
+const WIDE_WORDS = "wideWords";
 const MID_LIST_NOTE = "midList: between 49 and 1,023 entries a later statement is priced by the long-tier rows, which are measured at entry 1,024 of a 1,025-entry list, so it is over-priced. midList composites are predicted and reported like every composite and are excluded from the stated maxima (maximaExcludeStates); their over-prediction is stated on its own (maxMidListOverErrorPercent, and on amsterdam maxMidListOverExecutionErrorPercent), taken over the midList composites, among them the measured worst cases (32 TAG or FOLDER masks or releases at one place holding exactly 49 entries: the rows with the largest long-over-short ratios). Their UNDER-prediction is still held to 15%: a midList composite under-predicted beyond 15% (all gas, or execution gas on amsterdam) fails the run.";
 /** The guarded composites' sizes, [prague, amsterdam]: the planner's largest guarded batch of each shape
  *  (tools/gas-plan.mjs shapes movesToFreshGuarded, folderMasksGuarded, folderRestoresGuarded,
@@ -449,25 +513,41 @@ const VALIDATION = [
   // folder marks (GasModel.t.sol section 10c): the walk on save, a save with its walk, a new folder, hides, and the later
   // statements across parents, at one parent and in a parent of 1,025 children
   { state: "listsNew", key: "validate marks of a new 5-word path", what: "the walk of a five-word path nobody has marked: five first marks, the top-level place's under the root (the lists at the root in use), four under topics nobody has marked at (both lists new at each)",
-    actions: ["bindMarkFreshRoot", ...Array(4).fill("bindMarkFreshTopic"), markList("mineNew", 4), markList("sharedNew", 4)] },
-  { state: "listsExist", key: "validate marks of a 5-word path another author marked", what: "the same walk by a second author: five first marks at positions that exist. Its own list holds one entry at the root and none below; the shared list holds four at the root and one at each level below. A list of one entry opens a word on its next append and is priced as new (markLists), so: its own list new at all five, the shared list new at the four below",
-    actions: ["bindMarkSecondAuthorRoot", ...Array(4).fill("bindMarkSecondAuthorTopic"), markList("mineNew", 5), markList("sharedNew", 4)] },
+    actions: ["bindMarkFreshRoot", ...Array(4).fill("bindMarkFreshTopic")] },
+  { state: "listsExist", key: "validate marks of a 5-word path another author marked", what: "the same walk by a second author: five first marks at positions that exist. Its own list holds one entry at the root and none below; the shared list holds four at the root and one at each level below. Its own list opens a word at the root and is new at the four below; the shared list opens a word at each of the four below (the list facts the suite logs)",
+    actions: ["bindMarkSecondAuthorRoot", ...Array(4).fill("bindMarkSecondAuthorTopic")] },
   { state: "listsNew", key: "validate create file in a new 4-word folder with its marks", what: "a file saved into a new four-word folder (the path registered before; the lists at the root in use): the walk's four first marks, then CREATE, PUBLISH root form 0 (18-byte document), PUBLISH name (10 B), BIND HEAD, BIND FOLDER",
-    actions: ["bindMarkFreshRoot", ...Array(3).fill("bindMarkFreshTopic"), markList("mineNew", 3), markList("sharedNew", 3), "create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
+    actions: ["bindMarkFreshRoot", ...Array(3).fill("bindMarkFreshTopic"), "create", pub("files-root/1 form 0", 82), pub("files-name/3", 10), "bindHeadFresh", "bindFolderFreshFile"] },
   { state: "listsNew", key: "validate new folder", what: "a new folder under a two-word path nobody has marked anything under: PUBLISH topic-word (5 B), PUBLISH topic, BIND its pinned mark (a first mark under a topic, both lists new)",
-    actions: [pub("topic-word/1", 5), pub("topic/1", 64), "bindMarkFreshTopic", markList("mineNew", 1), markList("sharedNew", 1)] },
-  { state: "listsExist", key: "validate new folder beside one", what: "a second new folder beside the first (both lists at the parent hold one entry: each opens a word and is priced as new): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
-    actions: [pub("topic-word/1", 6), pub("topic/1", 64), "bindMarkFreshTopic", markList("mineNew", 1), markList("sharedNew", 1)] },
+    actions: [pub("topic-word/1", 5), pub("topic/1", 64), "bindMarkFreshTopic"] },
+  { state: "listsExist", key: "validate new folder beside one", what: "a second new folder beside the first (both lists at the parent hold one entry: each opens a word): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
+    actions: [pub("topic-word/1", 6), pub("topic/1", 64), "bindMarkFreshTopic"] },
   { state: "listsExist", key: "validate new folder lists exist", what: "a third new folder beside those (both lists at the parent hold two entries: in use): PUBLISH topic-word (6 B), PUBLISH topic, BIND its pinned mark",
     actions: [pub("topic-word/1", 6), pub("topic/1", 64), "bindMarkFreshTopic"] },
   { state: "listsExist", key: "validate first marks of 3 children of one parent", what: "three first marks of children of one parent the author holds two marks at (lists in use). The row is measured one statement a parent, so the second and third, which find the parent warm, are over-stated",
     actions: Array(3).fill("bindMarkFreshTopic") },
   { state: "listsNew", key: "validate first marks at 3 parents another author marked in", what: "three first marks at fresh positions, one under each of three parents another author holds two marks at: the author's own list new at each, the shared list in use",
-    actions: [...Array(3).fill("bindMarkFreshTopic"), markList("mineNew", 3)] },
+    actions: [...Array(3).fill("bindMarkFreshTopic")] },
   { state: "listsExist", key: "validate mark lone noes at fresh positions", what: "six first \"not this\" statements at positions nobody has stated: three children of the root, three of one topic, the author holding two marks at each parent (lists in use)",
     actions: [...Array(3).fill("unbindMarkLoneRoot"), ...Array(3).fill("unbindMarkLoneTopic")] },
-  { state: "listsNew", key: "validate mark hides of children another author marked", what: "six hides (first \"not this\" statements) of children another author marked: three of the root, where the author's own list holds one entry, and three of one topic, where it holds none. A hide files nothing; the author's list is priced as new for the first at the root (a list of one) and the first two at the topic (none, then one)",
-    actions: [...Array(3).fill("unbindMarkLoneSecondAuthorRoot"), ...Array(3).fill("unbindMarkLoneSecondAuthorTopic"), markList("mineNew", 3)] },
+  { state: "listsNew", key: "validate mark hides of children another author marked", what: "six hides (first \"not this\" statements) of children another author marked: three of the root, where the author's own list holds one entry, and three of one topic, where it holds none. A hide files nothing; the author's list opens a word for the first at the root (a list of one), is new for the first at the topic and opens a word for the second",
+    actions: [...Array(3).fill("unbindMarkLoneSecondAuthorRoot"), ...Array(3).fill("unbindMarkLoneSecondAuthorTopic")] },
+  // lists (GasModel.t.sol "lists"): the openings the constants are not fitted on, and two at once
+  { state: "listsExist", key: "list own open at one", what: "a first FOLDER statement, the author's own list at the folder holding one entry (it opens a word; lists.ownOpen is fitted at six entries, which reads one word more), the shared list two",
+    actions: ["bindFolderFreshFile"] },
+  { state: "listsNew", key: "list posting open at one", what: "a first FOLDER statement by an author with nothing in the folder, another author's one entry there: its own list new, the shared list opening a word at one entry (lists.postingOpen is fitted at five)",
+    actions: ["bindFolderFreshFile"] },
+  { state: "listsExist", key: "list both open", what: "a first FOLDER statement with the author's own list at six entries and the shared list at ten: both open a word",
+    actions: ["bindFolderFreshFile"] },
+  // a text tagged at a topic (the SDK's text save; GasModel.t.sol test_model_validate_text_posts)
+  ...TEXT_POSTS.map(([state, key, what, text, registers, level]) => ({ state, key, what,
+    actions: [...(registers ? [...registers.map((w) => word(w)), pub("topic/1", 64), pub("topic/1", 64)] : []), pub("text/1", Buffer.byteLength(text)), "bindTagFresh", levels(`mine${level}`, 2), levels(`shared${level}`, 2)] })),
+  // a word's shape (GasModel.t.sol test_model_validate_words): one topic-word/1 record a publication, the record lists in use
+  ...WORDS.map(([key, text]) => {
+    const a = word(text);
+    const shape = a.wide ? `${a.wide.scalars} scalars outside ASCII and ${a.wide.asciiBytes} ASCII bytes, ${a.wide.plain ? "plain (no combining mark, no conjoining jamo): wideScalar and wideAscii" : "not plain: priced by its bytes (wideByteBound)"}` : "ASCII";
+    return { state: a.wide ? WIDE_WORDS : "listsExist", key: `word validate ${key}`, what: `a topic-word/1 page of ${a.n} bytes, ${shape}`, actions: [a] };
+  }),
   ...[
     ["across 32 parents", "one entry", "acrossPlaces", (c) => acrossK(c, 32, 1), true],
     ["of 8 children of 12 at one parent", "12 entries", "acrossPlaces", (c) => oneK(c, 8, 12), true],
@@ -564,17 +644,45 @@ const round = (x) => Math.round(x);
 /** Constants from one measured quantity per row (`q(row)`: prague frame gas, amsterdam total / execution / state). */
 function fit(rows, q) {
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-  const get = (k) => { assert.ok(by[k], `no "model ${k}" measurement`); return q(by[k]); };
+  const raw = (k) => { assert.ok(by[k], `no "model ${k}" measurement`); return q(by[k]); };
+  // the list terms first (LIST_ROWS: one first FOLDER statement from five states of its two lists, no record in it)
+  const list = Object.fromEntries(Object.entries(LIST_ROWS).map(([k, key]) => [k, raw(key)]));
+  const lists = { ownNew: list.ownNew - list.inside, ownOpen: list.ownOpen - list.inside, postingNew: list.allNew - list.ownNew, postingOpen: list.postingOpen - list.inside };
+  // every measurement the constants are fitted on is taken as if each of its list appends landed inside a word: the
+  // list terms of the publication's own list facts (GasModel.t.sol _listFacts) come off first, so no constant holds a
+  // list word, whatever state its row's lists were in when it was measured
+  const listGas = (k) => Object.entries(by[k].lists ?? {}).reduce((g, [f, n]) => g + lists[f] * n, 0);
+  const get = (k) => raw(k) - listGas(k);
   const marginal = (key) => get(`${key} k2`) - get(`${key} k1`);
   const impliedFixed = (key) => 2 * get(`${key} k1`) - get(`${key} k2`);
   // slopes and the files-bytes/1 base from the bytes sizes
   const bytesKeys = BYTES_SIZES.map((n) => `pub bytes ${n}`);
   const [bytesBase, perWord, perByte] = lsq(BYTES_SIZES.map((n) => [1, words(n), n]), bytesKeys.map(marginal));
   const body = (n) => perWord * words(n) + perByte * n;
+  // a topic word's bytes (WORD_ROWS): the ASCII line, then every other row's excess over it at its own length
+  const [asciiBase, wordPerByte] = lsq(WORD_ROWS.ascii.map(([, n]) => [1, n]), WORD_ROWS.ascii.map(([k, n]) => get(k) - body(n)));
+  const asciiAt = (n) => asciiBase + body(n) + wordPerByte * n;
+  const excess = ([k, n]) => get(k) - asciiAt(n);
+  const [runA, runB] = WORD_ROWS.runs;
+  const scalarInRun = (excess(runB) - excess(runA)) / (runB[2] - runA[2]);
+  const wideFixed = excess(runA) - runA[2] * scalarInRun;
+  const wordRule = {
+    perByte: wordPerByte,
+    wideFixed,
+    wideScalar: (excess(WORD_ROWS.mixed) - wideFixed) / WORD_ROWS.mixed[2],
+    wideAscii: (excess(WORD_ROWS.withAscii) - excess(WORD_ROWS.one)) / WORD_ROWS.withAsciiBytes,
+    wideByteBound: (excess(WORD_ROWS.dearest) - wideFixed) / WORD_ROWS.dearest[1],
+  };
+  const wordFit = {
+    asciiResiduals: Object.fromEntries(WORD_ROWS.ascii.map(([k, n]) => [n, round(get(k) - asciiAt(n))])),
+    scalarInRun: round(scalarInRun),
+    excess: Object.fromEntries([WORD_ROWS.one, WORD_ROWS.withAscii, ...WORD_ROWS.runs, WORD_ROWS.mixed, WORD_ROWS.dearest].map((r) => [r[0], round(excess(r))])),
+  };
   const publishBase = { "files-bytes/1": bytesBase };
   const publishBaseBySize = {};
   for (const [shape, sizes] of Object.entries(SHAPES)) {
-    const each = sizes.map(([key, n]) => marginal(key) - body(n));
+    // a word page's base is what is left at zero bytes: the word rule's scan is a term of its own (wordRule.perByte)
+    const each = sizes.map(([key, n]) => marginal(key) - body(n) - (shape === WORD_SHAPE ? wordPerByte * n : 0));
     publishBase[shape] = each.reduce((s, x) => s + x, 0) / each.length;
     if (sizes.length > 1) publishBaseBySize[shape] = Object.fromEntries(sizes.map(([, n], i) => [n, round(each[i])]));
   }
@@ -604,13 +712,14 @@ function fit(rows, q) {
   const firstWriteSurcharge = get("first write fresh") - get("first write warm");
   const level = Object.fromEntries(Object.entries(LEVEL_ROWS).map(([k, key]) => [k, marginal(key) / LEVEL_SPAN]));
   const tagLevel = { mineNew: level.mineNew, mineExisting: level.mineExisting, sharedNew: level.allNew - level.mineNew, sharedExisting: level.allExisting - level.mineExisting };
-  const over = Object.fromEntries(Object.entries(MARK_LIST_ROWS).map(([k, [key, row]]) => [k, marginal(key) - action[row]]));
-  const markLists = { mineNew: over.mineNew, sharedNew: over.allNew - over.mineNew };
-  return { fixed, perWord, perByte, publishBase, action, first, laterProbe, firstWriteSurcharge, tagLevel, markLists, publishBaseBySize, fixedByPair, sharedByPair, sameTarget, guard: fitGuard(rows, q) };
+  return { fixed, perWord, perByte, publishBase, action, first, laterProbe, firstWriteSurcharge, tagLevel, lists, wordRule, wordFit, inside: get, publishBaseBySize, fixedByPair, sharedByPair, sameTarget, guard: fitGuard(rows, q) };
 }
 
-function predict(c, actions, guard) {
+function predict(c, actions, guard, lists) {
   let g = c.fixed + (guard ? guardCost(c.guard, guard) : 0);
+  // the list terms, from the publication's own list facts as the suite read them from the chain (a planner computes
+  // the same counts from reads: gas-plan firstListsOf, rollUpsOf, recordListsOf)
+  for (const [k, n] of Object.entries(lists ?? {})) g += c.lists[k] * n;
   const keys = []; // the constants the actions are priced by (first use)
   let probes = 0;
   const has = (k) => k in c.action;
@@ -625,8 +734,10 @@ function predict(c, actions, guard) {
       probes += laterProbes(has, planned, LATER_LISTS);
     }
     else if (a.level) g += c.tagLevel[a.level] * a.n;
-    else if (a.markList) g += c.markLists[a.markList] * a.n;
-    else { g += c.publishBase[a.publish] + c.perWord * words(a.n) + c.perByte * a.n; keys.push(`publishNew ${a.publish}`); }
+    else {
+      g += c.publishBase[a.publish] + c.perWord * words(a.n) + c.perByte * a.n + (a.publish === WORD_SHAPE ? wordRuleCost(c, a.n, a.wide) : 0);
+      keys.push(`publishNew ${a.publish}`);
+    }
   }
   return g + firstUse(c.first, keys) + c.laterProbe * probes;
 }
@@ -641,7 +752,8 @@ const rounded = (c) => ({
   laterProbe: round(c.laterProbe),
   firstWriteSurcharge: round(c.firstWriteSurcharge),
   tagLevel: Object.fromEntries(Object.entries(c.tagLevel).map(([k, v]) => [k, round(v)])),
-  markLists: Object.fromEntries(Object.entries(c.markLists).map(([k, v]) => [k, round(v)])),
+  lists: Object.fromEntries(LIST_KEYS.map((k) => [k, round(c.lists[k])])),
+  wordRule: Object.fromEntries(Object.entries(c.wordRule).map(([k, v]) => [k, k === "perByte" ? Number(v.toFixed(1)) : round(v)])),
 });
 
 /** The kernel's quote inputs exactly as the Realm of this schedule activates them (design §10.4), by schedule (a
@@ -700,13 +812,15 @@ function profile({ rows, types }, name) {
   out._sameTarget = { all: sameTargetOf(c), ...(amsterdam ? { execution: sameTargetOf(ex) } : {}) };
   out.fit = {
     fixedFrom: ACTIONS.create,
+    wordRule: { rows: WORD_ROWS, ...c.wordFit },
+    // how many measured publications had a list fact taken off before the fit (the composites keep theirs: validation[].lists)
+    rowsWithListFacts: rows.filter((r) => r.lists).length,
     sharedByPair: Object.fromEntries(Object.entries(c.sharedByPair).map(([cls, m]) => [cls, Object.fromEntries(Object.entries(m).map(([k, v]) => [k, round(v)]))])),
     laterProbe: { ...LATER_PROBE },
     publishNewBaseBySize: Object.fromEntries(Object.entries(c.publishBaseBySize)),
     impliedFixedByPair: Object.fromEntries(Object.entries(c.fixedByPair).map(([k, v]) => [k, round(v)])),
     bytesResiduals: Object.fromEntries(BYTES_SIZES.map((n) => {
-      const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-      const m = total(by[`pub bytes ${n} k2`]) - total(by[`pub bytes ${n} k1`]);
+      const m = c.inside(`pub bytes ${n} k2`) - c.inside(`pub bytes ${n} k1`);
       return [n, round(m - (c.publishBase["files-bytes/1"] + c.perWord * words(n) + c.perByte * n))];
     })),
   };
@@ -731,13 +845,13 @@ function profile({ rows, types }, name) {
     const m = by[v.key];
     assert.ok(m, `no "model ${v.key}" measurement`);
     const measured = total(m);
-    const predicted = round(predict(c, v.actions, v.guard));
-    const row = { key: v.key, state: v.state, what: v.what, measured, predicted, errorPercent: Number((((predicted - measured) / measured) * 100).toFixed(2)), measuredKernelGas: m.kernelFrameGas, predictedKernelGas: round(predict(kernelFit, v.actions, v.guard)), laterStatements: v.actions.filter((a) => a && typeof a === "object" && a.later).length };
+    const predicted = round(predict(c, v.actions, v.guard, m.lists));
+    const row = { key: v.key, state: v.state, what: v.what, ...(m.lists ? { lists: m.lists } : {}), measured, predicted, errorPercent: Number((((predicted - measured) / measured) * 100).toFixed(2)), measuredKernelGas: m.kernelFrameGas, predictedKernelGas: round(predict(kernelFit, v.actions, v.guard, m.lists)), laterStatements: v.actions.filter((a) => a && typeof a === "object" && a.later).length };
     if (amsterdam) {
       row.measuredExecutionGas = m.frameGas;
-      row.predictedExecutionGas = round(predict(ex, v.actions, v.guard));
+      row.predictedExecutionGas = round(predict(ex, v.actions, v.guard, m.lists));
       row.measuredStateGas = m.frameStateGas ?? 0;
-      row.predictedStateGas = round(predict(st, v.actions, v.guard));
+      row.predictedStateGas = round(predict(st, v.actions, v.guard, m.lists));
       row.executionErrorPercent = Number((((row.predictedExecutionGas - row.measuredExecutionGas) / row.measuredExecutionGas) * 100).toFixed(2));
       row.allGasOverBoundPercent = Number(allGasOverBoundPercent(row, LIMIT_PERCENT, FRESH_SLOT_STATE_GAS).toFixed(2));
     }
@@ -745,13 +859,23 @@ function profile({ rows, types }, name) {
   });
   // The stated maxima cover every composite within the claim; composites in state beyondClaim are reported with their
   // errors and excluded (maximaExcludeStates), as the floor excludes lists beyond its claim.
-  out.maximaExcludeStates = [BEYOND_CLAIM, MID_LIST];
+  out.maximaExcludeStates = [BEYOND_CLAIM, MID_LIST, WIDE_WORDS];
   const counted = out.validation.filter((v) => !out.maximaExcludeStates.includes(v.state));
   // the mid-list over-prediction, stated on its own (MID_LIST_NOTE)
   const mid = out.validation.filter((v) => v.state === MID_LIST);
   const midOver = (field) => { const v = mid.reduce((a, b) => (b[field] > a[field] ? b : a)); return [Number(v[field].toFixed(2)), v.key]; };
   out.midList = { note: MID_LIST_NOTE, composites: mid.map((v) => v.key) };
   [out.maxMidListOverErrorPercent, out.maxMidListOverErrorComposite] = midOver("errorPercent");
+  // the words priced by an upper bound: their over-prediction stated on its own, in percent and in gas
+  const wide = out.validation.filter((v) => v.state === WIDE_WORDS);
+  const wideMost = (f) => wide.reduce((a, b) => (f(b) > f(a) ? b : a));
+  const overGas = (v) => v.predicted - v.measured;
+  out.wideWords = {
+    note: WIDE_WORDS_NOTE, composites: wide.map((v) => v.key),
+    maxOverErrorPercent: Number(wideMost((v) => v.errorPercent).errorPercent.toFixed(2)), maxOverErrorComposite: wideMost((v) => v.errorPercent).key,
+    maxOverGas: overGas(wideMost(overGas)), maxOverGasComposite: wideMost(overGas).key,
+    minOverGas: overGas(wideMost((v) => -overGas(v))), minOverGasComposite: wideMost((v) => -overGas(v)).key,
+  };
   if (amsterdam) [out.maxMidListOverExecutionErrorPercent, out.maxMidListOverExecutionErrorComposite] = midOver("executionErrorPercent");
   // the largest composite error on ALL gas (prague: all gas is what the cap counts; amsterdam: execution + state gas,
   // the constants), and the composite that sets it
@@ -778,8 +902,9 @@ function profile({ rows, types }, name) {
   return out;
 }
 
-const MARK_LISTS_METHOD = `a first folder-mark statement (either sign) = its row (method.keys) + markLists.mineNew when the author's own list at the parent is priced as new + markLists.sharedNew when the statement files in the shared list at the parent (a position nobody has stated, either sign, or a first yes at one that exists) and that list is priced as new; the top-level markLists says which counts are priced as new and how a planner reads them. The rows are measured with both lists in use and every measured append inside a word (two entries in each before the pair; under the root the shared list of the second-author rows holds six). Measured: mineNew = (k2 − k1 of row "${MARK_LIST_ROWS.mineNew[0]}": a first "not this" about a child another author marked, under a parent the author has stated nothing at, one statement a parent) − ${MARK_LIST_ROWS.mineNew[1]}; sharedNew = (k2 − k1 of row "${MARK_LIST_ROWS.allNew[0]}": a first mark at a fresh position under a parent nobody has marked at) − ${MARK_LIST_ROWS.allNew[1]} − mineNew. The Topic rows and both pairs are measured one statement a parent (the levels of a walk), so they carry a parent's cold reads; a second first statement at the same parent in one publication finds them warm and is over-stated by that much ("validate first marks of 3 children of one parent")`;
-const TAG_LEVELS_METHOD = `a first TAG statement (either sign) on an n-word topic = bindTagFresh (no author has stated anything at the position) or bindTagSecondAuthor (the position exists; measured as a first yes, which files one place entry, so it is an upper bound for a first no there) + Σ over its n − 1 proper ancestors of tagLevel.mineNew | mineExisting (the author's scope-below list at that ancestor is empty | not) + (a fresh position, either sign, or a first yes at an existing position: every filing) tagLevel.sharedNew | sharedExisting (the place-below list at that ancestor is empty | not); a list with exactly 1 entry or a multiple of 5 takes a fresh word on its next append, so price it as new (tagLists.priceAsNew). Measured: (k2 − k1) / ${LEVEL_SPAN} of a first statement on a 2-word and on a 6-word topic from the same state (rows "tag level all new | all existing": a first tag at a fresh position; "mine new | mine existing": a first no at an existing position, which files nothing below); shared = all − mine`;
+const LISTS_METHOD = `Every row that appends to a list is measured with that list in use and the append inside a word; the list terms add what an empty list and a new word cost: gas += lists.ownNew | ownOpen for the author's own list at the place of a first TAG, FOLDER or folder-mark statement, lists.postingNew | postingOpen for every other list the action appends to (the top-level lists says which lists, which counts, and the reads). Measured: one first FOLDER statement from five states of its two lists, each a single publication from the same snapshot (rows "${Object.values(LIST_ROWS).join('", "')}"): ownNew = own new − inside, ownOpen = own open − inside (the own list at six entries), postingNew = all new − own new, postingOpen = posting open − inside (the shared list at five entries). TAG, FOLDER and folder-mark statements file in the same two stores, and a record list is a list of the posting store like a place's shared list, so the four constants serve them all. The suite reads every measured publication's list facts from the chain (GasModel.t.sol _listFacts) and logs them. The tool takes the list terms of a publication's own facts off its measurement before it fits any constant, so no constant holds a list word whatever state its row's lists were in (fit.rowsWithListFacts counts the publications that had any; the Topics Types' rows and the first TAG, FOLDER and folder-mark rows are also set up with their lists in use), and it adds the terms to each composite from that composite's facts (validation[].lists)`;
+const WORD_RULE_METHOD = `A topic-word/1 record runs the word rule on its bytes (src/profiles/TopicProfile.sol wordRefusal, TopicNfc.sol): cost = publishNew["topic-word/1"] + perWord·ceil(n/32) + perByte·n + wordRule.perByte·n, and for a word with a byte outside ASCII + wordRule.wideFixed + (a plain word: wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; any other word, and any word a planner does not classify: wideByteBound × n). Plain: no scalar of the word is a combining mark (General_Category M) or a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF); tools/gas-plan.mjs wordOf. The wide terms are upper bounds: what the rule costs depends on which stretch of its tables each scalar falls in and on whether marks force a segment to be taken apart, which a planner without the tables cannot tell, so each class is priced at the dearest word of the class found so far and every other word is over-predicted (profiles.<pair>.wideWords). Measured: single publications of one word from one state (fit.wordRule.rows). perByte: least squares of the ASCII rows less the body terms, over their lengths (fit.wordRule.asciiResiduals); every other row is its excess over that line at its own length (fit.wordRule.excess). wideFixed = excess(12 kanji) − 12 × (excess(85 kanji) − excess(12 kanji)) / 73; wideScalar = (excess of 84 scalars of four scripts in turn − wideFixed) / 84; wideAscii = (excess(abc + an accented letter) − excess(the accented letter)) / 3; wideByteBound = (excess of the dearest word found, 51 times a letter with two accents and one overlay mark, 255 bytes − wideFixed) / 255. publishNew["topic-word/1"] is therefore the base at zero bytes (until efs-gas-model/3 it was the average base of a 12-byte and a 40-byte word, the scan inside it)`;
+const TAG_LEVELS_METHOD = `a first TAG statement (either sign) on an n-word topic = bindTagFresh (no author has stated anything at the position) or bindTagSecondAuthor (the position exists; measured as a first yes, which files one place entry, so it is an upper bound for a first no there) + Σ over its n − 1 proper ancestors of tagLevel.mineNew | mineExisting (the author's scope-below list at that ancestor is empty | not) + (a fresh position, either sign, or a first yes at an existing position: every filing) tagLevel.sharedNew | sharedExisting (the place-below list at that ancestor is empty | not); a roll-up that is not empty and whose append opens a word (one entry, or a multiple of five) is priced as existing plus lists.postingOpen (until efs-gas-model/3 it was priced as new, about 5,300 gas too low). Measured: (k2 − k1) / ${LEVEL_SPAN} of a first statement on a 2-word and on a 6-word topic from the same state (rows "tag level all new | all existing": a first tag at a fresh position; "mine new | mine existing": a first no at an existing position, which files nothing below); shared = all − mine`;
 /** The planning rule (tools/gas-plan.mjs implements it; tools/release.mjs reads txGasCap and headroomPercent from here). */
 /** The caps the shanghai/shanghai pair, whose schedule has no protocol cap, is given planned batch sizes at. */
 const SHANGHAI_PLANNED_CAPS = [16_777_216, 30_000_000, 60_000_000];
@@ -805,16 +930,36 @@ const PLANNING = {
   headroomCovers: "the model's own error over the validation composites (the 21,000 intrinsic cost and the calldata are inside E, K and V: the model's note; earlier releases listed them here) in both states (the author's lists new and existing). The cap condition is tested against the under-prediction of the gas the cap counts (headroom exists to stop a plan coming out too small; an over-prediction only costs batch size): on prague all gas, profiles.prague.maxUnderErrorPercent; on amsterdam execution gas only, profiles.amsterdam.maxUnderExecutionErrorPercent. The maximum-error fields keep their meaning (maxAbsErrorPercent, and on amsterdam maxAbsExecutionErrorPercent); profiles.amsterdam.maxAbsErrorPercent is the all-gas error (execution + state gas), which bounds the publication's total against the block, never the 2^24 cap. Each figure names its composite (maxAbsErrorComposite, maxUnderErrorComposite, maxAbsExecutionErrorComposite, maxUnderExecutionErrorComposite), each is taken over the composites whose state is not in maximaExcludeStates. The under-prediction fields and the over-prediction of the gas the cap counts (profiles.prague.maxOverErrorPercent, profiles.amsterdam.maxOverExecutionErrorPercent) are at most headroomPercent; profiles.amsterdam.maxOverErrorPercent (all gas) is stated with a per-composite bound (method.maxima)",
   limits: { maxActions: LIMITS.maxActions, maxBindsPerPublication: LIMITS.maxBindsPerPublication, maxBodyBytesPerPublication: LIMITS.maxBodyBytesPerPublication, maxReadSetPrincipals: LIMITS.maxReadSetPrincipals, maxReadSetPositions: LIMITS.maxReadSetPositions, maxReadCount: LIMITS.maxReadCount },
 };
-/** Read by the planner with the markLists terms: when each of the two lists at a folder mark's parent is priced as new. */
-const MARK_LISTS = {
-  mine: { list: "the author's own list at the parent: TopicLookupReader.entryCount(author, CHILD_MARK, parent, below = false).count", priceAsNew: { entries: [0], entriesModulo: 5, remainders: [1] } },
-  shared: { list: "everyone's filings at the parent: TopicLookupReader.placeCount(CHILD_MARK, parent, below = false).filings", priceAsNew: { entries: [1], entriesModulo: 5, remainders: [0] } },
-  note: "A list is priced as new (markLists.mineNew or sharedNew of the constants) when its count is in priceAsNew.entries or count % entriesModulo is in remainders; a count the planner has not read is priced as new; otherwise the term is not added. The count is the list's before the statement, so a publication with several first statements at one parent counts its own earlier ones. The two lists are laid out differently. The author's own list (BitmapStore: the first entry in the head, then five to a word from entry 1) opens a word at 1, 6, 11, ... entries; the shared list (PostingStore: the first entry in the head word, word 0 written with the second, five to a word) opens one at 1, 5, 10, ... entries. A list that opens a word costs a little more than a new list (one slot rewrite, and for the author's list from 6 entries one cold read), inside the headroom and not separately measured. The author's list takes an entry for every first statement at the parent, of either sign; the shared list for a first statement at a position nobody has stated (either sign) and for a first yes at one that exists, never for a first \"not this\" at one that exists.",
+/** Read by the planner with constants.lists: the state of a list's next append from its count, which lists an action
+ *  appends to, and the read of each count (tools/gas-plan.mjs listState, appendsOf, firstListsOf, rollUpsOf,
+ *  recordListsOf). */
+const LISTS = {
+  posting: { new: { entries: [0] }, open: { entries: [1], entriesMultipleOf: 5 }, constants: { new: "postingNew", open: "postingOpen" },
+    note: "A list of the posting store: the first entry in the head word, word 0 written with the second, then five to a word. Empty: its next append is new. One entry, or a multiple of five: its next append opens a word." },
+  own: { new: { entries: [0] }, open: { entriesModulo: 5, remainders: [1] }, constants: { new: "ownNew", open: "ownOpen" },
+    note: "An author's own list at a place (the bitmap store): the first entry in the head, then five to a word from entry 1. Empty: new. 1, 6, 11, ... entries: its next append opens a word (at one entry it costs about 2,100 less than ownOpen, which is measured at six)." },
+  firstStatements: {
+    purposes: ["TAG", "FOLDER", "CHILD_MARK"],
+    own: "every first statement (the author's head at the position UNSET; either sign) appends to the author's own list at the place (purpose, subject): TopicLookupReader.entryCount(author, purpose, place, below = false).count",
+    shared: "a first statement at a position nobody has stated (either sign) and a first yes at one that exists append to the place's shared list, a posting list: TopicLookupReader.placeCount(purpose, place, below = false).filings. A first \"not this\" at a position another author has stated appends nothing there.",
+    notCounted: "The position's own list of authors and, for a tag, the lists keyed by the thing tagged are inside the rows: new in the fresh rows, in use (one author before: a word opens) in the second-author rows. A third and later author is over-priced by the second-author rows (about 34,100 for a tag, 17,100 for a folder entry or a mark); a thing tagged at exactly one other place costs about 10,600 more than the row.",
+  },
+  rollUps: "A first TAG statement appends to the author's roll-up at each proper ancestor (entryCount(author, TAG, ancestor, below = true).count) and, when it files, to the shared roll-up there (placeCount(TAG, ancestor, below = true).filings); both are posting lists. Empty: the level is tagLevel.mineNew | sharedNew and no list term. Not empty: tagLevel.mineExisting | sharedExisting, plus lists.postingOpen when the append opens a word.",
+  records: {
+    lists: "Every PUBLISH and every REUSE, of any Type, appends to two posting lists: the author's records (IIndexReads.postingHeadOf(family by-author, Type 0, ordinal 0, the author's principal id)) and the Type's records (family by-type, the Type, ordinal 0, value 0). A new record appends to a third, the Type's distinct records (family unique-by-type, the same key as by-type). A new topic/1 record appends to two more, one per reference: its parent's children (family reference-position, the Type, ordinal 0, the parent's id) and its word's paths (ordinal 1, the word page's id); a record whose parent or word is new in the same publication finds that list empty.",
+    referenceLists: ["topic/1"],
+    note: "The author's list takes every record the author publishes, of any Type, so within a publication count its earlier records. Over a long batch a posting list opens a word every fifth append, so each record list adds postingOpen / 5 an append on average: a planner that reads no count prices each list by the unread rule, at most one postingNew above the truth a list. Not counted, and so inside the rows as they were measured: the reference lists of every Type but topic/1 (a new file's records name the file, so those lists are new, as in the rows), a repeated record's own list, the digest lists.",
+  },
+  unread: "A count the planner has not read is priced at the dearest start: the dearer of an empty list and a list of one entry over the appends the publication makes to it (tools/gas-plan.mjs appendsOf).",
+  note: "The count is the list's before the append, so a publication with several appends to one list counts its own earlier ones. An opening costs more than an empty list in both stores (a new word and a rewrite of the head against the head alone).",
 };
-/** Read by the planner with the tagLevel terms (design §10.4). */
-const TAG_LISTS = {
-  priceAsNew: { entries: [1], entriesMultipleOf: 5 },
-  note: "A per-author (scope-below) or shared (place-below) roll-up list holding exactly one entry, or a multiple of five entries (zero included: an empty list), takes a fresh word on its next append, so price that append as new (tagLevel.mineNew or sharedNew); otherwise as existing. The fresh word costs one slot rewrite more than a new list, inside the headroom; not separately measured.",
+/** Read by the planner with constants.wordRule. */
+const WORD_RULE = {
+  shape: WORD_SHAPE,
+  wide: "a word with a byte of 0x80 or more",
+  plain: "no scalar of the word has General_Category M (Mn, Mc, Me) and none is a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF); JavaScript: !/[\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF]/u.test(word)",
+  scalars: "the word's scalars outside ASCII: its UTF-8 bytes of 0xC0 or more",
+  note: "A planner that does not classify prices every wide word by wideByteBound × all of its bytes. The bounds are the dearest words found, not proven maxima: a ceiling over every admitted word is a test of its own (test/consumer/WordPrices.t.sol), and a word dearer than the bound makes the plan too small by the difference.",
 };
 
 const profiles = Object.fromEntries(MEASURED.map((pair) => [pair, profile(run(pair), pair)]));
@@ -850,20 +995,21 @@ const model = {
     pairKey: "Every per-pair figure is keyed \"<target>/<schedule>\" (tools/targets.mjs): the target is the bytecode set (compat/targets.json), the schedule the gas prices (tools/deploy-plan.mjs GAS_SCHEDULES). A chain runs one pair (chains/<name>.json target and schedule).",
     measurement: "vm.lastFrameGas() of the execute call frame (gasTotalUsed, and gasStateUsed under amsterdam); every account the setUp touched is cooled (vm.cool) before each measured execute, so each publication pays the cold costs of a transaction of its own; the principal has written before except in the first-write pair",
     marginal: "cost of one action = gas(k = 2) − gas(k = 1) of two publications of the same shape with distinct bodies",
-    slopes: `perWord and perByte: least squares of the files-bytes/1 marginal over body sizes ${BYTES_SIZES.join(", ")} (100 and 1,000 are not word multiples, which separates the two terms); publishNew[shape] = its marginal − perWord·ceil(n/32) − perByte·n, averaged over the measured sizes (fit.publishNewBaseBySize)`,
+    slopes: `perWord and perByte: least squares of the files-bytes/1 marginal over body sizes ${BYTES_SIZES.join(", ")} (100 and 1,000 are not word multiples, which separates the two terms); publishNew[shape] = its marginal − perWord·ceil(n/32) − perByte·n, averaged over the measured sizes (fit.publishNewBaseBySize); for topic-word/1 also − wordRule.perByte·n (method.wordRule)`,
     fixed: "2·gas(k = 1) − gas(k = 2) of the CREATE pair (fit.fixedFrom): the cost of a publication before any indexed action, the lowest of every pair's (fit.impliedFixedByPair keeps them all). Until efs-gas-model/2 this was the median over a frozen list of pairs, one constant that averaged every kind's first use; it is now the base the first-use terms add to, so a planner written for efs-gas-model/1 (fixed + Σ cost(action)) under-predicts with these constants and must not read them.",
     firstUse: "The first action of a kind in a publication pays cold state that later ones find warm, and a marginal (k2 − k1) is a later one. constants.first prices it once per kind: gas = fixed + Σ cost(action) + firstUse, firstUse = Σ over the DISTINCT constants the actions are priced by of first[key] (first.publishNew[shape] for a new PUBLISH; the constants key for every other action, a later statement's the key its tier selects; CREATE has none) + first.anyIndexed when the publication has any action but CREATE + first.anyPublish when it has any PUBLISH (new or repeat) or REUSE + first.anyBind when it has any BIND, UNBIND or RELEASE (tools/gas-plan.mjs firstUse is the planner's copy). A term may be negative. Fitted: the pair's implied fixed cost over `fixed` is the kind's whole first use; what two kinds share is measured by the `cross <A> + <B>` rows (GasModel.t.sol section 6b: the k1 actions of two pair rows in one publication, so k1(A) + k1(B) − cross − fixed is what they share; fit.sharedByPair), one figure per class, the median of its rows: two new PUBLISHes of different shapes (P), two first binds of different purposes (B), a PUBLISH and a bind (I). anyIndexed = I, anyPublish = P − I, anyBind = B − I, and first[key] is the kind's whole first use less P (a PUBLISH or REUSE), B (a BIND, UNBIND or RELEASE row) or I (WITHDRAW). Known and small: a repeat PUBLISH or a REUSE shares about 4,000 gas less with a new PUBLISH than P (under by that much when they mix); a repeat PUBLISH and a REUSE share nearly all of their first use and are priced as two kinds (over by about 33,000 on amsterdam's execution gas when one publication has both); a WITHDRAW shares about 12,000 more with a PUBLISH than I (over); several rows of one purpose (a mask and a restore, say) are priced as distinct kinds sharing B, and share more (over). The split and floor.<schedule>.kernel carry the same terms, fitted on their own quantity.",
     laterProbe: "(gas of fit.laterProbe.high − gas of fit.laterProbe.low) / statements / probes: 32 TAG masks across 32 topics, each on the last entry of the author's list there, with lists of 48 entries (five bisection probes a statement) against lists of one (one probe). Charged by laterLists.probeRule. The same rows' releases and restores, and the composites at entry 11 of 12, validate it and are never fitted.",
     firstWriteSurcharge: "(CREATE + PUBLISH files-directory/1 as a principal's first publication ever) − (the same shape by a principal that has written once)",
-    keys: "PUBLISH new: publishNew[shape] + perWord·ceil(n/32) + perByte·n, n = body bytes; FOLDER binds run FilesFinalValidator; rebind = CAS to a new target; UNBIND/RELEASE from BOUND; restore = BIND from MASKED to the kept target; PROPERTY binds are a label (labelKey(\"en\") on a word page → an existing text/1; a label with a new text is publishNew[\"text/1\"] + its body terms + bindPropertyFresh, validated by \"validate label new text\"); SAME and BROADER first statements run FilesFinalValidator's topic checks on subject and role (word page to word page; bindSameFreshPath 2-word path to path), their later statements are on word pages; WITHDRAW of one occurrence; a folder mark is BIND(CHILD_MARK, parent, role = child → child) (purpose word efs/purpose/child-mark/1; the constants keys say Mark; docs/design/folder-marks.md). Its first statement (the author's head at (parent, child) is UNSET) is priced by three things a planner knows: the sign, whether any author has stated at the position (TopicLookupReader.authorCount(position).statements > 0, the position-authors list's count), and the parent. A yes: bindMarkFresh<W> at a position nobody has stated, bindMarkSecondAuthor<W> at one that exists. A first \"not this\": unbindMarkLone<W> at a position nobody has stated, unbindMarkLoneSecondAuthor<W> at one that exists (the ordinary hide of a child another author marked; it files nothing in the place list). <W> is Root when the parent is the root place (the child a word page: FilesFinalValidator reads one record) and Topic when it is a registered topic (the child a path record: it reads the parent, the child and the child's parent word). A planner that has not read the position prices it as one nobody has stated (the dearer row). The second-author rows are measured at a position one author has stated, where the position's list of authors opens a word: the dear case for any later author. Each row is measured with the two lists at the parent in use; method.markLists adds the terms for new lists. A mark has no per-level term (the index files it at its parent only, in no roll-up) and its target is always its role, so its only re-bind is a change of number (a pin or an unpin: bindMarkNumberChange). Its later statements are selected as laterRows.rule says with <P> = Mark (unbindMark, releaseMark, restoreMark, bindMarkAfterNo, bindMarkNumberChange) and tiered by laterLists; they are measured with the root as the parent and cost the same under a topic (no law reads anything for a later statement)",
+    keys: "PUBLISH new: publishNew[shape] + perWord·ceil(n/32) + perByte·n, n = body bytes; FOLDER binds run FilesFinalValidator; rebind = CAS to a new target; UNBIND/RELEASE from BOUND; restore = BIND from MASKED to the kept target; PROPERTY binds are a label (labelKey(\"en\") on a word page → an existing text/1; a label with a new text is publishNew[\"text/1\"] + its body terms + bindPropertyFresh, validated by \"validate label new text\"); SAME and BROADER first statements run FilesFinalValidator's topic checks on subject and role (word page to word page; bindSameFreshPath 2-word path to path), their later statements are on word pages; WITHDRAW of one occurrence; a folder mark is BIND(CHILD_MARK, parent, role = child → child) (purpose word efs/purpose/child-mark/1; the constants keys say Mark; docs/design/folder-marks.md). Its first statement (the author's head at (parent, child) is UNSET) is priced by three things a planner knows: the sign, whether any author has stated at the position (TopicLookupReader.authorCount(position).statements > 0, the position-authors list's count), and the parent. A yes: bindMarkFresh<W> at a position nobody has stated, bindMarkSecondAuthor<W> at one that exists. A first \"not this\": unbindMarkLone<W> at a position nobody has stated, unbindMarkLoneSecondAuthor<W> at one that exists (the ordinary hide of a child another author marked; it files nothing in the place list). <W> is Root when the parent is the root place (the child a word page: FilesFinalValidator reads one record) and Topic when it is a registered topic (the child a path record: it reads the parent, the child and the child's parent word). A planner that has not read the position prices it as one nobody has stated (the dearer row). The second-author rows are measured at a position one author has stated, where the position's list of authors opens a word: the dear case for any later author. Each row is measured with the two lists at the parent in use; method.lists adds the terms for an empty list and a new word. A mark has no per-level term (the index files it at its parent only, in no roll-up) and its target is always its role, so its only re-bind is a change of number (a pin or an unpin: bindMarkNumberChange). Its later statements are selected as laterRows.rule says with <P> = Mark (unbindMark, releaseMark, restoreMark, bindMarkAfterNo, bindMarkNumberChange) and tiered by laterLists; they are measured with the root as the parent and cost the same under a topic (no law reads anything for a later statement)",
     tagLevels: TAG_LEVELS_METHOD,
-    markLists: MARK_LISTS_METHOD,
+    lists: LISTS_METHOD,
+    wordRule: WORD_RULE_METHOD,
     laterLists: "later statements are priced by laterLists (the list tiers); the tier rows are their own k1/k2 pairs (GasModel.t.sol section 9: `<row> new place` at three places whose lists hold one entry; `<row> long new place` at three places whose lists hold 1,025 entries, each statement at entry 1,024; `<row> long same place` at one place of 1,025 entries, k1 the entry at 512, k2 those at 256 and 768), never anchors, so no tier row moves `fixed` or an existing row; PROPERTY, SAME and BROADER rows are already measured at distinct subjects, so they carry no `NewPlace` row; folder-mark rows are measured at one parent, so they carry `NewPlace` rows as TAG's and FOLDER's do",
     maxima: "Every maximum is taken over the validation composites whose state is not in maximaExcludeStates (beyondClaim: lists over laterLists.claimEntries, the floor's documented exception; midList: lists of 49 to 1,023 entries, whose over-prediction is stated on its own, profiles.<schedule>.midList and maxMidListOver*, and whose under-prediction is still held to 15%). maxAbsErrorPercent is the largest |error| on all gas (the larger of maxUnderErrorPercent and maxOverErrorPercent), and on amsterdam maxAbsExecutionErrorPercent the same on execution gas; each names its composite. What tools/gas-model.mjs refuses (tools/gas-fit.mjs overBound): an UNDER-prediction above 15% anywhere (prague all gas, amsterdam all gas, amsterdam execution gas: maxUnderErrorPercent, maxUnderExecutionErrorPercent); an OVER-prediction above 15% of the gas the 2^24 cap counts (prague all gas, maxOverErrorPercent; amsterdam execution gas, maxOverExecutionErrorPercent); and on amsterdam an all-gas over-prediction above the composite's own allGasOverBoundPercent = 15 + laterStatements × freshSlot.stateGas (97,920, docs/GAS-SCHEDULES.md) × 100 / measured. That last term is the later rows' worst-case state: each is measured where its target's backlink word and its binding's history word open, which a planner cannot see, and on amsterdam one such word is a fresh slot of state gas only, so a composite whose statements open none is over-stated by up to one slot a statement. So amsterdam's maxAbsErrorPercent and maxOverErrorPercent are stated, not bounded at 15%: they bound a publication's total against the block, never the cap",
   },
   planning: PLANNING,
-  tagLists: TAG_LISTS,
-  markLists: MARK_LISTS,
+  lists: LISTS,
+  wordRule: WORD_RULE,
   laterLists: LATER_LISTS,
   laterRows,
   profiles,
@@ -944,7 +1090,7 @@ if (bad.length) {
  *  counts, amsterdam all-gas over-predictions per composite at LIMIT_PERCENT plus its later statements' fresh-slot
  *  state gas. */
 function overBound(profiles) {
-  return overBoundOf(profiles, { limitPercent: LIMIT_PERCENT, freshSlotStateGas: FRESH_SLOT_STATE_GAS, underOnlyStates: [MID_LIST] });
+  return overBoundOf(profiles, { limitPercent: LIMIT_PERCENT, freshSlotStateGas: FRESH_SLOT_STATE_GAS, underOnlyStates: [MID_LIST, WIDE_WORDS] });
 }
 
 /** Paths at which `a` and `b` (parsed JSON) differ, each with both values. */
@@ -971,7 +1117,7 @@ function check(committed) {
   }
   // the target delta is compared when both its pairs were measured
   if (fresh.targetDelta.measured) diff(committed.targetDelta, fresh.targetDelta, "targetDelta", differences);
-  for (const k of ["planning", "tagLists", "markLists", "laterLists"]) diff(committed[k], fresh[k], k, differences);
+  for (const k of ["planning", "lists", "wordRule", "laterLists"]) diff(committed[k], fresh[k], k, differences);
   // laterRows: its rows' notes quote every measured schedule, so with a schedule skipped only the positions, the rule
   // and the note are compared (the notes' prague figures are in the compared constants either way)
   const positions = (lr) => lr && { ...lr, rows: Object.fromEntries(Object.entries(lr.rows ?? {}).map(([k, { note, ...v }]) => [k, v])) };
