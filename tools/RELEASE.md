@@ -99,10 +99,20 @@ changes:
   now refused before anything is mapped (rule `control`, `private-use`) where it used to pass through to the
   chain's code 3 or answer `refused-character`. The outcome is the same: no word. The rules `bidi-control`,
   `invisible` and `tag-character` no longer occur.
-- **`test/vectors/emoji.json`** (item 114): `folds` 5,571 to 5,811 (every old pair kept; 240 new, 92 of them typed
+- **`test/vectors/emoji.json`** (item 114): `folds` 5,571 to 5,814 (every old pair kept; 243 new, 92 of them typed
   words that `foldRefuses` held); `foldRefuses` 107 to 146 and it now means "the fold gives no word", whatever the
-  rule (each of the 118 removed code points alone among them: `empty`); `admitted` 4,539 to 4,639; the refused and
-  mixed groups are identical. An SDK whose fold leaves controls, private use and an empty result to its copy of the
+  rule (each of the 118 removed code points alone among them: `empty`); `admitted` 4,539 to 4,642; the refused and
+  mixed groups are identical. A new key `namedFolds`: 134 `[what, typed, folded]` triples, the generator's named
+  typed words in its order, each also a pair of `folds`: the cases a port should be able to name when it differs
+  (a character typed inside a flag takes the flag apart; a zero width space between an emoji and a joiner leaves
+  no trace and the family joins; a joiner out of context is removed, and one pass is not enough).
+- **A joiner out of context is removed by the fold, never refused** (item 114). This is not new (the emoji
+  release's fold did it), but it is now stated and named: a Persian word typed with a trailing U+200C folds to
+  the word without it. Code 15 is the chain's refusal of a STORED word. A fold that refuses a typed word for a
+  joiner disagrees with `folds`.
+- **When a typed form is kept** (item 115, ruled by the integration owner): whenever it is an admitted `text/1`
+  and still differs from the word after U+FE0F and U+FE0E are taken out. So a form that differs by a removed
+  character (a direction mark, a joiner out of context, U+180E) is kept; the cost is the writer's to decline. An SDK whose fold leaves controls, private use and an empty result to its copy of the
   chain rule holds `foldRefuses` as: the fold refuses, or the rule refuses its result.
 - **`fold.json` carries Emoji_Presentation** (item 115): a new key `emojiPresentation`, in the shape of
   `extendedPictographic` (ascending merged ranges; 80 ranges, 1,228 code points), pinned at 18.0.0.

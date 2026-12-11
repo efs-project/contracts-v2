@@ -32,10 +32,18 @@ function displayName(
   tag, lowercased before the key is derived.
 - **The typed form.** A word is stored folded (`café` for "Café"). When what a person typed differs from the stored
   word, the writer also stores the typed form as the label of the language `und` ("undetermined", BCP 47) **on the
-  word's own page**, once per word and author. It is never stored on the paths that use the word. A typed form
-  that differs from its word only by a variation selector (a heart typed with U+FE0F) is not stored: the reader's
-  display rule puts the selector back (`docs/design/emoji-ids.md` §2.4), and a first typed form would add 585,059
-  gas on prague to the save of an emoji tag (row (a) below).
+  word's own page**, once per word and author. It is never stored on the paths that use the word.
+- **When the typed form is kept** (the integration owner's working rulings of 2026-12-11). One rule, with no table
+  of characters: the typed form is kept as the label whenever it is an admitted `text/1` and still differs from the
+  word after U+FE0F and U+FE0E are taken out of it.
+  - A typed form that differs only by a variation selector (a heart typed with U+FE0F) is **not** stored: the
+    reader's display rule puts the selector back (`docs/design/emoji-ids.md` §2.4), and a first typed form would add
+    585,059 gas on prague to the save of an emoji tag (row (a) below).
+  - A typed form that differs by a character the fold removed is **kept**: a capital letter, and also a direction
+    mark, a joiner out of context, the Mongolian vowel separator, a zero width space. Some of these change what is
+    drawn and some do not, and the rule does not try to tell them apart: visible text is kept as raw as it can be,
+    and nobody decides for the person. The cost is the writer's to decline (the SDK's `keepTyped: false`), and a
+    client's review can say that the text holds characters that do not show and offer to drop them.
 
 ## The order
 
@@ -155,6 +163,21 @@ reported and not held to it. The kernel refuses more than 64 actions (`E_BATCH_S
 
 These figures are execution gas with 21,000 and the calldata. D = 32 and more is refused by the action limit on every
 schedule, so D = 64 cannot be one save in any shape.
+
+**A cheaper form, measured and not built.** The `text/1` record is about half of a first typed form: 296,372 gas
+on prague, and about 253,000 execution and 783,000 state gas on amsterdam. When the typed form differs from the
+word only by ASCII letter case, a 32-byte mask of the capitals under a key of its own (not `und`, whose value
+`displayName` reads as a record) could stand in for the text, and a reader would rebuild the name from the word and
+the mask: about 296,000 gas less a word on prague. It was not built (2026-12-11): a second encoding of one meaning
+doubles the work of every reader, a contract's included, for good, and it helps only ASCII case. It is on the list
+for the founder's walkthrough with these figures.
+
+**Why 64 actions.** The 64 is a Realm limit (`limits.maxActions`), and the kernel refuses a limit above 64
+(`LedgerControl._checkLimits`, `E_RESERVED` field 32). The reason is written there: a publication must be
+replayable whole by a later index generation (`RealmIndex.replayNextPublication`, `maxFacts ≤ 64`; one batch read
+of two slots a leaf), so a limit above it would admit publications no later generation could replay. It is a
+replay bound and not a send bound, so it holds on amsterdam too, where gas no longer binds first; whether replay
+itself could take more than 64 leaves in one call on any schedule has not been measured.
 
 **Against the SDK's receipts** (prague fixture, sdk-v2 `packages/sdk/test/integration/typed-names.test.ts`: 553,193
 for a first typed form, 458,194 for a rewrite). With 21,000 and calldata counted as a receipt does, the added

@@ -560,6 +560,10 @@ export function emojiVectors(d, { UNICODE, chain, F, S, word, kept, never, never
   stored(PERSIAN, 0, "a Persian word with U+200C");
   typed(PERSIAN, PERSIAN, "a Persian word with U+200C, typed");
   differ(PERSIAN, PERSIAN.filter((c) => c !== ZWNJ), "a Persian word with U+200C and the same letters without it");
+  // a joiner out of context is removed by the fold, never refused (only a stored word is refused for one, code 15)
+  typed([0x645, 0x6cc, ZWNJ], [0x645, 0x6cc], "a Persian word with a trailing U+200C, typed (a keyboard leaves one: it is out of context and goes)");
+  typed([0x647, ZWJ], [0x647], "Arabic heh with U+200D after it, typed (the joiner asks for the initial form; it is out of context and goes, and the typed form keeps it as the label)");
+  typed([0x915, 0x951, ZWNJ, 0x94d, ZWJ, 0x937], [0x915, 0x94d, 0x951, 0x937], "a fold that needs two passes, with letters after it: U+200C after an accent goes, NFC then puts the virama before the accent, and the U+200D that followed the virama no longer does and goes too");
   stored([0x915, 0x94d, ZWJ, 0x937], 0, "a Devanagari conjunct with U+200D after the virama");
   typed([0x915, 0x94d, ZWJ, 0x937], [0x915, 0x94d, ZWJ, 0x937], "a Devanagari conjunct with U+200D after the virama, typed");
   stored([0x915, 0x94d, ZWNJ, 0x937], 0, "U+200C after a virama");
@@ -811,7 +815,11 @@ export function emojiVectors(d, { UNICODE, chain, F, S, word, kept, never, never
     "table that no mapping changes). A writer whose fold step refuses nothing by itself and leaves these for its " +
     "word check agrees when that check refuses the result: with the chain's code 3 or 7 for a control, 7 for a " +
     "private-use character or another scalar of the word table (3 when an ASCII character no word holds stands " +
-    "before it), 1 for an empty word. shown: [word, shown] pairs of the display rule " +
+    "before it), 1 for an empty word. namedFolds: [what, typed, folded] for each named typed word of the generator, in " +
+    "its order, every pair also in folds: the cases a port should be able to name when it differs (a character typed " +
+    "inside a flag takes the flag apart; a removed character leaves no trace, so a joiner can meet its emoji; a " +
+    "joiner out of context is removed, and removing one can put another out of context, so the fold judges again " +
+    "until none fails: one pass is not enough). shown: [word, shown] pairs of the display rule " +
     "(section 2.4): a stored word, in admitted, and the string a reader shows for it, with U+FE0F after each emoji " +
     "that has text presentation by default unless a skin tone follows it, and between a digit and U+20E3; the " +
     "fold of every shown form is its word. keycapsRefused: the keycaps of # and *, whose fold starts with an ASCII character no word holds " +
@@ -843,6 +851,7 @@ export function emojiVectors(d, { UNICODE, chain, F, S, word, kept, never, never
     `  "mixed7": ${arr(sorted(lists.mixed7))},`,
     `  "folds": ${arr(pairs)},`,
     `  "foldRefuses": ${arr(sorted(lists.foldRefuses))},`,
+    `  "namedFolds": ${arr(named.filter((x) => x.kind === "fold").map((x) => [x.what, x.hex, x.folded]))},`,
     `  "shown": ${arr(shownPairs)},`,
     `  "keycapsRefused": ${special(keycaps, "the fold of the keycap of # or * starts with that ASCII character, which no word holds: # is the URI fragment delimiter", 3)}`,
     "}",

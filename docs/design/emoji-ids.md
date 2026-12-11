@@ -163,7 +163,9 @@ only by variation selectors, the writer stores no label for it (the `und` label 
 the display rule does that work. The reason is cost: almost every emoji a keyboard sends with U+FE0F would
 otherwise carry a typed form, and a first typed form adds 585,059 gas on prague to a save in which a tag costs
 393,075 to 705,204 (`docs/design/display-name.md`, "What a write costs"). A typed form that differs from its word in
-any other way (a capital letter) is kept as before.
+any other way is kept: a capital letter, and also a character the fold removed (a direction mark, a joiner out of
+context, U+180E). One rule and no table of characters: kept whenever the typed form still differs from the word
+after the variation selectors are taken out (`docs/design/display-name.md`, "When the typed form is kept").
 
 ### 2.5 No other new rule
 
@@ -258,18 +260,29 @@ The exceptions:
 3. **A joiner is kept where it shows.** U+200D and U+200C are not removed by the NFKC_Casefold step. After that
    step and NFC, each joiner is judged by §2.1 and §2.2 in the string as it then stands (so U+FE0F between a
    pictograph and a joiner is already gone); a joiner that fails is removed. If any was removed, NFC runs again
-   and the joiners are judged again, until nothing changes.
+   and the joiners are judged again, until nothing changes. So a joiner out of context never refuses a typed word:
+   a Persian word typed with a trailing U+200C folds to the word without it, and Arabic heh typed with U+200D after
+   it (to ask for the initial form) folds to heh, the typed form keeping the joiner as the label
+   (`docs/design/display-name.md`). Only a stored word is refused for one, by the chain (code 15). One pass is not
+   enough: removing a joiner can let NFC reorder the marks around it and put another joiner out of context (`ka`,
+   U+0951, U+200C, virama, U+200D: the U+200C goes, NFC puts the virama before U+0951, and the U+200D no longer
+   follows the virama). The loop ends because each pass removes at least one joiner. The vectors name both shapes.
 
 Decided while building (2026-12-11), each bound by a vector:
 
 - **A flag is looked for in the word as typed, before anything is removed or mapped** (step 1 before step 2).
   So the black flag, a zero width space, the tag letters of England and the end tag (U+1F3F4 U+200B U+E0067 U+E0062
   U+E0065 U+E006E U+E0067 U+E007F) is not a flag: the zero width space and all six tag characters go, and the fold is
-  the black flag U+1F3F4. The other order (remove first, then look for flags) would give the flag of England. This
-  order was chosen because the fold then never builds a flag that was not typed as one, because step 1 reads the
-  typed word once and nothing later can make or unmake a flag (no mapping gives a tag character or the black flag;
-  the generator checks that), and because no sequence of the emoji files has anything between the black flag and
-  its tag characters. U+FE0F typed there has the same effect.
+  the black flag U+1F3F4. The other order (remove first, then look for flags) would give the flag of England. The
+  reason for this order is structural: tag characters are themselves a removed group, so a flag's own tag
+  characters must be found before the removal step or they would go with the stray ones; and removal is one step
+  that reads each group's action from the data, not one step per group, so flags are found before all of it. What
+  follows from it: the fold never builds a flag that was not typed as one, and step 1 reads the typed word once and
+  nothing later can make or unmake a flag (no mapping gives a tag character or the black flag; the generator checks
+  that). No sequence of the emoji files has anything between the black flag and its tag characters. U+FE0F typed
+  there has the same effect. The other odd case goes the other way and is as intended: a man, a zero width space,
+  U+200D, a woman folds to the family (man, U+200D, woman), because a removed scalar leaves no trace and the joiner
+  is judged where it then stands. Both are named in `namedFolds` of the vectors.
 - **A broken flag folds to what is left around its tag characters.** A flag with no end tag, with a capital tag
   letter, or with fewer than 3 or more than 7 tag characters is not a flag: every tag character is removed. U+1F3F4
   U+E0067 U+E0062 U+E0065 U+E006E U+E0067 (England without its end tag) folds to the black flag U+1F3F4, and the

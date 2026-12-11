@@ -110,7 +110,7 @@ test("the release's emoji vector file is the generator's, byte for byte, and the
   assert.equal(read(EMOJI_VECTORS.to), doc, "test/vectors/emoji.json is not tools/unicode/out/emoji-vectors.json: regenerate the release (tools/README.md)");
   const v = JSON.parse(doc);
   assert.equal(v.unicode, "18.0.0");
-  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "shown", "keycapsRefused"]);
+  assert.deepEqual(Object.keys(v), ["unicode", "note", "admitted", "refused15", "refused7", "mixed15", "mixed7", "folds", "foldRefuses", "namedFolds", "shown", "keycapsRefused"]);
   // the lists a Solidity test reads with vm.parseJsonBytesArray: flat arrays of 0x hex, sorted, no word twice
   const hex = /^0x([0-9a-f]{2})+$/;
   for (const k of ["admitted", "refused15", "refused7", "mixed15", "mixed7", "foldRefuses"]) {
@@ -120,6 +120,9 @@ test("the release's emoji vector file is the generator's, byte for byte, and the
   assert.ok(v.folds.every((p) => p.length === 2 && hex.test(p[0]) && hex.test(p[1])));
   assert.deepEqual(v.folds.map((p) => p[0]), [...new Set(v.folds.map((p) => p[0]))].sort(), "folds is sorted by typed form, each once");
   // [word, shown] pairs of the display rule (docs/design/emoji-ids.md section 2.4): a few hundred at most
+  const foldPairs = new Set(v.folds.map((p) => `${p[0]} ${p[1]}`));
+  assert.ok(v.namedFolds.length > 60 && v.namedFolds.every((t) => t.length === 3 && typeof t[0] === "string" && t[0].length > 0 && foldPairs.has(`${t[1]} ${t[2]}`)), "every named fold is a pair of folds, with its name");
+  assert.equal(new Set(v.namedFolds.map((t) => t[0])).size, v.namedFolds.length, "each name once");
   assert.ok(v.shown.length > 0 && v.shown.length <= 300 && v.shown.every((p) => p.length === 2 && hex.test(p[0]) && hex.test(p[1])));
   assert.deepEqual(v.shown.map((p) => p[0]), [...new Set(v.shown.map((p) => p[0]))].sort(), "shown is sorted by word, each once");
   const admitted = new Set(v.admitted);

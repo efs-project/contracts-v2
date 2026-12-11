@@ -95,6 +95,15 @@ comment as written and say truthfully what kind of thing it is.
 
 ## 6. What this note does not decide
 
+- **Where a thread lives.** Today a tag's place must be a topic or a home (`FilesFinalValidator` code 9), so the
+  thread of a file is a path such as `talk/<the file's id as a hex word>`: one word record and one path record,
+  once per thread, about 0.45M gas on prague from the model's constants, paid by the first poster. This stays
+  (the integration owner, 2026-12-11). If cheaper threads come to matter, the route on record is a path Type
+  whose last element is the thing's id in place of a word: it saves the word record (about 0.24M), keeps
+  namespaces (`talk/` beside `reviews/`), and needs a new Type and a validator generation (about 6 agent hours
+  before a freeze). Letting the validator admit any created thing as a tag's place would save the whole 0.45M and
+  lose the namespace (one bag per file); it is not the recommended route. On the list for the founder's
+  walkthrough.
 - Replies and thread structure beyond "something tagged at a thread".
 - Moderation, and what a reader hides.
 - How a thread's reader lists short comments and Markdown comments together (it can: a tag's target says what it
