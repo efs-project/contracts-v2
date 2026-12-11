@@ -13,12 +13,22 @@ import {TopicRule} from "../../src/profiles/TopicRule.sol";
 import {TextRule} from "../../src/profiles/TextRule.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 
-/// The grammar library over calldata, so the tests (and the vectors suite) can call it directly.
+/// The word grammar over calldata, so the tests (and the vectors suite) can call it directly. Like the rule, it
+/// creates a context table in its constructor (its first creation) and names itself as the table's creator. It
+/// holds the word grammar and nothing else: with the text grammar beside it, it was larger than a contract may be
+/// (EIP-170), which `forge build --sizes` refuses for a test contract as for any other.
 contract TopicProbe {
-    function wordRefusal(bytes calldata w) external pure returns (uint256) {
-        return TopicProfile.wordRefusal(w);
+    constructor() {
+        TopicProfile.createContextTable();
     }
 
+    function wordRefusal(bytes calldata w) external view returns (uint256) {
+        return TopicProfile.wordRefusal(w, address(this));
+    }
+}
+
+/// The text grammar, the two refused tables and the name grammar over calldata.
+contract TopicTablesProbe {
     function textRefusal(bytes calldata x) external pure returns (uint256) {
         return TopicProfile.textRefusal(x);
     }
@@ -52,12 +62,14 @@ contract TopicRulesTest is Test {
     bytes32 internal constant TEXT_TYPE = keccak256("test/text");
 
     TopicProbe internal probe;
+    TopicTablesProbe internal tableProbe;
     TopicWordRule internal wordRule;
     TopicRule internal topicRule;
     TextRule internal textRule;
 
     function setUp() public {
         probe = new TopicProbe();
+        tableProbe = new TopicTablesProbe();
         wordRule = new TopicWordRule();
         topicRule = new TopicRule(WORD_TYPE);
         textRule = new TextRule();
@@ -68,7 +80,7 @@ contract TopicRulesTest is Test {
     }
 
     function _text(bytes memory x) internal view returns (uint256) {
-        return probe.textRefusal(x);
+        return tableProbe.textRefusal(x);
     }
 
     function _repeat(bytes memory unit, uint256 n) internal pure returns (bytes memory out) {
@@ -233,22 +245,28 @@ contract TopicRulesTest is Test {
     // ---- word: 7 refused code points; the table -----------------------------------------------------------------
 
     function test_word_refused_classes() public view {
-        uint256[12] memory refused = [
+        uint256[11] memory refused = [
             uint256(0x85),
             0x61c,
             0x200b,
-            0x200c,
-            0x200d,
             0x202e,
             0x2066,
             0xfe0f,
             0xfeff,
+            0xe0001,
             0xe0041,
             0xe0100,
             0x10ffff
         ];
         for (uint256 i; i < refused.length; ++i) {
             assertEq(_code(bytes.concat("a", _utf8(refused[i]))), 7);
+        }
+        // the joiners and the tag characters a flag holds (a tag digit, a small tag letter, the end tag) are
+        // judged by where they stand, never by the table: after a Latin letter each is out of context (15;
+        // `EmojiIds.t.sol` holds the contexts). A capital tag letter and the language tag stay the table's (above).
+        uint256[5] memory contextual = [uint256(0x200c), 0x200d, 0xe0031, 0xe0061, 0xe007f];
+        for (uint256 i; i < contextual.length; ++i) {
+            assertEq(_code(bytes.concat("a", _utf8(contextual[i]), "b")), 15);
         }
         // letters, marks, numbers and emoji of any script are admitted, and so is a code point Unicode 18.0 does
         // not assign (U+0378, U+E1000)
@@ -309,8 +327,10 @@ contract TopicRulesTest is Test {
     /// code). A test run does not enforce that limit, so an oversize rule passes every other test here and fails
     /// only at `forge build --sizes` in CI and at the first real deployment (measured: a 25,152-byte word rule
     /// passed 37 tests and a node refused its creation). The word rule carries the Unicode tables and is the
-    /// largest: 22,747 bytes when this was written, 1,829 to spare. (The Files rules are far smaller and are held
-    /// by `forge build --sizes` alone.)
+    /// largest: 22,747 bytes before it judged joiners and a flag's tag characters by context, and 24,279 with that
+    /// scan and a word table of 674 rows (297 to spare; it grows byte for byte with the word table; the pictograph
+    /// and joining tables are the code of a second contract because they do not fit: `EmojiIds.t.sol`). (The Files
+    /// rules are far smaller and are held by `forge build --sizes` alone.)
     function test_each_topics_rule_fits_one_contract() public {
         uint256 limit = 24_576;
         uint256 word = address(wordRule).code.length;
@@ -385,11 +405,11 @@ contract TopicRulesTest is Test {
     /// (code 7); a text refuses both ends of every row of the text table (22 in the C1 block, else 23). A step row
     /// of the word table (the top bit of its `lo`) refuses every second scalar of its span and admits the others.
     function test_table_shape_and_verdicts() public view {
-        _shape(probe.wordTable(), true);
-        _shape(probe.textTable(), false);
+        _shape(tableProbe.wordTable(), true);
+        _shape(tableProbe.textTable(), false);
         // the C1 block, U+FDD0..U+FDEF and the last two code points of each of the 17 planes (it was 42 rows while
         // a text refused bidi controls, format characters, U+2028, U+2029, U+FFFC and U+FFFD)
-        assertEq(probe.textTable().length, 19 * 6);
+        assertEq(tableProbe.textTable().length, 19 * 6);
     }
 
     function _shape(bytes memory t, bool word) internal view {
@@ -405,8 +425,8 @@ contract TopicRulesTest is Test {
                 assertGe(hi, lo + 2);
                 assertEq((hi - lo) % 2, 0);
                 for (uint256 s = lo; s < hi; s += 2) {
-                    assertTrue(probe.refusedInWord(s));
-                    assertFalse(probe.refusedInWord(s + 1), "between two of a step row");
+                    assertTrue(tableProbe.refusedInWord(s));
+                    assertFalse(tableProbe.refusedInWord(s + 1), "between two of a step row");
                 }
             }
             assertLe(lo, hi);
@@ -418,31 +438,35 @@ contract TopicRulesTest is Test {
             assertLe(hi, 0x10ffff);
             for (uint256 k; k < 2; ++k) {
                 uint256 s = k == 0 ? lo : hi;
-                assertTrue(word ? probe.refusedInWord(s) : probe.refusedInText(s));
+                assertTrue(word ? tableProbe.refusedInWord(s) : tableProbe.refusedInText(s));
                 if (s >= 0xd800 && s <= 0xdfff) continue;
                 if (word) assertEq(_code(_utf8(s)), 7);
                 else assertEq(_text(_utf8(s)), s <= 0x9f ? 22 : 23);
             }
             if (lo > 0x80) {
-                assertFalse(word ? probe.refusedInWord(lo - 1) : probe.refusedInText(lo - 1));
+                assertFalse(
+                    word ? tableProbe.refusedInWord(lo - 1) : tableProbe.refusedInText(lo - 1)
+                );
             }
             if (hi < 0x10ffff) {
-                assertFalse(word ? probe.refusedInWord(hi + 1) : probe.refusedInText(hi + 1));
+                assertFalse(
+                    word ? tableProbe.refusedInWord(hi + 1) : tableProbe.refusedInText(hi + 1)
+                );
             }
         }
     }
 
     /// Everything a text refuses, a word refuses: the text table lies inside the word table.
     function test_the_text_table_is_inside_the_word_table() public view {
-        bytes memory t = probe.textTable();
+        bytes memory t = tableProbe.textTable();
         for (uint256 i; i < t.length; i += 6) {
             uint256 lo = uint24(bytes3(abi.encodePacked(t[i], t[i + 1], t[i + 2])));
             uint256 hi = uint24(bytes3(abi.encodePacked(t[i + 3], t[i + 4], t[i + 5])));
             uint256 step = (hi - lo) / 64 + 1;
             for (uint256 s = lo; s <= hi; s += step) {
-                assertTrue(probe.refusedInWord(s));
+                assertTrue(tableProbe.refusedInWord(s));
             }
-            assertTrue(probe.refusedInWord(hi));
+            assertTrue(tableProbe.refusedInWord(hi));
         }
     }
 
@@ -457,8 +481,8 @@ contract TopicRulesTest is Test {
     }
 
     function _whitespaceWord(uint256 s) internal view {
-        assertTrue(probe.refusedInWord(s));
-        assertFalse(probe.refusedInText(s));
+        assertTrue(tableProbe.refusedInWord(s));
+        assertFalse(tableProbe.refusedInText(s));
         assertEq(_code(_utf8(s)), 7, "alone");
         assertEq(_code(bytes.concat("a", _utf8(s), "b")), 7, "inside");
         assertEq(_text(bytes.concat("a", _utf8(s), "b")), 0, "a text admits it");
@@ -481,11 +505,11 @@ contract TopicRulesTest is Test {
         for (uint256 s = 0x2001; s < 0x200a; ++s) {
             _whitespaceWord(s);
         }
-        assertFalse(probe.refusedInWord(0x1fff), "U+1FFF is not assigned: admitted");
+        assertFalse(tableProbe.refusedInWord(0x1fff), "U+1FFF is not assigned: admitted");
         // U+200B ZERO WIDTH SPACE was refused in a text until 2026-12-10 (an invisible character); RFC 9839 keeps
         // it, and no standard forbids storing it. A word still refuses it
-        assertFalse(probe.refusedInText(0x200b), "U+200B is admitted in a text");
-        assertTrue(probe.refusedInWord(0x200b), "U+200B is refused in a word");
+        assertFalse(tableProbe.refusedInText(0x200b), "U+200B is admitted in a text");
+        assertTrue(tableProbe.refusedInWord(0x200b), "U+200B is refused in a word");
     }
 
     function test_whitespace_u202f() public view {
@@ -505,9 +529,9 @@ contract TopicRulesTest is Test {
     /// now holds what RFC 9839 "Unicode Assignables" holds, and how a line break is shown is the reader's job. A
     /// word refuses all three (7).
     function test_whitespace_a_text_refuses_and_admits() public view {
-        assertTrue(probe.refusedInText(0x85));
-        assertFalse(probe.refusedInText(0x2028));
-        assertFalse(probe.refusedInText(0x2029));
+        assertTrue(tableProbe.refusedInText(0x85));
+        assertFalse(tableProbe.refusedInText(0x2028));
+        assertFalse(tableProbe.refusedInText(0x2029));
         assertEq(_code(bytes.concat("a", _utf8(0x85), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2028), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2029), "b")), 7);
@@ -588,7 +612,7 @@ contract TopicRulesTest is Test {
         uint24[8] memory nc =
             [uint24(0xfdd0), 0xfdef, 0xfffe, 0xffff, 0x1fffe, 0x1ffff, 0x10fffe, 0x10ffff];
         for (uint256 i; i < nc.length; ++i) {
-            assertTrue(probe.refusedInText(nc[i]));
+            assertTrue(tableProbe.refusedInText(nc[i]));
             assertEq(_text(_utf8(nc[i])), 23);
             assertEq(_text(bytes.concat("label ", _utf8(nc[i]))), 23);
         }
@@ -606,7 +630,7 @@ contract TopicRulesTest is Test {
         assertEq(_text(_utf8(0x10fffd)), 0, "U+10FFFD");
         // U+FFFC OBJECT REPLACEMENT CHARACTER and U+FFFD REPLACEMENT CHARACTER were refused with the noncharacters
         // until 2026-12-10. They are assigned characters, and no standard forbids storing them: admitted
-        assertFalse(probe.refusedInText(0xfffc) || probe.refusedInText(0xfffd));
+        assertFalse(tableProbe.refusedInText(0xfffc) || tableProbe.refusedInText(0xfffd));
         assertEq(_text(_utf8(0xfffc)), 0, "U+FFFC");
         assertEq(_text(_utf8(0xfffd)), 0, "U+FFFD");
         assertEq(_text(bytes.concat("label ", _utf8(0xfffd))), 0, "U+FFFD in a label");
@@ -670,10 +694,15 @@ contract TopicRulesTest is Test {
         for (uint256 i; i < once.length; ++i) {
             bytes memory c = _utf8(once[i]);
             string memory at = vm.toString(uint256(once[i]));
-            assertFalse(probe.refusedInText(once[i]), at);
+            assertFalse(tableProbe.refusedInText(once[i]), at);
             assertEq(_text(c), 0, string.concat("alone ", at));
             assertEq(_text(bytes.concat("a", c, "b")), 0, string.concat("inside ", at));
-            assertEq(_code(bytes.concat("a", c, "b")), 7, string.concat("a word refuses ", at));
+            // a word refuses each: a small tag letter by its context (15), the others by the word table (7)
+            assertEq(
+                _code(bytes.concat("a", c, "b")),
+                once[i] == 0xe0067 ? 15 : 7,
+                string.concat("a word refuses ", at)
+            );
         }
     }
 
@@ -682,8 +711,12 @@ contract TopicRulesTest is Test {
         uint256 s = uint256(raw) % 0x110000;
         vm.assume(s >= 0x80 && (s < 0xd800 || s > 0xdfff));
         bytes memory u = _utf8(s);
-        if (!probe.nameValid(bytes.concat("a", u, "a"))) {
-            assertEq(_code(bytes.concat("a", u, "a")), 7);
+        if (!tableProbe.nameValid(bytes.concat("a", u, "a"))) {
+            // a joiner or a tag character of a flag between letters is refused by its context, the rest by the
+            // word table
+            bool contextual = s == 0x200c || s == 0x200d || (s >= 0xe0030 && s <= 0xe0039)
+                || (s >= 0xe0061 && s <= 0xe007a) || s == 0xe007f;
+            assertEq(_code(bytes.concat("a", u, "a")), contextual ? 15 : 7);
         }
     }
 
@@ -743,7 +776,7 @@ contract TopicRulesTest is Test {
             new bytes32[](0),
             new RefHeader[](0)
         );
-        uint8[7] memory codes = [1, 2, 3, 4, 3, 6, 7];
+        uint8[7] memory codes = [1, 2, 3, 4, 3, 6, 15];
         // a leading `-` through the rule: 9 (8 is the rule's own refs refusal)
         vm.expectRevert(abi.encodeWithSelector(E_TOPIC_REFUSED.selector, uint8(9)));
         wordRule.accept(_ctx(WORD_TYPE), "-x", new bytes32[](0), new RefHeader[](0));

@@ -10,6 +10,9 @@ import {FilesRootRule} from "../../src/profiles/FilesRootRule.sol";
 import {FilesContentRule} from "../../src/profiles/FilesContentRule.sol";
 import {FilesSpanRule} from "../../src/profiles/FilesSpanRule.sol";
 import {TopicRule} from "../../src/profiles/TopicRule.sol";
+import {TopicContextTables} from "../../src/profiles/TopicContextTables.sol";
+import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
+import {AcceptContext, IAcceptor, RefHeader} from "../../src/interfaces/IAcceptor.sol";
 import {Factory} from "../harness/doubles/Factory.sol";
 import {FilesFixture} from "./FilesFixture.sol";
 
@@ -155,6 +158,33 @@ contract FilesTypesTest is FilesFixture {
         assertEq(validator.topicTypeId(), typeIds[T_TOPIC]);
         assertEq(validator.topicWordTypeId(), typeIds[T_TOPIC_WORD]);
         assertEq(TopicRule(instances[T_TOPIC]).wordTypeId(), typeIds[T_TOPIC_WORD]);
+    }
+
+    /// The fixture deploys every rule through the deterministic factory, as a NATIVE instance is deployed on a
+    /// chain. The word rule's constructor creates its context table: after that deployment the table stands at the
+    /// CREATE address of (the rule, nonce 1) with the table's code, and the rule judges a joined emoji with it.
+    function test_the_word_rule_the_fixture_deploys_has_its_context_table() public view {
+        address wordRule = instances[T_TOPIC_WORD];
+        assertEq(
+            wordRule,
+            Factory.predict(type(TopicWordRule).creationCode),
+            "CREATE2 through the factory"
+        );
+        address table = vm.computeCreateAddress(wordRule, 1);
+        bytes memory code =
+            abi.encodePacked(hex"00", TopicContextTables.PICTOGRAPH, TopicContextTables.JOINING);
+        assertEq(table.code, code, "the context table's code");
+        assertEq(table.codehash, 0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009);
+        assertEq(vm.getNonce(wordRule), 2, "the table is the rule's one creation");
+        AcceptContext memory c;
+        c.typeId = typeIds[T_TOPIC_WORD];
+        c.ledger = address(this); // the rule answers only the ledger its context names: here, this test
+        // woman, U+200D, laptop: admitted only with the pictograph table
+        assertEq(
+            TopicWordRule(wordRule)
+                .accept(c, hex"f09f91a9e2808df09f92bb", new bytes32[](0), new RefHeader[](0)),
+            IAcceptor.accept.selector
+        );
     }
 
     function test_every_profile_runtime_is_plain_and_sized() public {

@@ -11,7 +11,7 @@ import {E_TOPIC_REFUSED} from "../../src/profiles/TopicProfile.sol";
 import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
 import {TextRule} from "../../src/profiles/TextRule.sol";
 import {Genesis} from "../../script/Genesis.s.sol";
-import {TopicProbe} from "./TopicRules.t.sol";
+import {TopicProbe, TopicTablesProbe} from "./TopicRules.t.sol";
 
 /// @notice `test/vectors/topics.json` (`tools/topic-vectors.mjs`, computed in JS from the NatSpec) against the
 ///         contracts: every word and text verdict against `TopicProfile` and the two rules, the refused table byte for
@@ -20,6 +20,7 @@ import {TopicProbe} from "./TopicRules.t.sol";
 contract TopicVectorsTest is Test {
     string internal json;
     TopicProbe internal probe;
+    TopicTablesProbe internal tableProbe;
     TopicWordRule internal wordRule;
     TextRule internal textRule;
     EfsTopics.Types internal tt;
@@ -27,6 +28,7 @@ contract TopicVectorsTest is Test {
     function setUp() public {
         json = vm.readFile("test/vectors/topics.json");
         probe = new TopicProbe();
+        tableProbe = new TopicTablesProbe();
         wordRule = new TopicWordRule();
         textRule = new TextRule();
         tt.word = vm.parseJsonBytes32(json, '.typeIds["topic-word/1"]');
@@ -91,7 +93,7 @@ contract TopicVectorsTest is Test {
         for (uint256 i; i < texts.length; ++i) {
             bytes memory x = texts[i];
             uint256 code = codes[i];
-            assertEq(probe.textRefusal(x), code, vm.toString(i));
+            assertEq(tableProbe.textRefusal(x), code, vm.toString(i));
             if (code == 0) {
                 assertEq(this.textRuleCall(x), IAcceptor.accept.selector);
                 assertEq(records[k++], Keys.record(tt.text, x));
@@ -107,8 +109,8 @@ contract TopicVectorsTest is Test {
     function test_the_refused_tables_are_the_contracts() public view {
         bytes memory word = vm.parseJsonBytes(json, ".refused.word.packed");
         bytes memory text = vm.parseJsonBytes(json, ".refused.text.packed");
-        assertEq(word, probe.wordTable());
-        assertEq(text, probe.textTable());
+        assertEq(word, tableProbe.wordTable());
+        assertEq(text, tableProbe.textTable());
         assertEq(keccak256(word), vm.parseJsonBytes32(json, ".refused.word.keccak256"));
         assertEq(keccak256(text), vm.parseJsonBytes32(json, ".refused.text.keccak256"));
         assertEq(word.length, vm.parseJsonUint(json, ".refused.word.bytes"));

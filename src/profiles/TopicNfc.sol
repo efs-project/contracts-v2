@@ -267,6 +267,13 @@ library TopicNfc {
         return (e >> 40) & 0xff;
     }
 
+    /// The canonical combining class of the scalar `c` as `props` (`NfcTables.PROPS`, in memory) holds it: the class
+    /// of an admitted scalar Unicode 18.0 assigns, and 0 for a scalar with no row (an unassigned one among them).
+    /// The word grammar asks it whether the scalar before a joiner is a virama (class 9).
+    function ccc(bytes memory props, uint256 c) internal pure returns (uint256) {
+        return _ccc(_withProps(props, c));
+    }
+
     /// `c` with the three values of the `PROPS` row that covers it (bits 24..47), or `c` alone.
     function _withProps(bytes memory props, uint256 c) private pure returns (uint256) {
         (,, uint256 values) = _row(props, c);

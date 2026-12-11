@@ -10,6 +10,8 @@ import {AcceptContext, IAcceptor, RefHeader} from "../../src/interfaces/IAccepto
 import {Coverage} from "../../src/interfaces/Results.sol";
 import {E_REF, E_REJECTED} from "../../src/interfaces/Errors.sol";
 import {TopicTypes} from "../../src/profiles/TopicTypes.sol";
+import {TopicContextTables} from "../../src/profiles/TopicContextTables.sol";
+import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
 
 /// @notice The two topic Types on a real Realm (design §12.5; docs/TAG-DESIGN.md §1). Ids are computed offline, are
 ///         the same for every author, and one sequence of words has exactly one record; parents and word pages must
@@ -86,6 +88,46 @@ contract TopicsTest is FilesRecipesBase {
     {
         body = EfsTopics.pathBody(parent, page);
         (a,) = _publish(T_TOPIC, body);
+    }
+
+    // ---- the word rule's context table -----------------------------------------------------------------------
+
+    /// The word rule this Realm's registry admitted stands where the registry looks for a NATIVE instance
+    /// (CREATE2 through its factory, from the rule's creation code), so its constructor ran, and the context table
+    /// the constructor creates is at the CREATE address of (the rule, nonce 1) with the table's code. Through the
+    /// kernel, a word with a joined emoji registers and a word with a joiner out of its context is refused.
+    function test_the_registered_word_rule_has_its_context_table() public {
+        address wordRule = r.registry.typeInfo(tt.word).mandatory;
+        assertEq(wordRule, instances[T_TOPIC_WORD], "the registered rule instance");
+        assertEq(
+            wordRule,
+            r.registry.predictInstance(keccak256(type(TopicWordRule).creationCode)),
+            "at the registry's CREATE2 address"
+        );
+        address table = vm.computeCreateAddress(wordRule, 1);
+        assertEq(
+            table.codehash,
+            keccak256(
+                abi.encodePacked(hex"00", TopicContextTables.PICTOGRAPH, TopicContextTables.JOINING)
+            ),
+            "the context table's code"
+        );
+        assertEq(table.codehash, 0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009);
+        // man, U+200D, woman, U+200D, girl, U+200D, boy: one word, one page
+        bytes[] memory family = new bytes[](1);
+        family[0] = hex"f09f91a8e2808df09f91a9e2808df09f91a7e2808df09f91a6";
+        bytes32 id = _register(alice, family);
+        assertEq(id, EfsTopics.wordPageId(tt.word, family[0]));
+        assertTrue(_exists(id, tt.word));
+        // the same people with no joiner are another word
+        bytes[] memory people = new bytes[](1);
+        people[0] = hex"f09f91a8f09f91a9f09f91a7f09f91a6";
+        assertTrue(_register(alice, people) != id);
+        // a joiner between two letters: the rule refuses it (code 15), which the kernel reports as E_REJECTED
+        bytes[] memory bad = new bytes[](1);
+        bad[0] = hex"61e2808d62";
+        (Action[] memory a, bytes[] memory b,) = EfsTopics.registerPath(tt, bad);
+        _refuse(a, b, abi.encodeWithSelector(E_REJECTED.selector, uint8(0), tt.word));
     }
 
     // ---- ids ------------------------------------------------------------------------------------------------
