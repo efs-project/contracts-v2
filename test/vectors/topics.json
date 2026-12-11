@@ -35,14 +35,19 @@
       "12": "the parent is neither topic/1 nor topic-word/1",
       "13": "the second ref is not a topic-word/1 record (the kernel refuses it first: E_REF code 2)"
     },
-    "text": "1..255 bytes of strict UTF-8; no C0, DEL or C1 control; no scalar of `refused.text`; '/', '\\', U+0020, the no-break and typographic spaces, uppercase, punctuation, symbols, joiners and variation selectors admitted",
+    "text": "a text is 1 to 255 bytes of RFC 9839 Unicode Assignables, less the four line breaks (LF, CR, U+2028, U+2029). The bytes are strict UTF-8. RFC 9839 section 4.3 'Unicode Assignables' is every scalar but the legacy controls (C0 other than tab, LF and CR; DEL; C1) and the noncharacters. Everything else is admitted as written: tab, bidi controls, format and other invisible code points, U+FFFC, U+FFFD, private use, unassigned code points. The chain does not make a text safe to show: a client escapes it for the place it shows it in and isolates its direction",
+    "textLineBreaks": "LF U+000A and CR U+000D (code 22), U+2028 and U+2029 (code 23) are refused by the owner's ruling that a short text is one line (James, 2026-12-11: \"No line breaks in short texts seem good for this humanode demo. Line breaks and markdown and such in later dev is good when we have time to design it and the UI better.\"); line breaks come with the later, designed multi-line text Type",
     "textCodes": {
       "0": "admitted",
       "20": "empty or longer than 255 bytes",
       "21": "malformed UTF-8",
-      "22": "a control character (C0, DEL, C1)",
-      "23": "any other scalar of `refused.text`: a bidi control, a format or other invisible scalar, a line or paragraph separator, a noncharacter, U+FFFC, U+FFFD"
+      "22": "a control other than tab (U+0009): C0 (LF U+000A and CR U+000D among them), DEL, C1 (U+0080..U+009F)",
+      "23": "U+2028, U+2029 or a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF): the rest of `refused.text`"
     },
+    "textAsciiAdmittedControls": [
+      9
+    ],
+    "textAdmittedSince20261210": "tab; bidi controls; every format (Cf) and default-ignorable code point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, tag characters, the Arabic number signs); U+FFF9..U+FFFD",
     "textRuleCodes": {
       "24": "refs present (checked before the grammar)"
     },
@@ -51,7 +56,7 @@
     "sdk": "fold (NFKC_Casefold, tools/unicode/out/fold.json) and refuse before building a plan; the chain never normalizes, and refuses every scalar the fold would change"
   },
   "refused": {
-    "note": "generated from the Unicode Character Database by tools/unicode-tables.mjs; fixed at the first lasting deployment of topic-word/1 and text/1. Sorted, disjoint, inclusive ranges of scalars from U+0080, packed as six bytes lo (3) | hi (3). `word`: rules 1 to 6 of tools/unicode/README.md: every scalar the fold (NFKC_Casefold) changes, every control, format, invisible, private-use, surrogate and noncharacter code point, and every assigned code point that is not a letter, a mark, a number or an emoji (93 listed code points apart); a code point Unicode does not assign is admitted (ruled 2026-12-10). `text`: the controls, bidi controls, format and invisible code points, line and paragraph separators, noncharacters, U+FFFC and U+FFFD",
+    "note": "generated from the Unicode Character Database by tools/unicode-tables.mjs; fixed at the first lasting deployment of topic-word/1 and text/1. Sorted, disjoint, inclusive ranges of scalars from U+0080, packed as six bytes lo (3) | hi (3). `word`: rules 1 to 6 of tools/unicode/README.md: every scalar the fold (NFKC_Casefold) changes, every control, format, invisible, private-use, surrogate and noncharacter code point, and every assigned code point that is not a letter, a mark, a number or an emoji (93 listed code points apart); a code point Unicode does not assign is admitted (ruled 2026-12-10). `text`: the C1 controls and the noncharacters, which is what RFC 9839 'Unicode Assignables' leaves out from U+0080, and the two line breaks U+2028 and U+2029 (a short text is one line); a files-name/3 name refuses the same scalars there",
     "unicode": "18.0.0",
     "source": "tools/unicode/out/tables.json (the chain copy is src/profiles/TopicTables.sol)",
     "word": {
@@ -63,18 +68,18 @@
       "packed": "0x0000800000a80000aa0000ad0000af0000b60000b80000df0000f70000f780010000013000013200013400013600013680013900013d00013f00014180014300014700014900014a80014c00017600017800017980017b00017f00018100018200018400018400018600018700018900018b00018e00019100019300019400019600019800019c00019d00019f0001a08001a20001a40001a60001a70001a90001a90001ac0001ac0001ae0001af0001b10001b30001b50001b50001b70001b80001bc0001bc0001c40001cd8001cf0001db8001de0001ee0001f10001f40001f60001f88001fa00023200023a00023b00023d00023e00024100024100024300024680024800024e0002b00002b80002c20002c50002d20002eb0002ed0002ed0002ef0002ff00033700033800034000034100034300034500034f00034f80037000037200037400037600037a00037a00037e00037f00038400038a00038c00038c00038e00038f0003910003a10003a30003ab0003c20003c20003cf0003d68003d80003ee0003f00003f20003f40003f70003f90003fa0003fd00042f80046000048280048a0004be0004c00004c18004c30004cd8004d000052e00053100055600055800055800055a00055f00058700058700058900058f8005be0005c00005c30005c30005c60005c600060000060f00061b00061f00064000064000066a00066d0006750006780006d40006d40006dd0006de0006e90006e90006fd0006fe00070f00070f0007f60007fa0007fe0007ff00083000083e00085e00085e0008880008880008900008910008e20008e200095800095f0009640009650009700009700009dc0009dd0009df0009df8009fb0009fd000a33000a33000a36000a36000a59000a5b000a5e000a5e000a76000a76000af1000af1000b5c000b5d000b70000b70000bf3000bfa000c77000c77000c7f000c7f000c84000c84000d4f000d4f000d79000d79000df4000df4000e33000e33000e3f000e3f000e4f000e4f000e5a000e5b000eb3000eb3000edc000edd000f01000f0a000f0c000f17000f1a000f1f800f34000f38000f3a000f3d000f43000f43000f4d000f4d000f52000f52000f57000f57000f5c000f5c000f69000f69000f73000f73000f75000f79000f81000f81000f85000f85000f93000f93000f9d000f9d000fa2000fa2000fa7000fa7000fac000fac000fb9000fb9000fbe000fc5000fc7000fcc000fce000fda00104a00104e0010a00010c50010c70010c70010cd0010cd0010fb0010fc00115f0011600013600013680013f80013fd00140000140000166d00166e00168000168000169b00169c0016eb0016ed0017350017360017b40017b50017d40017d60017d80017db00180000180f0019400019400019440019450019de0019ff001a1e001a1f001aa0001aa6001aa8001aad001b4e001b4f001b5a001b6a001b74001b7f001bfc001bff001c3b001c3f001c7e001c89001c90001cba001cbd001cc7001cd3001cd3001d2c001d2e001d30001d3a001d3c001d4d001d4f001d6a001d78001d78001d9b001dbf801e00001e94001e9a001e9b801e9e001efe001f08001f0f001f18001f1d001f28001f2f001f38001f3f001f48001f4d801f59001f5f001f68001f6f801f71001f7d001f80001faf001fb2001fb4001fb7001fc4001fc7001fcf001fd3001fd3001fd8001fdb001fdd001fdf001fe3001fe3001fe8001fef001ff2001ff4001ff7001ffe00200000202600202800207100207400208e0020900020c40020d20020d30020e50020e60020eb0020eb00210000214d00214f00217f00218300218300218900218b00219000219400219a0021a80021ab0022c40022c600231900231c0023270023290023ce0023d00023e80023f40023f70023fb00242900244000244a0024600024ea0025000025a90025ac0025b50025b70025bf0025c10025ff00260500260d00260f00261000261200261300261600261700261900261c00261e00261f00262100262100262400262500262700262900262b00262d00263000263700263b00263f00264100264100264300264700265400265e00266100266200266400266400266700266700266900267a00267c00267d00268000269180269800269a00269d00269f0026a20026a60026a80026a90026ac0026af0026b20026bc0026bf0026c30026c60026c70026c90026cd8026d00026d20026d50026e80026eb0026ef0026f60026f60026fb0026fc0026fe00270100270300270400270600270700270e00270e00271000271180271300271500271700271c00271e00272000272200272700272900273200273500274300274500274600274800274b00274d00274d00274f0027520027560027560027580027620027650027750027940027940027980027a00027a20027af0027b10027be0027c0002b04002b08002b1a002b1d002b4f002b51002b54002b56002b73002b76002c2f002c60002c60002c62002c64802c67002c6b002c6d002c70002c72002c72002c75002c75002c7c002c80802c82002ce2002ce5002ceb002ced002ced002cf2002cf2002cf9002cfc002cfe002cff002d6f002d70002e00002e2e002e30002e5d002e60002e63002e80002e99002e9b002ef3002f00002fd5002ff000300400300800302000303000303b00303d00303f00309b00309c00309f0030a00030ff0030ff00313100318e00319000319f0031c00031e50031ef0031ef00320000321e0032200032470032500033ff004dc0004dff00a4fe00a4ff00a60d00a60f80a64000a66c00a67300a67380a67e00a69a00a69c00a69d00a6f200a6f700a70000a71600a72000a72280a72400a72e80a73200a77080a77900a77b00a77d00a77e80a78000a78600a78900a78b00a78d00a78d80a79000a79280a79600a7a800a7aa00a7ae00a7b000a7b480a7b600a7c200a7c400a7c700a7c900a7c900a7cb00a7cc80a7ce00a7da00a7dc00a7dd00a7e200a7e200a7f100a7f500a7f800a7f900a82800a82b00a83600a83900a87400a87700a8ce00a8cf00a8f800a8fa00a8fc00a8fc00a92e00a92f00a95f00a95f00a9c100a9cd00a9de00a9df00aa5c00aa5f00aa7700aa7900aade00aadf00aaf000aaf100ab5b00ab5f00ab6900ab6d00ab7000abbf00abeb00abeb00d80000fa0d80fa1000fa1200fa1500fa1e80fa2000fa2200fa2500fa2600fa2a00fa6d00fa7000fad900fb0000fb0600fb1300fb1700fb1d00fb1d00fb1f00fb3600fb3800fb3c00fb3e00fb3e00fb4000fb4100fb4300fb4400fb4600fe1900fe3000fe5200fe5400fe6600fe6800fe6b00fe7000fe7200fe7400fe7400fe7600fefc00feff00feff00ff0100ffbe00ffc200ffc700ffca00ffcf00ffd200ffd700ffda00ffdc00ffe000ffe600ffe800ffee00fff000ffff01010001010201013701013f01017901018901018c01018e01019001019c0101a00101a00101d00101fc01039f01039f0103d00103d00104000104270104b00104d301056f01057a01057c01058a01058c0105920105940105950107810107850107870107b00107b20107bf01085701085701087701087801091f01091f01093f01093f010a50010a58010a7f010a7f010ac8010ac8010af0010af6010b39010b3f010b99010b9c010c80010cb2010d50010d65010d6e010d6e010d8e010d8f010ead010ead010ec9010eca010ed0010ed8010f55010f59010f86010f8901104701104d0110bb0110c10110cd0110cd0111400111430111740111750111c50111c80111cd0111cd0111db0111db0111dd0111df01123801123d0112a90112a90113d40113d50113d70113d801144b01144f01145a01145b01145d01145d0114c60114c60115c10115d701164101164301166001166c0116b90116b901173c01173f01183b01183b0118a00118bf0119440119460119e20119e2011a3f011a46011a9a011a9c011a9e011aa2011b00011b09011be1011be1011c41011c45011c70011c71011ef7011ef8011f43011f4f011fd5011ff1011fff011fff012470012474012ff1012ff201343001343f016a6e016a6f016af5016af5016b37016b3f016b44016b45016d6d016d6f016e40016e5f016e97016e9a016ea0016eb8016fe2016fe201b12301b12601bc9c01bc9c01bc9f01bca301cc0001ccfc01cd0001ceb301ceba01ced001ced201ced401cedd01cefd01cf5001cfc301d00001d0f501d10001d12601d12901d16401d16a01d16c01d17301d17a01d18301d18401d18c01d1a901d1ae01d24101d24501d24501d25301d25a01d25d01d25e01d26001d27f01d30001d35601d40001d45401d45601d49c01d49e01d49f01d4a201d4a201d4a501d4a601d4a901d4ac01d4ae01d4b901d4bb01d4bb01d4bd01d4c301d4c501d50501d50701d50a01d50d01d51401d51601d51c01d51e01d53901d53b01d53e01d54001d54401d54601d54601d54a01d55001d55201d6a601d6a801d7cb01d7ce01d9ff01da3701da3a01da6d01da7401da7601da8301da8501da8b01db0001db1c01df4001df4081df4801df4a01df4d01df4d01df5101df5181df6801df6e81df7201df7e01df9501df9501dfcd01dfff01e03001e06d01e14f01e14f01e2ff01e2ff01e5ff01e5ff01e90001e92101e95e01e95f01ecac01ecac01ecb001ecb001ed2e01ed2e01ee0001ee0301ee0501ee1f01ee2101ee2201ee2401ee2401ee2701ee2701ee2901ee3201ee3401ee3781ee3901ee3b01ee4201ee4281ee4701ee4b01ee4d01ee4f01ee5101ee5201ee5401ee5481ee5701ee5f01ee6101ee6201ee6401ee6401ee6701ee6a01ee6c01ee7201ee7401ee7701ee7901ee7c01ee7e01ee7e01ee8001ee8901ee8b01ee9b01eea101eea301eea501eea901eeab01eebb01eef001eef101f00001f00301f00501f02b01f03001f09301f0a001f0ae01f0b101f0bf01f0c101f0ce01f0d101f0f501f10001f10a01f10d01f16f01f17201f17d01f18001f18d01f18f01f19001f19b01f1ae01f20001f20201f21001f23b01f24001f24801f25001f25101f26001f26501f32201f32301f39401f39501f39801f39801f39c01f39d01f3f101f3f201f3f601f3f601f4fe01f4fe01f53e01f54801f54f01f54f01f56801f56e01f57101f57201f57b01f58601f58801f58901f58e01f58f01f59101f59401f59701f5a301f5a601f5a701f5a901f5b001f5b301f5bb01f5bd01f5c101f5c501f5d001f5d401f5db01f5df01f5e001f5e201f5e201f5e401f5e701f5e901f5ee01f5f001f5f201f5f401f5f901f65001f67f01f6c601f6ca01f6d301f6d401f6e601f6e801f6ea01f6ea01f6f101f6f201f70001f7db01f7f101f80b01f81001f84701f85001f85901f86001f88701f89001f8ad01f8b001f8bb01f8c001f8c101f8d001f8d801f90001f90b01f93b01f93b01f94601f94601fa0001fa5701fa6001fa6d01fb0001fb9201fb9401fbfa01fffe01ffff02f80002fa1d02fffe02ffff03fffe03ffff04fffe04ffff05fffe05ffff06fffe06ffff07fffe07ffff08fffe08ffff09fffe09ffff0afffe0affff0bfffe0bffff0cfffe0cffff0dfffe0e0fff0efffe10ffff"
     },
     "text": {
-      "count": 42,
-      "bytes": 252,
-      "probes": 6,
-      "keccak256": "0x1abc31d900266f025aeaa2cfb2af9e065e75ac8d9caa00a8810607f925eedc1c",
-      "packed": "0x00008000009f0000ad0000ad00060000060500061c00061c0006dd0006dd00070f00070f0008900008910008e20008e200115f0011600017b40017b500180e00180e00200b00200b00200e00200f00202800202e00206000206f00316400316400fdd000fdef00feff00feff00ffa000ffa000fff000ffff0110bd0110bd0110cd0110cd01343001343f01bca001bca301d17301d17a01fffe01ffff02fffe02ffff03fffe03ffff04fffe04ffff05fffe05ffff06fffe06ffff07fffe07ffff08fffe08ffff09fffe09ffff0afffe0affff0bfffe0bffff0cfffe0cffff0dfffe0e00ff0e01f00e0fff0efffe0effff0ffffe0fffff10fffe10ffff"
+      "count": 20,
+      "bytes": 120,
+      "probes": 5,
+      "keccak256": "0x7c5323e4905147b2caaf2e5f4e23fe817203b9e6b3591eab6395b37c20ece1ec",
+      "packed": "0x00008000009f00202800202900fdd000fdef00fffe00ffff01fffe01ffff02fffe02ffff03fffe03ffff04fffe04ffff05fffe05ffff06fffe06ffff07fffe07ffff08fffe08ffff09fffe09ffff0afffe0affff0bfffe0bffff0cfffe0cffff0dfffe0dffff0efffe0effff0ffffe0fffff10fffe10ffff"
     }
   },
   "declarationKey": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "typeIds": {
     "topic-word/1": "0x84e346d8637ca52be8dc432a1801176ff76acba99a22fce088bdca968601279d",
     "topic/1": "0xf16432a5556a8679581e2bfcbbbb5aec0a0b9ac6f108436fd8d8416a340849e8",
-    "text/1": "0xba0b595d66f164445a9348a897be559901ec41e4e0c107e6090684e1c6c8da37"
+    "text/1": "0x87c98c0267eb6f0831e70015c7989f8ced400caa4eb7bc510fff231907a6fc78"
   },
   "ids": {
     "record": "Keys.record(typeId, body) = keccak256(abi.encode(keccak256(\"efs/record/1\"), typeId, keccak256(body)))",
@@ -15728,8 +15733,8 @@
       "length": 5,
       "code": 0,
       "text": "AC/DC",
-      "note": "'/', uppercase and spaces are admitted",
-      "recordId": "0xa9e6df589c81aad2412a73308fd1d820c538a5e9665a6f89ef9d682eccf35e6f"
+      "note": "admitted: '/', uppercase and spaces",
+      "recordId": "0x4e622949c9d787606f461880d8019b3b7a42cf80049fcc72c2de1f54a867fe9b"
     },
     {
       "label": "a sentence",
@@ -15737,7 +15742,7 @@
       "length": 20,
       "code": 0,
       "text": "The quick brown fox.",
-      "recordId": "0x6731c56be75bafea5569edad98d7e2a8608142eba24352d9b909b282a740fcd1"
+      "recordId": "0x3ed40241a1e2df68d5861d3d97030a2b68d0439a3e02e3f3e1a2dad2dac5a15a"
     },
     {
       "label": "one space",
@@ -15745,14 +15750,14 @@
       "length": 1,
       "code": 0,
       "text": " ",
-      "recordId": "0x2f1b65c3bd20bc7c4486e887cb36e3a2fc472840ecf6fe2d5d8bb3269387b257"
+      "recordId": "0xc8a2eb97f46fd928cb90215af175afe28a02b02611a2684172d00f5e9c59a04d"
     },
     {
       "label": "255 bytes",
       "hex": "0x787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
       "length": 255,
       "code": 0,
-      "recordId": "0xb2a88fecd265dae4a767418575e7b1378ed1c19ee8e6fd94d8d25d176c86f4ab"
+      "recordId": "0x7f59bd781e187a7761481e98ce8332af26048c63a588af5c05beebb28c3bcccb"
     },
     {
       "label": "CJK",
@@ -15760,23 +15765,23 @@
       "length": 6,
       "code": 0,
       "text": "東京",
-      "recordId": "0xdf142b4d61329ff957a0ec4dd1c3c5d63285c01f42835e68ddd4c9521e0a2eff"
+      "recordId": "0x41ecb56e5246a086b01770bcb31b55cc54e1aab9046c40dc210356a13dbaae2c"
     },
     {
       "label": "an emoji ZWJ sequence",
       "hex": "0xf09f91a8e2808df09f91a9",
       "length": 11,
       "code": 0,
-      "note": "joiners are admitted in a text",
-      "recordId": "0x9b4d82d6beeb73d0a414172d7e3f76fb70f9be866e609f1c3362ff143ca44997"
+      "note": "admitted: joiners",
+      "recordId": "0xf777f929f8d32f36b163bbd489a6d3b9ba104066861e0305061eac0b4cdf6b28"
     },
     {
       "label": "a variation selector",
       "hex": "0xe29da4efb88f",
       "length": 6,
       "code": 0,
-      "note": "variation selectors are admitted in a text",
-      "recordId": "0xa5fc8403d0af120eeba7d26396955b94bbc45b2351efbfefa64fcd0b9c4a44e7"
+      "note": "admitted: variation selectors",
+      "recordId": "0x43694cfcd30bb27fa2e992c5adb79beef5a4d0a0f8af55786272cdbe134a79e4"
     },
     {
       "label": "a backslash",
@@ -15784,8 +15789,8 @@
       "length": 4,
       "code": 0,
       "text": "C:\\x",
-      "note": "admitted in a text",
-      "recordId": "0xd4ba3d2a503201c7ed97a98e7437bf00b5629d9e7f70b7c129eb0ebc90b35476"
+      "note": "admitted",
+      "recordId": "0xc79396ce825197d689cc49061b0bd5502efca597dd5805c4c05462097acce6d6"
     },
     {
       "label": "empty",
@@ -15828,12 +15833,84 @@
       "length": 3,
       "code": 22,
       "text": "a\nb",
+      "note": "code 22: LF is a line break, and a short text is one line (the owner's ruling)"
+    },
+    {
+      "label": "CR LF",
+      "hex": "0x610d0a62",
+      "length": 4,
+      "code": 22,
+      "text": "a\r\nb",
       "note": "code 22"
+    },
+    {
+      "label": "a carriage return",
+      "hex": "0x610d62",
+      "length": 3,
+      "code": 22,
+      "text": "a\rb",
+      "note": "code 22: CR is a line break"
+    },
+    {
+      "label": "a tab",
+      "hex": "0x610962",
+      "length": 3,
+      "code": 0,
+      "text": "a\tb",
+      "note": "admitted: the only control a text holds; it is not a line break and RFC 9839 keeps it",
+      "recordId": "0xe3aa2ad10124294b76d83dc73864711563635d96d232dcb289bf7fcbce6e0768"
+    },
+    {
+      "label": "a tab alone",
+      "hex": "0x09",
+      "length": 1,
+      "code": 0,
+      "text": "\t",
+      "note": "admitted",
+      "recordId": "0x712ee42eabcf8dfdf887314c96094fabc4847bb80cda125de6e3a81e29e051c1"
+    },
+    {
+      "label": "tabs first and last",
+      "hex": "0x096109",
+      "length": 3,
+      "code": 0,
+      "text": "\ta\t",
+      "note": "admitted",
+      "recordId": "0xf81164e5b9799ac36a068f09f7d1d4ba38e95f164a0f60e70d58da7f063e8316"
+    },
+    {
+      "label": "a tab, then LF",
+      "hex": "0x090a",
+      "length": 2,
+      "code": 22,
+      "text": "\t\n",
+      "note": "code 22: the tab is admitted, LF is not"
     },
     {
       "label": "NUL",
       "hex": "0x00",
       "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "VERTICAL TAB (U+000B)",
+      "hex": "0x610b62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22: a C0 control other than tab"
+    },
+    {
+      "label": "FORM FEED (U+000C)",
+      "hex": "0x610c62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ESCAPE (U+001B)",
+      "hex": "0x611b62",
+      "length": 3,
       "code": 22,
       "note": "code 22"
     },
@@ -15852,89 +15929,209 @@
       "note": "code 22"
     },
     {
-      "label": "RIGHT-TO-LEFT OVERRIDE",
-      "hex": "0x61e280ae62",
-      "length": 5,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "ARABIC LETTER MARK",
-      "hex": "0xd89c",
-      "length": 2,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "ZERO WIDTH SPACE",
-      "hex": "0xe2808b",
-      "length": 3,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "SOFT HYPHEN",
-      "hex": "0xc2ad",
-      "length": 2,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "BOM",
-      "hex": "0xefbbbf",
-      "length": 3,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "a tag character",
-      "hex": "0xf3a08181",
+      "label": "NEXT LINE (U+0085)",
+      "hex": "0x61c28562",
       "length": 4,
-      "code": 23,
-      "note": "code 23"
+      "code": 22,
+      "note": "code 22: a C1 control, a line break or not"
     },
     {
       "label": "a control before a malformed byte",
+      "hex": "0x0bc0",
+      "length": 2,
+      "code": 22,
+      "note": "code 22: the scan stops at the first refusal"
+    },
+    {
+      "label": "a tab before a malformed byte",
+      "hex": "0x09c0",
+      "length": 2,
+      "code": 21,
+      "note": "code 21: the tab is admitted, the next byte is malformed"
+    },
+    {
+      "label": "LF before a malformed byte",
       "hex": "0x0ac0",
       "length": 2,
       "code": 22,
       "note": "code 22: the scan stops at the first refusal"
     },
     {
-      "label": "a tab",
-      "hex": "0x610962",
-      "length": 3,
-      "code": 22,
-      "text": "a\tb",
-      "note": "code 22: U+0009-000D are C0 controls"
-    },
-    {
-      "label": "NEXT LINE (U+0085)",
-      "hex": "0x61c28562",
+      "label": "a noncharacter before a control",
+      "hex": "0xefbfbe00",
       "length": 4,
-      "code": 22,
-      "note": "code 22: a C1 control, whitespace or not"
+      "code": 23,
+      "note": "code 23: the scan stops at the first refusal"
     },
     {
       "label": "LINE SEPARATOR",
       "hex": "0x61e280a862",
       "length": 5,
       "code": 23,
-      "note": "code 23: a label is one line"
+      "note": "code 23: a line break, and a short text is one line"
     },
     {
       "label": "PARAGRAPH SEPARATOR",
       "hex": "0x61e280a962",
       "length": 5,
       "code": 23,
+      "note": "code 23: a line break"
+    },
+    {
+      "label": "LINE SEPARATOR alone",
+      "hex": "0xe280a8",
+      "length": 3,
+      "code": 23,
       "note": "code 23"
+    },
+    {
+      "label": "PARAGRAPH SEPARATOR last",
+      "hex": "0x61e280a9",
+      "length": 4,
+      "code": 23,
+      "note": "code 23"
+    },
+    {
+      "label": "LINE SEPARATOR before a control",
+      "hex": "0xe280a800",
+      "length": 4,
+      "code": 23,
+      "note": "code 23: the scan stops at the first refusal"
+    },
+    {
+      "label": "RIGHT-TO-LEFT OVERRIDE",
+      "hex": "0x61e280ae62",
+      "length": 5,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10): a bidi control",
+      "recordId": "0x118a7887efb984007a0bac34952a050544be05a1eb0d88656d7be35f426da16e"
+    },
+    {
+      "label": "ARABIC LETTER MARK",
+      "hex": "0xd89c",
+      "length": 2,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x8a6d18591326c9305b0149b92f48f2397e3c98440a18960c7bbbd80f53abc0c3"
+    },
+    {
+      "label": "LEFT-TO-RIGHT MARK",
+      "hex": "0x61e2808e",
+      "length": 4,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x7b7b398a608544b567b2dd5e004979de88f37cf39edd2b637ff350b9e18cae16"
+    },
+    {
+      "label": "a bidi isolate pair",
+      "hex": "0xe281a661e281a9",
+      "length": 7,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0xb96bd99cadb5682af4e11064443b753813e060e6fb2c5a6885f00e26578a4b1a"
+    },
+    {
+      "label": "ZERO WIDTH SPACE",
+      "hex": "0xe2808b",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x721c0d3a3109ff1abd56954e229400159c58102da9b2f2996944fb0a1d84d050"
+    },
+    {
+      "label": "SOFT HYPHEN",
+      "hex": "0xc2ad",
+      "length": 2,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0xddd94839ee377c3c7f5db3a450d14bb77d0b9ae17603fdf77d7315579f526969"
+    },
+    {
+      "label": "WORD JOINER",
+      "hex": "0x61e281a062",
+      "length": 5,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x5a759cc7107d698142813076c543aadff7cfa462c92dec2f8ad2ecc5a3d49dea"
+    },
+    {
+      "label": "BOM",
+      "hex": "0xefbbbf",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x70b9fa3fdf1f97600fdd1519df84ed0227bddac573a316861b661af482fa2498"
+    },
+    {
+      "label": "a tag character",
+      "hex": "0xf3a08181",
+      "length": 4,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x634ef8eae6929c1356e4beecbdc9b81c55deebb27aa16c46008b87135f472801"
+    },
+    {
+      "label": "the flag of Scotland",
+      "hex": "0xf09f8fb4f3a081a7f3a081a2f3a081b3f3a081a3f3a081b4f3a081bf",
+      "length": 28,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10): an emoji spelled with tag characters",
+      "recordId": "0xf9b136d5bf2079541da19abfbec0d4380c35a0378f2f4b99126a30da2042f696"
+    },
+    {
+      "label": "a family with skin tones",
+      "hex": "0xf09f91a8f09f8fbbe2808df09f91a9f09f8fbde2808df09f91a7f09f8fbf",
+      "length": 30,
+      "code": 0,
+      "note": "admitted",
+      "recordId": "0xcff7c73dd32103d3ef67d43b4ab9d2cac3d264d8452d43620b3514c9cbe999a8"
+    },
+    {
+      "label": "a Hangul filler",
+      "hex": "0x61e385a462",
+      "length": 5,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x991cec836a24b512681133b220b73f0f7f5acb68ed318f32ae43b9322e77a63a"
+    },
+    {
+      "label": "an Arabic number sign",
+      "hex": "0xd88031",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x01d59f670a56fd0633fe15ade114eab0ad7b654b9bef35dfe6d7c8c4d1c3b3c9"
+    },
+    {
+      "label": "U+FFFB, an interlinear annotation character",
+      "hex": "0xefbfbb",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x889117b14609d2c4309f7eb032c2780d64eccb066e34d9ce8a4195e2eb9d6484"
+    },
+    {
+      "label": "OBJECT REPLACEMENT CHARACTER",
+      "hex": "0xefbfbc",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0xf36f766995893fce027d4dc8457a8d37a3c907ec10e90f9078d3a385bedd1941"
+    },
+    {
+      "label": "the replacement character",
+      "hex": "0xefbfbd",
+      "length": 3,
+      "code": 0,
+      "note": "admitted (refused until 2026-12-10)",
+      "recordId": "0x0f5433451c88ffc89414c88c1a829a84e32706ede8c3de9434c111be4e5bf3bb"
     },
     {
       "label": "a noncharacter",
       "hex": "0xefb790",
       "length": 3,
       "code": 23,
-      "note": "code 23: noncharacters never belong in display text"
+      "note": "code 23: Unicode guarantees a noncharacter will never be a character"
     },
     {
       "label": "the last of U+FDD0-FDEF",
@@ -15944,15 +16141,8 @@
       "note": "code 23"
     },
     {
-      "label": "OBJECT REPLACEMENT CHARACTER",
-      "hex": "0xefbfbc",
-      "length": 3,
-      "code": 23,
-      "note": "code 23"
-    },
-    {
-      "label": "the replacement character",
-      "hex": "0xefbfbd",
+      "label": "U+FFFE",
+      "hex": "0xefbfbe",
       "length": 3,
       "code": 23,
       "note": "code 23"
@@ -15984,22 +16174,23 @@
       "length": 3,
       "code": 0,
       "note": "admitted",
-      "recordId": "0xcca6566202bcf47acb3d4bd305044608b266b708a1fec9ad7a99774c900086e5"
-    },
-    {
-      "label": "U+FFFB, before the object character",
-      "hex": "0xefbfbb",
-      "length": 3,
-      "code": 23,
-      "note": "code 23: an interlinear annotation character (invisible)"
+      "recordId": "0xf7b4a5d0f1548f07ef7b74984572cb68e970f32e32b32fb9da8bd659cc454381"
     },
     {
       "label": "U+10FFFD",
       "hex": "0xf48fbfbd",
       "length": 4,
       "code": 0,
-      "note": "admitted: private use is a word's business, not a text's",
-      "recordId": "0x4bc1f03b703326758eb0ff2338c83a6873c75a01f7b313189b1cd8fea213441f"
+      "note": "admitted: private use",
+      "recordId": "0xb9e4624ba7514d21c1a76ef3af166e41ce8b940eea7f597f128649b54a319de1"
+    },
+    {
+      "label": "a code point Unicode 18.0 does not assign",
+      "hex": "0x61cdb8",
+      "length": 3,
+      "code": 0,
+      "note": "admitted",
+      "recordId": "0x1ca84edd46f6687b0d98211b58d0ed3e5103c96c30d137ab5e1f716d6f2b7d56"
     },
     {
       "label": "a capital, a symbol and an emoji",
@@ -16007,7 +16198,7 @@
       "length": 13,
       "code": 0,
       "note": "admitted: a text keeps what a word refuses",
-      "recordId": "0x24f5650d04532dddd7caf4a662b387e5a410e9ce8db3136d8e23fa69efe3b663"
+      "recordId": "0xf72ff562def5974b10ed54951854ad378d94a7666be522442c11be4af06e7114"
     },
     {
       "label": "a joiner inside an emoji sequence",
@@ -16015,1013 +16206,1055 @@
       "length": 11,
       "code": 0,
       "note": "admitted",
-      "recordId": "0x9b4d82d6beeb73d0a414172d7e3f76fb70f9be866e609f1c3362ff143ca44997"
+      "recordId": "0xf777f929f8d32f36b163bbd489a6d3b9ba104066861e0305061eac0b4cdf6b28"
+    },
+    {
+      "label": "ASCII control 0x00 alone",
+      "hex": "0x00",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x00 inside",
+      "hex": "0x610062",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x01 alone",
+      "hex": "0x01",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x01 inside",
+      "hex": "0x610162",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x02 alone",
+      "hex": "0x02",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x02 inside",
+      "hex": "0x610262",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x03 alone",
+      "hex": "0x03",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x03 inside",
+      "hex": "0x610362",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x04 alone",
+      "hex": "0x04",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x04 inside",
+      "hex": "0x610462",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x05 alone",
+      "hex": "0x05",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x05 inside",
+      "hex": "0x610562",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x06 alone",
+      "hex": "0x06",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x06 inside",
+      "hex": "0x610662",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x07 alone",
+      "hex": "0x07",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x07 inside",
+      "hex": "0x610762",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x08 alone",
+      "hex": "0x08",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x08 inside",
+      "hex": "0x610862",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x09 alone",
+      "hex": "0x09",
+      "length": 1,
+      "code": 0,
+      "note": "admitted",
+      "recordId": "0x712ee42eabcf8dfdf887314c96094fabc4847bb80cda125de6e3a81e29e051c1"
+    },
+    {
+      "label": "ASCII control 0x09 inside",
+      "hex": "0x610962",
+      "length": 3,
+      "code": 0,
+      "note": "admitted",
+      "recordId": "0xe3aa2ad10124294b76d83dc73864711563635d96d232dcb289bf7fcbce6e0768"
+    },
+    {
+      "label": "ASCII control 0x0a alone",
+      "hex": "0x0a",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0a inside",
+      "hex": "0x610a62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0b alone",
+      "hex": "0x0b",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0b inside",
+      "hex": "0x610b62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0c alone",
+      "hex": "0x0c",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0c inside",
+      "hex": "0x610c62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0d alone",
+      "hex": "0x0d",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0d inside",
+      "hex": "0x610d62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0e alone",
+      "hex": "0x0e",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0e inside",
+      "hex": "0x610e62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0f alone",
+      "hex": "0x0f",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x0f inside",
+      "hex": "0x610f62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x10 alone",
+      "hex": "0x10",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x10 inside",
+      "hex": "0x611062",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x11 alone",
+      "hex": "0x11",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x11 inside",
+      "hex": "0x611162",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x12 alone",
+      "hex": "0x12",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x12 inside",
+      "hex": "0x611262",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x13 alone",
+      "hex": "0x13",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x13 inside",
+      "hex": "0x611362",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x14 alone",
+      "hex": "0x14",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x14 inside",
+      "hex": "0x611462",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x15 alone",
+      "hex": "0x15",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x15 inside",
+      "hex": "0x611562",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x16 alone",
+      "hex": "0x16",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x16 inside",
+      "hex": "0x611662",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x17 alone",
+      "hex": "0x17",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x17 inside",
+      "hex": "0x611762",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x18 alone",
+      "hex": "0x18",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x18 inside",
+      "hex": "0x611862",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x19 alone",
+      "hex": "0x19",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x19 inside",
+      "hex": "0x611962",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1a alone",
+      "hex": "0x1a",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1a inside",
+      "hex": "0x611a62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1b alone",
+      "hex": "0x1b",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1b inside",
+      "hex": "0x611b62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1c alone",
+      "hex": "0x1c",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1c inside",
+      "hex": "0x611c62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1d alone",
+      "hex": "0x1d",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1d inside",
+      "hex": "0x611d62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1e alone",
+      "hex": "0x1e",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1e inside",
+      "hex": "0x611e62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1f alone",
+      "hex": "0x1f",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x1f inside",
+      "hex": "0x611f62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x7f alone",
+      "hex": "0x7f",
+      "length": 1,
+      "code": 22,
+      "note": "code 22"
+    },
+    {
+      "label": "ASCII control 0x7f inside",
+      "hex": "0x617f62",
+      "length": 3,
+      "code": 22,
+      "note": "code 22"
     },
     {
       "label": "U+0080, an end of the refused range U+0080..U+009F",
       "hex": "0x61c280",
       "length": 3,
-      "code": 22
+      "code": 22,
+      "note": "code 22"
     },
     {
       "label": "U+009F, an end of the refused range U+0080..U+009F",
       "hex": "0x61c29f",
       "length": 3,
-      "code": 22
+      "code": 22,
+      "note": "code 22"
     },
     {
       "label": "U+00A0, beside the refused range U+0080..U+009F",
       "hex": "0x61c2a0",
       "length": 3,
       "code": 0,
-      "recordId": "0x748346856bbda1b6db2df31d670bebfe1d2a3361ff11c77f81c0d21d966d4269"
+      "note": "admitted",
+      "recordId": "0x6049c32d795246cf4b6925c20de22fd2726645066268eb075b986e7fd67981a5"
     },
     {
-      "label": "U+00AD, an end of the refused range U+00AD..U+00AD",
-      "hex": "0x61c2ad",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+00AC, beside the refused range U+00AD..U+00AD",
-      "hex": "0x61c2ac",
-      "length": 3,
-      "code": 0,
-      "recordId": "0xfc2bfaffab73ef59a2dc11cb78aa8a465afbc352c533b7829059c5b9012182ec"
-    },
-    {
-      "label": "U+00AE, beside the refused range U+00AD..U+00AD",
-      "hex": "0x61c2ae",
-      "length": 3,
-      "code": 0,
-      "recordId": "0xe7fde4a9d58ea8143ae0ab52b10f6aa9eaf7c70856306b6cc51e4d31dadf6d02"
-    },
-    {
-      "label": "U+0600, an end of the refused range U+0600..U+0605",
-      "hex": "0x61d880",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+0605, an end of the refused range U+0600..U+0605",
-      "hex": "0x61d885",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+05FF, beside the refused range U+0600..U+0605",
-      "hex": "0x61d7bf",
-      "length": 3,
-      "code": 0,
-      "recordId": "0x5bc536fd254dfad4b62b2c4692e0f9ee390216eff773aae1cb69a3f473ce3bcf"
-    },
-    {
-      "label": "U+0606, beside the refused range U+0600..U+0605",
-      "hex": "0x61d886",
-      "length": 3,
-      "code": 0,
-      "recordId": "0xefe8f014d806ae90270d2b0925993244879769cfe96d309b97cab7e97bc48100"
-    },
-    {
-      "label": "U+061C, an end of the refused range U+061C..U+061C",
-      "hex": "0x61d89c",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+061B, beside the refused range U+061C..U+061C",
-      "hex": "0x61d89b",
-      "length": 3,
-      "code": 0,
-      "recordId": "0x99f690bccb18af569f92b97cabe0e9fb5f34a7b7188822bd41f9d076ff69ed66"
-    },
-    {
-      "label": "U+061D, beside the refused range U+061C..U+061C",
-      "hex": "0x61d89d",
-      "length": 3,
-      "code": 0,
-      "recordId": "0x08822f3acc39d81863f6a664c16e24a69401aabfdae48941a88fa97b21edcb1a"
-    },
-    {
-      "label": "U+06DD, an end of the refused range U+06DD..U+06DD",
-      "hex": "0x61db9d",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+06DC, beside the refused range U+06DD..U+06DD",
-      "hex": "0x61db9c",
-      "length": 3,
-      "code": 0,
-      "recordId": "0x1c0a9543bf540af906365771367ee35d24d52bba3eb580d15b7ada6423b850c2"
-    },
-    {
-      "label": "U+06DE, beside the refused range U+06DD..U+06DD",
-      "hex": "0x61db9e",
-      "length": 3,
-      "code": 0,
-      "recordId": "0x1d5a688763b38acefa524dd256e5da131c435ce61ec52d3c9f4de83dc51b181d"
-    },
-    {
-      "label": "U+070F, an end of the refused range U+070F..U+070F",
-      "hex": "0x61dc8f",
-      "length": 3,
-      "code": 23
-    },
-    {
-      "label": "U+070E, beside the refused range U+070F..U+070F",
-      "hex": "0x61dc8e",
-      "length": 3,
-      "code": 0,
-      "recordId": "0xfdccb6033b39eb86994cdafadad0a4e26da52c181a092e2761d428f8111e9164"
-    },
-    {
-      "label": "U+0710, beside the refused range U+070F..U+070F",
-      "hex": "0x61dc90",
-      "length": 3,
-      "code": 0,
-      "recordId": "0xc5e4d81f17ee03ca8d260c188c0a316b8c03df2633dae17406b67d250b2ac577"
-    },
-    {
-      "label": "U+0890, an end of the refused range U+0890..U+0891",
-      "hex": "0x61e0a290",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+0891, an end of the refused range U+0890..U+0891",
-      "hex": "0x61e0a291",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+088F, beside the refused range U+0890..U+0891",
-      "hex": "0x61e0a28f",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xea92d1a90f9e50d4bab5bf45cfbc41c24035d8372d202b95a27b85340b110778"
-    },
-    {
-      "label": "U+0892, beside the refused range U+0890..U+0891",
-      "hex": "0x61e0a292",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xfc634b7625c8a20a971a2b0ca56e26ad7aaa543765bb205d86ac6e0d32666c0d"
-    },
-    {
-      "label": "U+08E2, an end of the refused range U+08E2..U+08E2",
-      "hex": "0x61e0a3a2",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+08E1, beside the refused range U+08E2..U+08E2",
-      "hex": "0x61e0a3a1",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x67c5b3f611b2a5613568909fcc29d213d0f081a20241b330bc965cfd048379fa"
-    },
-    {
-      "label": "U+08E3, beside the refused range U+08E2..U+08E2",
-      "hex": "0x61e0a3a3",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xe0e2a25d901efdf0563a7d5f37005198e6a25ce27e96d5b1e9d984478dc05260"
-    },
-    {
-      "label": "U+115F, an end of the refused range U+115F..U+1160",
-      "hex": "0x61e1859f",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+1160, an end of the refused range U+115F..U+1160",
-      "hex": "0x61e185a0",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+115E, beside the refused range U+115F..U+1160",
-      "hex": "0x61e1859e",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x68c1d164109dc758e08444c7b89a10ca774e941c2e6ea9ae1c4386a1ed835eb9"
-    },
-    {
-      "label": "U+1161, beside the refused range U+115F..U+1160",
-      "hex": "0x61e185a1",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x88d2c4d67fa4bae194fc13213bab4fdec54be0a57291845a797a97193f68b632"
-    },
-    {
-      "label": "U+17B4, an end of the refused range U+17B4..U+17B5",
-      "hex": "0x61e19eb4",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+17B5, an end of the refused range U+17B4..U+17B5",
-      "hex": "0x61e19eb5",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+17B3, beside the refused range U+17B4..U+17B5",
-      "hex": "0x61e19eb3",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x8f35344f528b0d91d725e3007b5f6e6068b7be062d643057d4e4d7a3e946699c"
-    },
-    {
-      "label": "U+17B6, beside the refused range U+17B4..U+17B5",
-      "hex": "0x61e19eb6",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x7061b6f26bf97de536b7671ee362b684d307a04166b72efebdc18a540605e2d9"
-    },
-    {
-      "label": "U+180E, an end of the refused range U+180E..U+180E",
-      "hex": "0x61e1a08e",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+180D, beside the refused range U+180E..U+180E",
-      "hex": "0x61e1a08d",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x8eb902eb0c1f6f43b2fdc5f23a1f856893c3c04caa389745cfca2ab61f2eb65b"
-    },
-    {
-      "label": "U+180F, beside the refused range U+180E..U+180E",
-      "hex": "0x61e1a08f",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x2d0e8e1c6ae49cbb82438227fbd535976d3e3b3e1fc10605c201d39477660fcf"
-    },
-    {
-      "label": "U+200B, an end of the refused range U+200B..U+200B",
-      "hex": "0x61e2808b",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+200A, beside the refused range U+200B..U+200B",
-      "hex": "0x61e2808a",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xd2deb9cd6f8ce39cf0377530684ebb290ea5308e60f64f54bb0e2523c20316e0"
-    },
-    {
-      "label": "U+200C, beside the refused range U+200B..U+200B",
-      "hex": "0x61e2808c",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x2774a092e45be5d38db27bca737c7122c3ffa1e17103b41836ad268392475d63"
-    },
-    {
-      "label": "U+200E, an end of the refused range U+200E..U+200F",
-      "hex": "0x61e2808e",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+200F, an end of the refused range U+200E..U+200F",
-      "hex": "0x61e2808f",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+200D, beside the refused range U+200E..U+200F",
-      "hex": "0x61e2808d",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x11aa9c7f50d8c8f623c7deecb5d2fef892d1f4b9751584b8858170d870a779da"
-    },
-    {
-      "label": "U+2010, beside the refused range U+200E..U+200F",
-      "hex": "0x61e28090",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x31fbeb3e55009c8bce732fda6007321d5b1cdb1dab8fbfb98a1e0a0d6a9f5ebf"
-    },
-    {
-      "label": "U+2028, an end of the refused range U+2028..U+202E",
+      "label": "U+2028, an end of the refused range U+2028..U+2029",
       "hex": "0x61e280a8",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+202E, an end of the refused range U+2028..U+202E",
-      "hex": "0x61e280ae",
+      "label": "U+2029, an end of the refused range U+2028..U+2029",
+      "hex": "0x61e280a9",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+2027, beside the refused range U+2028..U+202E",
+      "label": "U+2027, beside the refused range U+2028..U+2029",
       "hex": "0x61e280a7",
       "length": 4,
       "code": 0,
-      "recordId": "0x9625eaf66bf230d77c4b433093d347ebb07cf9ced2295ff2b16ef213895cbaf8"
+      "note": "admitted",
+      "recordId": "0xa177b5a8d725663e763b050ce048f86e144b15a1eff0c36472561c437573a466"
     },
     {
-      "label": "U+202F, beside the refused range U+2028..U+202E",
-      "hex": "0x61e280af",
+      "label": "U+202A, beside the refused range U+2028..U+2029",
+      "hex": "0x61e280aa",
       "length": 4,
       "code": 0,
-      "recordId": "0xa27d9585b70ec3e65707f318bfec283e4db7eb75f2780c376df232e5673365f2"
-    },
-    {
-      "label": "U+2060, an end of the refused range U+2060..U+206F",
-      "hex": "0x61e281a0",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+206F, an end of the refused range U+2060..U+206F",
-      "hex": "0x61e281af",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+205F, beside the refused range U+2060..U+206F",
-      "hex": "0x61e2819f",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x92e62b23102c3c4c6a770f2864f337ec0a7fea2dc37505afc79c4dc80a6eb8ec"
-    },
-    {
-      "label": "U+2070, beside the refused range U+2060..U+206F",
-      "hex": "0x61e281b0",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x4e75c2a90804d5f6d52600a1f2f68b146d2f5c655e8c87dfcc804403f67ff416"
-    },
-    {
-      "label": "U+3164, an end of the refused range U+3164..U+3164",
-      "hex": "0x61e385a4",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+3163, beside the refused range U+3164..U+3164",
-      "hex": "0x61e385a3",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x5b67b1a49ceb228ae18c6b2d513873dec176614a6ef1932472408d886eb195b2"
-    },
-    {
-      "label": "U+3165, beside the refused range U+3164..U+3164",
-      "hex": "0x61e385a5",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x9f892a6ae6f47a4d1a03614f73167b4311cffd6f51c234387443a1da5fb48cc0"
+      "note": "admitted",
+      "recordId": "0x622338f44f575b22d5ec4bc56fd52873e0513b79c889d1e3c55c5a36b695f03f"
     },
     {
       "label": "U+FDD0, an end of the refused range U+FDD0..U+FDEF",
       "hex": "0x61efb790",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+FDEF, an end of the refused range U+FDD0..U+FDEF",
       "hex": "0x61efb7af",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+FDCF, beside the refused range U+FDD0..U+FDEF",
       "hex": "0x61efb78f",
       "length": 4,
       "code": 0,
-      "recordId": "0x6487f59c5b95d6b620d76fe744ba747cb7e3f7b4d9014fea708eb0207552b7c8"
+      "note": "admitted",
+      "recordId": "0xa0798d744b6a08200eb815781e067d9cf8a298b44d4a6ef09da775c10dbc3f74"
     },
     {
       "label": "U+FDF0, beside the refused range U+FDD0..U+FDEF",
       "hex": "0x61efb7b0",
       "length": 4,
       "code": 0,
-      "recordId": "0x800ac79f3f9911ab2988dcbe3f668547599bcc1e0c61eb1981878caa94796e5a"
+      "note": "admitted",
+      "recordId": "0xb4ffa89dc1ddcb0fbfd3451550923e97b80e2f6b8777a58eedc4a97758bbe4ff"
     },
     {
-      "label": "U+FEFF, an end of the refused range U+FEFF..U+FEFF",
-      "hex": "0x61efbbbf",
+      "label": "U+FFFE, an end of the refused range U+FFFE..U+FFFF",
+      "hex": "0x61efbfbe",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+FEFE, beside the refused range U+FEFF..U+FEFF",
-      "hex": "0x61efbbbe",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x043aeff564c5709030c609e18734bf55f74b9d38c66611194d4e843c21bd1937"
-    },
-    {
-      "label": "U+FF00, beside the refused range U+FEFF..U+FEFF",
-      "hex": "0x61efbc80",
-      "length": 4,
-      "code": 0,
-      "recordId": "0x414fba66a3ba5f628683069a55727ef2c3f825b07e0ebf1e5d0ed471150d2604"
-    },
-    {
-      "label": "U+FFA0, an end of the refused range U+FFA0..U+FFA0",
-      "hex": "0x61efbea0",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+FF9F, beside the refused range U+FFA0..U+FFA0",
-      "hex": "0x61efbe9f",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xda96814a788748f7d8408a74f27bb1df350a677ce63b65a2a4db999a6be82a9e"
-    },
-    {
-      "label": "U+FFA1, beside the refused range U+FFA0..U+FFA0",
-      "hex": "0x61efbea1",
-      "length": 4,
-      "code": 0,
-      "recordId": "0xee154b03786fe3c53d271ed7f6d5f88e4154748dd2bb67b0ae10d634c0482b7e"
-    },
-    {
-      "label": "U+FFF0, an end of the refused range U+FFF0..U+FFFF",
-      "hex": "0x61efbfb0",
-      "length": 4,
-      "code": 23
-    },
-    {
-      "label": "U+FFFF, an end of the refused range U+FFF0..U+FFFF",
+      "label": "U+FFFF, an end of the refused range U+FFFE..U+FFFF",
       "hex": "0x61efbfbf",
       "length": 4,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+FFEF, beside the refused range U+FFF0..U+FFFF",
-      "hex": "0x61efbfaf",
+      "label": "U+FFFD, beside the refused range U+FFFE..U+FFFF",
+      "hex": "0x61efbfbd",
       "length": 4,
       "code": 0,
-      "recordId": "0x7be874980d67e9da2272237712ff9953906f30952374d90e8e82e33187eda22e"
+      "note": "admitted",
+      "recordId": "0xdb87480117f4e4d46bd80ede8bf2d6c6c1c619dbef10c2058a32467dac51d11f"
     },
     {
-      "label": "U+10000, beside the refused range U+FFF0..U+FFFF",
+      "label": "U+10000, beside the refused range U+FFFE..U+FFFF",
       "hex": "0x61f0908080",
       "length": 5,
       "code": 0,
-      "recordId": "0x8e42efc983166c59b83fbe995689039b7f0bf22e9ec522d4710d41242b9df424"
-    },
-    {
-      "label": "U+110BD, an end of the refused range U+110BD..U+110BD",
-      "hex": "0x61f09182bd",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+110BC, beside the refused range U+110BD..U+110BD",
-      "hex": "0x61f09182bc",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x641435afe5aa17a760f47af23373d95177f24bd1ded352c6acab977f5e9c3db5"
-    },
-    {
-      "label": "U+110BE, beside the refused range U+110BD..U+110BD",
-      "hex": "0x61f09182be",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xe796eb1b77ad09ccdb3e0c1b6e601d72a479bb7d60ceecd182461bd2c3bfe3d6"
-    },
-    {
-      "label": "U+110CD, an end of the refused range U+110CD..U+110CD",
-      "hex": "0x61f091838d",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+110CC, beside the refused range U+110CD..U+110CD",
-      "hex": "0x61f091838c",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xdee5e38e52b2647d1dfd8d1975e20638d1adcc380ccbf31d4f3be0216d32cbad"
-    },
-    {
-      "label": "U+110CE, beside the refused range U+110CD..U+110CD",
-      "hex": "0x61f091838e",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xc599de127337190e3083f96102590047e725524cef623d89332447316248f678"
-    },
-    {
-      "label": "U+13430, an end of the refused range U+13430..U+1343F",
-      "hex": "0x61f09390b0",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1343F, an end of the refused range U+13430..U+1343F",
-      "hex": "0x61f09390bf",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1342F, beside the refused range U+13430..U+1343F",
-      "hex": "0x61f09390af",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x59b0f790a8ea212916d90742eb62f1027f0ca8a9955b5c7197f5f4abe00ad0d4"
-    },
-    {
-      "label": "U+13440, beside the refused range U+13430..U+1343F",
-      "hex": "0x61f0939180",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x33a7234116639af7eb24afefcc7078454cc01f51e87107d891a92fdc31999896"
-    },
-    {
-      "label": "U+1BCA0, an end of the refused range U+1BCA0..U+1BCA3",
-      "hex": "0x61f09bb2a0",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1BCA3, an end of the refused range U+1BCA0..U+1BCA3",
-      "hex": "0x61f09bb2a3",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1BC9F, beside the refused range U+1BCA0..U+1BCA3",
-      "hex": "0x61f09bb29f",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x5762f2299622d0e7f75af19be95e18de028c45f2ccdaa6ae7d1f8b2c4bbca62f"
-    },
-    {
-      "label": "U+1BCA4, beside the refused range U+1BCA0..U+1BCA3",
-      "hex": "0x61f09bb2a4",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x818f0294bce12bbf3f2789f6af18a25e1f150c8eb1dee5e9b07d151d5890475e"
-    },
-    {
-      "label": "U+1D173, an end of the refused range U+1D173..U+1D17A",
-      "hex": "0x61f09d85b3",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1D17A, an end of the refused range U+1D173..U+1D17A",
-      "hex": "0x61f09d85ba",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+1D172, beside the refused range U+1D173..U+1D17A",
-      "hex": "0x61f09d85b2",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xa78df05a92efccf5e9cb4f74bb86abce7d3b123fa768278bee5a7fd267c2a07b"
-    },
-    {
-      "label": "U+1D17B, beside the refused range U+1D173..U+1D17A",
-      "hex": "0x61f09d85bb",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xc7e87a7460dcd8e0b6f469530df18b35c309e93812156c2461dd7b05e38d6929"
+      "note": "admitted",
+      "recordId": "0x94847c1acdfa13a1d91062ec4b75ada368811af87ee0d9693828c45f8a717b58"
     },
     {
       "label": "U+1FFFE, an end of the refused range U+1FFFE..U+1FFFF",
       "hex": "0x61f09fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+1FFFF, an end of the refused range U+1FFFE..U+1FFFF",
       "hex": "0x61f09fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+1FFFD, beside the refused range U+1FFFE..U+1FFFF",
       "hex": "0x61f09fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x20a399a4d5aa9329a8e311c728453d110acc4028b043116dcdef997c2620733e"
+      "note": "admitted",
+      "recordId": "0x6dac0d5245b3aa681b4b14fb47870421acabb2a42fec9ef34676de200cd3c4d3"
     },
     {
       "label": "U+20000, beside the refused range U+1FFFE..U+1FFFF",
       "hex": "0x61f0a08080",
       "length": 5,
       "code": 0,
-      "recordId": "0x97a81c50e4f92ccec00e4dbc3bab2e6b724ee9e7b433823bbda416f278ca454d"
+      "note": "admitted",
+      "recordId": "0x282dad705619294ff978a56e35df1ea37c932dc1a621602fc216a8643d93bf8f"
     },
     {
       "label": "U+2FFFE, an end of the refused range U+2FFFE..U+2FFFF",
       "hex": "0x61f0afbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+2FFFF, an end of the refused range U+2FFFE..U+2FFFF",
       "hex": "0x61f0afbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+2FFFD, beside the refused range U+2FFFE..U+2FFFF",
       "hex": "0x61f0afbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x8e921c914b90592ffc278f6e373ca209cdec5fe3d4abd0a5e0a6c933bcf22253"
+      "note": "admitted",
+      "recordId": "0xc59e297c9cac66a897463dd6e5f3b9b9605743d4e970226a320608959d90f38d"
     },
     {
       "label": "U+30000, beside the refused range U+2FFFE..U+2FFFF",
       "hex": "0x61f0b08080",
       "length": 5,
       "code": 0,
-      "recordId": "0x6d93e69321e7f6743b37a011168c6994006afdbc5251134868adffd6e05ec3e1"
+      "note": "admitted",
+      "recordId": "0x44e821dd79772f72bf59c2a533aa8051f02dc8e8e76359c0ed8f92380fe89faa"
     },
     {
       "label": "U+3FFFE, an end of the refused range U+3FFFE..U+3FFFF",
       "hex": "0x61f0bfbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+3FFFF, an end of the refused range U+3FFFE..U+3FFFF",
       "hex": "0x61f0bfbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+3FFFD, beside the refused range U+3FFFE..U+3FFFF",
       "hex": "0x61f0bfbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x487983c9ead257c807b91f44af2f3199a40c3c2ee5cded4310305963be4ba18a"
+      "note": "admitted",
+      "recordId": "0x989824f417bb65e6044475a30a4a4585c80e0007eee9b6b5633d9ee0ea85c3f0"
     },
     {
       "label": "U+40000, beside the refused range U+3FFFE..U+3FFFF",
       "hex": "0x61f1808080",
       "length": 5,
       "code": 0,
-      "recordId": "0xb583fd682ed9fc18e2f0607273e8f2c04fe156e2482b422ef1c85959d8d3869b"
+      "note": "admitted",
+      "recordId": "0xe56b59fd52f5850f21d56c9684bc40e2ecda44e16298d6b577e1cd24029adf0e"
     },
     {
       "label": "U+4FFFE, an end of the refused range U+4FFFE..U+4FFFF",
       "hex": "0x61f18fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+4FFFF, an end of the refused range U+4FFFE..U+4FFFF",
       "hex": "0x61f18fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+4FFFD, beside the refused range U+4FFFE..U+4FFFF",
       "hex": "0x61f18fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x1d53aecb2e6a929727cc5e25ad7249451fa991ad074f06a35bb45aa77d6d7745"
+      "note": "admitted",
+      "recordId": "0x53cbd883dade80df0375b0bc1cc6b5b4bf5e25186090a95ba7712d1053182b62"
     },
     {
       "label": "U+50000, beside the refused range U+4FFFE..U+4FFFF",
       "hex": "0x61f1908080",
       "length": 5,
       "code": 0,
-      "recordId": "0xf0471260989a8b9f5dc83e3714b8bc5fe2d3f42eabe2e0f1e3477891354cacb5"
+      "note": "admitted",
+      "recordId": "0x5baf1bd7432e4b2e89ae4b79800b897699fd047de57dc3f7ec78c1696ab6c39d"
     },
     {
       "label": "U+5FFFE, an end of the refused range U+5FFFE..U+5FFFF",
       "hex": "0x61f19fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+5FFFF, an end of the refused range U+5FFFE..U+5FFFF",
       "hex": "0x61f19fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+5FFFD, beside the refused range U+5FFFE..U+5FFFF",
       "hex": "0x61f19fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0xef545e56f0727bc998559c673029d03f050e535d99f4dfdb663661569dca6825"
+      "note": "admitted",
+      "recordId": "0xf579f4d7e0c217eedba65d9aed8277acf46e8f9fd4fe0cacec315e9dbe849643"
     },
     {
       "label": "U+60000, beside the refused range U+5FFFE..U+5FFFF",
       "hex": "0x61f1a08080",
       "length": 5,
       "code": 0,
-      "recordId": "0x5f6df6e65f135ad7002885555d103b4b7272b04e2dbdf5c1c3583df4f497f7a7"
+      "note": "admitted",
+      "recordId": "0x239c4770ff99c249e9f84afb47b1c115d825c5b38dc67b887b45c0b22f48f3f3"
     },
     {
       "label": "U+6FFFE, an end of the refused range U+6FFFE..U+6FFFF",
       "hex": "0x61f1afbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+6FFFF, an end of the refused range U+6FFFE..U+6FFFF",
       "hex": "0x61f1afbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+6FFFD, beside the refused range U+6FFFE..U+6FFFF",
       "hex": "0x61f1afbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x793b05c126e06aaeae4bc44ae7a7ef29575be4531b19c13149b1698c7b30b422"
+      "note": "admitted",
+      "recordId": "0x9fe3d716981d58d85c546b3f55b2ede8fc8cc15a09b51587c7e097f8fc49e0bd"
     },
     {
       "label": "U+70000, beside the refused range U+6FFFE..U+6FFFF",
       "hex": "0x61f1b08080",
       "length": 5,
       "code": 0,
-      "recordId": "0xed541a1e0ba82ba027dc655b881fd352cbdf64d24d66c24be94393df24e1bb9e"
+      "note": "admitted",
+      "recordId": "0xaad1ce5841519da600d5f2a0fe37a7ca8fbd88ad181085c18a7b6b3b7b1ab42f"
     },
     {
       "label": "U+7FFFE, an end of the refused range U+7FFFE..U+7FFFF",
       "hex": "0x61f1bfbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+7FFFF, an end of the refused range U+7FFFE..U+7FFFF",
       "hex": "0x61f1bfbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+7FFFD, beside the refused range U+7FFFE..U+7FFFF",
       "hex": "0x61f1bfbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x7a7d45ebf98ca2ff2e077d2314da41994bbb235b70bbf931305315a04118c835"
+      "note": "admitted",
+      "recordId": "0x5414aaacfe3ae026f3aa2f5d1b9ae153c1c8eecb98e707c88fbf53b21d6b78ea"
     },
     {
       "label": "U+80000, beside the refused range U+7FFFE..U+7FFFF",
       "hex": "0x61f2808080",
       "length": 5,
       "code": 0,
-      "recordId": "0x5761556c5c018cc5e60331d247d55f2b5a146427b21e076d451389309646cae6"
+      "note": "admitted",
+      "recordId": "0x0006cbeb2bc62c9e6ffce6ba660737b770dfc2ef1461b700e2c6e4ea1d272136"
     },
     {
       "label": "U+8FFFE, an end of the refused range U+8FFFE..U+8FFFF",
       "hex": "0x61f28fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+8FFFF, an end of the refused range U+8FFFE..U+8FFFF",
       "hex": "0x61f28fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+8FFFD, beside the refused range U+8FFFE..U+8FFFF",
       "hex": "0x61f28fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x01601e2e92f30e21558e8b0d5110551f5bc7593572453d76796e7270247dc7db"
+      "note": "admitted",
+      "recordId": "0x9b56eea516623cfb4b2ffc21d0decec4aaeca436ddf887c60f751749c7a8ac9e"
     },
     {
       "label": "U+90000, beside the refused range U+8FFFE..U+8FFFF",
       "hex": "0x61f2908080",
       "length": 5,
       "code": 0,
-      "recordId": "0x8ba6a1f484c07bf3bed76fdd5dab8c6229adddeaaf9f76a1e7a5356c4ceab7cb"
+      "note": "admitted",
+      "recordId": "0x45d02a74aa44bcc59babebee11b217d5292eb844d871bf7998803eae309d5f84"
     },
     {
       "label": "U+9FFFE, an end of the refused range U+9FFFE..U+9FFFF",
       "hex": "0x61f29fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+9FFFF, an end of the refused range U+9FFFE..U+9FFFF",
       "hex": "0x61f29fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+9FFFD, beside the refused range U+9FFFE..U+9FFFF",
       "hex": "0x61f29fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x723e6f8bff086e1e74257d486b1a6fc60bd8577a0f813a4863b809a35635d79d"
+      "note": "admitted",
+      "recordId": "0x5ff58dbcb5c2ec9ee8bac0a9032a71dcfa2ef1a5a989f21b5b425831220bd62a"
     },
     {
       "label": "U+A0000, beside the refused range U+9FFFE..U+9FFFF",
       "hex": "0x61f2a08080",
       "length": 5,
       "code": 0,
-      "recordId": "0xee908bd53a03de8310e4020080999966355a04832b58a52a3c21979af95b198a"
+      "note": "admitted",
+      "recordId": "0xec7792fb77ebb73690fa9bda4151e776ac69c1b813c240d81839ce3424bc9639"
     },
     {
       "label": "U+AFFFE, an end of the refused range U+AFFFE..U+AFFFF",
       "hex": "0x61f2afbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+AFFFF, an end of the refused range U+AFFFE..U+AFFFF",
       "hex": "0x61f2afbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+AFFFD, beside the refused range U+AFFFE..U+AFFFF",
       "hex": "0x61f2afbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x476c22c95982a34a7230b10a07f693831f2fc3b5363dbb108172e92276031b4d"
+      "note": "admitted",
+      "recordId": "0xb9778cc198c385e1ce921bd143cb1ae4e5d8f81b1f23035b5612995ac098fcc9"
     },
     {
       "label": "U+B0000, beside the refused range U+AFFFE..U+AFFFF",
       "hex": "0x61f2b08080",
       "length": 5,
       "code": 0,
-      "recordId": "0xf8bea235fcb8a5f3b39f789b2a90c00e02f99605879ef8885511f1e7a05ca69f"
+      "note": "admitted",
+      "recordId": "0xe90414cf3b9f77c3a699367b8de05cf0f2194fd4b684026817d9a1adb0096e2b"
     },
     {
       "label": "U+BFFFE, an end of the refused range U+BFFFE..U+BFFFF",
       "hex": "0x61f2bfbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+BFFFF, an end of the refused range U+BFFFE..U+BFFFF",
       "hex": "0x61f2bfbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+BFFFD, beside the refused range U+BFFFE..U+BFFFF",
       "hex": "0x61f2bfbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x16021b5d8c603064321be0fd86ab8b891e4ddf2fdb0484605a9c8c7cd2c7644a"
+      "note": "admitted",
+      "recordId": "0x181fe4bd871212f56d76888251db3b1a34dd878de6bc5bf616c31d29e118b9a7"
     },
     {
       "label": "U+C0000, beside the refused range U+BFFFE..U+BFFFF",
       "hex": "0x61f3808080",
       "length": 5,
       "code": 0,
-      "recordId": "0x6309da9ec2fe008555807f7cac050c72bf7bb2a3113a7ea6fdf36b27cd172cdc"
+      "note": "admitted",
+      "recordId": "0xbee559f9e844f5d845a3ce32077b3c229db5de20be0660eaf044c8917929cb22"
     },
     {
       "label": "U+CFFFE, an end of the refused range U+CFFFE..U+CFFFF",
       "hex": "0x61f38fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+CFFFF, an end of the refused range U+CFFFE..U+CFFFF",
       "hex": "0x61f38fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+CFFFD, beside the refused range U+CFFFE..U+CFFFF",
       "hex": "0x61f38fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0xb077712c0460a4369a6f049c2271036bad89030236c7054de076270cdce70fa8"
+      "note": "admitted",
+      "recordId": "0x21dd9d9dde50589183cd52c43fb32472f6dbcaa7d41d0c7aeb8b5f30024e7747"
     },
     {
       "label": "U+D0000, beside the refused range U+CFFFE..U+CFFFF",
       "hex": "0x61f3908080",
       "length": 5,
       "code": 0,
-      "recordId": "0x2da48bd64d3157f95a21acefdb3f29cd3cb5c8597a97562e94334ea8a62d4469"
+      "note": "admitted",
+      "recordId": "0x093083cb297ed133b2df7a103e835c65d100f8ecc59fd7d0feb4c286fbced191"
     },
     {
-      "label": "U+DFFFE, an end of the refused range U+DFFFE..U+E00FF",
+      "label": "U+DFFFE, an end of the refused range U+DFFFE..U+DFFFF",
       "hex": "0x61f39fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+E00FF, an end of the refused range U+DFFFE..U+E00FF",
-      "hex": "0x61f3a083bf",
+      "label": "U+DFFFF, an end of the refused range U+DFFFE..U+DFFFF",
+      "hex": "0x61f39fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
-      "label": "U+DFFFD, beside the refused range U+DFFFE..U+E00FF",
+      "label": "U+DFFFD, beside the refused range U+DFFFE..U+DFFFF",
       "hex": "0x61f39fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0x8794a9200e73c5c8bf58d934898ffac462c47c0d3b45378ffbb453a1603212d5"
+      "note": "admitted",
+      "recordId": "0x3dd57e7d267a035fec1e6f3994cb864dbb76fd81353fd3e7091ecb62e3e6b27f"
     },
     {
-      "label": "U+E0100, beside the refused range U+DFFFE..U+E00FF",
-      "hex": "0x61f3a08480",
+      "label": "U+E0000, beside the refused range U+DFFFE..U+DFFFF",
+      "hex": "0x61f3a08080",
       "length": 5,
       "code": 0,
-      "recordId": "0x7032b3269f84dde593fa24cfd6c1edd74aa62cf9e04953b308b3b32007a84868"
-    },
-    {
-      "label": "U+E01F0, an end of the refused range U+E01F0..U+E0FFF",
-      "hex": "0x61f3a087b0",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+E0FFF, an end of the refused range U+E01F0..U+E0FFF",
-      "hex": "0x61f3a0bfbf",
-      "length": 5,
-      "code": 23
-    },
-    {
-      "label": "U+E01EF, beside the refused range U+E01F0..U+E0FFF",
-      "hex": "0x61f3a087af",
-      "length": 5,
-      "code": 0,
-      "recordId": "0xa588aad9579822a98dd25d76747ee8414883effc61fb1226b9dfb4bb4f4c22a6"
-    },
-    {
-      "label": "U+E1000, beside the refused range U+E01F0..U+E0FFF",
-      "hex": "0x61f3a18080",
-      "length": 5,
-      "code": 0,
-      "recordId": "0x0fddc68787c03c28f4072546a8ebf8c120fe06e318fa14ad1988cb6b0182e408"
+      "note": "admitted",
+      "recordId": "0x3b94a01761e1d347dc968981c75b3cbe289bc5bfdb6f2940a1a744477dc8c5af"
     },
     {
       "label": "U+EFFFE, an end of the refused range U+EFFFE..U+EFFFF",
       "hex": "0x61f3afbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+EFFFF, an end of the refused range U+EFFFE..U+EFFFF",
       "hex": "0x61f3afbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+EFFFD, beside the refused range U+EFFFE..U+EFFFF",
       "hex": "0x61f3afbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0xc487cbc779e6b39018b1ad2fab78a85e12d97e629de514501e971e30201d5119"
+      "note": "admitted",
+      "recordId": "0x26fae33dfef5b48820bb711d5829c5c858e3a8c24d1ce6a268f89db347533b63"
     },
     {
       "label": "U+F0000, beside the refused range U+EFFFE..U+EFFFF",
       "hex": "0x61f3b08080",
       "length": 5,
       "code": 0,
-      "recordId": "0x01c3dd15a0e0b873a7e5b3d0e53cfdc0d632894415c3c62816201a05ac8db929"
+      "note": "admitted",
+      "recordId": "0xac83e666d5440ff916b929c3cca2ceace59b55f73e80370229fb4e5c29ca9140"
     },
     {
       "label": "U+FFFFE, an end of the refused range U+FFFFE..U+FFFFF",
       "hex": "0x61f3bfbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+FFFFF, an end of the refused range U+FFFFE..U+FFFFF",
       "hex": "0x61f3bfbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+FFFFD, beside the refused range U+FFFFE..U+FFFFF",
       "hex": "0x61f3bfbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0xd4172ee9011ab0d17ef0c48140aeebba21a5f41542c7ae3cc44d733df3d78d06"
+      "note": "admitted",
+      "recordId": "0xe484431350db31cb56bebcd198380e5754970c0eab3f544934f98c40e2657655"
     },
     {
       "label": "U+100000, beside the refused range U+FFFFE..U+FFFFF",
       "hex": "0x61f4808080",
       "length": 5,
       "code": 0,
-      "recordId": "0xdc94edbd14a5bd165f91d620842d63a487ece2a1f5d2cca9c74cf596cf7ad737"
+      "note": "admitted",
+      "recordId": "0x15877e859da92d4feaff4dc9f6348c5c5ac35d8a0256838825e2006ceec43a20"
     },
     {
       "label": "U+10FFFE, an end of the refused range U+10FFFE..U+10FFFF",
       "hex": "0x61f48fbfbe",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+10FFFF, an end of the refused range U+10FFFE..U+10FFFF",
       "hex": "0x61f48fbfbf",
       "length": 5,
-      "code": 23
+      "code": 23,
+      "note": "code 23"
     },
     {
       "label": "U+10FFFD, beside the refused range U+10FFFE..U+10FFFF",
       "hex": "0x61f48fbfbd",
       "length": 5,
       "code": 0,
-      "recordId": "0xfdd6dcc02ad12550138445a838045ebf027086af9e16102521e7adff1c156ccc"
+      "note": "admitted",
+      "recordId": "0x22b22340382bf8cce73d9e7770883c98fe1044cbdfd7d887cb33cd70855b4415"
     },
     {
       "label": "a U+00A0 space inside",
@@ -17029,7 +17262,7 @@
       "length": 4,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xed851cfea47e54703d84aeb73393b52380ff2e31e7a532b08927a0ea7312cb02"
+      "recordId": "0x0286da2cc42d372bbb2accb8bf7f21b5e932ab2841c8f899790330150cccbf5e"
     },
     {
       "label": "a U+1680 space inside",
@@ -17037,7 +17270,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xacebe7e009fe6cdc58353a60803c1a107f82b55a91d69e536006164c4a58e397"
+      "recordId": "0x47b67d03bba3710e2c387a3a754c143bbfde5f541d5ce432972c390bf6364045"
     },
     {
       "label": "a U+2000 space inside",
@@ -17045,7 +17278,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xcecbd5031a3aea57d2d1ae16323df5b38e9aaf1ccb747f22d7f5d82b6e23abf0"
+      "recordId": "0x879471388f91f0c5db90c20f7876f00a66f2168ff1e8e9f0dccf8ff1199872c4"
     },
     {
       "label": "a U+200A space inside",
@@ -17053,7 +17286,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xaaf5c65ce070be5f60d5d545512dc62174f883a8ebe2cfb511836146258477d7"
+      "recordId": "0x97754469b279d567babfc64d7cc0825540236e3ed6f8b0a5009aa86b6eced93c"
     },
     {
       "label": "a U+202F space inside",
@@ -17061,7 +17294,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0x1a18b657af2df0ebc6d005bfffb84750ec67c8cc56125bebcbe929c523d70102"
+      "recordId": "0x4ff782997000f559e8f8c9ed35ffa433e933a0ebd0bfb1ed533a4d8f91acb051"
     },
     {
       "label": "a U+205F space inside",
@@ -17069,7 +17302,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xc34cdb8a03bb5702b991d42a1beec29d0d6f55968313f0fc5aaa62547b87b9b9"
+      "recordId": "0xb7e609677b0db1228f387df00e6cbf8b955a059bb11dd9ef58251fa7d0abaa06"
     },
     {
       "label": "a U+3000 space inside",
@@ -17077,7 +17310,7 @@
       "length": 5,
       "code": 0,
       "note": "admitted in a text; code 7 in a word",
-      "recordId": "0xd6b0b4b6e27961887f0fc24d43a762f1500ac668bf41bef17f40c609d39e5a20"
+      "recordId": "0x22460b8cc644d6ffc2d1fca86e837b6eb9790cd2176c916d5953e4d003ef40e7"
     }
   ],
   "flat": {
@@ -21870,119 +22103,136 @@
         "0xeda080",
         "0x41e2",
         "0x610a62",
+        "0x610d0a62",
+        "0x610d62",
+        "0x610962",
+        "0x09",
+        "0x096109",
+        "0x090a",
         "0x00",
+        "0x610b62",
+        "0x610c62",
+        "0x611b62",
         "0x7f",
         "0x61c285",
-        "0x61e280ae62",
-        "0xd89c",
-        "0xe2808b",
-        "0xc2ad",
-        "0xefbbbf",
-        "0xf3a08181",
-        "0x0ac0",
-        "0x610962",
         "0x61c28562",
+        "0x0bc0",
+        "0x09c0",
+        "0x0ac0",
+        "0xefbfbe00",
         "0x61e280a862",
         "0x61e280a962",
-        "0xefb790",
-        "0x61efb7af",
+        "0xe280a8",
+        "0x61e280a9",
+        "0xe280a800",
+        "0x61e280ae62",
+        "0xd89c",
+        "0x61e2808e",
+        "0xe281a661e281a9",
+        "0xe2808b",
+        "0xc2ad",
+        "0x61e281a062",
+        "0xefbbbf",
+        "0xf3a08181",
+        "0xf09f8fb4f3a081a7f3a081a2f3a081b3f3a081a3f3a081b4f3a081bf",
+        "0xf09f91a8f09f8fbbe2808df09f91a9f09f8fbde2808df09f91a7f09f8fbf",
+        "0x61e385a462",
+        "0xd88031",
+        "0xefbfbb",
         "0xefbfbc",
         "0xefbfbd",
+        "0xefb790",
+        "0x61efb7af",
+        "0xefbfbe",
         "0xefbfbf",
         "0x61f09fbfbe",
         "0xf48fbfbf",
         "0xefb78f",
-        "0xefbfbb",
         "0xf48fbfbd",
+        "0x61cdb8",
         "0x41432f444320c2a920f09f9a97",
         "0xf09f91a8e2808df09f91a9",
+        "0x00",
+        "0x610062",
+        "0x01",
+        "0x610162",
+        "0x02",
+        "0x610262",
+        "0x03",
+        "0x610362",
+        "0x04",
+        "0x610462",
+        "0x05",
+        "0x610562",
+        "0x06",
+        "0x610662",
+        "0x07",
+        "0x610762",
+        "0x08",
+        "0x610862",
+        "0x09",
+        "0x610962",
+        "0x0a",
+        "0x610a62",
+        "0x0b",
+        "0x610b62",
+        "0x0c",
+        "0x610c62",
+        "0x0d",
+        "0x610d62",
+        "0x0e",
+        "0x610e62",
+        "0x0f",
+        "0x610f62",
+        "0x10",
+        "0x611062",
+        "0x11",
+        "0x611162",
+        "0x12",
+        "0x611262",
+        "0x13",
+        "0x611362",
+        "0x14",
+        "0x611462",
+        "0x15",
+        "0x611562",
+        "0x16",
+        "0x611662",
+        "0x17",
+        "0x611762",
+        "0x18",
+        "0x611862",
+        "0x19",
+        "0x611962",
+        "0x1a",
+        "0x611a62",
+        "0x1b",
+        "0x611b62",
+        "0x1c",
+        "0x611c62",
+        "0x1d",
+        "0x611d62",
+        "0x1e",
+        "0x611e62",
+        "0x1f",
+        "0x611f62",
+        "0x7f",
+        "0x617f62",
         "0x61c280",
         "0x61c29f",
         "0x61c2a0",
-        "0x61c2ad",
-        "0x61c2ac",
-        "0x61c2ae",
-        "0x61d880",
-        "0x61d885",
-        "0x61d7bf",
-        "0x61d886",
-        "0x61d89c",
-        "0x61d89b",
-        "0x61d89d",
-        "0x61db9d",
-        "0x61db9c",
-        "0x61db9e",
-        "0x61dc8f",
-        "0x61dc8e",
-        "0x61dc90",
-        "0x61e0a290",
-        "0x61e0a291",
-        "0x61e0a28f",
-        "0x61e0a292",
-        "0x61e0a3a2",
-        "0x61e0a3a1",
-        "0x61e0a3a3",
-        "0x61e1859f",
-        "0x61e185a0",
-        "0x61e1859e",
-        "0x61e185a1",
-        "0x61e19eb4",
-        "0x61e19eb5",
-        "0x61e19eb3",
-        "0x61e19eb6",
-        "0x61e1a08e",
-        "0x61e1a08d",
-        "0x61e1a08f",
-        "0x61e2808b",
-        "0x61e2808a",
-        "0x61e2808c",
-        "0x61e2808e",
-        "0x61e2808f",
-        "0x61e2808d",
-        "0x61e28090",
         "0x61e280a8",
-        "0x61e280ae",
+        "0x61e280a9",
         "0x61e280a7",
-        "0x61e280af",
-        "0x61e281a0",
-        "0x61e281af",
-        "0x61e2819f",
-        "0x61e281b0",
-        "0x61e385a4",
-        "0x61e385a3",
-        "0x61e385a5",
+        "0x61e280aa",
         "0x61efb790",
         "0x61efb7af",
         "0x61efb78f",
         "0x61efb7b0",
-        "0x61efbbbf",
-        "0x61efbbbe",
-        "0x61efbc80",
-        "0x61efbea0",
-        "0x61efbe9f",
-        "0x61efbea1",
-        "0x61efbfb0",
+        "0x61efbfbe",
         "0x61efbfbf",
-        "0x61efbfaf",
+        "0x61efbfbd",
         "0x61f0908080",
-        "0x61f09182bd",
-        "0x61f09182bc",
-        "0x61f09182be",
-        "0x61f091838d",
-        "0x61f091838c",
-        "0x61f091838e",
-        "0x61f09390b0",
-        "0x61f09390bf",
-        "0x61f09390af",
-        "0x61f0939180",
-        "0x61f09bb2a0",
-        "0x61f09bb2a3",
-        "0x61f09bb29f",
-        "0x61f09bb2a4",
-        "0x61f09d85b3",
-        "0x61f09d85ba",
-        "0x61f09d85b2",
-        "0x61f09d85bb",
         "0x61f09fbfbe",
         "0x61f09fbfbf",
         "0x61f09fbfbd",
@@ -22032,13 +22282,9 @@
         "0x61f38fbfbd",
         "0x61f3908080",
         "0x61f39fbfbe",
-        "0x61f3a083bf",
+        "0x61f39fbfbf",
         "0x61f39fbfbd",
-        "0x61f3a08480",
-        "0x61f3a087b0",
-        "0x61f3a0bfbf",
-        "0x61f3a087af",
-        "0x61f3a18080",
+        "0x61f3a08080",
         "0x61f3afbfbe",
         "0x61f3afbfbf",
         "0x61f3afbfbd",
@@ -22075,6 +22321,19 @@
         22,
         22,
         22,
+        0,
+        0,
+        0,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        21,
         22,
         23,
         23,
@@ -22082,101 +22341,101 @@
         23,
         23,
         23,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        23,
+        23,
+        23,
+        23,
+        23,
+        23,
+        0,
+        0,
+        0,
+        0,
+        0,
         22,
         22,
         22,
-        23,
-        23,
-        23,
-        23,
-        23,
-        23,
-        23,
-        23,
-        23,
-        0,
-        23,
-        0,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
         0,
         0,
         22,
         22,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        0,
-        0,
-        23,
-        23,
-        0,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
+        22,
         0,
         23,
         23,
@@ -22262,107 +22521,85 @@
         0
       ],
       "recordId": [
-        "0xa9e6df589c81aad2412a73308fd1d820c538a5e9665a6f89ef9d682eccf35e6f",
-        "0x6731c56be75bafea5569edad98d7e2a8608142eba24352d9b909b282a740fcd1",
-        "0x2f1b65c3bd20bc7c4486e887cb36e3a2fc472840ecf6fe2d5d8bb3269387b257",
-        "0xb2a88fecd265dae4a767418575e7b1378ed1c19ee8e6fd94d8d25d176c86f4ab",
-        "0xdf142b4d61329ff957a0ec4dd1c3c5d63285c01f42835e68ddd4c9521e0a2eff",
-        "0x9b4d82d6beeb73d0a414172d7e3f76fb70f9be866e609f1c3362ff143ca44997",
-        "0xa5fc8403d0af120eeba7d26396955b94bbc45b2351efbfefa64fcd0b9c4a44e7",
-        "0xd4ba3d2a503201c7ed97a98e7437bf00b5629d9e7f70b7c129eb0ebc90b35476",
-        "0xcca6566202bcf47acb3d4bd305044608b266b708a1fec9ad7a99774c900086e5",
-        "0x4bc1f03b703326758eb0ff2338c83a6873c75a01f7b313189b1cd8fea213441f",
-        "0x24f5650d04532dddd7caf4a662b387e5a410e9ce8db3136d8e23fa69efe3b663",
-        "0x9b4d82d6beeb73d0a414172d7e3f76fb70f9be866e609f1c3362ff143ca44997",
-        "0x748346856bbda1b6db2df31d670bebfe1d2a3361ff11c77f81c0d21d966d4269",
-        "0xfc2bfaffab73ef59a2dc11cb78aa8a465afbc352c533b7829059c5b9012182ec",
-        "0xe7fde4a9d58ea8143ae0ab52b10f6aa9eaf7c70856306b6cc51e4d31dadf6d02",
-        "0x5bc536fd254dfad4b62b2c4692e0f9ee390216eff773aae1cb69a3f473ce3bcf",
-        "0xefe8f014d806ae90270d2b0925993244879769cfe96d309b97cab7e97bc48100",
-        "0x99f690bccb18af569f92b97cabe0e9fb5f34a7b7188822bd41f9d076ff69ed66",
-        "0x08822f3acc39d81863f6a664c16e24a69401aabfdae48941a88fa97b21edcb1a",
-        "0x1c0a9543bf540af906365771367ee35d24d52bba3eb580d15b7ada6423b850c2",
-        "0x1d5a688763b38acefa524dd256e5da131c435ce61ec52d3c9f4de83dc51b181d",
-        "0xfdccb6033b39eb86994cdafadad0a4e26da52c181a092e2761d428f8111e9164",
-        "0xc5e4d81f17ee03ca8d260c188c0a316b8c03df2633dae17406b67d250b2ac577",
-        "0xea92d1a90f9e50d4bab5bf45cfbc41c24035d8372d202b95a27b85340b110778",
-        "0xfc634b7625c8a20a971a2b0ca56e26ad7aaa543765bb205d86ac6e0d32666c0d",
-        "0x67c5b3f611b2a5613568909fcc29d213d0f081a20241b330bc965cfd048379fa",
-        "0xe0e2a25d901efdf0563a7d5f37005198e6a25ce27e96d5b1e9d984478dc05260",
-        "0x68c1d164109dc758e08444c7b89a10ca774e941c2e6ea9ae1c4386a1ed835eb9",
-        "0x88d2c4d67fa4bae194fc13213bab4fdec54be0a57291845a797a97193f68b632",
-        "0x8f35344f528b0d91d725e3007b5f6e6068b7be062d643057d4e4d7a3e946699c",
-        "0x7061b6f26bf97de536b7671ee362b684d307a04166b72efebdc18a540605e2d9",
-        "0x8eb902eb0c1f6f43b2fdc5f23a1f856893c3c04caa389745cfca2ab61f2eb65b",
-        "0x2d0e8e1c6ae49cbb82438227fbd535976d3e3b3e1fc10605c201d39477660fcf",
-        "0xd2deb9cd6f8ce39cf0377530684ebb290ea5308e60f64f54bb0e2523c20316e0",
-        "0x2774a092e45be5d38db27bca737c7122c3ffa1e17103b41836ad268392475d63",
-        "0x11aa9c7f50d8c8f623c7deecb5d2fef892d1f4b9751584b8858170d870a779da",
-        "0x31fbeb3e55009c8bce732fda6007321d5b1cdb1dab8fbfb98a1e0a0d6a9f5ebf",
-        "0x9625eaf66bf230d77c4b433093d347ebb07cf9ced2295ff2b16ef213895cbaf8",
-        "0xa27d9585b70ec3e65707f318bfec283e4db7eb75f2780c376df232e5673365f2",
-        "0x92e62b23102c3c4c6a770f2864f337ec0a7fea2dc37505afc79c4dc80a6eb8ec",
-        "0x4e75c2a90804d5f6d52600a1f2f68b146d2f5c655e8c87dfcc804403f67ff416",
-        "0x5b67b1a49ceb228ae18c6b2d513873dec176614a6ef1932472408d886eb195b2",
-        "0x9f892a6ae6f47a4d1a03614f73167b4311cffd6f51c234387443a1da5fb48cc0",
-        "0x6487f59c5b95d6b620d76fe744ba747cb7e3f7b4d9014fea708eb0207552b7c8",
-        "0x800ac79f3f9911ab2988dcbe3f668547599bcc1e0c61eb1981878caa94796e5a",
-        "0x043aeff564c5709030c609e18734bf55f74b9d38c66611194d4e843c21bd1937",
-        "0x414fba66a3ba5f628683069a55727ef2c3f825b07e0ebf1e5d0ed471150d2604",
-        "0xda96814a788748f7d8408a74f27bb1df350a677ce63b65a2a4db999a6be82a9e",
-        "0xee154b03786fe3c53d271ed7f6d5f88e4154748dd2bb67b0ae10d634c0482b7e",
-        "0x7be874980d67e9da2272237712ff9953906f30952374d90e8e82e33187eda22e",
-        "0x8e42efc983166c59b83fbe995689039b7f0bf22e9ec522d4710d41242b9df424",
-        "0x641435afe5aa17a760f47af23373d95177f24bd1ded352c6acab977f5e9c3db5",
-        "0xe796eb1b77ad09ccdb3e0c1b6e601d72a479bb7d60ceecd182461bd2c3bfe3d6",
-        "0xdee5e38e52b2647d1dfd8d1975e20638d1adcc380ccbf31d4f3be0216d32cbad",
-        "0xc599de127337190e3083f96102590047e725524cef623d89332447316248f678",
-        "0x59b0f790a8ea212916d90742eb62f1027f0ca8a9955b5c7197f5f4abe00ad0d4",
-        "0x33a7234116639af7eb24afefcc7078454cc01f51e87107d891a92fdc31999896",
-        "0x5762f2299622d0e7f75af19be95e18de028c45f2ccdaa6ae7d1f8b2c4bbca62f",
-        "0x818f0294bce12bbf3f2789f6af18a25e1f150c8eb1dee5e9b07d151d5890475e",
-        "0xa78df05a92efccf5e9cb4f74bb86abce7d3b123fa768278bee5a7fd267c2a07b",
-        "0xc7e87a7460dcd8e0b6f469530df18b35c309e93812156c2461dd7b05e38d6929",
-        "0x20a399a4d5aa9329a8e311c728453d110acc4028b043116dcdef997c2620733e",
-        "0x97a81c50e4f92ccec00e4dbc3bab2e6b724ee9e7b433823bbda416f278ca454d",
-        "0x8e921c914b90592ffc278f6e373ca209cdec5fe3d4abd0a5e0a6c933bcf22253",
-        "0x6d93e69321e7f6743b37a011168c6994006afdbc5251134868adffd6e05ec3e1",
-        "0x487983c9ead257c807b91f44af2f3199a40c3c2ee5cded4310305963be4ba18a",
-        "0xb583fd682ed9fc18e2f0607273e8f2c04fe156e2482b422ef1c85959d8d3869b",
-        "0x1d53aecb2e6a929727cc5e25ad7249451fa991ad074f06a35bb45aa77d6d7745",
-        "0xf0471260989a8b9f5dc83e3714b8bc5fe2d3f42eabe2e0f1e3477891354cacb5",
-        "0xef545e56f0727bc998559c673029d03f050e535d99f4dfdb663661569dca6825",
-        "0x5f6df6e65f135ad7002885555d103b4b7272b04e2dbdf5c1c3583df4f497f7a7",
-        "0x793b05c126e06aaeae4bc44ae7a7ef29575be4531b19c13149b1698c7b30b422",
-        "0xed541a1e0ba82ba027dc655b881fd352cbdf64d24d66c24be94393df24e1bb9e",
-        "0x7a7d45ebf98ca2ff2e077d2314da41994bbb235b70bbf931305315a04118c835",
-        "0x5761556c5c018cc5e60331d247d55f2b5a146427b21e076d451389309646cae6",
-        "0x01601e2e92f30e21558e8b0d5110551f5bc7593572453d76796e7270247dc7db",
-        "0x8ba6a1f484c07bf3bed76fdd5dab8c6229adddeaaf9f76a1e7a5356c4ceab7cb",
-        "0x723e6f8bff086e1e74257d486b1a6fc60bd8577a0f813a4863b809a35635d79d",
-        "0xee908bd53a03de8310e4020080999966355a04832b58a52a3c21979af95b198a",
-        "0x476c22c95982a34a7230b10a07f693831f2fc3b5363dbb108172e92276031b4d",
-        "0xf8bea235fcb8a5f3b39f789b2a90c00e02f99605879ef8885511f1e7a05ca69f",
-        "0x16021b5d8c603064321be0fd86ab8b891e4ddf2fdb0484605a9c8c7cd2c7644a",
-        "0x6309da9ec2fe008555807f7cac050c72bf7bb2a3113a7ea6fdf36b27cd172cdc",
-        "0xb077712c0460a4369a6f049c2271036bad89030236c7054de076270cdce70fa8",
-        "0x2da48bd64d3157f95a21acefdb3f29cd3cb5c8597a97562e94334ea8a62d4469",
-        "0x8794a9200e73c5c8bf58d934898ffac462c47c0d3b45378ffbb453a1603212d5",
-        "0x7032b3269f84dde593fa24cfd6c1edd74aa62cf9e04953b308b3b32007a84868",
-        "0xa588aad9579822a98dd25d76747ee8414883effc61fb1226b9dfb4bb4f4c22a6",
-        "0x0fddc68787c03c28f4072546a8ebf8c120fe06e318fa14ad1988cb6b0182e408",
-        "0xc487cbc779e6b39018b1ad2fab78a85e12d97e629de514501e971e30201d5119",
-        "0x01c3dd15a0e0b873a7e5b3d0e53cfdc0d632894415c3c62816201a05ac8db929",
-        "0xd4172ee9011ab0d17ef0c48140aeebba21a5f41542c7ae3cc44d733df3d78d06",
-        "0xdc94edbd14a5bd165f91d620842d63a487ece2a1f5d2cca9c74cf596cf7ad737",
-        "0xfdd6dcc02ad12550138445a838045ebf027086af9e16102521e7adff1c156ccc",
-        "0xed851cfea47e54703d84aeb73393b52380ff2e31e7a532b08927a0ea7312cb02",
-        "0xacebe7e009fe6cdc58353a60803c1a107f82b55a91d69e536006164c4a58e397",
-        "0xcecbd5031a3aea57d2d1ae16323df5b38e9aaf1ccb747f22d7f5d82b6e23abf0",
-        "0xaaf5c65ce070be5f60d5d545512dc62174f883a8ebe2cfb511836146258477d7",
-        "0x1a18b657af2df0ebc6d005bfffb84750ec67c8cc56125bebcbe929c523d70102",
-        "0xc34cdb8a03bb5702b991d42a1beec29d0d6f55968313f0fc5aaa62547b87b9b9",
-        "0xd6b0b4b6e27961887f0fc24d43a762f1500ac668bf41bef17f40c609d39e5a20"
+        "0x4e622949c9d787606f461880d8019b3b7a42cf80049fcc72c2de1f54a867fe9b",
+        "0x3ed40241a1e2df68d5861d3d97030a2b68d0439a3e02e3f3e1a2dad2dac5a15a",
+        "0xc8a2eb97f46fd928cb90215af175afe28a02b02611a2684172d00f5e9c59a04d",
+        "0x7f59bd781e187a7761481e98ce8332af26048c63a588af5c05beebb28c3bcccb",
+        "0x41ecb56e5246a086b01770bcb31b55cc54e1aab9046c40dc210356a13dbaae2c",
+        "0xf777f929f8d32f36b163bbd489a6d3b9ba104066861e0305061eac0b4cdf6b28",
+        "0x43694cfcd30bb27fa2e992c5adb79beef5a4d0a0f8af55786272cdbe134a79e4",
+        "0xc79396ce825197d689cc49061b0bd5502efca597dd5805c4c05462097acce6d6",
+        "0xe3aa2ad10124294b76d83dc73864711563635d96d232dcb289bf7fcbce6e0768",
+        "0x712ee42eabcf8dfdf887314c96094fabc4847bb80cda125de6e3a81e29e051c1",
+        "0xf81164e5b9799ac36a068f09f7d1d4ba38e95f164a0f60e70d58da7f063e8316",
+        "0x118a7887efb984007a0bac34952a050544be05a1eb0d88656d7be35f426da16e",
+        "0x8a6d18591326c9305b0149b92f48f2397e3c98440a18960c7bbbd80f53abc0c3",
+        "0x7b7b398a608544b567b2dd5e004979de88f37cf39edd2b637ff350b9e18cae16",
+        "0xb96bd99cadb5682af4e11064443b753813e060e6fb2c5a6885f00e26578a4b1a",
+        "0x721c0d3a3109ff1abd56954e229400159c58102da9b2f2996944fb0a1d84d050",
+        "0xddd94839ee377c3c7f5db3a450d14bb77d0b9ae17603fdf77d7315579f526969",
+        "0x5a759cc7107d698142813076c543aadff7cfa462c92dec2f8ad2ecc5a3d49dea",
+        "0x70b9fa3fdf1f97600fdd1519df84ed0227bddac573a316861b661af482fa2498",
+        "0x634ef8eae6929c1356e4beecbdc9b81c55deebb27aa16c46008b87135f472801",
+        "0xf9b136d5bf2079541da19abfbec0d4380c35a0378f2f4b99126a30da2042f696",
+        "0xcff7c73dd32103d3ef67d43b4ab9d2cac3d264d8452d43620b3514c9cbe999a8",
+        "0x991cec836a24b512681133b220b73f0f7f5acb68ed318f32ae43b9322e77a63a",
+        "0x01d59f670a56fd0633fe15ade114eab0ad7b654b9bef35dfe6d7c8c4d1c3b3c9",
+        "0x889117b14609d2c4309f7eb032c2780d64eccb066e34d9ce8a4195e2eb9d6484",
+        "0xf36f766995893fce027d4dc8457a8d37a3c907ec10e90f9078d3a385bedd1941",
+        "0x0f5433451c88ffc89414c88c1a829a84e32706ede8c3de9434c111be4e5bf3bb",
+        "0xf7b4a5d0f1548f07ef7b74984572cb68e970f32e32b32fb9da8bd659cc454381",
+        "0xb9e4624ba7514d21c1a76ef3af166e41ce8b940eea7f597f128649b54a319de1",
+        "0x1ca84edd46f6687b0d98211b58d0ed3e5103c96c30d137ab5e1f716d6f2b7d56",
+        "0xf72ff562def5974b10ed54951854ad378d94a7666be522442c11be4af06e7114",
+        "0xf777f929f8d32f36b163bbd489a6d3b9ba104066861e0305061eac0b4cdf6b28",
+        "0x712ee42eabcf8dfdf887314c96094fabc4847bb80cda125de6e3a81e29e051c1",
+        "0xe3aa2ad10124294b76d83dc73864711563635d96d232dcb289bf7fcbce6e0768",
+        "0x6049c32d795246cf4b6925c20de22fd2726645066268eb075b986e7fd67981a5",
+        "0xa177b5a8d725663e763b050ce048f86e144b15a1eff0c36472561c437573a466",
+        "0x622338f44f575b22d5ec4bc56fd52873e0513b79c889d1e3c55c5a36b695f03f",
+        "0xa0798d744b6a08200eb815781e067d9cf8a298b44d4a6ef09da775c10dbc3f74",
+        "0xb4ffa89dc1ddcb0fbfd3451550923e97b80e2f6b8777a58eedc4a97758bbe4ff",
+        "0xdb87480117f4e4d46bd80ede8bf2d6c6c1c619dbef10c2058a32467dac51d11f",
+        "0x94847c1acdfa13a1d91062ec4b75ada368811af87ee0d9693828c45f8a717b58",
+        "0x6dac0d5245b3aa681b4b14fb47870421acabb2a42fec9ef34676de200cd3c4d3",
+        "0x282dad705619294ff978a56e35df1ea37c932dc1a621602fc216a8643d93bf8f",
+        "0xc59e297c9cac66a897463dd6e5f3b9b9605743d4e970226a320608959d90f38d",
+        "0x44e821dd79772f72bf59c2a533aa8051f02dc8e8e76359c0ed8f92380fe89faa",
+        "0x989824f417bb65e6044475a30a4a4585c80e0007eee9b6b5633d9ee0ea85c3f0",
+        "0xe56b59fd52f5850f21d56c9684bc40e2ecda44e16298d6b577e1cd24029adf0e",
+        "0x53cbd883dade80df0375b0bc1cc6b5b4bf5e25186090a95ba7712d1053182b62",
+        "0x5baf1bd7432e4b2e89ae4b79800b897699fd047de57dc3f7ec78c1696ab6c39d",
+        "0xf579f4d7e0c217eedba65d9aed8277acf46e8f9fd4fe0cacec315e9dbe849643",
+        "0x239c4770ff99c249e9f84afb47b1c115d825c5b38dc67b887b45c0b22f48f3f3",
+        "0x9fe3d716981d58d85c546b3f55b2ede8fc8cc15a09b51587c7e097f8fc49e0bd",
+        "0xaad1ce5841519da600d5f2a0fe37a7ca8fbd88ad181085c18a7b6b3b7b1ab42f",
+        "0x5414aaacfe3ae026f3aa2f5d1b9ae153c1c8eecb98e707c88fbf53b21d6b78ea",
+        "0x0006cbeb2bc62c9e6ffce6ba660737b770dfc2ef1461b700e2c6e4ea1d272136",
+        "0x9b56eea516623cfb4b2ffc21d0decec4aaeca436ddf887c60f751749c7a8ac9e",
+        "0x45d02a74aa44bcc59babebee11b217d5292eb844d871bf7998803eae309d5f84",
+        "0x5ff58dbcb5c2ec9ee8bac0a9032a71dcfa2ef1a5a989f21b5b425831220bd62a",
+        "0xec7792fb77ebb73690fa9bda4151e776ac69c1b813c240d81839ce3424bc9639",
+        "0xb9778cc198c385e1ce921bd143cb1ae4e5d8f81b1f23035b5612995ac098fcc9",
+        "0xe90414cf3b9f77c3a699367b8de05cf0f2194fd4b684026817d9a1adb0096e2b",
+        "0x181fe4bd871212f56d76888251db3b1a34dd878de6bc5bf616c31d29e118b9a7",
+        "0xbee559f9e844f5d845a3ce32077b3c229db5de20be0660eaf044c8917929cb22",
+        "0x21dd9d9dde50589183cd52c43fb32472f6dbcaa7d41d0c7aeb8b5f30024e7747",
+        "0x093083cb297ed133b2df7a103e835c65d100f8ecc59fd7d0feb4c286fbced191",
+        "0x3dd57e7d267a035fec1e6f3994cb864dbb76fd81353fd3e7091ecb62e3e6b27f",
+        "0x3b94a01761e1d347dc968981c75b3cbe289bc5bfdb6f2940a1a744477dc8c5af",
+        "0x26fae33dfef5b48820bb711d5829c5c858e3a8c24d1ce6a268f89db347533b63",
+        "0xac83e666d5440ff916b929c3cca2ceace59b55f73e80370229fb4e5c29ca9140",
+        "0xe484431350db31cb56bebcd198380e5754970c0eab3f544934f98c40e2657655",
+        "0x15877e859da92d4feaff4dc9f6348c5c5ac35d8a0256838825e2006ceec43a20",
+        "0x22b22340382bf8cce73d9e7770883c98fe1044cbdfd7d887cb33cd70855b4415",
+        "0x0286da2cc42d372bbb2accb8bf7f21b5e932ab2841c8f899790330150cccbf5e",
+        "0x47b67d03bba3710e2c387a3a754c143bbfde5f541d5ce432972c390bf6364045",
+        "0x879471388f91f0c5db90c20f7876f00a66f2168ff1e8e9f0dccf8ff1199872c4",
+        "0x97754469b279d567babfc64d7cc0825540236e3ed6f8b0a5009aa86b6eced93c",
+        "0x4ff782997000f559e8f8c9ed35ffa433e933a0ebd0bfb1ed533a4d8f91acb051",
+        "0xb7e609677b0db1228f387df00e6cbf8b955a059bb11dd9ef58251fa7d0abaa06",
+        "0x22460b8cc644d6ffc2d1fca86e837b6eb9790cd2176c916d5953e4d003ef40e7"
       ]
     }
   },
@@ -23349,7 +23586,7 @@
       "actions": [
         {
           "kind": 1,
-          "typeId": "0xba0b595d66f164445a9348a897be559901ec41e4e0c107e6090684e1c6c8da37",
+          "typeId": "0x87c98c0267eb6f0831e70015c7989f8ced400caa4eb7bc510fff231907a6fc78",
           "bodyHashOrRecordId": "0x756e616d8a4e6fccc16ba1a21646643e5d79abdc7db772fb4afdb643dc2dd7c6",
           "purpose": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "subject": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -23365,7 +23602,7 @@
           "purpose": "0x2f6e2c067a273babd6f052511fa0fbbefd946138147520281191a783c01d2243",
           "subject": "0x17b1b47d303d3f932d2595f99510351bf43bf66a3e99b50bcb52f6390188d13f",
           "role": "0x28703bbe448488e14770b73db6c3d0f2facd83ade38f8691aaebd5bb96a219f6",
-          "target": "0xb451054fa291c342ded72c1b5917fbe458e94f34033ea0ce1fdcf61b66216d96",
+          "target": "0x0873dc74c8a829856c23cfb74c02fb9ae4235aec7926de83c75a6f5cbca54846",
           "expectedRevision": "0",
           "saltOrStrength": "0x0000000000000000000000000000000000000000000000000000000000000000"
         }
@@ -23374,9 +23611,9 @@
         "0x5465736c612c20496e632e",
         "0x"
       ],
-      "actionsHash": "0xae12acfdb68d6dcdaceebedfe9d409eb6f6b5011b9692b36e0345122fa5029bd",
+      "actionsHash": "0x0acfaa1849c1322924ba1f7b748ab7936af0e9ca86cb74e4bfd4588f22de654f",
       "bodiesHash": "0xa97935fe6c0f4dcb4dfade12cb78526bd560b08f56f63861854a1c99ccebd2f2",
-      "textRecord": "0xb451054fa291c342ded72c1b5917fbe458e94f34033ea0ce1fdcf61b66216d96"
+      "textRecord": "0x0873dc74c8a829856c23cfb74c02fb9ae4235aec7926de83c75a6f5cbca54846"
     },
     {
       "label": "/cars/tesla is the same as /tesla",
