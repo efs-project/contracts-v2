@@ -49,17 +49,33 @@
 //
 // Files in --out: journal.json, plan.json, efs-deployment.json and expected.json (written as *.unverified.json and
 // renamed only once verify passes), gas-table.json, gas-table.md, verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
+//
+// The node guard (docs/design/node-guard.md). A node may answer "nothing is there" (`0x`, zero, no log) with no
+// error for a block it does not hold, and a public endpoint may put a node that is behind in front of this tool. So
+// an absence is believed only when the same JSON-RPC batch carries a positive sign that the node holds the block the
+// question was asked at; no proof rests on the wording of an error. Three places:
+//   - before a send: every read at the head (a creation's code, the genesis and activation state, the listings and
+//     registrations, a seed step's mark, the nonces, the balance, the estimate) travels in one batch behind
+//     eth_blockNumber, and is not believed while that head is below the highest block this run holds a receipt from
+//     (its journal's at the start, then every receipt it reads). Asked again a few times, then NODE_BEHIND: the step
+//     it belongs to is named, and nothing is sent on the answer;
+//   - the block of a step this journal did not send (creationBlock): "no code at block b" counts only beside the
+//     CREATE2 factory's code at b and block b itself, in one batch; the block found must hold the proxy's creation
+//     event, and the block before it must answer a single-request proof of absence. Otherwise MANIFEST, as before;
+//   - the checks afterwards (verifyChain, tools/efs-fixture.mjs): every state read at one block number, each in one
+//     batch with the factory's code at that block, and the block's hash confirmed at the end (NODE_LACKS_BLOCK,
+//     REORG).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatEther, getAddress, keccak256, size } from "viem";
+import { formatEther, getAddress, getContractAddress, keccak256, size, toHex } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
 import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
-import { TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
+import { GUARD_RETRIES, TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, guardFailure, headGuard, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 import { probeCode } from "./state-gas-probe.mjs";
 import { DEFAULT_TARGET, PAIRS, TARGETS, artifactTargetOf, artifactsDirOf, outOf, pairKey } from "./targets.mjs";
@@ -100,7 +116,7 @@ export async function probeTarget(rpc, target, { rpc: shown = "the node", log = 
     try {
       await rpc.call("eth_call", [{ data: opcodeProbe(op) }, "latest"]);
     } catch (e) {
-      if (e.transport) throw e;
+      if (e.transport || e.guard) throw e;
       const why = String(e.message ?? e).slice(0, 200);
       if (OPCODE_REJECTED.test(why)) fail("TARGET_OPCODES", `this chain does not run the ${target} target: ${shown} rejects opcode ${op} (eth_call of creation code that executes it: ${why}). Nothing was sent.`);
       return { inconclusive: `${shown} did not run the ${target} target's opcode probe for ${op} (eth_call of creation code that executes it answered ${JSON.stringify(why)}, which is not an opcode rejection), so whether this chain runs the ${target} target is not known` };
@@ -129,7 +145,7 @@ const knownChains = () => { try { return loadChains().map((c) => `${c.shortName}
 /** Every JSON-RPC method the tool sends. Nothing that asks the node to sign, and no node admin method. */
 const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call",
-  "eth_estimateGas", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "eth_getTransactionByHash", "eth_accounts", "web3_clientVersion",
+  "eth_estimateGas", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "eth_getTransactionByHash", "eth_getLogs", "eth_accounts", "web3_clientVersion",
   "debug_traceCall", "debug_traceTransaction",
 ];
 const SEND_METHODS = [...READ_METHODS, "eth_sendRawTransaction"];
@@ -494,7 +510,7 @@ export function gasLimitFor({ reservoir, cap, blockGasLimit, estimate, margin, s
  *  mode), counted like stateGasOf. Null when the node does not serve it (most public endpoints do not). */
 export async function simulatedStateGas(rpc, call, schedule = GAS_SCHEDULES.amsterdam) {
   let t;
-  try { t = await rpc.call("debug_traceCall", [call, "latest", { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport) throw e; return null; }
+  try { t = await rpc.call("debug_traceCall", [call, "latest", { tracer: "prestateTracer", tracerConfig: { diffMode: true } }]); } catch (e) { if (e.transport || e.guard) throw e; return null; }
   return countStateGas(t, schedule, "simulated (debug_traceCall prestateTracer)");
 }
 
@@ -646,7 +662,7 @@ export async function estimateCapProbe({ rpc, owner, target, tries = 8, pauseMs 
   for (let i = 0; i < tries; i++) {
     if (i) await sleep(pauseMs / 6);
     try { out.estimates.push(Number(BigInt(await unthrottled(() => rpc.call("eth_estimateGas", [call, "latest"]), { pauseMs })))); } catch (e) {
-      if (e.transport) throw e;
+      if (e.transport || e.guard) throw e;
       const cap = estimateCapOf(e);
       if (cap === null) out.otherErrors.push(`${isThrottled(e) ? "rate limited, five times in a row: " : ""}${e.rpc?.message ?? e.message}`.slice(0, 200));
       else { out.failures++; out.cap = out.cap === null ? cap : Math.min(out.cap, cap); out.capMessage ??= (e.rpc?.message ?? e.message).slice(0, 200); }
@@ -671,7 +687,7 @@ export async function callCapProbe({ rpc, owner, target, tries = 8, pauseMs = 15
   for (let i = 0; i < tries; i++) {
     if (i) await sleep(pauseMs / 6);
     try { await unthrottled(() => rpc.call("eth_call", [call, "latest"]), { pauseMs }); } catch (e) {
-      if (e.transport) throw e;
+      if (e.transport || e.guard) throw e;
       if (isThrottled(e)) { out.unanswered++; out.unansweredError ??= (e.rpc?.message ?? e.message).slice(0, 200); continue; }
       out.failures++;
       out.error ??= (e.rpc?.message ?? e.message).slice(0, 200);
@@ -827,6 +843,7 @@ export async function waitReceipt({ rpc, pub, hash, others = [], step, sender, t
         if (r && r.blockNumber) return { ...r, transactionHash: r.transactionHash ?? h };
       }
     } catch (e) {
+      if (e.guard) throw e;
       if (!e.transport) lastError = e.message;
       else {
         downSince ??= Date.now();
@@ -898,6 +915,22 @@ export async function deploy(options = {}) {
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
   const rpcOptions = { allow: new Set(allowed), timeoutMs: o.rehearsal ? 60_000 : 30_000 };
   const { rpc, pub } = clients(o.rpc, o.chainId, { ...rpcOptions, key, pollingInterval: o.pollMs });
+  // the node guard (see the header, and docs/design/node-guard.md). The mark is the highest block this tool has
+  // itself seen: the receipts of this chain's journal in --out when the run continues it (--resume) or reads it (a
+  // dry run), then every receipt the node shows it (the client raises it). From here on a read at the head travels
+  // in one batch behind eth_blockNumber, and a head below the mark is not believed: asked again, then NODE_BEHIND.
+  // (Without --resume a directory that holds a journal is refused before anything is sent: JOURNAL_EXISTS.)
+  const journalOnDisk = o.out && existsSync(join(o.out, "journal.json")) ? JSON.parse(readFileSync(join(o.out, "journal.json"), "utf8")) : null;
+  const journalBlocks = journalOnDisk?.chainId === o.chainId && (o.resume || o.dryRun) ? Object.values(journalOnDisk.steps ?? {}).flatMap((s) => (s.transactions ?? []).map((t) => Number(t.blockNumber))).filter(Number.isSafeInteger) : [];
+  const guard = rpc.setGuard(headGuard({ mark: Math.max(0, ...journalBlocks), retries: GUARD_RETRIES, pauseMs: o.rehearsal ? 50 : 2000 }));
+  // where the run is, for the guard's message: the step a refused read belongs to, and whether its transaction went out
+  const where = { phase: "start", step: null, sent: null };
+  guard.context = () => {
+    const again = `Run again${o.dryRun ? "" : " with --resume"} once the node has caught up, or against another node of chain ${o.chainId}.${o.rehearsal ? " (A local chain that was started again has lost the journal's transactions for good: use another --out.)" : ""}`;
+    if (where.step !== null && where.sent !== null) return { text: `This was a read after step ${where.step}'s transaction ${where.sent} had been sent; that transaction is in the journal, and nothing was sent after it. ${again}`, details: { step: where.step, sentForStep: true, hash: where.sent } };
+    if (where.step !== null) return { text: `This was a read of step ${where.step}, before its transaction was built. Nothing was sent for this step. ${again}`, details: { step: where.step, sentForStep: false } };
+    return { text: `${where.phase === "manifest" ? "Every step was on the chain; nothing was sent for the manifest or the checks" : where.phase === "steps" ? "Nothing was sent on this answer" : "Nothing was sent"}. ${again}`, details: { step: null, sentForStep: false } };
+  };
   // testEstimateCap (a rehearsal only): the node answers eth_estimateGas as a capped public node does, with Geth's
   // error, whenever the true estimate is above the cap
   if (o.testEstimateCap !== null) {
@@ -923,6 +956,7 @@ export async function deploy(options = {}) {
   // other answer, or none, and every rule for a network is applied now, before anything else is read
   if (o.loopbackHost && !isDevNode(client)) {
     o = checkOptions(options, { client });
+    guard.pauseMs = o.rehearsal ? 50 : 2000;
     publicKeyRule();
     log(`efs-deploy: NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
   }
@@ -979,11 +1013,11 @@ export async function deploy(options = {}) {
     if (!existsSync(path)) { if (o.gasReference) usage("BAD_OPTION", `--gas-reference ${path} does not exist`); return null; }
     try { return keyReferenceToRelease(readReference(path, plan), releaseDigest); } catch (e) { return o.gasReference ? usage("BAD_OPTION", e.message) : null; }
   })();
-  // steps whose contract is already there cost nothing (a resumed run, or shared units someone deployed before)
+  // steps whose contract is already there cost nothing (a resumed run, or shared units someone deployed before).
+  // One batch, read at the head behind eth_blockNumber like every other (the node guard)
   const creations = plan.steps.filter((s) => s.kind === "CREATE2" || s.id.startsWith("G11."));
   const codes = await rpc.batch(creations.map((s) => ["eth_getCode", [s.address, "latest"]]));
   const done = new Set(creations.filter((_, i) => codes[i] !== "0x").map((s) => s.id));
-  const journalOnDisk = o.out && existsSync(join(o.out, "journal.json")) ? JSON.parse(readFileSync(join(o.out, "journal.json"), "utf8")) : null;
   // so do steps the journal has not marked done but whose transaction is mined and succeeded: a run that stopped
   // between the receipt and the mark, or before it read the receipt. They are paid for; settle completes them later.
   const unsettled = [];
@@ -1137,6 +1171,7 @@ export async function deploy(options = {}) {
   const journal = openJournal({ out: o.out, resume: !!o.resume, facts, fee: { ...feeFacts(fees.start), feePerGasWei: fees.start.expected.toString(), feePerGas: gwei(fees.start.expected), line: feeLine(fees.start), ...(feeNote ? { note: feeNote } : {}) }, log });
   const kill = (step, at) => { if (o.testKill && o.testKill.step === step.id && o.testKill.at === at) process.kill(process.pid, "SIGKILL"); };
   let sent = 0;
+  where.phase = "steps";
   try {
     writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
     await settle({ journal, rpc, pub, o, account, log, reservoir });
@@ -1187,7 +1222,7 @@ export async function deploy(options = {}) {
       // --size-from-reference, the step is sized from the trusted reference's measurement, else it stops unsent.
       for (let attempt = 1; ; attempt++) {
       try { estimated = BigInt(await rpc.call("eth_estimateGas", [call, "latest"])); break; } catch (e) {
-        if (e.transport) throw e;
+        if (e.transport || e.guard) throw e;
         const cap = estimateCapOf(e);
         if (cap !== null && attempt < 4) { await sleep(o.rehearsal ? 50 : 2000); continue; }
         if (cap !== null) {
@@ -1251,6 +1286,7 @@ export async function deploy(options = {}) {
       journal.save();
       let r;
       try {
+        where.sent = hash;
         try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
           if (e.transport) fail("NODE_UNREACHABLE", `step ${step.id}: the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}); ${hash} may or may not have reached it. It is in the journal as pending. Run again with --resume.`, EXIT.FAILURE, { step: step.id, hash });
           if (!/already known|already imported|known transaction/i.test(e.message)) {
@@ -1301,6 +1337,7 @@ export async function deploy(options = {}) {
 
     await runPlanSteps({
       plan: { ...plan, steps: runSteps }, pub, sender: account.address, send,
+      beforeStep: (step) => { where.step = step.id; where.sent = null; },
       onStep: async (step, { sent: didSend, why }) => {
         const entry = journal.stepOf(step);
         entry.state = "done";
@@ -1318,7 +1355,9 @@ export async function deploy(options = {}) {
         kill(step, "after-step");
       },
     });
-  } catch (e) {
+  } catch (thrown) {
+    // a read the node guard refused comes out of viem wrapped: the guard's own failure (NODE_BEHIND) is the one to report
+    const e = thrown instanceof FixtureError ? thrown : guardFailure(rpc, thrown) ?? thrown;
     const down = unreachable(e);
     journal.end(e instanceof FixtureError ? e.code : down ? "NODE_UNREACHABLE" : "FAILURE");
     try { writeGasTable({ o, journal: journal.j, plan, summary, runSteps }); } catch { /* the failure below is the one to report */ }
@@ -1343,6 +1382,8 @@ export async function deploy(options = {}) {
   const paths = { ...final, journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
   let verified = { skipped: true };
   let outcome = "FAILURE";
+  where.step = where.sent = null;
+  where.phase = "manifest";
   try {
     // a lagging node may have answered "unknown" for a transaction that was mined (it was then marked dropped or
     // replaced, and the step found done on the chain): ask once more for the receipt of every such transaction
@@ -1379,14 +1420,18 @@ export async function deploy(options = {}) {
       const d = await pub.readContract({ address: plan.addresses.ledgerReads, abi: plan.local.abis.LedgerReads, functionName: "describe", args: [plan.addresses.ledgerProxy] });
       deployment.activation.blockNumber = Number(d.revisionBlock);
     }
+    let unproved = null;
     if (deployment.genesis.blockNumber === null) {
-      // the genesis call (G18) is not in this journal: the first block in which the ledger proxy it creates holds code
-      const found = await creationBlock(rpc, plan.addresses.ledgerProxy, Number(head.number));
+      // the genesis call (G18) is not in this journal: the first block in which the ledger proxy it creates holds
+      // code, proved from the chain (creationBlock: no empty answer is believed without the factory's code beside it)
+      const why = [];
+      const found = await creationBlock(rpc, plan.addresses.ledgerProxy, Number(head.number), { witness: { address: factory.address, runtimeCodehash: factory.pinnedRuntimeCodehash }, why });
       if (found) Object.assign(deployment.genesis, { blockNumber: found.number, blockHash: found.hash });
-      log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}` : "its block could not be read from the chain"}`);
+      else unproved = why.at(-1) ?? null;
+      log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}: its creation event is in that block, and block ${found.number - 1} has the factory's code and none at the proxy's address (${found.probes} blocks asked)` : `its block could not be proved from the chain: ${unproved}`}`);
     }
     if (deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
-      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not say (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`);
+      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
     }
     const expected = expectedDocument(plan, deployment);
     const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-2.schema.json");
@@ -1402,8 +1447,10 @@ export async function deploy(options = {}) {
         docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
         probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelPair: pair, planFile: paths.plan, seed: o.seed,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
+        // the block the checks are made at may not be below the last block this run holds a receipt from
+        minBlock: guard.mark, guard: { retries: GUARD_RETRIES, pauseMs: o.rehearsal ? 50 : 1500 },
       });
-      verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin };
+      verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin, block: v.block, guard: v.guard };
       writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
       if (v.ok) {
         renameSync(unverified.manifest, final.manifest);
@@ -1418,7 +1465,8 @@ export async function deploy(options = {}) {
       log(`efs-deploy: --no-verify: the manifest is ${unverified.manifest}, not verified; run again with --resume (without --no-verify) to verify it and give it its name`);
     }
     outcome = verified.skipped ? "deployed" : verified.ok ? "verified" : "VERIFY_FAILED";
-  } catch (e) {
+  } catch (thrown) {
+    const e = thrown instanceof FixtureError ? thrown : guardFailure(rpc, thrown) ?? thrown;
     outcome = e instanceof FixtureError ? e.code : unreachable(e) ? "NODE_UNREACHABLE" : "FAILURE";
     if (!(e instanceof FixtureError) && unreachable(e)) fail("NODE_UNREACHABLE", `every step is on the chain, but the node stopped answering before the manifest and the verify checks were done (${unreachable(e).cause?.code ?? unreachable(e).message}). Run again with --resume: nothing will be sent, and they will be written.`);
     throw e;
@@ -1539,25 +1587,95 @@ export function replacementFee(fee, floor) {
   return { ...fee, ceiling: maxFeePerGas, tx: { type: "eip1559", maxFeePerGas, maxPriorityFeePerGas } };
 }
 
-/** The first block in which `address` holds code, or null when the node cannot say: searched back from `head` in
- *  doubling steps, then halved. A node that keeps no state for an older block answers an error there; then null. */
-export async function creationBlock(rpc, address, head) {
-  const has = async (b) => (await rpc.call("eth_getCode", [address, hex(b)])) !== "0x";
-  try {
-    if (!(await has(head))) return null;
-    let hi = head;
-    let lo = null;
-    for (let step = 1; lo === null; step *= 2) {
-      const b = Math.max(0, hi - step);
-      if (!(await has(b))) lo = b; else if (b === 0) return { number: 0, hash: (await rpc.call("eth_getBlockByNumber", ["0x0", false])).hash }; else hi = b;
-    }
-    // code at hi, none at lo
-    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (await has(mid)) hi = mid; else lo = mid; }
-    return { number: hi, hash: (await rpc.call("eth_getBlockByNumber", [hex(hi), false])).hash };
-  } catch (e) {
-    if (e.transport) throw e;
-    return null;
+/** The topic of ERC-1967's `Upgraded(address)`: a proxy's constructor emits it in the transaction that creates it. */
+export const UPGRADED_TOPIC = "0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b";
+const ABSENCE_SALT = keccak256(toHex("efs/node-guard/absent-at/1"));
+/**
+ * One request that proves an absence by a positive answer: calldata for the CREATE2 factory (salt ‖ creation code)
+ * whose creation code succeeds only when `address` holds no code and the block's own number is `block`, and reverts
+ * otherwise. Simulated with eth_call at `block`, the factory answers the 20 bytes of the address it would create
+ * (`expected`) only when the factory itself has code in the state the node answered from, that state's block number
+ * is `block`, and `address` is empty there. Nothing is created. The creation code:
+ *   PUSH20 address, EXTCODESIZE, PUSH8 block, NUMBER, XOR, OR, PUSH1 0x2a, JUMPI, RETURN(0, 0); JUMPDEST, REVERT(0, 0)
+ */
+export function absenceProbe(factory, address, block) {
+  const initcode = `0x73${address.slice(2).toLowerCase()}3b67${BigInt(block).toString(16).padStart(16, "0")}431817602a5760006000f35b60006000fd`;
+  return { data: `${ABSENCE_SALT}${initcode.slice(2)}`, expected: getContractAddress({ opcode: "CREATE2", from: factory, salt: ABSENCE_SALT, bytecode: initcode }) };
+}
+
+/**
+ * The block that created the contract at `address` (the first block in which it holds code), or null when the node
+ * cannot prove it. A node answers "no code" (`0x`), with no error, for a block it does not hold or whose state it has
+ * discarded, so an empty answer by itself proves nothing (the header's "node guard"). `witness` is a contract that
+ * held code long before `address` did: the plan's CREATE2 factory, {address, runtimeCodehash}.
+ *
+ * One probe of block b is ONE batch: the address's code at b, the witness's code at b, and eth_getBlockByNumber(b).
+ * It says PRESENT (the address holds code), NOT YET (the address is empty, the witness's code hashes to the pinned
+ * hash, and the block returned has number b) or CANNOT SAY (anything else, an error included). The search goes back
+ * from `head` in doubling steps, then halves; where the node cannot say, it looks nearer the head for a block the
+ * node can speak for. The answer c stands only with all of:
+ *   - PRESENT at c, with block c's hash, and NOT YET at c − 1;
+ *   - the absence at c − 1 once more as a single request (`absenceProbe`), which a gateway cannot split between two
+ *     backends as it can a batch;
+ *   - a log in block c: eth_getLogs for that block alone returns a log of `address` with that block's number and
+ *     hash and topic `event` (ERC-1967's Upgraded, which the proxy's constructor emits; null accepts any log). Logs
+ *     prove what is in a block, never what is not, and this one is how a node that shows the newest state for every
+ *     block is caught.
+ * PRESENT in every block down to block 0 is null too: there is no block before it to show the absence in.
+ * `why` collects the reason for a null, in words. A failure to reach the node is thrown.
+ */
+export async function creationBlock(rpc, address, head, { witness, event = UPGRADED_TOPIC, why = [] } = {}) {
+  assert.ok(witness?.address && /^0x[0-9a-fA-F]{64}$/.test(witness?.runtimeCodehash ?? ""), "creationBlock needs a witness: a contract that held code before the address did, and its pinned runtime code hash");
+  const no = (text) => { why.push(text); return null; };
+  const isCode = (x) => !x.error && typeof x.result === "string" && /^0x([0-9a-fA-F]{2})+$/.test(x.result);
+  const seen = new Map();
+  const probe = async (b) => {
+    if (seen.has(b)) return seen.get(b);
+    const [code, held, block] = await rpc.batch([["eth_getCode", [address, hex(b)]], ["eth_getCode", [witness.address, hex(b)]], ["eth_getBlockByNumber", [hex(b), false]]], { settled: true });
+    const hash = !block.error && block.result && typeof block.result.hash === "string" && Number(block.result.number) === b ? block.result.hash : null;
+    const witnessed = isCode(held) && keccak256(held.result) === witness.runtimeCodehash;
+    const out = { state: isCode(code) ? "present" : !code.error && code.result === "0x" && witnessed && hash !== null ? "not yet" : "cannot say", hash };
+    seen.set(b, out);
+    return out;
+  };
+  const stateAt = async (b) => (await probe(b)).state;
+  if ((await stateAt(head)) !== "present") return no(`the node does not show code at ${address} in the head block ${head}`);
+  let hi = head; // PRESENT
+  let lo = null; // NOT YET
+  let dark = null; // CANNOT SAY
+  for (let step = 1; lo === null && dark === null; step *= 2) {
+    const b = Math.max(0, hi - step);
+    const state = await stateAt(b);
+    if (state === "not yet") lo = b;
+    else if (state === "cannot say") dark = b;
+    else if (b === 0) return no(`the node shows code at ${address} in every block asked, down to block 0: there is no earlier block to show its absence in (a node that answers the newest state for any block looks the same)`);
+    else hi = b;
   }
+  // the node cannot say for `dark`: look between it and the earliest block known to hold the code
+  while (lo === null) {
+    if (hi - dark <= 1) return no(`the node shows the code in block ${hi} and cannot say for block ${dark}: asked for the code of ${address} there, it did not show the factory's code (${witness.address}) and the block beside an empty answer, so the block before the creation is not one this node holds`);
+    const mid = Math.floor((dark + hi) / 2);
+    const state = await stateAt(mid);
+    if (state === "present") hi = mid; else if (state === "not yet") lo = mid; else dark = mid;
+  }
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    const state = await stateAt(mid);
+    if (state === "present") hi = mid; else if (state === "not yet") lo = mid;
+    else return no(`the node cannot say for block ${mid}, between block ${lo} (no code) and block ${hi} (code): its answers are not those of one chain`);
+  }
+  const created = await probe(hi);
+  if (created.hash === null) return no(`the node shows the code in block ${hi} but not block ${hi} itself`);
+  // the absence in the block before, as one request: the factory answers an address only from a state numbered
+  // hi − 1 in which it has code and `address` has none
+  const single = absenceProbe(witness.address, address, lo);
+  const answer = await rpc.call("eth_call", [{ to: witness.address, data: single.data }, hex(lo)]).catch((e) => { if (e.transport || e.guard) throw e; return null; });
+  if (typeof answer !== "string" || answer.toLowerCase() !== single.expected.toLowerCase()) return no(`block ${lo} looked empty at ${address} in a batch, but a single request did not confirm it: an eth_call of the factory at block ${lo}, which answers only when it has code there and ${address} has none, did not answer the address expected`);
+  // presence, from the block itself: the creation's event
+  const logs = await rpc.call("eth_getLogs", [{ fromBlock: hex(hi), toBlock: hex(hi), address }]).catch((e) => { if (e.transport || e.guard) throw e; return null; });
+  const inBlock = (Array.isArray(logs) ? logs : []).filter((l) => l && l.removed !== true && typeof l.address === "string" && l.address.toLowerCase() === address.toLowerCase() && Number(l.blockNumber) === hi && l.blockHash === created.hash);
+  if (!inBlock.some((l) => event === null || String(l.topics?.[0]).toLowerCase() === event)) return no(`block ${hi} is the first in which the node shows the code, but eth_getLogs for that block returns no ${event === null ? "log" : "Upgraded event"} of ${address} with that block's number and hash: the block that created the contract has one`);
+  return { number: hi, hash: created.hash, probes: seen.size, logs: inBlock.length };
 }
 
 /** The journal as the fixture's flat list (one row per step: its successful transaction), for deploymentDocument. */
