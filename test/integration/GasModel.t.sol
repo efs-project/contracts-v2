@@ -1363,6 +1363,204 @@ contract GasModelTest is FilesRecipesBase {
         _relationLater("restore broader", Purpose.BROADER, _pages("brd-s"), 2);
     }
 
+    // ---- folder marks: BIND(CHILD_MARK, parent, role = child → child) (docs/design/folder-marks.md) ---------------
+    // A mark's parent is the root (a constant, never registered) or a registered topic, and its child the parent's own
+    // child: a word page under the root, a path record under a topic. `FilesFinalValidator` judges both on a first
+    // statement of either sign (codes 17 and 18: one header read at the root; two headers and the child's parent word
+    // under a topic) and the target on every BIND (code 19, no read). The index files a first statement in `place`
+    // and `position-authors`, as it does a named entry's, and in no roll-up. A mark's target is always its role, so
+    // its only re-bind is a change of number (a pin or an unpin). Each row registers its places inside its own
+    // test, like the statements about topics above.
+
+    /// A mark row's parent and six of its children, registered unmeasured: at the root the word pages `<seed>-0..5`;
+    /// else the word page `<seed>` and its path records `<seed>/<seed>-0..5`. Children 3..6 are then marked by `p`
+    /// (number 0, as a save leaves them): the later rows' positions, and the author's list at the parent holds three
+    /// entries (as `_tagged` leaves a topic). Nobody has stated anything about children 0..3.
+    function _marked(string memory seed, bool atRoot)
+        internal
+        returns (bytes32 parent, bytes32[6] memory kid)
+    {
+        _rememberTopics();
+        EfsTopics.Types memory t = _topicTypes();
+        Action[] memory a = new Action[](atRoot ? 6 : 13);
+        bytes[] memory b = new bytes[](a.length);
+        parent = EfsTopics.ROOT;
+        uint256 n;
+        if (!atRoot) {
+            (a[0], b[0], parent) = _registerOne(t, bytes(seed));
+            n = 1;
+        }
+        for (uint256 i; i < 6; ++i) {
+            bytes memory word = bytes(string.concat(seed, "-", vm.toString(i)));
+            if (atRoot) {
+                (a[n], b[n], kid[i]) = _registerOne(t, word);
+                ++n;
+            } else {
+                (Action[] memory ca, bytes[] memory cb, bytes32 id) =
+                    EfsTopics.registerChild(t, parent, word, true);
+                (a[n], b[n]) = (ca[0], cb[0]);
+                (a[n + 1], b[n + 1]) = (ca[1], cb[1]);
+                kid[i] = id;
+                n += 2;
+            }
+        }
+        _do(a, b);
+        Action[] memory m = new Action[](3);
+        for (uint256 i; i < 3; ++i) {
+            m[i] = EfsTopics.mark(parent, kid[3 + i], 0, 0);
+        }
+        _do(m, new bytes[](3));
+    }
+
+    /// A first mark at a position nobody has stated (FIRST_BIND): one `place` filing, a new `position-authors` list.
+    function _markFresh(string memory key, string memory seed, bool atRoot) internal {
+        (bytes32 parent, bytes32[6] memory kid) = _marked(seed, atRoot);
+        Action[3] memory x;
+        for (uint256 i; i < 3; ++i) {
+            x[i] = EfsTopics.mark(parent, kid[i], 0, 0);
+        }
+        _actionPair(key, x);
+    }
+
+    /// The child is a top-level place: the validator reads its header.
+    function test_model_bind_mark_fresh_root() public {
+        _markFresh("bind mark fresh root", "mk-fr", true);
+    }
+
+    /// The child is a path record under a registered topic: the validator reads the parent's header, the child's
+    /// header and the child's parent word.
+    function test_model_bind_mark_fresh_topic() public {
+        _markFresh("bind mark fresh topic", "mk-ft", false);
+    }
+
+    /// A first statement by a second author on positions that exist (`p` marked them first): a first mark (`deny`
+    /// false: one `place` filing appended UNCOUNTED, one `position-authors` entry on a list holding one, the child's
+    /// backlink list holding one) or a first "not this" (no filing, no backlink entry). The author has written before
+    /// (one mark of another child at the parent, unmeasured).
+    function _markSecond(string memory key, string memory seed, bool atRoot, bool deny) internal {
+        (bytes32 parent, bytes32[6] memory kid) = _marked(seed, atRoot);
+        address second = makeAddr("gas-model second author");
+        _as(second);
+        _send(second, _one1(EfsTopics.mark(parent, kid[0], 0, 0)));
+        Action[3] memory x;
+        for (uint256 i; i < 3; ++i) {
+            x[i] = deny
+                ? EfsTopics.denyMark(parent, kid[3 + i], 0, 0)
+                : EfsTopics.mark(parent, kid[3 + i], 0, 0);
+        }
+        _actionPair(key, x);
+        _as(address(0));
+    }
+
+    function test_model_bind_mark_second_author_root() public {
+        _markSecond("bind mark second author root", "mk-sr", true, false);
+    }
+
+    function test_model_bind_mark_second_author_topic() public {
+        _markSecond("bind mark second author topic", "mk-st", false, false);
+    }
+
+    /// A lone "not this" at a position nobody has stated (UNBIND at an UNSET head, FIRST_MASK): the validator's reads
+    /// of a first mark, one `place` filing, a new `position-authors` list, no backlink entry.
+    function _markLone(string memory key, string memory seed, bool atRoot) internal {
+        (bytes32 parent, bytes32[6] memory kid) = _marked(seed, atRoot);
+        Action[3] memory x;
+        for (uint256 i; i < 3; ++i) {
+            x[i] = EfsTopics.denyMark(parent, kid[i], 0, 0);
+        }
+        _actionPair(key, x);
+    }
+
+    function test_model_unbind_mark_lone_root() public {
+        _markLone("unbind mark lone root", "mk-lr", true);
+    }
+
+    function test_model_unbind_mark_lone_topic() public {
+        _markLone("unbind mark lone topic", "mk-lt", false);
+    }
+
+    /// A first "not this" about a child another author marked (the ordinary hide): measured for the lone rows' note
+    /// only, never a constant (the lone rows, at a position nobody has stated, are its upper bound).
+    function test_model_unbind_mark_lone_second_author() public {
+        _markSecond("unbind mark lone second author root", "mk-lsr", true, true);
+    }
+
+    function test_model_unbind_mark_lone_second_author_topic() public {
+        _markSecond("unbind mark lone second author topic", "mk-lst", false, true);
+    }
+
+    /// The later statements on the author's three marks at one parent (`which` 0 a mask, 1 a release, 2 a restore
+    /// after unmeasured masks, 3 a change of number: 0 → PINNED, a re-bind to the same child). No law of the
+    /// validator reads anything for them, so a parent that is the root and one that is a topic cost the same.
+    function _markLater(string memory key, string memory seed, bool atRoot, uint256 which)
+        internal
+    {
+        (bytes32 parent, bytes32[6] memory kid) = _marked(seed, atRoot);
+        if (which == 2) {
+            Action[] memory m = new Action[](3);
+            for (uint256 i; i < 3; ++i) {
+                m[i] = EfsTopics.denyMark(parent, kid[3 + i], 1, 0);
+            }
+            _do(m, new bytes[](3));
+        }
+        Action[3] memory x;
+        for (uint256 i; i < 3; ++i) {
+            bytes32 c = kid[3 + i];
+            x[i] = which == 0
+                ? EfsTopics.denyMark(parent, c, 1, 0)
+                : which == 1
+                    ? EfsTopics.releaseMark(parent, c, 1)
+                    : which == 2
+                        ? EfsTopics.mark(parent, c, 2, 0)
+                        : EfsTopics.mark(parent, c, 1, EfsTopics.PINNED);
+        }
+        _actionPair(key, x);
+    }
+
+    /// A pin (or an unpin): BIND on a BOUND head to the same child with a new number, a REBIND.
+    function test_model_bind_mark_number_change() public {
+        _markLater("bind mark number change", "mk-n", true, 3);
+    }
+
+    /// "Not this" on the author's own mark: UNBIND from BOUND (transition MASK).
+    function test_model_unbind_mark() public {
+        _markLater("unbind mark", "mk-m", true, 0);
+    }
+
+    /// A mark taken back: RELEASE from BOUND (the cascade when a folder empties).
+    function test_model_release_mark() public {
+        _markLater("release mark", "mk-r", true, 1);
+    }
+
+    /// A mark again after "not this": BIND from MASKED to the kept child (transition RESTORE; revision 2 before it).
+    function test_model_restore_mark() public {
+        _markLater("restore mark", "mk-s", true, 2);
+    }
+
+    /// A mark after a lone "not this" (the binding's second statement: revision 1 before it, its history word 0
+    /// opens; the head never bound, so the kernel writes its stored target fresh). A child can be marked at its own
+    /// parent only, so its backlink list grows by other authors' marks of it: a second author marks each child once
+    /// first, and the yes's backlink append takes a fresh word (the dearer case, as `bind tag after no`).
+    function test_model_bind_mark_after_no() public {
+        (bytes32 parent, bytes32[6] memory kid) = _marked("mk-an", true);
+        Action[] memory m = new Action[](3);
+        for (uint256 i; i < 3; ++i) {
+            m[i] = EfsTopics.denyMark(parent, kid[i], 0, 0);
+        }
+        _do(m, new bytes[](3));
+        for (uint256 i; i < 3; ++i) {
+            m[i] = EfsTopics.mark(parent, kid[i], 0, 0);
+        }
+        _as(LEVEL_B);
+        _send(LEVEL_B, m);
+        _as(address(0));
+        Action[3] memory x;
+        for (uint256 i; i < 3; ++i) {
+            x[i] = EfsTopics.mark(parent, kid[i], 1, 0);
+        }
+        _actionPair("bind mark after no", x);
+    }
+
     /// The per-Type inputs of the floor quote (design §10.4) for every Type the model prices: how many leading body
     /// words are references (`freshPerRef` each, on every publish) and how many digest specs name the Type
     /// (`freshPerDigestSpec` each, on a fresh record). `tools/gas-model.mjs` copies them into `floor.types`.
@@ -2093,6 +2291,7 @@ contract GasModelTest is FilesRecipesBase {
     uint8 internal constant FAM_PROPERTY = 2;
     uint8 internal constant FAM_SAME = 3;
     uint8 internal constant FAM_BROADER = 4;
+    uint8 internal constant FAM_MARK = 5; // folder marks: a place is a parent topic, an entry one of its children
     uint256 internal constant NAME0 = 10_000; // folder entry names _nm(NAME0 + e, 12)
 
     bytes32[] internal others; // word pages: the roles (and targets) of SAME and BROADER entries
@@ -2108,11 +2307,14 @@ contract GasModelTest is FilesRecipesBase {
                 ? Purpose.FOLDER
                 : f == FAM_PROPERTY
                     ? Purpose.PROPERTY
-                    : f == FAM_SAME ? Purpose.SAME : Purpose.BROADER;
+                    : f == FAM_SAME
+                        ? Purpose.SAME
+                        : f == FAM_BROADER ? Purpose.BROADER : Purpose.CHILD_MARK;
     }
 
     /// `n` places of family `f` (word pages, or folders of p), and what entries up to `len` need: the folder names,
-    /// or `len` other word pages. Unmeasured (call with gas metering paused).
+    /// or `len` other word pages, and for marks the `len` children of every place (the path records
+    /// `[place, others[e]]`: a mark names its parent's own child). Unmeasured (call with gas metering paused).
     function _famPlaces(uint8 f, string memory seed, uint256 n, uint256 len)
         internal
         returns (bytes32[] memory places)
@@ -2124,23 +2326,38 @@ contract GasModelTest is FilesRecipesBase {
             bytes32[] memory x = _topicsN(string.concat(seed, "-m"), 3);
             (afterNoRoles[0], afterNoRoles[1], afterNoRoles[2]) = (x[0], x[1], x[2]);
         }
-        if ((f == FAM_SAME || f == FAM_BROADER) && others.length < len) {
+        if ((f == FAM_SAME || f == FAM_BROADER || f == FAM_MARK) && others.length < len) {
             bytes32[] memory o = _topicsN(string.concat(seed, "-o"), len);
             for (uint256 i; i < len; ++i) {
                 others.push(o[i]);
             }
         }
+        if (f == FAM_MARK) {
+            Action[] memory a = new Action[](n * len);
+            bytes[] memory b = new bytes[](n * len);
+            for (uint256 i; i < n; ++i) {
+                for (uint256 e; e < len; ++e) {
+                    (a[i * len + e], b[i * len + e]) =
+                        _publish(T_TOPIC, EfsTopics.pathBody(places[i], others[e]));
+                }
+            }
+            _doIn(a, b, 32);
+        }
     }
 
-    /// Entry e's position at a place of family `f`, and its target; `m` < 40 marks a measured entry (TAG entries then
-    /// name the file subject s[m]; FOLDER entries name s[m], each named by that entry only, as a file in one folder,
-    /// or with `rebindTargets` s[29 + m], the existing re-bind row's old targets).
-    function _famEntry(uint8 f, uint256 e, uint256 m)
+    /// Entry e's position at `place`, a place of family `f`, and its target; `m` < 40 marks a measured entry (TAG
+    /// entries then name the file subject s[m]; FOLDER entries name s[m], each named by that entry only, as a file in
+    /// one folder, or with `rebindTargets` s[29 + m], the existing re-bind row's old targets). A mark's entry is the
+    /// place's child e, measured or not; every other family's entry is the same at every place.
+    function _famEntry(uint8 f, bytes32 place, uint256 e, uint256 m)
         internal
         view
         returns (bytes32 role, bytes32 target)
     {
-        if (f == FAM_TAG) {
+        if (f == FAM_MARK) {
+            role = EfsTopics.childId(_topicTypes().topic, place, others[e]);
+            target = role;
+        } else if (f == FAM_TAG) {
             role = m < 40 ? s[m] : _filler("fam", 0, e);
             target = role;
         } else if (f == FAM_FOLDER) {
@@ -2170,7 +2387,7 @@ contract GasModelTest is FilesRecipesBase {
                 for (uint256 q; q < measuredAt.length; ++q) {
                     if (measuredAt[q] == i * len + e) m = q;
                 }
-                (bytes32 role, bytes32 target) = _famEntry(f, e, m);
+                (bytes32 role, bytes32 target) = _famEntry(f, places[i], e, m);
                 a[i * len + e] = afterNo && m < 40
                     ? EfsFiles.loneNegative(purpose, places[i], role, 0)
                     : _bind(purpose, places[i], role, target, 0);
@@ -2204,6 +2421,20 @@ contract GasModelTest is FilesRecipesBase {
         _do(a, new bytes[](3));
     }
 
+    /// `_famElsewhere` for marks. A child can be marked at its own parent only, so its backlink list grows by other
+    /// authors' marks of it: LEVEL_B marks the three measured children (unmeasured), and each child's list then
+    /// holds one entry.
+    function _markedByAnother(bytes32[] memory pl, uint256[3] memory e) internal {
+        Action[] memory a = new Action[](3);
+        for (uint256 q; q < 3; ++q) {
+            (bytes32 child,) = _famEntry(FAM_MARK, pl[q], e[q], q);
+            a[q] = EfsTopics.mark(pl[q], child, 0, 0);
+        }
+        _as(LEVEL_B);
+        _send(LEVEL_B, a);
+        _as(address(0));
+    }
+
     /// The later statement `which` (0 mask, 1 release, 2 restore, 3 re-bind, 4 the yes after a lone no) at `place` on
     /// entry e (measured index m).
     function _famLater(uint8 f, bytes32 place, uint256 e, uint256 m, uint256 which)
@@ -2212,24 +2443,27 @@ contract GasModelTest is FilesRecipesBase {
         returns (Action memory)
     {
         bytes32 purpose = _famPurpose(f);
-        (bytes32 role, bytes32 target) = _famEntry(f, e, m);
+        (bytes32 role, bytes32 target) = _famEntry(f, place, e, m);
         if (which == 0) return EfsFiles.unbind(purpose, place, role, 1);
         if (which == 1) return EfsFiles.release(purpose, place, role, 1);
         if (which == 2) {
             return _bind(purpose, place, role, newTarget ? _famNewTarget(f, m) : target, 2);
         }
         if (which == 4) return _bind(purpose, place, role, target, 1);
-        // re-binds: a tag number change (same target, 0 -> 75); a folder entry to s[32 + m] (the existing row's
-        // pattern: old targets s[29..32), new s[32..35))
+        // re-binds: a tag number change (same target, 0 -> 75); a mark's change of number (same child, 0 -> PINNED); a
+        // folder entry to s[32 + m] (the existing row's pattern: old targets s[29..32), new s[32..35))
         if (f == FAM_TAG) return EfsFiles.bindWithStrength(purpose, place, role, role, 1, 75);
+        if (f == FAM_MARK) return EfsTopics.mark(place, role, 1, EfsTopics.PINNED);
         return _bind(purpose, place, role, s[32 + m], 1);
     }
 
     function _famName(uint8 f, uint256 which) internal pure returns (string memory) {
-        string[5] memory fam = ["tag", "folder", "property", "same", "broader"];
+        string[6] memory fam = ["tag", "folder", "property", "same", "broader", "mark"];
         if (which == 4) return string.concat("bind ", fam[f], " after no");
         if (which == 3) {
-            return f == FAM_TAG ? "bind tag number change" : "bind folder rebind";
+            return f == FAM_FOLDER
+                ? "bind folder rebind"
+                : string.concat("bind ", fam[f], " number change");
         }
         string[3] memory w = ["unbind", "release", "restore"];
         return string.concat(w[which], " ", fam[f]);
@@ -2263,11 +2497,15 @@ contract GasModelTest is FilesRecipesBase {
             }
             if (w == 4) {
                 vm.pauseGasMetering();
-                bytes32[3] memory t;
-                for (uint256 q; q < 3; ++q) {
-                    (, t[q]) = _famEntry(f, e[q], q);
+                if (f == FAM_MARK) {
+                    _markedByAnother(pl, e);
+                } else {
+                    bytes32[3] memory t;
+                    for (uint256 q; q < 3; ++q) {
+                        (, t[q]) = _famEntry(f, pl[q], e[q], q);
+                    }
+                    _famElsewhere(f, t);
                 }
-                _famElsewhere(f, t);
                 vm.resumeGasMetering();
             }
             string memory key = string.concat("model ", _famName(f, w), " ", suffix);
@@ -2433,6 +2671,36 @@ contract GasModelTest is FilesRecipesBase {
     function test_model_tier_broader_after_no_long_same_place() public {
         afterNo = true;
         _famSamePlace(FAM_BROADER, "bals", 16);
+    }
+
+    // folder marks: a place is a parent topic and an entry one of its children, so the lists are built from path
+    // records registered here (the long rows: 1,025 children of each place). Kinds 15 at a new place: a mask, a
+    // release, a restore and a change of number (the mark rows of section 4 are measured at ONE parent, the root).
+    function test_model_tier_mark_new_place() public {
+        _famNewPlace(FAM_MARK, "mnp", 1, "new place", 15);
+    }
+
+    function test_model_tier_mark_long_new_place() public {
+        _famNewPlace(FAM_MARK, "mln", 1025, "long new place", 7);
+    }
+
+    function test_model_tier_mark_long_same_place() public {
+        _famSamePlace(FAM_MARK, "mls", 7);
+    }
+
+    function test_model_tier_mark_after_no_new_place() public {
+        afterNo = true;
+        _famNewPlace(FAM_MARK, "manp", 1, "new place", 16);
+    }
+
+    function test_model_tier_mark_after_no_long_new_place() public {
+        afterNo = true;
+        _famNewPlace(FAM_MARK, "maln", 1025, "long new place", 16);
+    }
+
+    function test_model_tier_mark_after_no_long_same_place() public {
+        afterNo = true;
+        _famSamePlace(FAM_MARK, "mals", 16);
     }
 
     // ---- 9b. composites for the tiers' edges and the other purposes (never fitted) ------------------------------
@@ -3246,6 +3514,252 @@ contract GasModelTest is FilesRecipesBase {
             vm.revertToState(snap);
         }
         vm.revertToStateAndDelete(snap);
+    }
+
+    // ---- 10c. folder marks: composites (never fitted) ---------------------------------------------------------------
+    // Whole publications of marks as docs/design/folder-marks.md section 7 sends them: the walk on save (one mark per
+    // level of a path, the top level first), a file saved into a new folder with its walk, a new folder, hides, and
+    // the later statements across parents, at one parent, and in a parent of 1,025 children.
+
+    /// The path of `n` words `<seed>-0/.../<seed>-(n − 1)`, registered unmeasured. `id[i]` is the place of its first
+    /// i + 1 words: id[0] a word page (a child of the root), the rest path records.
+    function _markPath(string memory seed, uint256 n) internal returns (bytes32[] memory id) {
+        _rememberTopics();
+        EfsTopics.Types memory tt = _topicTypes();
+        bytes[] memory w = new bytes[](n);
+        for (uint256 i; i < n; ++i) {
+            w[i] = bytes(string.concat(seed, "-", vm.toString(i)));
+        }
+        (Action[] memory a, bytes[] memory b,) = EfsTopics.registerPath(tt, w);
+        _do(a, b);
+        id = new bytes32[](n);
+        id[0] = EfsTopics.wordPageId(tt.word, w[0]);
+        for (uint256 i = 1; i < n; ++i) {
+            id[i] = EfsTopics.childId(tt.topic, id[i - 1], EfsTopics.wordPageId(tt.word, w[i]));
+        }
+    }
+
+    /// The walk (folder-marks.md 7.2): the mark of every level of `id`, the top level first, each a first statement.
+    function _walkOf(bytes32[] memory id) internal pure returns (Action[] memory a) {
+        a = new Action[](id.length);
+        for (uint256 i; i < id.length; ++i) {
+            a[i] = EfsTopics.mark(i == 0 ? EfsTopics.ROOT : id[i - 1], id[i], 0, 0);
+        }
+    }
+
+    /// Five first marks alone: the walk of a five-word path nobody has marked, then the same walk by a second author
+    /// (every position exists; that author has written once before, a mark of another top-level place).
+    function test_model_validate_marks_walk() public {
+        bytes32[] memory id = _markPath("vmw", 5);
+        bytes32 other = _topicsN("vmw-x", 1)[0];
+        _exec("model validate marks of a new 5-word path", _walkOf(id), new bytes[](5));
+        address second = makeAddr("gas-model second author");
+        _as(second);
+        _send(second, _one1(EfsTopics.mark(EfsTopics.ROOT, other, 0, 0)));
+        _exec(
+            "model validate marks of a 5-word path another author marked",
+            _walkOf(id),
+            new bytes[](5)
+        );
+        _as(address(0));
+    }
+
+    /// A file saved into a new four-word folder (folder-marks.md 7.2): the path registered before, then one
+    /// publication of the walk's four marks and the create-file recipe at the path.
+    function test_model_validate_marks_with_a_save() public {
+        bytes32[] memory id = _markPath("vms", 4);
+        (Action[] memory ca, bytes[] memory cb,,) = EfsFiles.createFile(
+            _types(), p, id[3], _salt("vms", 0), "readme.txt", "Meeting at 10:00.\n", true
+        );
+        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(_walkOf(id), new bytes[](4), ca, cb);
+        assertEq(a.length, 9, "four marks, CREATE, root, name, HEAD, FOLDER");
+        _exec("model validate create file in a new 4-word folder with its marks", a, b);
+    }
+
+    /// A new folder (folder-marks.md 7.3) under a two-word path the author has marked: the child's word page, its
+    /// path record and its pinned mark in one publication; then a second new folder beside it (the author's list at
+    /// the parent then holds one mark).
+    function test_model_validate_new_folder() public {
+        bytes32[] memory id = _markPath("vmf", 2);
+        _do(_walkOf(id), new bytes[](2));
+        EfsTopics.Types memory tt = _topicTypes();
+        (Action[] memory ra, bytes[] memory rb, bytes32 child) =
+            EfsTopics.registerChild(tt, id[1], "notes", true);
+        (Action[] memory a, bytes[] memory b) = EfsFiles.concat(
+            ra, rb, _one1(EfsTopics.mark(id[1], child, 0, EfsTopics.PINNED)), new bytes[](1)
+        );
+        assertEq(a.length, 3, "word page, path record, mark");
+        _exec("model validate new folder", a, b);
+        (ra, rb, child) = EfsTopics.registerChild(tt, id[1], "drafts", true);
+        (a, b) = EfsFiles.concat(
+            ra, rb, _one1(EfsTopics.mark(id[1], child, 0, EfsTopics.PINNED)), new bytes[](1)
+        );
+        _exec("model validate new folder lists exist", a, b);
+    }
+
+    /// Hides (first "not this" statements) of three children of the root and three of one topic: at positions nobody
+    /// has stated, and by a second author on children the first author marked (the ordinary hide; that author has
+    /// written once before).
+    function test_model_validate_mark_hides() public {
+        (, bytes32[6] memory rk) = _marked("vmh-r", true);
+        (bytes32 parent, bytes32[6] memory tk) = _marked("vmh-t", false);
+        Action[] memory a = new Action[](6);
+        for (uint256 i; i < 3; ++i) {
+            a[i] = EfsTopics.denyMark(EfsTopics.ROOT, rk[i], 0, 0);
+            a[3 + i] = EfsTopics.denyMark(parent, tk[i], 0, 0);
+        }
+        _exec("model validate mark lone noes at fresh positions", a, new bytes[](6));
+        for (uint256 i; i < 3; ++i) {
+            a[i] = EfsTopics.denyMark(EfsTopics.ROOT, rk[3 + i], 0, 0);
+            a[3 + i] = EfsTopics.denyMark(parent, tk[3 + i], 0, 0);
+        }
+        address second = makeAddr("gas-model second author");
+        _as(second);
+        _send(second, _one1(EfsTopics.mark(EfsTopics.ROOT, rk[0], 0, 0)));
+        _exec("model validate mark hides of children another author marked", a, new bytes[](6));
+        _as(address(0));
+    }
+
+    /// `k` parents (word pages), each with `len` children the author marked (with `afterNo`, the measured child of
+    /// each is a lone "not this" instead). The measured child of each parent is its entry len − 1.
+    function _markParents(string memory seed, uint256 k, uint256 len)
+        internal
+        returns (bytes32[] memory pl, uint256[] memory e)
+    {
+        vm.pauseGasMetering();
+        pl = _famPlaces(FAM_MARK, seed, k, len);
+        uint256[] memory at = new uint256[](k);
+        e = new uint256[](k);
+        for (uint256 i; i < k; ++i) {
+            at[i] = i * len + len - 1;
+            e[i] = len - 1;
+        }
+        _famLists(FAM_MARK, pl, len, at);
+        vm.resumeGasMetering();
+    }
+
+    /// One parent with `len` children the author marked (with `afterNo`, the measured ones lone "not this"
+    /// instead); the measured children are its entries first, first + step, ... (`n` of them). Returns the parent
+    /// once per measured child, and the entries.
+    function _markParent(string memory seed, uint256 len, uint256 n, uint256 first, uint256 step)
+        internal
+        returns (bytes32[] memory pl, uint256[] memory e)
+    {
+        vm.pauseGasMetering();
+        bytes32[] memory one = _famPlaces(FAM_MARK, seed, 1, len);
+        e = new uint256[](n);
+        pl = new bytes32[](n);
+        for (uint256 q; q < n; ++q) {
+            e[q] = first + q * step;
+            pl[q] = one[0];
+        }
+        _famLists(FAM_MARK, one, len, e);
+        vm.resumeGasMetering();
+    }
+
+    /// The later statement `which` (`_famLater`) on child e[i] of pl[i], for every i.
+    function _marksLater(bytes32[] memory pl, uint256[] memory e, uint256 which)
+        internal
+        view
+        returns (Action[] memory a)
+    {
+        a = new Action[](pl.length);
+        for (uint256 i; i < pl.length; ++i) {
+            a[i] = _famLater(FAM_MARK, pl[i], e[i], i, which);
+        }
+    }
+
+    /// The composites `validate mark <kind> <what>` over the children (pl[i], e[i]): masks, releases, restores
+    /// (after unmeasured masks) and, with `numbers`, changes of number (0 to PINNED), each from the same state.
+    function _measureMarksLater(
+        string memory what,
+        bytes32[] memory pl,
+        uint256[] memory e,
+        bool numbers
+    ) internal {
+        string[4] memory kind = ["masks", "releases", "restores", "number changes"];
+        uint256 snap = vm.snapshotState();
+        for (uint256 w; w < (numbers ? 4 : 3); ++w) {
+            if (w == 2) _paused(_marksLater(pl, e, 0));
+            _exec(
+                string.concat("model validate mark ", kind[w], " ", what),
+                _marksLater(pl, e, w),
+                new bytes[](pl.length)
+            );
+            vm.revertToState(snap);
+        }
+        vm.revertToStateAndDelete(snap);
+    }
+
+    /// The composite `validate mark yeses after lone noes <what>`: the measured children are the author's lone
+    /// "not this" statements (`afterNo`), each child marked once by another author (unmeasured, so its backlink list
+    /// holds one entry), then the author's yeses.
+    function _measureMarksAfterNo(string memory what, bytes32[] memory pl, uint256[] memory e)
+        internal
+    {
+        vm.pauseGasMetering();
+        Action[] memory o = new Action[](pl.length);
+        for (uint256 i; i < pl.length; ++i) {
+            (bytes32 child,) = _famEntry(FAM_MARK, pl[i], e[i], i);
+            o[i] = EfsTopics.mark(pl[i], child, 0, 0);
+        }
+        _as(LEVEL_B);
+        _send(LEVEL_B, o);
+        _as(address(0));
+        vm.resumeGasMetering();
+        _exec(
+            string.concat("model validate mark yeses after lone noes ", what),
+            _marksLater(pl, e, 4),
+            new bytes[](pl.length)
+        );
+    }
+
+    /// 32 parents, each holding the one child the author marked (lists of one entry).
+    function test_model_validate_later_marks_across() public {
+        (bytes32[] memory pl, uint256[] memory e) = _markParents("vma", ACROSS, 1);
+        _measureMarksLater("across 32 parents", pl, e, true);
+    }
+
+    /// One parent holding 12 children the author marked; the statements are on eight of them (entries 4 to 11).
+    function test_model_validate_later_marks_one_parent() public {
+        (bytes32[] memory pl, uint256[] memory e) = _markParent("vmo", 12, 8, 4, 1);
+        _measureMarksLater("of 8 children of 12 at one parent", pl, e, true);
+    }
+
+    /// One parent holding 1,025 children the author marked; eight spread ones (entries 128, 256, ..., 1,024).
+    function test_model_validate_later_marks_1025() public {
+        (bytes32[] memory pl, uint256[] memory e) = _markParent("vmk", 1025, 8, 128, 128);
+        _measureMarksLater("of 8 children of 1025 at one parent", pl, e, true);
+    }
+
+    /// Four parents holding 1,025 children each; the statement at each is on entry 1,024.
+    function test_model_validate_later_marks_entry1024() public {
+        (bytes32[] memory pl, uint256[] memory e) = _markParents("vme", 4, 1025);
+        _measureMarksLater("at entry 1024 across 4 parents", pl, e, false);
+    }
+
+    function test_model_validate_after_no_marks_across() public {
+        afterNo = true;
+        (bytes32[] memory pl, uint256[] memory e) = _markParents("vna", ACROSS, 1);
+        _measureMarksAfterNo("across 32 parents", pl, e);
+    }
+
+    function test_model_validate_after_no_marks_one_parent() public {
+        afterNo = true;
+        (bytes32[] memory pl, uint256[] memory e) = _markParent("vno", 12, 8, 4, 1);
+        _measureMarksAfterNo("of 8 children of 12 at one parent", pl, e);
+    }
+
+    function test_model_validate_after_no_marks_1025() public {
+        afterNo = true;
+        (bytes32[] memory pl, uint256[] memory e) = _markParent("vnk", 1025, 8, 128, 128);
+        _measureMarksAfterNo("of 8 children of 1025 at one parent", pl, e);
+    }
+
+    function test_model_validate_after_no_marks_entry1024() public {
+        afterNo = true;
+        (bytes32[] memory pl, uint256[] memory e) = _markParents("vne", 4, 1025);
+        _measureMarksAfterNo("at entry 1024 across 4 parents", pl, e);
     }
 
     // ---- 11. guarded publications (design §5.1; tools/gas-model.mjs `guard`) ---------------------------------------

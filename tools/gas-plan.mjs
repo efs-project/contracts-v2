@@ -76,6 +76,8 @@ export const PURPOSE = {
   PROPERTY: "0x2f6e2c067a273babd6f052511fa0fbbefd946138147520281191a783c01d2243",
   SAME: "0x8e965fe46a3481cd6db64a45fda63e6e7b7a8dbf42024371aab1f405f1fa861e",
   BROADER: "0xf064225e057dbfc2c1a00dc847d06a7486d76609e9e32838546890d91eeb3b97",
+  // a folder mark: keccak("efs/purpose/child-mark/1") (Purpose.CHILD_MARK; the constants keys say "Mark")
+  CHILD_MARK: "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
 };
 /** Whether a planner bind action is a re-bind (a BIND on a BOUND head: a new target or a new number on the same
  *  target): its `rebind`, else read from its constants key. */
@@ -84,7 +86,8 @@ export const isRebind = (a) => a.rebind ?? /Rebind|NumberChange/.test(a.cost);
 export function purposeOf(a) {
   if (a.purpose) return a.purpose;
   const k = a.cost;
-  const name = /Head/.test(k) ? "HEAD" : /Folder/.test(k) ? "FOLDER" : /Tag/.test(k) ? "TAG" : /Property/.test(k) ? "PROPERTY"
+  // "Mark" is read first: a mark row's name may also say where it is measured (bindMarkFreshTopic)
+  const name = /Mark/.test(k) ? "CHILD_MARK" : /Head/.test(k) ? "HEAD" : /Folder/.test(k) ? "FOLDER" : /Tag/.test(k) ? "TAG" : /Property/.test(k) ? "PROPERTY"
     : /Same/.test(k) ? "SAME" : /Broader/.test(k) ? "BROADER" : null;
   assert.ok(name, `no purpose for constants key ${k}`);
   return PURPOSE[name];
@@ -485,6 +488,24 @@ export function shapes(model) {
     creates: { what: "CREATEs (a publication that touches no head)", units: 1, of: repeat({ kind: "create" }) },
     createsGuarded1x128: { what: "the same CREATEs guarded over 1 × 128 BOUND TAG heads none of them writes (two words each)", units: 1, of: repeat({ kind: "create" }), guard: () => ({ principals: 1, positions: 128, written: 0, writtenUnread: 0, twoWords: 128, oneWord: 0 }) },
     createsGuarded2x128: { what: "the same CREATEs guarded over 2 × 128 BOUND TAG heads none of them writes (two words each)", units: 1, of: repeat({ kind: "create" }), guard: () => ({ principals: 2, positions: 128, written: 0, writtenUnread: 0, twoWords: 256, oneWord: 0 }) },
+    // ---- folder marks (BIND(CHILD_MARK, parent, role = child → child); docs/design/folder-marks.md): first statements
+    // under the root and under FloorPlan.t.sol's one-word topic, the walk of one path, and the later statements at
+    // that topic. A mark is priced by the floor's three class rows like every other purpose (no surcharge)
+    markFirstsRoot: { what: "first marks of top-level places nobody has marked (children of the root)", units: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshRoot", first: true }) },
+    markFirstsTopic: { what: "first marks of children of a one-word topic nobody has marked", units: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshTopic", first: true }) },
+    markFirstOne: { what: "one first mark of a child of a one-word topic; fixed at one mark", units: 1, fixedK: 1, of: repeat({ kind: "bind", cost: "bindMarkFreshTopic", first: true }) },
+    markWalk: {
+      what: "the walk of one new path (folder-marks.md 7.2): the first mark of each of its k levels, the top level's under the root, top level first", units: 1,
+      of: (k) => range(k).map((j) => ({ kind: "bind", cost: j === 0 ? "bindMarkFreshRoot" : "bindMarkFreshTopic", first: true })),
+    },
+    markFirstsSecondAuthor: { what: "a second author's first marks of children of a one-word topic another author marked", units: 1, of: repeat({ kind: "bind", cost: "bindMarkSecondAuthorTopic", first: true }) },
+    markLoneNoes: { what: "first \"not this\" statements about children of a one-word topic nobody has stated", units: 1, of: repeat({ kind: "bind", cost: "unbindMarkLoneTopic", first: true }) },
+    markHides: { what: "hides (first \"not this\" statements) of children of a one-word topic another author marked", units: 1, of: repeat({ kind: "bind", cost: "unbindMarkLoneSecondAuthorTopic", first: true }) },
+    markMasks: { what: "\"not this\" on the author's marks of children of a one-word topic (UNBIND from BOUND)", units: 1, of: atOnePlace("unbindMark") },
+    markReleases: { what: "releases of the author's marks of children of a one-word topic", units: 1, of: atOnePlace("releaseMark") },
+    markRestores: { what: "restores of masked marks of children of a one-word topic (BIND from MASKED)", units: 1, of: atOnePlace("restoreMark") },
+    markNumberChanges: { what: "pins of the author's marks of children of a one-word topic (a REBIND to the same child with a new number)", units: 1, of: atOnePlace("bindMarkNumberChange") },
+    markYesesAfterLoneNoes: { what: "marks after lone \"not this\" statements about children of a one-word topic (a BIND on a head that never bound: bindMarkAfterNo)", units: 1, of: atOnePlace("bindMarkAfterNo") },
     createFiles: {
       what: "create-file recipes into the root folder (5 actions each)", units: 5,
       of: (k) => range(k).flatMap(() => [

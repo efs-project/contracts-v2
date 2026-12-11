@@ -270,6 +270,8 @@ export const DOM = {
 export const PURPOSE = {
   HEAD: h("efs/purpose/head/1"), FOLDER: h("efs/purpose/folder/1"), TAG: h("efs/purpose/tag/1"),
   PROPERTY: h("efs/purpose/property/1"), SAME: h("efs/purpose/same/1"), BROADER: h("efs/purpose/broader/1"),
+  // a folder mark (Purpose.CHILD_MARK; tools/folder-mark-vectors.mjs checks the same string)
+  CHILD_MARK: h("efs/purpose/child-mark/1"),
 };
 export const ACTION = { PUBLISH: 1, REUSE: 2, BIND: 3, UNBIND: 4, CREATE: 5, WITHDRAW: 6, RELEASE: 7 };
 export const familyId = (name) => h(`efs/family/${name}/1`);
@@ -558,9 +560,8 @@ export const MANIFEST_PROFILES = {
  *  value that decides which entries the fold appends there (the purposes of the first-statement lists, the topic
  *  Types of the two roll-ups, the digest specs in order). A later generation carries a store only when the live one
  *  declares the same recipe. `parts` is `{ specs, topicType, topicWordType }`. */
-/** The folder mark's purpose word (Purpose.CHILD_MARK; tools/folder-mark-vectors.mjs checks the same string). It is
- *  not in PURPOSE: that table is the six words the gas planner prices. */
-const CHILD_MARK = h("efs/purpose/child-mark/1");
+/** The folder mark's purpose word (Purpose.CHILD_MARK), from PURPOSE: the seven words the gas planner prices. */
+const CHILD_MARK = PURPOSE.CHILD_MARK;
 const SPEC_TUPLE = { type: "tuple[]", components: [{ name: "typeId", type: "bytes32" }, { name: "wordIndex", type: "uint8" }, { name: "algorithm", type: "uint8" }] };
 export const familyRecipe = (kind, parts) => {
   const r = keccak256(encodePacked(["string", "uint8"], ["efs/family-recipe/", kind]));
