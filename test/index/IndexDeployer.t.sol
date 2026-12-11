@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
-import {Test, console2} from "forge-std/Test.sol";
+import {Test, Vm, console2} from "forge-std/Test.sol";
 import {LedgerStub} from "../harness/doubles/LedgerStub.sol";
 import {IGeneration1, IndexDeploy} from "../harness/IndexDeploy.sol";
 import {IndexDoubleDefaults} from "../harness/doubles/IndexDoubles.sol";
@@ -234,22 +234,50 @@ contract IndexDeployerTest is Test {
         assertEq(d.readsContract(), _at(d, 3));
     }
 
-    /// What each step costs here (a stub ledger, no units, no digest specs: the creation code as calldata, the
-    /// creation and the code deposit; the rehearsal of tools/test/efs-upgrade.test.mjs measures a real Realm's).
-    function testWhatAStepCosts() public {
+    /// EIP-7825's cap on what one transaction may use (execution gas, where a schedule counts state gas apart).
+    uint256 internal constant TX_CAP = 1 << 24;
+
+    /// Each step can be sent as one transaction, on every schedule (a stub ledger, no units, no digest specs; the
+    /// rehearsal of tools/test/efs-upgrade.test.mjs measures a real Realm's).
+    ///
+    /// What is held to the cap is the transaction's execution gas: the 21,000 base, the calldata (16 gas a nonzero
+    /// byte, 4 a zero byte: the creation code is the calldata) and the execution gas of the call, which is the
+    /// creation and the constructor. The bound is the single-send rule the SDK sends by and tools/README.md quotes
+    /// for these steps: gas x 21 <= 2^24 x 20, so 15,978,300 (the cap less the 5 per cent an estimate may be short).
+    ///
+    /// State gas is logged and not held to the cap. On prague and shanghai there is none: the code deposit (200 gas
+    /// a byte) is execution gas and is in the bound. On a schedule with EIP-8037 (amsterdam) the new account and the
+    /// code deposit (1,530 gas a byte) are state gas: a transaction pays them from its reservoir, the part of its
+    /// gas limit above 2^24, and the cap counts execution gas only (docs/GAS-SCHEDULES.md, "What counts against the
+    /// 2^24 cap"; tools/efs-deploy.mjs `gasLimitFor` sizes a limit that way). A 24,576-byte contract is 37.6 million of state gas there, so a bound on the sum would refuse a
+    /// step that a chain accepts. `vm.lastFrameGas` reports the two apart; a difference of `gasleft()` would not
+    /// (this profile draws state gas from the call's own gas, foundry.toml).
+    function testEachStepFitsOneTransaction() public {
         IndexPlan.Full memory plan = _plan(true, true, address(0), address(0));
         IndexDeployer d = IndexPlan.create(address(ledger), plan);
         IndexDeployer.Plan memory pinned = IndexPlan.head(plan);
         string[4] memory names = ["posting store", "bitmap store", "reads contract", "generation"];
         for (uint8 s; s < 4; ++s) {
             bytes memory code = IndexPlan.code(plan, s);
-            uint256 g = gasleft();
             address made = d.step(pinned, code);
-            g -= gasleft();
+            Vm.Gas memory frame = vm.lastFrameGas(); // read before any other call (a log is one)
+            uint256 execution =
+                21_000 + _calldataGas(abi.encodeCall(d.step, (pinned, code))) + frame.gasTotalUsed;
             console2.log(names[s], "creation code bytes", code.length);
-            console2.log("  runtime bytes", made.code.length, "gas of the step", g);
-            // far under what one transaction may use on a capped schedule (15,978,300)
-            assertLt(g, 8_000_000);
+            console2.log(
+                "  runtime bytes", made.code.length, "execution gas of the transaction", execution
+            );
+            console2.log("  state gas (0 where the schedule has none)", frame.gasStateUsed);
+            assertGe(frame.gasStateUsed, 0, "a creation undoes no state");
+            assertLe(execution * 21, TX_CAP * 20, names[s]);
+        }
+    }
+
+    /// The calldata part of a transaction's intrinsic gas: 16 a nonzero byte, 4 a zero byte, on every schedule
+    /// here (the EIP-7623 floor is a separate condition and far under a creation's execution gas).
+    function _calldataGas(bytes memory data) internal pure returns (uint256 gas) {
+        for (uint256 i; i < data.length; ++i) {
+            gas += data[i] == 0 ? 4 : 16;
         }
     }
 }
