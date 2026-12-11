@@ -66,7 +66,10 @@ library TopicNfc {
     function isNfc(bytes calldata w) internal pure returns (bool) {
         Tables memory t;
         t.props = NfcTables.PROPS;
-        (uint256[] memory s, uint256 count) = _scalars(t.props, w);
+        (uint256[] memory s, uint256 count, uint256 any) = _scalars(t.props, w);
+        // no scalar of the word has a row: every one is a starter that composes with nothing before it (the vowel
+        // and trailing jamo, which compose by arithmetic, have rows: they are NFC_Quick_Check = Maybe)
+        if (any == 0) return true;
         uint256 starter = NONE;
         uint256 starterAt;
         uint256 prevCc;
@@ -109,14 +112,19 @@ library TopicNfc {
         return true;
     }
 
-    /// The scalars of `w`, each with its `PROPS` values (none for ASCII and for a scalar with no row).
+    /// The scalars of `w`, each with its `PROPS` values (none for ASCII and for a scalar with no row), and `any`,
+    /// nonzero when some scalar has a row. The last search's stretch (`_row`) is kept: a word is mostly of one
+    /// script, so most of its scalars fall in the stretch of the one before and need no search.
     function _scalars(bytes memory props, bytes calldata w)
         private
         pure
-        returns (uint256[] memory s, uint256 count)
+        returns (uint256[] memory s, uint256 count, uint256 any)
     {
         uint256 n = w.length;
         s = new uint256[](n);
+        uint256 lo = 1;
+        uint256 hi;
+        uint256 values;
         uint256 i;
         while (i < n) {
             uint256 b;
@@ -131,7 +139,9 @@ library TopicNfc {
             } else {
                 (uint32 c, uint256 width) = FilesName.scalar(w, i, n);
                 assert(width != 0); // the caller decoded `w` already
-                s[count] = _withProps(props, c);
+                if (c < lo || c > hi) (lo, hi, values) = _row(props, c);
+                s[count] = c | values;
+                any |= values;
                 unchecked {
                     i += width;
                 }
@@ -248,12 +258,23 @@ library TopicNfc {
     }
 
     /// `c` with the three values of the `PROPS` row that covers it (bits 24..47), or `c` alone.
-    function _withProps(bytes memory props, uint256 c) private pure returns (uint256 e) {
-        e = c;
+    function _withProps(bytes memory props, uint256 c) private pure returns (uint256) {
+        (,, uint256 values) = _row(props, c);
+        return c | values;
+    }
+
+    /// The stretch `[from, to]` of scalars around `c` that share its `PROPS` values, and the values in the place an
+    /// element holds them (bits 24..47): the row that covers `c`, or the gap between two rows, where they are 0.
+    function _row(bytes memory props, uint256 c)
+        private
+        pure
+        returns (uint256 from, uint256 to, uint256 values)
+    {
         assembly ("memory-safe") {
             let base := add(props, 32)
+            let n := div(mload(props), 9)
             let lo := 0
-            let hi := div(mload(props), 9)
+            let hi := n
             // the first row whose lo is above c
             for {} lt(lo, hi) {} {
                 let mid := shr(1, add(lo, hi))
@@ -261,10 +282,17 @@ library TopicNfc {
                 case 1 { hi := mid }
                 default { lo := add(mid, 1) }
             }
+            from := 0x80
+            to := 0x10ffff
+            if lt(lo, n) { to := sub(shr(232, mload(add(base, mul(lo, 9)))), 1) }
             if lo {
                 let row := shr(184, mload(add(base, mul(sub(lo, 1), 9))))
-                if iszero(gt(c, and(shr(24, row), 0xffffff))) {
-                    e := or(c, shl(24, and(row, 0xffffff)))
+                let rowHi := and(shr(24, row), 0xffffff)
+                from := add(rowHi, 1)
+                if iszero(gt(c, rowHi)) {
+                    from := shr(48, row)
+                    to := rowHi
+                    values := shl(24, and(row, 0xffffff))
                 }
             }
         }

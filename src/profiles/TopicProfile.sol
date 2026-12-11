@@ -51,7 +51,8 @@ library TopicProfile {
 
     /// Is the non-ASCII scalar `s` refused in a word (`TopicTables.REFUSED_WORD`)? For tests and vectors.
     function refusedInWord(uint256 s) internal pure returns (bool) {
-        return _refusedWord(TopicTables.REFUSED_WORD, s);
+        (bool refused,,) = _wordRow(TopicTables.REFUSED_WORD, s);
+        return refused;
     }
 
     /// Is the non-ASCII scalar `s` refused in a text (`TopicTables.REFUSED_TEXT`)? For tests and vectors.
@@ -81,6 +82,10 @@ library TopicProfile {
         if (n == 0 || n > WORD_MAX) return 1;
         bytes memory table; // loaded at the first non-ASCII scalar
         bool wide; // a non-ASCII scalar was seen
+        // the stretch of admitted scalars the last table search found (empty at first): a word is mostly of one
+        // script, so most of its scalars fall in the stretch of the one before and need no search
+        uint256 okLo = 1;
+        uint256 okHi;
         uint256 i;
         while (i < n) {
             uint256 b;
@@ -99,7 +104,11 @@ library TopicProfile {
                     table = TopicTables.REFUSED_WORD;
                     wide = true;
                 }
-                if (_refusedWord(table, s)) return 7;
+                if (s < okLo || s > okHi) {
+                    bool refused;
+                    (refused, okLo, okHi) = _wordRow(table, s);
+                    if (refused) return 7;
+                }
                 unchecked {
                     i += width;
                 }
@@ -195,12 +204,18 @@ library TopicProfile {
     /// Is `s` in the word table (`TopicTables.REFUSED_WORD`, in memory)? As `_refused`, with one more form of row:
     /// a scalar needs 21 bits, and the top bit of a row's `lo` field set means the row is every second scalar from
     /// `lo` to `hi` (capitals that alternate with their small letters: U+0100, U+0102, ...), so `s` is refused when
-    /// it is in the span and an even distance from `lo`.
-    function _refusedWord(bytes memory table, uint256 s) private pure returns (bool r) {
+    /// it is in the span and an even distance from `lo`. When `s` is admitted, `[okLo, okHi]` is a stretch of
+    /// admitted scalars around it: the whole gap between two rows, or `s` alone inside a step row.
+    function _wordRow(bytes memory table, uint256 s)
+        private
+        pure
+        returns (bool refused, uint256 okLo, uint256 okHi)
+    {
         assembly ("memory-safe") {
             let base := add(table, 32)
+            let n := div(mload(table), 6)
             let lo := 0
-            let hi := div(mload(table), 6)
+            let hi := n
             // the first row whose lo (the flag masked off) is above s
             for {} lt(lo, hi) {} {
                 let mid := shr(1, add(lo, hi))
@@ -208,11 +223,24 @@ library TopicProfile {
                 case 1 { hi := mid }
                 default { lo := add(mid, 1) }
             }
+            // the gap s would be in if no row holds it: from the row before (or U+0080) to the row after (or the
+            // last scalar)
+            okLo := 0x80
+            okHi := 0x10ffff
+            if lt(lo, n) {
+                okHi := sub(and(shr(232, mload(add(base, mul(lo, 6)))), 0x7fffff), 1)
+            }
             if lo {
                 let row := shr(208, mload(add(base, mul(sub(lo, 1), 6))))
-                r := iszero(gt(s, and(row, 0xffffff)))
-                // a step row: only an even distance from its lo (bit 47 of the row is the flag)
-                if and(r, shr(47, row)) { r := iszero(and(sub(s, shr(24, row)), 1)) }
+                let rowHi := and(row, 0xffffff)
+                okLo := add(rowHi, 1)
+                if iszero(gt(s, rowHi)) {
+                    // inside the row's span: refused, unless the row is a step row (bit 47) and s is one it skips
+                    refused := 1
+                    if shr(47, row) { refused := iszero(and(sub(s, shr(24, row)), 1)) }
+                    okLo := s
+                    okHi := s
+                }
             }
         }
     }
