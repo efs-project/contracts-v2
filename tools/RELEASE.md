@@ -66,7 +66,63 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**This release IS a full re-vendor point: the build-targets release** (items 90 to 100, against `615b511`, the
+**The raw-text release (2026-12-11; items 101 to 106).** It is a full re-vendor point and the first regeneration
+since the build-targets release below, so it also carries what was merged in between and described in its own
+section: folder marks ("Folder marks" below; [../docs/design/folder-marks.md](../docs/design/folder-marks.md)), the
+93 punctuation marks and symbols a word admits (design §12.5), the index deployer split (`IndexDeployer` is a new
+unit, 42 units on each target) and `efs-gas-model/4` (below). Re-vendor `release/`, `artifacts/<t>/`,
+`deploy/<t>/plan.json`, `gas/`, `test/vectors/`, `chains/`, `compat/` and `schemas/` together. Digests are read from
+`release/release.json`, as before. This list covers what items 101 to 106 change:
+
+- **`text/1` and `files-name/3` refuse only what has a written reason** (item 101; design §12.1, §12.1.1, §12.5).
+  - A text: 1 to 255 bytes of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable, less the four
+    line breaks. Refused: every control but tab, DEL and the C1 controls (code 22; LF and CR are among them); U+2028
+    and U+2029 (code 23; the owner's ruling that a short text is one line); the 66 noncharacters (code 23).
+    Admitted now, refused before: tab, the direction controls, every invisible or format character, tag characters,
+    U+FFF9 to U+FFFD. Private-use and unassigned code points stay admitted.
+  - A name: refuses the 12 characters `/ \ # ? %` and `< > " | : * ;`, every control (tab, LF and CR included), DEL,
+    the C1 controls, U+2028, U+2029, the noncharacters, the whole names `.` and `..`, and a name that starts `~efs`.
+    Admitted now, refused before: direction controls, invisible format characters, U+FFF9 to U+FFFD, white space at
+    either end (a name of only spaces included), a trailing full stop.
+  - From U+0080 up a text and a name refuse the same 100 code points. The word rule did not change.
+- **Four Type ids moved** (item 102): `text/1`, `files-name/3`, `topic-word/1` and `topic/1`. The first two moved
+  with their rules' code in item 101; the two topic Types moved with the 93-characters change. The other nine are the
+  same. Read all 13 from `release.json` `shared.typeIds`. Every record id of those four Types moves with them, and so
+  does every address planned after them: both plan hashes moved (`targets.<t>.deployPlan.planHash`).
+- **Twelve units have other runtime code on each target, and one is new** (item 102): `TextRule`, `FilesNameRule`,
+  `TopicWordRule`, `FilesFinalValidator`, `RealmIndex`, `IndexReads`, `LensReader`, `FilesPageReader`,
+  `TopicMineReader`, `TopicEveryoneReader`, `TopicLookupReader`, `EfsWeb3Gateway`; new: `IndexDeployer`. Five ABI
+  ids moved: `IndexReads`, `RealmIndex`, `LensReader`, `FilesPageReader`, `IndexDeployer`. `TextRule` is 1,381 bytes
+  and `FilesNameRule` 1,237 on both targets. `release/errors.json` has 143 errors (was 112).
+- **The vector files a client checks names and texts with changed** (item 103).
+  - `test/vectors/names.json` (`efs/vectors/names/1`, 895 names, was 653): in `grammar`, the key `trailingDot` and
+    the reasons `trailing-dot` and `whitespace` are gone; the reason `dot-segment` and the keys `refusedBecause`,
+    `refusedScalars`, `refusedScalarsNote` and `admittedSince20261210` are new.
+  - `test/vectors/topics.json` (214 texts, was 201): new `grammar` keys `textLineBreaks`,
+    `textAsciiAdmittedControls` (`[9]`) and `textAdmittedSince20261210`; `refused.text` is the new table, 20 rows.
+    The words are the same.
+  - `test/vectors/fold.json`: `refusedText` and its note changed; nothing else in it did. A client that checks a
+    text off the chain must take this file, or it refuses texts the chain now admits.
+  - `tools/unicode/derive.mjs`: `textRefuses` takes `(c)`, not `(d, c)`; `isLineBreak` is new.
+- **Whoever shows a stored text or name has two duties the chain does not do for them** (item 104; design §12.5,
+  [../docs/LIMITS.md](../docs/LIMITS.md) B2). Escape it for the place it is shown in (HTML, a header, a log line, a
+  prompt). And for direction: draw it in its own isolating element AND balance its direction controls for display
+  (open what it closes without opening, close what it opens without closing; added to the drawn copy only). Measured
+  in Chromium, Firefox and WebKit on 2026-12-11: isolation alone does not hold a text that has a lone U+2069 followed
+  by U+202E. A name can now be drawn misleadingly by a reader that does neither (`photo`, U+202E, `gpj.exe`).
+- **`EfsProperties.displayName`** (item 105; new, a library function, no deployed code changed by it;
+  [../docs/design/display-name.md](../docs/design/display-name.md)): the name to show for a subject, the same in an
+  app and in a contract. A label in the caller's languages in order, then the label of the language `und` (the form a
+  person typed), then for a path the `und` label of its last word's page, then the word's own bytes. The vector table
+  in that document is the one the SDK's reader is tested against. The convention it reads is a writer's duty: when
+  what a person typed differs from the stored word, store it as `label:und` on the word's own page.
+- **Planned gas** (item 106): `gas/model.json` was fitted again on this code (`efs-gas-model/4`, all three pairs),
+  and `deploy/gas-shanghai.json` and `deploy/gas-amsterdam.json` were measured again by a rehearsal of the deployer
+  on it. A text's rule costs less for ASCII (a 100-byte ASCII text: 15,919 gas for the rule's own call, was 20,019)
+  and a name's rule less for every script (255 bytes of CJK: 73,794, was 113,870); measured by the builder on
+  `prague`, not asserted by a test.
+
+**The build-targets release** (the previous re-vendor point; items 90 to 100, against `615b511`, the
 first-use gas model release). One codebase now builds for two targets, `prague` (the default) and `shanghai`, and the
 gas model prices three (target, schedule) pairs: `prague/prague`, `prague/amsterdam` (Sepolia) and
 `shanghai/shanghai` (Humanode Testnet 5). Design: [../docs/design/compat-targets.md](../docs/design/compat-targets.md).
