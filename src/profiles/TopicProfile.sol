@@ -51,7 +51,7 @@ library TopicProfile {
 
     /// Is the non-ASCII scalar `s` refused in a word (`TopicTables.REFUSED_WORD`)? For tests and vectors.
     function refusedInWord(uint256 s) internal pure returns (bool) {
-        return _refused(TopicTables.REFUSED_WORD, s);
+        return _refusedWord(TopicTables.REFUSED_WORD, s);
     }
 
     /// Is the non-ASCII scalar `s` refused in a text (`TopicTables.REFUSED_TEXT`)? For tests and vectors.
@@ -99,7 +99,7 @@ library TopicProfile {
                     table = TopicTables.REFUSED_WORD;
                     wide = true;
                 }
-                if (_refused(table, s)) return 7;
+                if (_refusedWord(table, s)) return 7;
                 unchecked {
                     i += width;
                 }
@@ -170,16 +170,16 @@ library TopicProfile {
         return 0;
     }
 
-    /// Is `s` in `table` (one of the two `TopicTables` constants, in memory)? Entries are six bytes, `lo (3) ‖
-    /// hi (3)`, an inclusive range of scalars, sorted and disjoint: a binary search for the last entry whose `lo` is
-    /// at or below `s`, then one test against its `hi`. The loads read up to 26 bytes past the table's end, which
-    /// only the unused low bytes of the word see.
+    /// Is `s` in the text table (`TopicTables.REFUSED_TEXT`, in memory)? Rows are six bytes, `lo (3) ‖ hi (3)`, an
+    /// inclusive range of scalars, sorted and disjoint: a binary search for the last row whose `lo` is at or below
+    /// `s`, then one test against its `hi`. A load reads up to 26 bytes past the table's end, which only the unused
+    /// low bytes of the word see.
     function _refused(bytes memory table, uint256 s) private pure returns (bool r) {
         assembly ("memory-safe") {
             let base := add(table, 32)
             let lo := 0
             let hi := div(mload(table), 6)
-            // the first entry whose lo is above s
+            // the first row whose lo is above s
             for {} lt(lo, hi) {} {
                 let mid := shr(1, add(lo, hi))
                 switch gt(shr(232, mload(add(base, mul(mid, 6)))), s)
@@ -188,6 +188,31 @@ library TopicProfile {
             }
             if lo {
                 r := iszero(gt(s, and(shr(208, mload(add(base, mul(sub(lo, 1), 6)))), 0xffffff)))
+            }
+        }
+    }
+
+    /// Is `s` in the word table (`TopicTables.REFUSED_WORD`, in memory)? As `_refused`, with one more form of row:
+    /// a scalar needs 21 bits, and the top bit of a row's `lo` field set means the row is every second scalar from
+    /// `lo` to `hi` (capitals that alternate with their small letters: U+0100, U+0102, ...), so `s` is refused when
+    /// it is in the span and an even distance from `lo`.
+    function _refusedWord(bytes memory table, uint256 s) private pure returns (bool r) {
+        assembly ("memory-safe") {
+            let base := add(table, 32)
+            let lo := 0
+            let hi := div(mload(table), 6)
+            // the first row whose lo (the flag masked off) is above s
+            for {} lt(lo, hi) {} {
+                let mid := shr(1, add(lo, hi))
+                switch gt(and(shr(232, mload(add(base, mul(mid, 6)))), 0x7fffff), s)
+                case 1 { hi := mid }
+                default { lo := add(mid, 1) }
+            }
+            if lo {
+                let row := shr(208, mload(add(base, mul(sub(lo, 1), 6))))
+                r := iszero(gt(s, and(row, 0xffffff)))
+                // a step row: only an even distance from its lo (bit 47 of the row is the flag)
+                if and(r, shr(47, row)) { r := iszero(and(sub(s, shr(24, row)), 1)) }
             }
         }
     }

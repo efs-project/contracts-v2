@@ -173,21 +173,21 @@ library TopicNfc {
         }
         // canonical composition, in place (the write index never passes the read index)
         uint256 out;
-        uint256 at = NONE; // where the last starter stands in the output
+        uint256 base = NONE; // where the last starter stands in the output
         uint256 last; // the class of the last scalar kept
         for (uint256 i; i < len; ++i) {
             uint256 e = d[i];
             uint256 cc = _ccc(e);
-            if (at != NONE && (out - 1 == at || (last != 0 && last < cc))) {
-                uint256 a = d[at] & SCALAR;
+            if (base != NONE && (out - 1 == base || (last != 0 && last < cc))) {
+                uint256 a = d[base] & SCALAR;
                 uint256 x = _hangul(a, e & SCALAR);
                 if (x == 0) x = _pair(t.pairs, a, e & SCALAR);
                 if (x != 0) {
-                    d[at] = x; // a composite of a starter is a starter: class 0
+                    d[base] = x; // a composite of a starter is a starter: class 0
                     continue;
                 }
             }
-            if (cc == 0) at = out;
+            if (cc == 0) base = out;
             last = cc;
             d[out] = e;
             unchecked {

@@ -112,7 +112,9 @@ contract TopicVectorsTest is Test {
         assertEq(keccak256(word), vm.parseJsonBytes32(json, ".refused.word.keccak256"));
         assertEq(keccak256(text), vm.parseJsonBytes32(json, ".refused.text.keccak256"));
         assertEq(word.length, vm.parseJsonUint(json, ".refused.word.bytes"));
-        assertEq(word.length, 6 * vm.parseJsonUint(json, ".refused.word.count"));
+        assertEq(
+            word.length, 6 * vm.parseJsonUint(json, ".refused.word.count"), "count is the rows"
+        );
         assertEq(text.length, 6 * vm.parseJsonUint(json, ".refused.text.count"));
     }
 

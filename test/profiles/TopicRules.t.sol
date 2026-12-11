@@ -277,12 +277,12 @@ contract TopicRulesTest is Test {
         }
     }
 
-    /// Each table is sorted and disjoint from U+0080 up; a word refuses both ends of every range of the word table
-    /// (code 7); a text refuses both ends of every range of the text table (22 in the C1 block, else 23).
+    /// Each table is sorted and disjoint from U+0080 up; a word refuses both ends of every row of the word table
+    /// (code 7); a text refuses both ends of every row of the text table (22 in the C1 block, else 23). A step row
+    /// of the word table (the top bit of its `lo`) refuses every second scalar of its span and admits the others.
     function test_table_shape_and_verdicts() public view {
         _shape(probe.wordTable(), true);
         _shape(probe.textTable(), false);
-        assertEq(probe.wordTable().length, 1183 * 6);
         assertEq(probe.textTable().length, 42 * 6);
     }
 
@@ -292,6 +292,17 @@ contract TopicRulesTest is Test {
         for (uint256 i; i < t.length; i += 6) {
             uint256 lo = uint24(bytes3(abi.encodePacked(t[i], t[i + 1], t[i + 2])));
             uint256 hi = uint24(bytes3(abi.encodePacked(t[i + 3], t[i + 4], t[i + 5])));
+            bool step = lo & 0x800000 != 0;
+            lo &= 0x7fffff;
+            assertTrue(word || !step, "only the word table has step rows");
+            if (step) {
+                assertGe(hi, lo + 2);
+                assertEq((hi - lo) % 2, 0);
+                for (uint256 s = lo; s < hi; s += 2) {
+                    assertTrue(probe.refusedInWord(s));
+                    assertFalse(probe.refusedInWord(s + 1), "between two of a step row");
+                }
+            }
             assertLe(lo, hi);
             if (i != 0) {
                 assertGt(lo, prevHi + 1, "sorted, disjoint, and adjacent ranges are merged");

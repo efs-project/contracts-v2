@@ -25,18 +25,24 @@ export const PURPOSES = { TAG: h("efs/purpose/tag/1"), PROPERTY: h("efs/purpose/
 export const KIND = { PUBLISH: 1, BIND: 3, UNBIND: 4 };
 
 /** The two refused code point tables (`src/profiles/TopicTables.sol`), generated from the Unicode Character Database
- *  by `tools/unicode-tables.mjs`: sorted, disjoint, inclusive ranges, packed as six bytes `lo (3) | hi (3)`. A word
- *  refuses every scalar of `word` (code 7); a text refuses every scalar of `text` (22 for the C1 controls, else 23). */
+ *  by `tools/unicode-tables.mjs`: sorted, disjoint, inclusive ranges, packed as six bytes `lo (3) | hi (3)`. In the
+ *  word table the top bit of a row's `lo` field marks a row of every second scalar from `lo` to `hi`; `ranges`
+ *  expands such a row into its scalars. A word refuses every scalar of `word` (code 7); a text refuses every scalar
+ *  of `text` (22 for the C1 controls, else 23). */
 export const TABLES = JSON.parse(readFileSync(new URL("./unicode/out/tables.json", import.meta.url), "utf8"));
 const ranges = (packed) => {
   const b = bytesOf(packed);
   const out = [];
-  for (let k = 0; k < b.length; k += 6) out.push([b.readUIntBE(k, 3), b.readUIntBE(k + 3, 3)]);
+  for (let k = 0; k < b.length; k += 6) {
+    const lo = b.readUIntBE(k, 3), hi = b.readUIntBE(k + 3, 3);
+    if (lo & 0x800000) for (let s = lo & 0x7fffff; s <= hi; s += 2) out.push([s, s]);
+    else out.push([lo, hi]);
+  }
   return out;
 };
 export const REFUSED_WORD = ranges(TABLES.word.packed);
 export const REFUSED_TEXT = ranges(TABLES.text.packed);
-/** The chain's search: the last range whose `lo` is at or below `s`, then one test against its `hi`. */
+/** The last range whose `lo` is at or below `s`, then one test against its `hi`. */
 const within = (table, s) => {
   let lo = 0, hi = table.length;
   while (lo < hi) {
