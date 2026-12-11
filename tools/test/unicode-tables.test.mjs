@@ -95,11 +95,13 @@ test("the word table, its variants and the text set, on chosen code points", () 
   const rows = mini.gen.tableRefuseUnassigned; // option (ii), ruled out 2026-12-10: computed, not emitted
   const refusedII = (c) => rows.some(([a, b]) => a <= c && c <= b);
   const cases = [
-    // [code point, word, text, what]
+    // [code point, word, text, what]. The text set is the C1 controls and the noncharacters and nothing else; the
+    // rows marked "once" were in it until 2026-12-10 and are kept here as admitted
     [0x85, true, true, "a C1 control"],
+    [0x9f, true, true, "the last C1 control"],
     [0xa0, true, false, "no-break space: rule 5 (Zs) and the fold; a text admits it"],
     [0xa9, false, false, "an emoji that is So"],
-    [0xad, true, true, "soft hyphen"],
+    [0xad, true, false, "soft hyphen: a text admits it (once refused)"],
     [0xb7, false, false, "left to the SDK"],
     [0xc5, true, false, "the fold changes it (rule 6)"],
     [0xe5, false, false, "a letter"],
@@ -109,24 +111,27 @@ test("the word table, its variants and the text set, on chosen code points", () 
     [0x640, true, false, "tatweel (rule 4)"],
     [0x1161, false, false, "a Hangul jamo"],
     [0x200c, true, false, "ZWNJ: a text admits joiners"],
-    [0x200b, true, true, "zero width space"],
-    [0x200e, true, true, "a bidi control"],
+    [0x200b, true, false, "zero width space: a text admits it (once refused)"],
+    [0x200e, true, false, "a bidi control: a text admits it (once refused)"],
     [0x2010, true, false, "hyphen (Pd)"],
-    [0x2028, true, true, "line separator"],
-    [0x2065, true, true, "an unassigned default-ignorable"],
+    [0x2028, true, false, "line separator: a text admits it (once refused)"],
+    [0x2065, true, false, "an unassigned default-ignorable: a text admits it (once refused)"],
     [0x2194, true, false, "Extended_Pictographic but Sm: refused"],
     [0x4e03, false, false, "inside a First/Last range"],
     [0xac01, false, false, "a Hangul syllable"],
     [0xd800, true, false, "a surrogate"],
     [0xe000, true, false, "private use"],
     [0xfdd0, true, true, "a noncharacter"],
-    [0xfffd, true, true, "the replacement character"],
+    [0xfdef, true, true, "the last of U+FDD0..U+FDEF"],
+    [0xfffd, true, false, "the replacement character: a text admits it (once refused)"],
+    [0xfffe, true, true, "a noncharacter"],
+    [0x1ffff, true, true, "a plane 1 noncharacter"],
     [0x1f1e6, false, false, "a regional indicator"],
     [0x1f3fb, false, false, "an emoji modifier (Sk)"],
     [0x1f600, false, false, "an emoji"],
     [0x1fc00, false, false, "unassigned Extended_Pictographic: admitted under option (i)"],
     [0x378, false, false, "unassigned: admitted under option (i)"],
-    [0xe0001, true, true, "a tag character"],
+    [0xe0001, true, false, "a tag character: a text admits it (once refused)"],
     [0xe0100, true, false, "a variation selector: a text admits it"],
     [0x10ffff, true, true, "a noncharacter"],
   ];
@@ -143,9 +148,15 @@ test("range merging and the flags split", () => {
   assert.deepEqual(valueRuns((c) => [0, 1, 1, 3, 3, 0, 2][c] ?? 0, 0, 6), [[1, 2, 1], [3, 4, 3], [6, 6, 2]]);
   const entries = JSON.parse(mini.gen.files.get("RefusedTable.json")).entries;
   const at = (c) => entries.find(([lo, hi]) => lo <= c && c <= hi);
-  assert.deepEqual(at(0x200b), [0x200b, 0x200b, 3], "U+200B both");
-  assert.deepEqual(at(0x200c), [0x200c, 0x200d, 1], "the joiners: word only");
-  assert.deepEqual(at(0x200e), [0x200e, 0x200f, 3], "the bidi marks: both");
+  // U+200B and the bidi marks were refused in a text too (flags 3) until 2026-12-10; a text admits them now, so they
+  // are word only (flags 1), as the joiners are, and the split falls where the flags change: at the C1 block and at
+  // the noncharacters
+  assert.equal(at(0x200b)[2], 1, "U+200B: word only");
+  assert.equal(at(0x200c)[2], 1, "the joiners: word only");
+  assert.equal(at(0x200e)[2], 1, "the bidi marks: word only");
+  assert.deepEqual(at(0x85), [0x80, 0x9f, 3], "the C1 controls: both");
+  assert.equal(at(0xfdd0)[2], 3, "a noncharacter: both");
+  assert.ok(entries.every(([lo, hi, f]) => (f & 2) === 0 || hi <= 0x9f || ((lo >= 0xfdd0 && hi <= 0xfdef) || ((lo & 0xfffe) === 0xfffe && hi === (lo | 1)))), "text flags only on C1 and noncharacters");
   for (let i = 1; i < entries.length; i++) {
     assert.ok(entries[i][0] > entries[i - 1][1], "sorted and disjoint");
     if (entries[i][0] === entries[i - 1][1] + 1) assert.notEqual(entries[i][2], entries[i - 1][2], "split only where the flags change");

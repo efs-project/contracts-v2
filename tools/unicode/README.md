@@ -80,16 +80,17 @@ The generator checks the explicit lists against Unicode and stops when one disag
 ("admit"). Option (ii), refusing every code point Unicode 18.0 leaves unassigned, was ruled out, and its outputs are
 no longer emitted. `fold.json` keeps `unassigned` because the SDK uses it.
 
-**The text rule** refuses, for a scalar from U+0080, the regenerated `TopicProfile` classes 1, 2, 3 and 5:
-- C1 controls;
-- `Bidi_Control`;
-- `Cf`, `Zl`, `Zp` and `Default_Ignorable_Code_Point`, minus the joiners and variation selectors a text admits
-  (`Join_Control`, `Variation_Selector`, U+034F);
-- noncharacters, U+FFFC and U+FFFD;
-- every scalar `FilesName.excluded` refuses.
+**The text rule** is RFC 9839 "Unicode Assignables" (section 4.3). For a scalar from U+0080 it refuses:
+- the C1 controls, U+0080 to U+009F;
+- the 66 noncharacters: U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of each of the 17 planes.
 
-The text set must be a subset of the word table (checked). On 18.0.0 it equals today's hand-written classes 1, 2, 3
-and 5 exactly.
+Nothing else: 98 scalars, 19 rows. Below U+0080 the grammar itself refuses the C0 controls other than tab, LF and CR,
+and DEL (`TopicProfile.TEXT_ASCII_OK`). Until 2026-12-10 the set also held the bidi controls, `Cf`, `Zl`, `Zp`, the
+default ignorables, U+FFFC and U+FFFD; James ruled that visible text is kept as raw as it can be, so they are admitted.
+
+The generator checks three things about the set: it is a subset of the word table; it holds every `Cc` from U+0080 and
+nothing assigned that is not a `Cc`; and it is exactly the set of scalars `FilesName.excluded` refuses from U+0080 (a
+name and a text refuse the same code points there).
 
 ## Inputs
 

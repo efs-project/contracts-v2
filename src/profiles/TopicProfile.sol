@@ -146,6 +146,13 @@ library TopicProfile {
     /// breaks, and a reader decides how to show them. The refused scalars from U+0080 are `TopicTables.REFUSED_TEXT`
     /// (the C1 block is in it and answers 22), and they are exactly the scalars a name refuses there
     /// (`FilesName.excluded`).
+    ///
+    /// The duty this leaves with whoever shows a text. The chain stores a text as its author wrote it and does not
+    /// make it safe to show. A text may hold tabs, line breaks, direction controls and characters nobody can see.
+    /// Whoever puts a text somewhere else must escape it for that place: HTML, a JSON string, an HTTP header, a log
+    /// line, a terminal, or a prompt given to a model. A text shown beside other text goes inside its own direction
+    /// isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in. A text is never placed raw in a
+    /// header or a log line: a line break there starts a new header or a new log entry.
     function textRefusal(bytes calldata x) internal pure returns (uint256) {
         uint256 n = x.length;
         if (n == 0 || n > TEXT_MAX) return 20;

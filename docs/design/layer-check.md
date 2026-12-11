@@ -154,7 +154,9 @@ to how every key is derived, for the sake of one check.
 - A law earns its cost where everyone's statements are listed together and junk from a stranger would show. A
   property has no such list today (section 3, and G1 below). If one is added for properties, the everyone view of
   display names needs the same one-read check per row that the named-author read makes, and the text rule has
-  already refused control characters, invisible characters and anything over 255 bytes in every `text/1` record.
+  already refused the legacy control characters, the noncharacters and anything over 255 bytes in every `text/1`
+  record. It admits tabs, line breaks, direction controls and invisible characters (since 2026-12-10), so a reader
+  that shows a display name escapes it and isolates its direction.
 - A law binds every author and every app for the life of the Realm. Apps use properties for their own values
   (an address, a file, a record of their own Type). A law narrow enough to be safe says nothing about those; one
   wide enough to matter would refuse a use nobody has thought of yet.
@@ -494,7 +496,9 @@ The other choice, refusing unassigned code points, would shut every later script
 ruled against it.
 
 File names are different by ruling: they are byte-exact (case matters, as on a real file system), and the chain
-refuses controls, delimiters, invisible characters and direction overrides but does not fold.
+refuses controls, the 12 URI and delimiter characters, noncharacters and the names `.` and `..`, but does not fold.
+Invisible characters and direction controls are admitted in a name since 2026-12-10 (a reader escapes and isolates
+them).
 
 ## 10. Sizes, in my hours
 

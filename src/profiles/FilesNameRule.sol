@@ -32,7 +32,15 @@ import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 ///         a name is shown is the reader's job. So `Q&A 3.pdf`, `inc.`, `a..` and a name that ends with a space are
 ///         names, and `Q&A #3.pdf` and `a;b` are not. From U+0080 up a name refuses exactly the scalars a text
 ///         refuses (`TopicProfile.textRefusal`): the C1 controls and the noncharacters. Below U+0080 a text also
-///         admits tab, LF, CR and the 12 characters, and a name does not. The ASCII fast path and the one-word
+///         admits tab, LF, CR and the 12 characters, and a name does not.
+///
+///         The duty this leaves with whoever shows a name or writes a link to one. The chain stores a name as its
+///         author wrote it and does not make it safe to show. A name may hold direction controls, invisible
+///         characters and spaces at its ends (never a line break or any other control). A link writer
+///         percent-encodes them, and whoever shows a name beside other text escapes it for that place and puts it
+///         inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in.
+///
+///         The ASCII fast path and the one-word
 ///         scalar decoder are those of the measured experiment arm `NameV2F`
 ///         (`planning/Reviews/2026-09-26-efs-v2-naming-reconciliation/experiment/src/NameFast.sol`).
 library FilesName {

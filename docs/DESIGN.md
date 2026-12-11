@@ -1446,7 +1446,7 @@ Generic core + a constructor-fixed list of codehash-pinned units `{foldHook, fin
 | `files-root/1` | NATIVE | `abi.encode(fileSubject, form) ‖ rest` (≥ 64 B): form 0, the document's bytes follow; form 1, one word names a content descriptor (`docs/LARGE-FILES.md`) | none | `FilesRootRule` (ported from `L/test/FilesJoinedProfile.sol:31`): `refs == 0`, `file != 0`, `subjectCreatedAt(file) != 0` |
 | `files-child/1` | NATIVE | `abi.encode(parentRecord, fileSubject) ‖ document` (≥ 64 B) | `[0 = ANY]` (2) | `FilesChildRule` (ported from `L/test/FilesJoinedProfile.sol:39`): `parent == refs[0]`; from `refHeaders[0]`: root → `length ≥ 32 && word0 == file`; child → `length ≥ 64 && word1 == file`; never loads the parent body |
 | `files-directory/1` | NATIVE | `abi.encode(bytes32 creatorPrincipal, bytes32 salt)` (exactly 64 B; note 28) | none | `FilesDirectoryRule`: `ctx.principalId == creatorPrincipal` (refusal 4) and `salt != 0` (refusal 3); pure over calldata and context, reads nothing from the ledger, runs on REUSE as on PUBLISH, so only the creator can admit or reuse a folder record |
-| `files-name/3` | NATIVE | raw UTF-8, 1–255 B, well-formed, byte-exact, case-sensitive, `~efs` reserved; no `#`, `?`, `%` (URI meaning, with `/` and `\`), no `<`, `>`, `"`, `\|`, `:`, `*`, `;` (delimiters kept free), never ending in `.` (link trimming) (§12.1.1) | none | `FilesNameRule`: `FilesName.valid`, refusal 2 (refs present 1); `files-name/2` plus the refusals of §12.1.1, from the measured 1,477-byte validator (naming reconciliation `planning/Reviews/2026-09-26-efs-v2-naming-reconciliation/README.md:15, :76`, experiment `NameV2F`, 4–14k gas for ordinary names; the prototype's ASCII `FilesNameRule` at `L/test/FilesNamesProfile.sol:73` is the structural analog); N1/N2 and the case and normalization collisions of Q7 pending |
+| `files-name/3` | NATIVE | raw UTF-8, 1–255 B, well-formed, byte-exact, case-sensitive; refused: `#`, `?`, `%`, `/` and `\` (URI syntax), `<`, `>`, `"`, `\|`, `:`, `*`, `;` (delimiters kept free), every control character (no URI holds one), the noncharacters, the whole names `.` and `..` (URL dot-segments) and a `~efs` prefix (reserved); everything else is a name (§12.1.1) | none | `FilesNameRule`: `FilesName.valid`, refusal 2 (refs present 1); the grammar of §12.1.1 (1,218 bytes of runtime on prague), its ASCII fast path and scalar decoder from the measured 1,477-byte validator (naming reconciliation `planning/Reviews/2026-09-26-efs-v2-naming-reconciliation/README.md:15, :76`, experiment `NameV2F`, 4–14k gas for ordinary names; the prototype's ASCII `FilesNameRule` at `L/test/FilesNamesProfile.sol:73` is the structural analog); N1/N2 and the case and normalization collisions of Q7 pending |
 | `files-bytes/1` | NATIVE | `sha256(payload) ‖ payload` | none | `FilesBytesRule` (ported from `L/test/FilesCarrierProfile.sol:15`): hashes calldata once |
 | `files-content/1` | NATIVE | `[bytesRef, version, carrier, hashAlg, length, sha256, cipher, nonce12, plaintextLength, plaintextSHA256OrZero] ‖ media`: ten words (320 B), then the media type as the rest of the body (0..255 B, no length word; docs/LARGE-FILES.md). The media string is the remainder of the body, so nothing can ever be appended after it: a further field needs a new Type | `[0 = ANY]` (3), the Type checked by carrier | `FilesContentRule`: carrier 0 one `files-bytes/1` record, 1 the remote sentinel, 2 a `files-span/1` root; lengths ≤ 2^64 − 1; `media` empty (unknown) or a lowercase RFC 6838 `type/subtype` with optional `;` parameters (`FilesProfile.mediaTypeRefusal`, shared with `files-external/1`); word 5 feeds the digest family |
 | `files-external/1` | NATIVE | `[bytesRef, version (= 2), carrier (= 2), hashAlg (1 sha256), length (≤ 2^64 − 1), sha256, locatorLength] ‖ locator ‖ media`; the locator any RFC 3986 URI of 1..2,048 printable ASCII bytes, no scheme allowlist; the media type as `files-content/1`, the rest of the body after the locator (no length word; docs/LARGE-FILES.md), so nothing can ever be appended after it: a further field needs a new Type | `[files-bytes/1]` (1) | `FilesExternalContentRule`: `refs[0]` is the empty-sentinel bytes record (`refHeaders[0]`: `length == 32 && word0 == sha256("")`), locator and media grammar, no remote proof at admission; word 5 feeds the digest family through the second gen-1 `DigestSpec` |
@@ -1454,7 +1454,7 @@ Generic core + a constructor-fixed list of codehash-pinned units `{foldHook, fin
 | `realm-notice/1` | NATIVE | `abi.encode(kind, revision, note)` | none | `RealmNoticeRule`: `kind ∈ {frozen, successor, migration}`; `frozen`/`migration` require `ctx.principalId == Keys.contractPrincipal(realmOrigin(), controller())`, `successor` requires `ctx.principalId == noticePrincipal() != 0` (all hot reads on `ctx.ledger`); the freeze canaries and the only successor evidence |
 | `topic-word/1` | NATIVE (namespace `efs/topics/1`) | the word's bytes: a word's page and the root-level topic `/<word>` (§12.5) | none | `TopicWordRule`: `TopicProfile.wordRefusal`, codes 1–4, 6, 7 and 9 (§12.5; 5 is unused); refs present 8 |
 | `topic/1` | NATIVE (namespace `efs/topics/1`) | `abi.encode(parent, wordPage)`, exactly 64 B: a path of two or more words | `[0 = ANY, topic-word/1]` (1) | `TopicRule(wordTypeId)`: two refs (10), 64 bytes (11), parent a `topic/1` or `topic-word/1` record (12), second ref a `topic-word/1` record (13; the declared ref Type refuses it first) |
-| `text/1` | NATIVE (namespace `efs/topics/1`) | 1–255 B of UTF-8: a short display string (a label's value) | none | `TextRule`: `TopicProfile.textRefusal`, codes 20–23; refs present 24 |
+| `text/1` | NATIVE (namespace `efs/topics/1`) | 1–255 B of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable: a short display string (a label's value), kept as written | none | `TextRule`: `TopicProfile.textRefusal`, codes 20–23; refs present 24 |
 
 #### 12.1.1 Names: what `files-name/3` refuses, and why
 
@@ -1462,27 +1462,47 @@ James ruled on 2026-11-26: "? # etc shouldn't be allowed as they are literally u
 breaks URLs. Nothing that breaks OS file paths." Later the same day he withdrew the operating-system test: "Don't refuse
 windows reserved names. I only care about URI safety and us having some delimiters we can use for URL syntax (maybe
 using < for outgoing edges and > for incoming edges and such for searches or putting some cool core actions into the
-URL for core EFS things instead of query string for everything)". So a name answers to two tests: it is safe in a URI,
-and it leaves EFS's delimiters free for URL syntax. `files-name/3` applies them and replaces `files-name/2`. It keeps
-everything `files-name/2` refuses (1 to 255 bytes; strict UTF-8; the C0 and C1 controls and DEL; `/` and `\`; the line
-and paragraph separators, bidi controls, pure invisibles, U+FFF9 to U+FFFD and the noncharacters; Unicode whitespace
-first or last; the `~efs` prefix) and also refuses, each for the test it answers to:
+URL for core EFS things instead of query string for everything)". And on 2026-12-10: "I don't want to police text or
+content unless there's a good technical reason for it like URI syntax or something", and "Visible text should
+definitely be as raw as we can keep it." So a name answers to two tests, and to nothing else: it is safe in a URI, and
+it leaves EFS's delimiters free for URL syntax. A name is 1 to 255 bytes of well-formed UTF-8, stored byte for byte.
+`files-name/3` refuses, each for its reason:
 
-- **URI meaning:** `#`, `?` and `%` (with `/` and `\`, refused already): each changes what a pasted link means.
+- **URI syntax:** `#`, `?`, `%`, `/` and `\`. Each changes what a pasted link means.
 - **A delimiter kept free for EFS URL syntax:** `<`, `>`, `"`, `|`, `:`, `*` and `;`. The syntax is not designed;
   only the reservations are made. `;` is reserved so that a parser can split parameters at `;` first (matrix style,
   `;key=value`), which is why `=` and `!` stay admitted.
-- **Link trimming:** a name that ends with `.`. Chat apps and auto-linkers drop a full stop after a pasted link, so
-  `/docs/inc.` would open `/docs/inc`. This is the integration owner's application, not James's ruling, and it is a
-  check of its own so it can be dropped alone. It also refuses `.` and `..`, as `files-name/2` did; a leading `.` stays
-  admitted (`.env`, `..a`).
+- **Every control character:** C0 (U+0000 to U+001F, so tab, LF and CR too), DEL (U+007F) and C1 (U+0080 to U+009F).
+  RFC 3986 admits no control character in a URI, and the WHATWG URL parser removes a tab or a newline from its input
+  (and POSIX.1-2024 encourages implementations to refuse a newline in a new file name).
+- **The noncharacters:** U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of every plane. RFC 9839 ("Unicode Assignables",
+  section 4.3) excludes them; Unicode guarantees they will never be characters, so refusing them refuses no language.
+- **The whole names `.` and `..`:** RFC 3986 section 5.2.4 has a resolver remove dot-segments, and the WHATWG parser
+  removes them even percent-encoded, so no link could reach such a name. A leading dot and a name of three dots stay
+  admitted (`.env`, `..a`, `...`).
+- **A `~efs` prefix:** reserved for the system's own entries.
 
-Spaces inside a name, `& ( ) ' , + = ! @ $ [ ] { } ^ ~`, the backtick, `-`, `_`, leading dots, a leading `-` and
-everything outside ASCII that `files-name/2` admitted stay admitted, and Windows' reserved device names (`con`,
-`nul.txt`, `COM1`) are ordinary names. So `Q&A 3.pdf`, `logo@2x.png`, `~$Budget.xlsx` and `Sale!.png` are names, and
-`Q&A #3.pdf`, `50%.txt`, `what?.md`, `a;b`, `a:b` and `inc.` are not; `100% done?.txt` and `ends.` were names under
-`files-name/2` and are not now. `test/vectors/names.json` (`tools/name-vectors.mjs`) carries the verdicts for the SDK,
-and `NameVectors.t.sol` checks every one against the rule.
+Everything else is a name. Spaces anywhere, `& ( ) ' , + = ! @ $ [ ] { } ^ ~`, the backtick, `-`, `_`, dots anywhere
+and everything outside ASCII but the C1 controls and the noncharacters are admitted, and Windows' reserved device names
+(`con`, `nul.txt`, `COM1`) are ordinary names. So `Q&A 3.pdf`, `logo@2x.png`, `~$Budget.xlsx`, `Sale!.png` and `inc.`
+are names, and `Q&A #3.pdf`, `50%.txt`, `what?.md`, `a;b` and `a:b` are not.
+
+**Admitted since 2026-12-10** (refused before, with no URI reason or standard behind the refusal): the bidirectional
+controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the invisible format characters (U+00AD,
+U+180E, U+200B, U+2060 to U+2064, U+206A to U+206F, U+FEFF), U+2028 and U+2029, U+FFF9 to U+FFFD, white space at
+either end of a name (U+0020 included) and a trailing `.` on any name but `.` and `..`. None of them breaks a URL once
+percent-encoded, and no standard forbids storing one. From U+0080 up a name and a text (§12.5) refuse the same code
+points, the C1 controls and the noncharacters; below U+0080 a text also admits tab, LF, CR and the 12 characters.
+
+**What this leaves with whoever shows a name.** The chain stores a name as its author wrote it and does not make it
+safe to show. A name may hold direction controls, invisible characters and spaces at its ends (never a line break or
+any other control), and a link writer percent-encodes them. A trailing space or full stop needs care in a pasted
+link: an auto-linker drops a full stop after a link and a URL parser drops a space at the end of its input, so a
+link writer writes them as `%2E` and `%20`. Whoever shows a name beside other text escapes it for that place and puts
+it inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in.
+
+`test/vectors/names.json` (`tools/name-vectors.mjs`) carries the verdicts for the SDK, and `NameVectors.t.sol` checks
+every one against the rule.
 
 Still open (Q7, before any lasting deployment): two names that differ only by capitals or by Unicode normalization
 (`Report.txt` and `report.txt`) are two distinct names on chain, which stores and compares names byte for byte.
@@ -1537,7 +1557,7 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
 |---|---|---|---|
 | `topic-word/1` | the word's bytes; the page of the word and the root-level topic `/<word>` | none | `TopicWordRule`: 8 refs present; then `TopicProfile.wordRefusal`: 1 empty or over 255 bytes; scanning in order, 2 malformed UTF-8 (overlong, surrogate, above U+10FFFF, stray continuation, truncated), 3 an ASCII byte other than the 39 of `a`–`z`, `0`–`9`, `-`, `_` and `.` (so `A`–`Z`, space, a control, `/`, `\`, `~` and all other punctuation), 7 a code point of `TopicTables.REFUSED_WORD` (so no capital of any script and no Unicode whitespace at all); then 14 the word is not its own NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9 the word starts with `-`, 6 `0x` and exactly 40 of `0-9a-f`. Code 5 (once "starts with `~`") is unused and is not reused; 8 is the rule's refs refusal, so the leading-`-` rule is 9; 10 to 13 are the path rule's, so the NFC rule is 14 |
 | `topic/1` | `abi.encode(parent, wordPage)`, 64 B; a path of n ≥ 2 words is `[path of the first n − 1 words, page of the last]` | `[0 = ANY, topic-word/1]` | `TopicRule(wordTypeId)`: 10 not two refs, 11 not 64 bytes, 12 the parent is neither `topic/1` nor `topic-word/1`, 13 the second ref is not a `topic-word/1` record |
-| `text/1` | 1–255 B: a short display string; `/`, spaces (U+0020 and the no-break and typographic spaces) and uppercase allowed | none | `TextRule`: 24 refs present; then `TopicProfile.textRefusal`: 20 length, 21 malformed UTF-8, 22 a control character (C0, DEL, C1), 23 any other code point of `TopicTables.REFUSED_TEXT`: a bidi control, an invisible code point (U+2028 and U+2029 among them) or a noncharacter |
+| `text/1` | 1–255 B of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable: a short display string, kept as written (tabs, line breaks, spaces, `/`, capitals, emoji, direction controls and invisible characters included) | none | `TextRule`: 24 refs present; then `TopicProfile.textRefusal`: 20 length, 21 malformed UTF-8, 22 a legacy control (C0 other than tab, LF and CR; DEL; C1), 23 a noncharacter (`TopicTables.REFUSED_TEXT` holds the C1 block and the noncharacters, and nothing else) |
 
 - **Identity.** A topic's id is its record id: `Keys.record(topic-word/1, word)` for one word, `Keys.record(topic/1,
   abi.encode(parentId, pageId))` above. It depends on neither author, Realm nor chain; anyone derives it from the words
@@ -1609,10 +1629,22 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   spellings of a word that a newer library treats as one, and only a writer's fold keeps them one. No runtime
   normalisation is the authority, in the SDK either: the SDK folds from the same pinned data
   (`tools/unicode/out/fold.json`).
-- **A text** (`text/1`, a label) is checked by the text table alone (22 for a C1 control, 23 for the rest): controls,
-  bidirectional controls, invisible format characters, line and paragraph separators, noncharacters and the object
-  and replacement characters. Capitals, punctuation, spaces, symbols, joiners and variation selectors are admitted,
-  and a text is not required to be in a normal form: it is shown, never looked up by.
+- **A text** (`text/1`, a label) is kept as raw as the chain can keep it (James, 2026-12-10: "Visible text should
+  definitely be as raw as we can keep it", and "I don't want to police text or content unless there's a good technical
+  reason for it"). The rule is one sentence with one citation: 1 to 255 bytes of well-formed UTF-8 whose code points
+  are all RFC 9839 "Unicode Assignables" (section 4.3). So it refuses the legacy controls (code 22: C0 other than tab,
+  LF and CR, that is U+0000 to U+0008, U+000B, U+000C and U+000E to U+001F; DEL U+007F; C1 U+0080 to U+009F) and the
+  noncharacters (code 23: U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of every plane), which Unicode guarantees will
+  never be characters. Everything else is admitted: tab, LF and CR, U+2028 and U+2029, capitals, punctuation, spaces
+  of every kind, symbols, emoji with their joiners, variation selectors and tag characters, direction controls,
+  every other invisible format character, U+FFFC, U+FFFD, private use and code points not yet assigned. A text is not
+  required to be in a normal form: it is shown, never looked up by.
+- **What that leaves with whoever shows a text.** The chain stores a text as its author wrote it and does not make
+  it safe to show. A text may hold tabs, line breaks, direction controls and characters nobody can see. Whoever puts
+  a text somewhere else must escape it for that place: HTML, a JSON string, an HTTP header, a log line, a terminal,
+  or a prompt given to a model. A text shown beside other text goes inside its own direction isolate (HTML `bdi` or
+  `dir="auto"`), or it can reorder the line it sits in. A text is never placed raw in a header or a log line: a line
+  break there starts a new header or a new log entry.
 - **The ASCII of a word (James, 2026-11-26, the two statements of §12.1.1).** After the fold a word's ASCII is exactly
   `a`–`z`, `0`–`9`, `-`, `_` and `.`, so a word never needs escaping in a link and leaves every delimiter free: `c++`,
   `c#`, `r&b` and `don't` are not words (the word is `cpp`, and a label shows "C++"), `~` appears nowhere in a word (the

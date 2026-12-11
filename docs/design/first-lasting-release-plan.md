@@ -159,7 +159,8 @@ backlink list by (purpose, target). Not kept: the two all-authors lists of a pla
 
 ## 4. The name characters (S to build, a decision first)
 
-- Refused today by `files-name/3`: `/ \ # ? % < > " | : * ;`, a trailing `.`, and the `~efs` prefix.
+- Refused today by `files-name/3`: `/ \ # ? % < > " | : * ;`, every control character, the noncharacters, the
+  whole names `.` and `..`, and the `~efs` prefix. (A trailing `.` on any other name is admitted since 2026-12-10.)
 - The integration owner's reading of James's link ruling (2026-12-08) adds `@ $ ! = ( ) [ ] ' , & +` and a leading
   `~`, so every character a link reserves stays free as a delimiter. James marked the list "to be revisited before
   the freeze".
