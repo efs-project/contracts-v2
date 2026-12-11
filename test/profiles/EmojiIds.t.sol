@@ -83,7 +83,7 @@ contract EmojiIdsTest is Test {
         0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009;
     bytes32 internal constant WORD_TYPE = keccak256("test/topic-word");
     /// `TopicNfcVectorsTest.GRAMMAR_GAS_CEILING`: the most gas the grammar may use on an admitted 255-byte word.
-    uint256 internal constant GRAMMAR_GAS_CEILING = 2_600_000;
+    uint256 internal constant GRAMMAR_GAS_CEILING = 2_630_000;
 
     uint256 internal constant ZWNJ = 0x200c;
     uint256 internal constant ZWJ = 0x200d;

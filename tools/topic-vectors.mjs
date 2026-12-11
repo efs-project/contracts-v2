@@ -14,6 +14,7 @@ import { encodeAbiParameters, keccak256, pad, stringToHex, toHex } from "viem";
 import { actionsHash } from "./number-vectors.mjs";
 import { keys } from "./deploy-plan.mjs";
 import { makeChainNfc } from "./unicode/nfc-chain.mjs";
+import { makeChainWord } from "./unicode/word-chain.mjs";
 
 const ZERO = pad("0x", { size: 32 });
 const h = (s) => keccak256(stringToHex(s));
@@ -84,36 +85,16 @@ export const WORD_ASCII = "abcdefghijklmnopqrstuvwxyz0123456789-_.";
 const WORD_OK = new Set([...WORD_ASCII].map((c) => c.charCodeAt(0)));
 
 /** The `topic-word/1` grammar (`TopicProfile.wordRefusal`, hex in): 0 admitted, else 1 length; scanning in order
- *  2 malformed UTF-8, 3 an ASCII byte outside `WORD_ASCII` or 7 a refused scalar; then 14 the word is not its own
- *  NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9
- *  it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a leading `~`) is unused: a `~`
- *  is code 3. Code 8 is the rule's (refs present); 10 to 13 are the path rule's. */
+ *  3 an ASCII byte outside `WORD_ASCII`, 15 U+200C, U+200D or a tag character a flag can hold standing out of
+ *  context, 7 any other refused scalar, 2 malformed UTF-8 (the first that fails decides); then 14 the word is not
+ *  its own NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..`
+ *  too), 9 it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a leading `~`) is
+ *  unused: a `~` is code 3. Code 8 is the rule's (refs present); 10 to 13 are the path rule's. The answer is the
+ *  chain rule's JS twin's (tools/unicode/word-chain.mjs, bound to the contract by test/vectors/emoji.json): this
+ *  file keeps no word rule of its own. */
+const CHAIN_WORD = makeChainWord(TABLES);
 export function wordRefusal(hex) {
-  const b = bytesOf(hex);
-  const n = b.length;
-  if (n === 0 || n > 255) return 1;
-  const scalars = [];
-  let wide = false;
-  for (let i = 0; i < n;) {
-    const c = b[i];
-    if (c < 0x80) {
-      if (!WORD_OK.has(c)) return 3;
-      scalars.push(c);
-      i++;
-    } else {
-      const [s, w] = scalar(b, i);
-      if (w === 0) return 2;
-      if (refusedInWord(s)) return 7;
-      scalars.push(s);
-      wide = true;
-      i += w;
-    }
-  }
-  if (wide && !NFC.isNfc(scalars)) return 14;
-  if (b[n - 1] === 0x2e) return 4;
-  if (b[0] === 0x2d) return 9;
-  if (n === 42 && b[0] === 0x30 && b[1] === 0x78 && [...b.subarray(2)].every((c) => (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66))) return 6;
-  return 0;
+  return CHAIN_WORD.wordRefusal(hex);
 }
 
 /** The `text/1` grammar (`TopicProfile.textRefusal`, hex in): 1 to 255 bytes of RFC 9839 "Unicode Assignables", less

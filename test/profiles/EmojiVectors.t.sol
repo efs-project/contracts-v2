@@ -272,8 +272,8 @@ contract EmojiVectorsTest is Test {
         _is("a tab in a name", "a\tb", OK, false, WORD_ASCII);
         _is("LF in a name", "a\nb", TEXT_CONTROL, false, WORD_ASCII);
         _is("CR in a name", "a\rb", TEXT_CONTROL, false, WORD_ASCII);
-        assertFalse(probe.name(bytes.concat("a", _utf8(0x2028), "b")), "U+2028 in a name");
-        assertFalse(probe.name(bytes.concat("a", _utf8(0x2029))), "U+2029 in a name");
+        assertFalse(textProbe.name(bytes.concat("a", _utf8(0x2028), "b")), "U+2028 in a name");
+        assertFalse(textProbe.name(bytes.concat("a", _utf8(0x2029))), "U+2029 in a name");
     }
 
     /// From U+0080 up a name and a text refuse the same scalars: the C1 controls, U+2028, U+2029 and the

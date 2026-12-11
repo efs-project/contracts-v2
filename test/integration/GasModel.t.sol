@@ -1946,14 +1946,12 @@ contract GasModelTest is FilesRecipesBase {
     }
 
     /// The dearest admitted word found by the search of test/profiles/TopicNfcVectors.t.sol (`_dearestFound` there,
-    /// the same bytes; its GRAMMAR_GAS_CEILING is a ceiling on the check for this word): U+0DDD U+0334, then U+16127
-    /// sixty-two times with one U+0301 in the middle. U+16127 is a starter that can also join the scalar before it,
-    /// so each one starts a segment check that takes in the one before.
+    /// the same bytes; its GRAMMAR_GAS_CEILING is a ceiling on the check for this word): U+0626, then U+16127
+    /// sixty-two times, U+200C, U+076B. U+16127 is a starter that can also join the scalar before it, so each one
+    /// starts a segment check that takes in the one before; it is Transparent, so the one U+200C between the two
+    /// joining letters makes the scan walk all sixty-two.
     function _dearestFound() internal pure returns (bytes memory) {
-        return
-            bytes.concat(
-                hex"e0b79dccb4", _rep(hex"f09684a7", 31), hex"cc81", _rep(hex"f09684a7", 31)
-            );
+        return bytes.concat(hex"d8a6", _rep(hex"f09684a7", 62), hex"e2808c", hex"ddab");
     }
 
     function _overlays(bytes memory letter, uint256 n) internal pure returns (bytes memory w) {

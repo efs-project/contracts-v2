@@ -88,5 +88,8 @@ test("no scalar that can make the rule take a segment apart is plain: every comb
 
 test("ordinary letters are plain, and a word with a mark, a jamo or an unassigned scalar is not", () => {
   for (const w of ["caf\u00e9", "\u65e5\u672c\u8a9e", "\ud55c\uad6d\uc5b4", "ti\u1ebfng-vi\u1ec7t", "\u{20000}", "\u043c\u043e\u0441\u043a\u0432\u0430"]) assert.equal(wordOf(w).wide.plain, true, w);
+  // a joiner is never plain (the rule judges it by its neighbours); a flag's tag characters are (they cost less than a letter)
+  for (const w of ["\u{1f469}\u200d\u{1f4bb}", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937"]) assert.equal(wordOf(w).wide.plain, false, "a word with a joiner");
+  assert.equal(wordOf("\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}").wide.plain, true, "a flag of tag characters");
   for (const w of ["x\u0301", "\u1ecd\u0300", "\uac01\u11a8", "\u0e19\u0e49\u0e32", "\u{16127}", "\u{16d68}", "\u{e0fff}"]) assert.equal(wordOf(w).wide.plain, false, [...w].map((c) => U(c.codePointAt(0))).join(" "));
 });

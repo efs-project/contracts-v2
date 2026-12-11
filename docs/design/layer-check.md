@@ -436,7 +436,7 @@ characters, direction overrides, punctuation and symbols: a client that skips th
 full-width `ｔesla` is refused, character by character. And the word must be its own composed normal form (NFC):
 `é` typed as `e` followed by a combining accent is refused with its own code (14), and the one precomposed `é` is
 the spelling. The second check is exact: it gives Unicode's answer on every string of Unicode's own conformance
-file that a word can contain (30,763 strings), and on 58 named cases and 3,000 random words beside them (33,791
+file that a word can contain (30,785 strings), and on 58 named cases and 3,000 random words beside them (33,813
 words, 0 wrong, the contract and its JS twin both). The expected answers are Unicode's, never the contract's or the
 twin's: the generator stops when the twin differs on one word.
 
@@ -469,11 +469,11 @@ ASCII pays about 10,000 to 13,000 more, and a full-length one about 23,000.
 
 A word built to be dear pays far more. A letter under 126 combining marks pays about 700,000 more: one check of the
 whole word. A word in which every character starts a check of its own pays about 2.5 million more than 255 bytes
-of ASCII: the dearest found is U+0DDD and U+0334, then 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve
-characters that are starters and can also join the character before them) with one U+0301 in the middle of that
-run. It was found by
+of ASCII: the dearest found is U+0626, then 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve
+characters that are starters and can also join the character before them), then the joiner U+200C and U+076B.
+It was found by
 search over about 187,000 admitted words, and it is not proved that no admitted word costs more. The check alone
-uses 2,539,590 gas on it, and `test/profiles/TopicNfcVectors.t.sol` fails if the check ever uses more than 2,600,000
+uses 2,579,861 gas on it, and `test/profiles/TopicNfcVectors.t.sol` fails if the check ever uses more than 2,630,000
 on an admitted 255-byte word of the dear shapes. No one writes such a word by accident, and it fits one transaction
 five times over. The last two rows were measured on prague only, after the check existed; the earlier rule was
 not run on them.

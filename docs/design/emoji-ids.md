@@ -325,67 +325,66 @@ hash is `0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009`.
 
 ## 7. Cost
 
-Measured on the prague build (`FOUNDRY_PROFILE=ci`), with the word table as it stood before the emoji rows of §4
-were added to it (674 rows), so that "before" and "now" differ only by the scan. A figure is the gas of one call
-of the rule's `accept` (what the kernel pays the rule for one word; the transaction's own cost and the record are
-not in it), each word as the first of its transaction that needs the table. `test/profiles/EmojiIds.t.sol` prints
-every figure (`test_log_the_cost_of_the_named_words`,
-`test_the_dear_words_of_the_context_scan_are_within_the_ceiling`, `test_log_the_deploy_gas`).
-
-**The named words.** "Before" is the same word without its joiners or tag characters, which is the nearest word
-the old rule admitted (it refused the joined word with code 7).
+Measured on the prague build (`FOUNDRY_PROFILE=ci`) with the final tables (the 685-row word table of §4). A figure
+is the gas of one call of the rule's `accept` (what the kernel pays the rule for one word; the transaction's own
+cost and the record are not in it), each word as the first of its transaction that needs the table.
+`test/profiles/EmojiIds.t.sol` prints every figure (`test_log_the_cost_of_the_named_words`,
+`test_the_dear_words_of_the_context_scan_are_within_the_ceiling`, `test_log_the_deploy_gas`). The "before" column
+is the rule before this note, on its 674-row table; the old rule refused the joined word (code 7), so "before" is
+the same word without its joiners or tag characters.
 
 | Word | Bytes | Before, without joiners | Now, without joiners | Now, as written | An ASCII word of that length, now |
 |---|---|---|---|---|---|
-| woman, U+200D, laptop (one joiner) | 11 | 14,253 (8 bytes) | 14,591 | 25,466 | 2,571 |
-| family of four (three joiners) | 25 | 17,669 (16 bytes) | 18,007 | 45,635 | 4,265 |
-| family of four with skin tones (three joiners) | 41 | 24,503 (32 bytes) | 24,841 | 55,361 | 6,201 |
-| flag of England, of Scotland, of Wales (each) | 28 | 12,420 (the black flag alone, 4 bytes) | 13,304 | 23,596 | 4,628 |
-| rainbow flag (white flag, U+200D, rainbow) | 11 | 15,557 (8 bytes) | 16,332 | 28,238 | 2,571 |
-| a Persian word with U+200C (U+0645 U+06CC U+200C U+062E U+0648 U+0627 U+0647 U+0645) | 17 | 29,755 (14 bytes) | 30,382 | 46,026 | 3,297 |
-| ka, virama, U+200D, ssa | 12 | 20,445 (9 bytes) | 20,582 | 29,883 | 2,692 |
+| woman, U+200D, laptop (one joiner) | 11 | 14,253 (8 bytes) | 14,623 | 25,499 | 2,571 |
+| family of four (three joiners) | 25 | 17,669 (16 bytes) | 18,040 | 45,668 | 4,265 |
+| family of four with skin tones (three joiners) | 41 | 24,503 (32 bytes) | 24,873 | 55,394 | 6,201 |
+| flag of England, of Scotland, of Wales (each) | 28 | 12,420 (the black flag alone, 4 bytes) | 13,336 | 23,629 | 4,628 |
+| rainbow flag (white flag, U+200D, rainbow) | 11 | 15,557 (8 bytes) | 16,364 | 28,271 | 2,571 |
+| a Persian word with U+200C (U+0645 U+06CC U+200C U+062E U+0648 U+0627 U+0647 U+0645) | 17 | 29,755 (14 bytes) | 30,230 | 45,874 | 3,297 |
+| ka, virama, U+200D, ssa | 12 | 20,445 (9 bytes) | 20,614 | 29,915 | 2,692 |
 
-**What a joiner costs.** From the table: one U+200D between two emoji 10,875 gas (woman, U+200D, laptop); the
+**What a joiner costs.** From the table: one U+200D between two emoji 10,876 gas (woman, U+200D, laptop); the
 three of a family 27,628 (9,209 each); one U+200C in the Persian word 15,644; U+200D after a virama 9,301; the six
-scalars of a flag after the black flag 10,292. A joiner between pictographs copies the pictograph table (936
+scalars of a flag after the black flag 10,293. A joiner between pictographs copies the pictograph table (936
 bytes) and searches it twice; a U+200C between letters copies the joining table (3,696 bytes) and searches it for
 each scalar it looks at; both pay their own share of the normal-form check. A joiner directly after a virama and a
 flag read no table. The first joiner of a transaction that needs the table pays 2,500 of its cost for the cold read
 of the table's account (2,600, against 100 for a later read). In a word of many, each further U+200C between
-letters with a mark on each side costs about 10,050 (measured from 6 to 24 of them), and each Transparent scalar a
-walk passes about 665: a run of scalars of one row of the joining table is searched for once (the scan keeps the
-row it found last).
+letters with a mark on each side costs about 10,050 (measured from 6 to 24 of them, on the 674-row table), and each
+Transparent scalar a walk passes about 665: a run of scalars of one row of the joining table is searched for once
+(the scan keeps the row it found last).
 
 **A word with no joiner and no tag character** costs what it did, plus the tests that send a joiner to its rule
 and cut the remembered stretch at the black flag: an ASCII word 13 gas more at every length (1 byte: 1,348 to
-1,361; 255 bytes: 32,082 to 32,095); 240 bytes of Latin-1 241,827 to 241,964 (137 more); 254 bytes of Arabic
-161,044 to 161,181 (137 more); 240 bytes of CJK 135,741 to 136,107 (366 more); 240 bytes of emoji 113,309 to
-113,647 (338 more); a keycap 12,765 to 13,131 (366 more). The black flag alone costs 884 more (12,420 to 13,304):
+1,361; 255 bytes: 32,082 to 32,095); 240 bytes of Latin-1 241,827 to 241,998 (171 more); 254 bytes of Arabic
+161,044 to 161,211 (167 more); 240 bytes of CJK 135,741 to 136,241 (500 more); 240 bytes of emoji 113,309 to
+113,681 (372 more); a keycap 12,765 to 13,158 (393 more). The black flag alone costs 916 more (12,420 to 13,336):
 the scan looks at what follows it. Such a word reads nothing outside the rule.
 
-**The dearest word.** The grammar's gas ceiling is 2,600,000 for an admitted word of 255 bytes
-(`test/profiles/TopicNfcVectors.t.sol`, `GRAMMAR_GAS_CEILING`); it is unchanged. These figures are one call of the
-grammar in the tests' own contract, which holds the word grammar alone; they move by a few hundred gas with the
-contract the grammar is compiled into. The dearest word found was 2,539,590 before; under the new rule it is
-2,579,952, which is 20,048 under the ceiling (0.77 per cent): U+0626
-(a composed Arabic letter), then U+16127 sixty-two times, U+200C, U+076B. U+16127 is the dearest scalar of the
-normal-form check and is Transparent, so the one U+200C makes the scan walk all sixty-two. It was found by
-search and is not proved to be the dearest: every joining letter of U+0600 to U+07FF on each side of that run,
-1,500 random words of the family, and the named shapes of the test. The old dearest word costs 2,540,115 now. The
-scan is linear in the word's length: one U+200C with 15, 30, 45 and 60 marks on each side costs 31,453, 51,251,
-71,261 and 91,271 gas more than the same word with a letter in its place, and 6, 12, 18 and 24 of them in one
-word cost 63,142, 123,285, 183,670 and 244,060.
+**The dearest word.** The grammar's gas ceiling for an admitted word of 255 bytes
+(`test/profiles/TopicNfcVectors.t.sol`, `GRAMMAR_GAS_CEILING`) was 2,600,000 and is 2,630,000. These figures are
+one call of the grammar in the tests' own contract, which holds the word grammar alone; they move by a few hundred
+gas with the contract the grammar is compiled into. The dearest word found was 2,539,590 before; under the new
+rule it is 2,579,861: U+0626 (a composed Arabic letter), then U+16127 sixty-two times, U+200C, U+076B. U+16127 is
+the dearest scalar of the normal-form check and is Transparent, so the one U+200C makes the scan walk all
+sixty-two. That was 0.77 per cent under the old ceiling, so the ceiling was raised by 30,000 (1.9 per cent of
+room; the test holds the ceiling within 2 per cent of the dearest word found). The ceiling is a planning bound:
+`gas/model.json` prices a word with a joiner, a mark or an unknown scalar by it, and nothing on chain enforces it.
+The word was found by search and is not proved to be the dearest: every joining letter of U+0600 to U+07FF on each
+side of that run, 1,500 random words of the family, and the named shapes of the test. The old dearest word costs
+2,540,029 now. The scan is linear in the word's length: one U+200C with 15, 30, 45 and 60 marks on each side costs
+31,453, 51,251, 71,261 and 91,271 gas more than the same word with a letter in its place, and 6, 12, 18 and 24 of
+them in one word cost 63,142, 123,285, 183,670 and 244,060 (these eight on the 674-row table).
 
-**Sizes.** `TopicWordRule`'s runtime code was 22,747 bytes and is 24,279 with the 674-row word table (297 under
-the 24,576 limit); it grows byte for byte with the word table (24,349 measured with a 683-row table of 4,098
-bytes). The context table is 4,633 bytes. The rule's creation code was 22,773 bytes and is 35,571: it holds the
-context table, and a second copy of the word table for the constructor's check (§5). `TopicRule` (620 bytes) and
-`TextRule` (1,370) are unchanged.
+**Sizes.** `TopicWordRule`'s runtime code was 22,747 bytes and is 24,373: 203 under the 24,576 limit. It grows
+byte for byte with the word table, so a later table with more rows than this one needs code moved out of the rule
+first (the flag reader or the U+200C walk, as a second code contract). The context table is 4,633 bytes. The
+rule's creation code was 22,773 bytes and is 35,760: it holds the context table, and a second copy of the word
+table for the constructor's check (§5). `TopicRule` (620 bytes) is unchanged.
 
-**Deploying the rule.** One creation, table included, costs 6,486,008 gas where the rule alone cost 4,924,829
+**Deploying the rule.** One creation, table included, costs 6,506,941 gas where the rule alone cost 4,924,829
 (the creation frame: the code deposits of the rule and of the table, the table's creation, and the constructor's
-check of the word table, which is 167,119 of it and 5,313 bytes of the creation code). The calldata of the larger
-creation code adds 184,284 (309,552 to 493,836 at 4 gas a zero byte and 16 a non-zero one).
+check of the word table, which is about 167,000 of it and 5,313 bytes of the creation code).
 
 ## 8. A later word Type
 

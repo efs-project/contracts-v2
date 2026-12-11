@@ -119,12 +119,13 @@ ASCII loads the tables: `москва` 583,998 (9,983 more than before), `café`
 
 A word can be made far dearer on purpose. A letter followed by 126 combining marks, 255 bytes, costs 1,596,398
 (698,424 more than before): the whole word is taken apart, ordered, put together and compared once. Dearer still
-is a word in which every character starts such a check of its own. The dearest word found is a Sinhala vowel
-sign (U+0DDD) and a mark (U+0334), then 62 copies of one Gurung Khema vowel sign (U+16127) with one more mark
-(U+0301) in the middle of that run, 255 bytes: 3,267,813 gas on prague,
-about 2.5 million more than 255 bytes of ASCII (760,355). The check alone uses 2,539,590 of it. That word was found
-by search (about 187,000 admitted 255-byte words measured) and is **not proved to be the dearest**. What holds
-the figure is a test: `test/profiles/TopicNfcVectors.t.sol` fails when the check uses more than 2,600,000 gas
+is a word in which every character starts such a check of its own. The dearest word found is an Arabic letter
+(U+0626), then 62 copies of one Gurung Khema vowel sign (U+16127), then the joiner U+200C and a second Arabic
+letter (U+076B), 255 bytes: 3,308,600 gas on prague,
+about 2.5 million more than 255 bytes of ASCII (760,368). The check alone uses 2,579,861 of it. That word was found
+by search (about 187,000 admitted 255-byte words measured, and the family around this one) and is **not proved to
+be the dearest**. What holds
+the figure is a test: `test/profiles/TopicNfcVectors.t.sol` fails when the check uses more than 2,630,000 gas
 (`GRAMMAR_GAS_CEILING`) on an admitted 255-byte word of the dear shapes, the ones named there and the ones its fuzz
 builds. The work grows with the length of the word and no faster (about 39,900 gas for each U+16127, from 2 of
 them to 63). Nobody writes such a word by accident, and one still fits a transaction five times over. The gas

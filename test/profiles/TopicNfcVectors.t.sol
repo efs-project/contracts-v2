@@ -51,7 +51,8 @@ contract TopicNfcVectorsTest is Test {
     /// the probe, as `vm.lastFrameGas` reports the call (the base cost of a transaction and the record are not in
     /// it; `test/consumer/WordPrices.t.sol` prints whole registrations).
     ///
-    /// The reason for the figure. The dearest admitted word found costs 2,539,590 (`_dearestFound`). It was found
+    /// The reason for the figure. The dearest admitted word found costs about 2,580,000 (`_dearestFound`; before
+    /// the word rule judged joiners by their context it was `_dearestOfTheNormalForm`, 2,539,590 then). It was found
     /// by search and is NOT proved to be the dearest: about 187,000 admitted 255-byte words were measured in this
     /// EVM (two runs of a search that keeps and varies the dearest words it has seen; every word of period 1 to 3
     /// over 46 scalars of the kinds the check treats differently; and the family around the dearest word, with
@@ -59,17 +60,20 @@ contract TopicNfcVectorsTest is Test {
     /// the length and no faster: a scalar is in at most two segment checks, and each check is started by 4 bytes of
     /// its own (one of the twelve four-byte scalars, or a mark after a composed letter), so 255 bytes start at
     /// most 63. Measured, U+16127 costs about 39,900 gas each from 2 to 63 of them. The ceiling is the dearest
-    /// figure found plus 2.4 per cent. It fails when a change to the tables, the algorithm or the compiler makes
+    /// figure found plus 1.9 per cent. It fails when a change to the tables, the algorithm or the compiler makes
     /// a word of these shapes dearer, and when the fuzz below finds a dearer shape. `docs/TAG-DESIGN.md` quotes
     /// it; a planner that prices a word outside ASCII has to cover it.
     ///
-    /// Since the word rule judges joiners by their context (docs/design/emoji-ids.md) the dearest admitted word
-    /// found is another one: U+0626, U+16127 sixty-two times, U+200C, U+076B, about 2,580,000 gas, which is 0.77
-    /// per cent under the ceiling (`EmojiIds.t.sol`,
-    /// `test_the_dear_words_of_the_context_scan_are_within_the_ceiling`; the one U+200C makes the scan walk the
-    /// sixty-two Transparent scalars). The ceiling is unchanged; the room above the dearest word found is now that
-    /// 0.77 per cent, where it was 2.4.
-    uint256 internal constant GRAMMAR_GAS_CEILING = 2_600_000;
+    /// The ceiling was 2,600,000 until the word rule judged joiners by their context (docs/design/emoji-ids.md).
+    /// The dearest word found is now U+0626, U+16127 sixty-two times, U+200C, U+076B, 2,579,861 gas (the one
+    /// U+200C makes the scan walk the sixty-two Transparent scalars; `EmojiIds.t.sol`,
+    /// `test_the_dear_words_of_the_context_scan_are_within_the_ceiling` has the search around it). That left
+    /// 0.77 per cent under 2,600,000: thin for a word found by search, when a figure also moves by a few hundred
+    /// gas with the contract the grammar is compiled into. So the ceiling was raised by 30,000 (`EmojiIds.t.sol`
+    /// holds it within 2 per
+    /// cent of the dearest word found). It is a planning
+    /// bound (`gas/model.json` wordRule.wideByteBound follows it); nothing on chain enforces it.
+    uint256 internal constant GRAMMAR_GAS_CEILING = 2_630_000;
 
     function _grammar(bytes memory w) internal view returns (uint256 code, uint256 gas) {
         code = probe.wordRefusal(w);
@@ -82,11 +86,19 @@ contract TopicNfcVectorsTest is Test {
         }
     }
 
-    /// The dearest admitted word found: the Sinhala vowel sign U+0DDD (it decomposes to three scalars) and the
-    /// overlay mark U+0334, then U+16127 sixty-two times with one U+0301 in the middle. U+16127 (a Gurung Khema
-    /// vowel sign) is one of the twelve scalars that are starters and can also join the scalar before them, and
-    /// it decomposes to three scalars: every one of them starts a segment check that takes in the one before it.
+    /// The dearest admitted word found: the composed Arabic letter U+0626, then U+16127 sixty-two times, U+200C,
+    /// U+076B. U+16127 (a Gurung Khema vowel sign) is one of the twelve scalars that are starters and can also join
+    /// the scalar before them, and it decomposes to three scalars: every one of them starts a segment check that
+    /// takes in the one before it. It is also Transparent, so the one U+200C, which stands between two joining
+    /// letters, makes the scan walk all sixty-two.
     function _dearestFound() internal pure returns (bytes memory) {
+        return bytes.concat(hex"d8a6", _repeat(hex"f09684a7", 62), hex"e2808c", hex"ddab");
+    }
+
+    /// The dearest admitted word of the normal-form check alone (no joiner): the Sinhala vowel sign U+0DDD (it
+    /// decomposes to three scalars) and the overlay mark U+0334, then U+16127 sixty-two times with one U+0301 in
+    /// the middle.
+    function _dearestOfTheNormalForm() internal pure returns (bytes memory) {
         return bytes.concat(
             hex"e0b79dccb4", _repeat(hex"f09684a7", 31), hex"cc81", _repeat(hex"f09684a7", 31)
         );
@@ -109,6 +121,9 @@ contract TopicNfcVectorsTest is Test {
             dearest * 106,
             GRAMMAR_GAS_CEILING * 100,
             "the ceiling is more than 6 per cent over the dearest word found"
+        );
+        _admittedWithin(
+            "the dearest word of the normal-form check alone", _dearestOfTheNormalForm()
         );
         // the dearest word the first search ended on: U+01DF U+05C2 at the head
         _admittedWithin(

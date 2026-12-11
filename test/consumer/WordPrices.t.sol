@@ -93,11 +93,15 @@ contract WordPricesTest is PricesBase {
         bytes memory w = bytes.concat(_repeat(hex"f09684a7", 63), "aaa");
         assertEq(w.length, 255);
         console2.log("U+16127 sixty-three times", _register(w));
-        // the dearest word found (`_dearestFound` there): U+0DDD U+0334, then U+16127 sixty-two times with one
-        // U+0301 in the middle
+        // the dearest word of the normal-form check alone (`_dearestOfTheNormalForm` there): U+0DDD U+0334, then
+        // U+16127 sixty-two times with one U+0301 in the middle
         w = bytes.concat(
             hex"e0b79dccb4", _repeat(hex"f09684a7", 31), hex"cc81", _repeat(hex"f09684a7", 31)
         );
+        assertEq(w.length, 255);
+        console2.log("the dearest word without a joiner", _register(w));
+        // the dearest word found (`_dearestFound` there): U+0626, U+16127 sixty-two times, U+200C, U+076B
+        w = bytes.concat(hex"d8a6", _repeat(hex"f09684a7", 62), hex"e2808c", hex"ddab");
         assertEq(w.length, 255);
         console2.log("the dearest word found", _register(w));
     }
