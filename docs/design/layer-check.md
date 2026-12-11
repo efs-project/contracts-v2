@@ -440,8 +440,8 @@ twin's: the generator stops when the twin differs on one word.
 
 One part of the word rule is not on chain. The table leaves out 93 punctuation marks and symbols that some language
 writes inside words (the Catalan middle dot is one). The chain admits them anywhere; an SDK writer refuses them, or
-admits them only in their context; a reader shows a word the chain admitted. So for these 93 the client is the
-only guard, and a writer without an SDK can register a word of middle dots (docs/DESIGN.md §12.5; question 59 of
+admits them only in their context; a reader shows a word the chain admitted. (That is the SDK's written rule. As
+built on 2026-12-11 the SDK admits all 93 anywhere.) So for these 93 the client is the only guard, and a writer without an SDK can register a word of middle dots (docs/DESIGN.md §12.5; question 59 of
 docs/QUESTIONS-FOR-JAMES.md).
 
 What it costs. The rule's contract is 22,747 bytes of the 24,576 allowed, the same on both targets (the tables are
@@ -467,8 +467,9 @@ ASCII pays about 10,000 to 13,000 more, and a full-length one about 23,000.
 
 A word built to be dear pays far more. A letter under 126 combining marks pays about 700,000 more: one check of the
 whole word. A word in which every character starts a check of its own pays about 2.5 million more than 255 bytes
-of ASCII: the dearest found is 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve characters that are
-starters and can also join the character before them) behind U+0DDD, U+0334 and with one U+0301. It was found by
+of ASCII: the dearest found is U+0DDD and U+0334, then 62 copies of U+16127 (a Gurung Khema vowel sign, one of twelve
+characters that are starters and can also join the character before them) with one U+0301 in the middle of that
+run. It was found by
 search over about 187,000 admitted words, and it is not proved that no admitted word costs more. The check alone
 uses 2,539,590 gas on it, and `test/profiles/TopicNfcVectors.t.sol` fails if the check ever uses more than 2,600,000
 on an admitted 255-byte word of the dear shapes. No one writes such a word by accident, and it fits one transaction

@@ -46,7 +46,7 @@ import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
-import { NFC_VECTORS, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
+import { FOLD_DATA, NFC_VECTORS, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
 import { firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
 import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
 import { SAME_CODE_UNITS, canonical, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
@@ -58,7 +58,7 @@ const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "p
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -329,6 +329,11 @@ emit("test/vectors/topics.json", toJSON(topicVectors(plan)));
 // textbook NFC that passes every row of that file. None is the chain's check, which the generator holds to them
 // (tools/unicode/README.md, "The NFC check"; tools/release-unicode.mjs).
 emit(NFC_VECTORS.to, nfcVectorsDocument(root));
+// ---- test/vectors/fold.json: the Unicode data a client folds and checks words with, off the chain -------------------
+// The generator's fold.json, byte for byte (Unicode 18.0.0: NFKC_Casefold, decompositions, classes, compositions, white
+// space, the refused sets of the word and text rules, the 93 code points left to a writer's SDK, the unassigned ranges).
+// Not vectors: data. It sits here so that it is a release document under the digest, at a path a client can vendor.
+emit(FOLD_DATA.to, foldDataDocument(root));
 // ---- test/vectors/names.json: the files-name/3 grammar's verdicts, roles and record ids -----------------------------
 emit("test/vectors/names.json", toJSON(nameVectors(plan)));
 

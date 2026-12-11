@@ -101,7 +101,8 @@ rule on chain could never be widened without making another word Type and moving
 table leaves all 93 alone, and the rule lives in the writer's SDK (sdk-v2,
 `docs/design/word-characters/README.md`). In one line: **the chain admits them; an SDK writer refuses them; a
 reader shows a word the chain admitted.** By the SDK's rule a writer admits five of them, each only in its context,
-and refuses the rest. Someone who writes to the chain without an SDK can register `l·l`, or a word made only of
+and refuses the rest. As built on 2026-12-11 that rule is written and not switched on: the SDK admits all 93
+anywhere, and whether it should refuse any is open. Someone who writes to the chain without an SDK can register `l·l`, or a word made only of
 middle dots, and every reader will show it. docs/DESIGN.md §12.5 lists the characters; question 59 of
 `docs/QUESTIONS-FOR-JAMES.md` asks whether that is acceptable.
 
@@ -113,8 +114,9 @@ ASCII loads the tables: `москва` 583,998 (9,983 more than before), `café`
 
 A word can be made far dearer on purpose. A letter followed by 126 combining marks, 255 bytes, costs 1,596,398
 (698,424 more than before): the whole word is taken apart, ordered, put together and compared once. Dearer still
-is a word in which every character starts such a check of its own. The dearest word found is 62 copies of one
-Gurung Khema vowel sign (U+16127) behind a Sinhala vowel sign and two marks, 255 bytes: 3,267,813 gas on prague,
+is a word in which every character starts such a check of its own. The dearest word found is a Sinhala vowel
+sign (U+0DDD) and a mark (U+0334), then 62 copies of one Gurung Khema vowel sign (U+16127) with one more mark
+(U+0301) in the middle of that run, 255 bytes: 3,267,813 gas on prague,
 about 2.5 million more than 255 bytes of ASCII (760,355). The check alone uses 2,539,590 of it. That word was found
 by search (about 187,000 admitted 255-byte words measured) and is **not proved to be the dearest**. What holds
 the figure is a test: `test/profiles/TopicNfcVectors.t.sol` fails when the check uses more than 2,600,000 gas

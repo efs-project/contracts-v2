@@ -332,7 +332,10 @@ failure: an empty folder that still shows hides nothing.
   makes the kernel refuse the part (`E_CAS`) and the writer plans it again. A contract does the same with
   `EfsFolders.walk` in the transaction that sends the data.
 - At a home or in a folder made by name there is no mark to tidy. The step returns nothing there and reports no
-  place to continue from, so a writer runs "remove, then cascade" the same way everywhere.
+  place to continue from, so a writer runs "remove, then cascade" the same way everywhere. On chain
+  (`EfsFolders.cascade`) the same answer is given for any id that is not a shared place: a file's record, a
+  mistyped id, an id nothing was published at. The step cannot tell a home from a mistake, so "nothing released"
+  never proves the id was a place.
 - Nothing planned from an earlier read is ever sent later. What did not ride with the removal is computed again.
 
 Rules on the reads:

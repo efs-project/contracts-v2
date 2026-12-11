@@ -22,9 +22,12 @@ error E_FOLDERS_UNKNOWN_STATE(bytes32 position, uint8 state); // none
 /// Unpin, unhide: the author's own head at the position is not what the act takes back (1 a yes, 2 "not this").
 error E_FOLDERS_NOT_STATED(bytes32 position, uint8 state); // none
 /// The folder's own mark was to be removed while the author still has data at the place (a file, a tag or a marked
-/// sub-folder, counting the publication's own actions; a count that could not be read counts as data). Remove
-/// what is inside first, or hide the folder.
+/// sub-folder, counting the publication's own actions). Remove what is inside first, or hide the folder. A count
+/// that could not be read is not this error: it is `E_FOLDERS_READ`.
 error E_FOLDERS_HAS_DATA(bytes32 place); // none
+/// `releaseMine` was asked to read no pages (`maxPages` 0): it could return only the cursor it was given and "there
+/// is more", and a caller looping on that would never move.
+error E_FOLDERS_NO_PAGES(); // none
 /// A reader refused a call the library needs (`status` its own): never turned into an answer.
 error E_FOLDERS_READ(Status status); // none
 
@@ -312,6 +315,10 @@ library EfsFolders {
     /// `place` may be any place data was removed from. At a home, or a folder made by name (a `files-directory/1`
     /// record), there is no mark to tidy: no releases, `next` 0, so "remove, then cascade" is one sequence a writer
     /// can run everywhere. (`parentOf` still reverts there: it is asked for a parent that does not exist.)
+    /// The same answer is given for ANY id that is not a shared place this library can walk: a file's record, a
+    /// mistyped id, an id nothing was ever published at, a `topic/1` record on a carrier other than inline (none
+    /// exists under this kernel). The cascade cannot tell a home from a mistake, so "nothing released" is never
+    /// proof that `place` was a place: a caller that needs that asks `parentOf`.
     ///
     /// One exception to "at any time" is the writer's own to keep. A save that does not fit one publication sends
     /// its marks first and its data last (section 7.2 step 6). A step of the cascade run between the two finds the
@@ -386,7 +393,8 @@ library EfsFolders {
     /// sub-folders (`CHILD_MARK`). It reads at most `maxPages` pages of `budget` entries from `cursor` (an all-zero
     /// cursor starts the list; `budget` 1 to 256 counts entries ever stated, the released ones included, since the
     /// list only grows, so a page may give no release while entries remain). `more` says the list goes on: pass
-    /// `next` back as `cursor`. A long list is never a revert: it is more calls.
+    /// `next` back as `cursor`. A long list is never a revert: it is more calls. `maxPages` 0 reverts
+    /// `E_FOLDERS_NO_PAGES`.
     /// A continuation is good only while the author's list at the place is as it was: once a release of this list
     /// is admitted the reader refuses the old cursor (`E_FOLDERS_READ(BASIS_STALE)`). So read the list to its end
     /// first, call after call from `next`, sending nothing; then send. The releases stay good as others of them are
@@ -405,6 +413,7 @@ library EfsFolders {
         uint32 budget,
         uint256 maxPages
     ) internal view returns (Action[] memory releases, Cursor memory next, bool more) {
+        if (maxPages == 0) revert E_FOLDERS_NO_PAGES();
         bytes32[] memory lens = new bytes32[](1);
         lens[0] = author;
         BasisCommit memory unpinned;
@@ -432,9 +441,10 @@ library EfsFolders {
     /// person's own act), then one step of the cascade from the parent (`cascade`; `next` is its). `others`: what
     /// else the publication carries (empty when nothing), the removals of what is inside among them. Reverts
     /// `E_FOLDERS_NOT_STATED` unless the author's head there is a yes, and `E_FOLDERS_HAS_DATA` while the author
-    /// still has data at `place` with `others` counted (`hasData`; unknown counts as data): a folder that holds a
-    /// file, a tag or a marked sub-folder of the author's keeps its mark, or it would stop showing with data
-    /// inside. To put a full folder out of sight, `hide` it.
+    /// still has data at `place` with `others` counted (`hasData`): a folder that holds a file, a tag or a marked
+    /// sub-folder of the author's keeps its mark, or it would stop showing with data inside. To put a full folder
+    /// out of sight, `hide` it. When the counts cannot be read it reverts `E_FOLDERS_READ(UNKNOWN)` instead: the
+    /// mark is kept all the same, and the caller is told the reader failed, not that the folder is full.
     /// `others` must not itself state this mark: two statements at one position in one publication expect one
     /// revision, and the kernel refuses the publication.
     function removeOwnMark(
@@ -450,7 +460,9 @@ library EfsFolders {
         if (state != BOUND) {
             revert E_FOLDERS_NOT_STATED(Keys.position(Purpose.CHILD_MARK, parent, place), state);
         }
-        if (hasData(f, author, place, others)) revert E_FOLDERS_HAS_DATA(place);
+        (bool known, bool data) = _count(f, author, place, others, new Action[](0), 0);
+        if (!known) revert E_FOLDERS_READ(Status.UNKNOWN);
+        if (data) revert E_FOLDERS_HAS_DATA(place);
         return _releaseAndCascade(f, author, parent, place, revision, others, maxLevels);
     }
 
@@ -506,8 +518,23 @@ library EfsFolders {
         Action[] memory mine,
         uint256 n
     ) private view returns (bool) {
-        (bool known, uint256 live) = liveAt(f, author, place);
-        if (!known) return true;
+        (bool known, bool data) = _count(f, author, place, others, mine, n);
+        return !known || data;
+    }
+
+    /// The count behind `_hasData`. `known` is false when a count of the chain's could not be read (`data` then
+    /// means nothing); otherwise `data` says whether the author has data at `place` after the actions.
+    function _count(
+        Places memory f,
+        bytes32 author,
+        bytes32 place,
+        Action[] memory others,
+        Action[] memory mine,
+        uint256 n
+    ) private view returns (bool known, bool data) {
+        uint256 live;
+        (known, live) = liveAt(f, author, place);
+        if (!known) return (false, false);
         uint256 total = others.length + n;
         uint256 counted;
         for (uint256 i; i < total; ++i) {
@@ -515,7 +542,7 @@ library EfsFolders {
                 ++counted;
             }
         }
-        if (counted == 0) return live > 0;
+        if (counted == 0) return (true, live > 0);
         // a power of two, at least twice the positions there can be: the probe below always ends at a free slot
         uint256 slots = 2;
         while (slots < 2 * counted) {
@@ -551,13 +578,14 @@ library EfsFolders {
                 yeses[slot] = false;
             }
         }
-        return after_ > 0;
+        return (true, after_ > 0);
     }
 
-    /// Is `place` a shared place (a `topic-word/1` or a `topic/1` record)? One hot read.
+    /// Is `place` a shared place `parentOf` answers for: a `topic-word/1` record, or a `topic/1` record on the
+    /// inline carrier? The two functions agree, so a place this admits never reverts in `parentOf`. One hot read.
     function _shared(Places memory f, bytes32 place) private view returns (bool) {
-        (bytes32 typeId,,,,) = ILedgerHot(f.ledger).recordHeader(place);
-        return typeId != 0 && (typeId == f.wordType || typeId == f.topicType);
+        (bytes32 typeId,,,, uint8 carrier) = ILedgerHot(f.ledger).recordHeader(place);
+        return typeId != 0 && (typeId == f.wordType || (typeId == f.topicType && carrier == 0));
     }
 
     /// Is `x` a statement that can change the author's live entries at `place`: a BIND, UNBIND or RELEASE whose

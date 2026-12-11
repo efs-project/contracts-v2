@@ -188,7 +188,11 @@ Hangul syllables are algorithmic and have no rows.
 `tools/unicode/nfc-reference.mjs` is the generator's own textbook NFC (decompose, order, compose, Hangul by
 arithmetic) over the same plain data as `fold.json`. It gives the expected answers of the named and random words of
 `nfc-vectors.json`, and the generator runs it on every row of `NormalizationTest.txt` first and stops if one fails. It
-shares no code and no table with the chain's check.
+shares no code and no table with the chain's check. It is not independent of the generator, though: its
+decomposition, class and composition data are the plain fields of `fold.json`, which the same `derive.mjs` helpers
+parse from the Unicode files as parse them for the chain's packed tables. A mistake in that parsing would be in
+both. What makes one unlikely to go unseen is the run through every row of `NormalizationTest.txt`, whose answers
+are Unicode's own and pass through none of those helpers' tables.
 
 ## The NFC check
 

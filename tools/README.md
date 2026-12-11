@@ -67,7 +67,9 @@ What a release records of the Unicode-derived tables, read by `tools/release.mjs
 `release/release.json`: `refused` and `nfc` (the Unicode version and each generated table's size and keccak256), and
 `unicodeSources` (the seven Unicode data files the tables were made from, each with its address, download date,
 sha-256 and size, and the licence notice, all from `tools/unicode/<version>/SOURCES.json`). It also gives the release
-its NFC vector file: `test/vectors/nfc.json` is `tools/unicode/out/nfc-vectors.json` byte for byte. Before it answers
+its NFC vector file: `test/vectors/nfc.json` is `tools/unicode/out/nfc-vectors.json` byte for byte. The plain Unicode
+data a client folds and checks words with is a release document too: `test/vectors/fold.json` is
+`tools/unicode/out/fold.json` byte for byte. Before it answers
 it checks that what it names is what is on disk: the two generated `.sol` files in `src/profiles/` equal the
 generator's output, every data file and the licence notice has the size and sha-256 its pin records, and the
 committed outputs were generated from those files. It reads no build, so `tools/test/release-unicode.test.mjs` runs
