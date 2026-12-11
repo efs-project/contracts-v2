@@ -111,7 +111,8 @@ export const UNPINNED = {
 };
 /** How often a guarded read is asked again, and the pause before the k-th asking (pauseMs × k). */
 export const GUARD_RETRIES = 5;
-const atHead = (tag) => tag === undefined || tag === null || tag === "latest" || tag === "pending";
+// `finalized` and `safe` name a block by the node's own view of the head, so a read at them is guarded like one at it
+const atHead = (tag) => tag === undefined || tag === null || tag === "latest" || tag === "pending" || tag === "finalized" || tag === "safe";
 const hexBlock = (n) => `0x${BigInt(n).toString(16)}`;
 
 /**
@@ -124,7 +125,7 @@ export const pinGuard = ({ number, hash, witness, retries = GUARD_RETRIES, pause
   stats: { batches: 0, witnessReads: 0, askedAgain: 0, pinned: {}, unpinned: {} },
 });
 /**
- * The deployer's guard: every read at the head (`latest`, `pending`, or no block named) travels in one batch behind
+ * The deployer's guard: every read at the head (`latest`, `pending`, `finalized`, `safe`, or no block named) travels in one batch behind
  * `eth_blockNumber`, and is not believed while that head is below `mark`, the highest block this process has itself
  * seen: the receipts in its journal when it starts, and every receipt (or mined transaction) the node shows it.
  */
@@ -221,8 +222,9 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
   };
 
   /** The deployer's guard: every read at the head travels behind eth_blockNumber, and the head may not be below g.mark. */
-  const headed = async (reqs, single) => {
+  const headed = async (reqs, single, raw = false) => {
     const g = guard;
+    const out = (replies) => (raw ? replies : replies.map((r, k) => unwrap(reqs[k][0], r)));
     // what the node shows of mined transactions raises the mark
     const note = (replies) => reqs.forEach(([method], k) => {
       const n = (method === "eth_getTransactionReceipt" || method === "eth_getTransactionByHash") && replies[k].result?.blockNumber ? Number(replies[k].result.blockNumber) : null;
@@ -231,7 +233,7 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
     if (!reqs.some(([method, params = []]) => BLOCK_PARAM[method] !== undefined && atHead(params[BLOCK_PARAM[method]]))) {
       const replies = await exchange(reqs, single);
       note(replies);
-      return replies.map((r, k) => unwrap(reqs[k][0], r));
+      return out(replies);
     }
     for (let attempt = 0; ; attempt++) {
       g.stats.batches++;
@@ -242,7 +244,7 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
       if (head !== null && (g.stats.lowestHead === null || head < g.stats.lowestHead)) g.stats.lowestHead = head;
       if (head !== null && head >= g.mark) {
         note(replies);
-        return replies.map((r, k) => unwrap(reqs[k][0], r));
+        return out(replies);
       }
       if (attempt >= g.retries) {
         // g.context: the caller's words for where the run was (which step, and whether anything had been sent for it)
@@ -271,14 +273,16 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
     call: async (method, params = []) => (await run([[method, params]], true))[0],
     /** One HTTP envelope carrying several logical calls. `settled`: the replies come back as they are, {result} or
      *  {error}, in the order asked, and nothing is thrown for a request the node answers with an error. A settled
-     *  batch carries its own witness (creationBlock), so it is sent as it is: every state read in it must name its
-     *  block by number, and the verifier's guard refuses it. */
+     *  batch whose state reads all name their block by number carries its own witness (creationBlock) and is sent
+     *  as it is. One that reads at the head (or at `finalized`) goes through the deployer's guard like any other
+     *  read there, behind eth_blockNumber; without that guard it is refused. The verifier's guard refuses both. */
     batch: async (reqs, { settled = false } = {}) => {
       if (!settled) return run(reqs, false);
       tally(reqs);
       if (guard?.failure) throw guard.failure;
       if (guard?.kind === "pin") throw trip(guard, "UNPINNED_READ", `a settled batch (${reqs.map(([m]) => m).join(", ")}) was asked for while every state read is pinned to block ${guard.number}`);
       const loose = reqs.find(([method, params = []]) => BLOCK_PARAM[method] !== undefined && atHead(params[BLOCK_PARAM[method]]));
+      if (loose && guard?.kind === "head") return headed(reqs, false, true);
       if (loose) throw new Error(`a settled batch reads ${loose[0]} at the head: it must name its block by number`);
       return exchange(reqs);
     },

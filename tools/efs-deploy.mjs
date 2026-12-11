@@ -32,7 +32,7 @@
 //                                               profile's txGasCap.toolCeiling)
 //        [--fee-multiplier 2] [--priority-fee WEI] [--fixed-base-fee [WEI]]   --priority-fee is required off
 //                                               loopback when blocks carry a base fee
-//        [--receipt-timeout 180] [--poll-ms 1000] [--artifacts DIR]
+//        [--receipt-timeout 180] [--poll-ms 1000] [--finality-wait SECONDS] [--finality final|N] [--artifacts DIR]
 //        [--accept-weak-estimate]               off loopback a weak estimate is refused without it
 //        [--size-from-reference]                a step the node refuses to estimate (its cap) is sized from the
 //                                               trusted reference, unsimulated; without it ESTIMATE_CAP
@@ -65,6 +65,26 @@
 //   - the checks afterwards (verifyChain, tools/efs-fixture.mjs): every state read at one block number, each in one
 //     batch with the factory's code at that block, and the block's hash confirmed at the end (NODE_LACKS_BLOCK,
 //     REORG).
+//
+// A step is done only when its block is final (same note). The chain's profile states the rule (`finality`); a
+// rehearsal, being a local chain, runs by chains/local.json's (depth 0: done at the first receipt, nothing waits).
+//   - final (the two Humanode profiles): after a receipt in block B the step is `mined` in the journal, and `done` only
+//     when the node's `finalized` block is at or past B and the receipt, read again in the same batch, names the same
+//     block. The wait is bounded (the profile's waitSeconds, or --finality-wait): then NOT_FINAL, nothing further is
+//     sent, and --resume checks the same thing before going on. A node that does not answer the tag: NO_FINALITY_TAG;
+//   - depth N: the same with "the head is N blocks past B";
+//   - a transaction whose receipt now names another block, or is gone while block B has another hash, was dropped by
+//     a reorganisation: DROPPED_BY_REORG. The journal holds it as pending again, and --resume judges the step afresh
+//     from the chain (the guarded reads above) and sends it again only if the chain does not show it;
+//   - undecided (Sepolia, until its depth is written): every run that would send is refused (FINALITY_UNDECIDED);
+//     --dry-run and a rehearsal on a local fork are not;
+//   - on every chain the manifest is written only over final state: one wait for the last receipt's block (by the
+//     rule; `finalized` for any rule that waits), then every receipt of the journal is read again and must name the
+//     block the journal holds, and where the rule waits the block the checks ran at must be final as well;
+//   - a transaction that calls a contract is not sent to an address without the planned code (TARGET_CODE): just
+//     before each send the code at its target is read at the head and its hash compared with the plan's, and for
+//     the two proxies also the implementation the proxy names and that implementation's code. A call to an address
+//     with no code is mined and does nothing, so a creation dropped by a reorganisation must not be followed by one.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -74,7 +94,7 @@ import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, getContractAddress, keccak256, size, toHex } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
-import { FACTORIES, GAS_SCHEDULES, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
+import { FACTORIES, GAS_SCHEDULES, IMPLEMENTATION_SLOT, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
 import { GUARD_RETRIES, TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, guardFailure, headGuard, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 import { probeCode } from "./state-gas-probe.mjs";
@@ -149,7 +169,9 @@ const READ_METHODS = [
   "debug_traceCall", "debug_traceTransaction",
 ];
 const SEND_METHODS = [...READ_METHODS, "eth_sendRawTransaction"];
-const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000 };
+const DEFAULTS = { factory: "auto", feeSchedule: "prague", gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000, finalityWait: 600 };
+/** How many of the journal's transactions one batch reads again (two requests each, and the tag's block). */
+const READ_AGAIN = 40;
 /** The steps of the sample seed (its four files, bound at the root directory): --no-seed leaves them out. The root
  *  directory (G22.root) is always published: the web3:// gateway (R5) is bound to it. */
 export const isSampleFile = (id) => id.startsWith("G22.") && id !== "G22.root";
@@ -372,9 +394,31 @@ function checkOptions(o, node = null) {
   // the gas-model pair: a combination that is not one of the measured pairs (tools/targets.mjs PAIRS) is a local
   // rehearsal only; no manifest or gas table ever names it as a pair
   const target = profile?.target ?? artifactTarget;
+  // when a mined step is done (the header; docs/design/node-guard.md): the chain profile's written rule. A rehearsal is
+  // a local chain whatever profile it is dressed as, and runs by chains/local.json's rule; --finality rehearses
+  // another rule there. Off a rehearsal the profile decides, and only the length of a wait can be set
+  let askedRule = null;
+  if (given(o.finality)) {
+    const v = String(o.finality);
+    if (v === "final") askedRule = { rule: "final" };
+    else if (/^(0|[1-9][0-9]*)$/.test(v) && Number.isSafeInteger(Number(v))) askedRule = { rule: "depth", blocks: Number(v) };
+    else usage("BAD_OPTION", `--finality takes "final" (a step is done when the finalized block is at or past its receipt's block) or a confirmation depth in blocks (got ${JSON.stringify(o.finality)})`);
+  }
+  const waitAsked = given(o.finalityWait) ? num(o.finalityWait, "--finality-wait", { min: 0 }) : null;
+  let finality;
+  if (loopback) {
+    let local;
+    try { local = loadChain("local"); } catch (e) { usage("BAD_OPTION", `chains/local.json, whose finality rule every rehearsal runs by, cannot be read: ${e.message}. ${untouched}`); }
+    finality = askedRule ? { ...askedRule, source: "--finality (a rehearsal)", reason: "asked for on the command line" } : { ...local.finality, source: "chains/local.json (a rehearsal is a local chain)", reason: local.notes.finality };
+  } else {
+    const stated = profile.finality;
+    if (askedRule && (askedRule.rule !== stated.rule || (askedRule.blocks ?? null) !== (stated.blocks ?? null))) usage("BAD_OPTION", `--finality ${o.finality} contradicts chains/${profile.shortName}.json, whose finality rule is ${ruleWords(stated)}: on ${shownRpc(o.rpc)}, which ${whyNetwork}, the chain profile decides. Leave --finality out (--finality-wait sets how long one wait may last). ${untouched}`);
+    finality = { ...stated, source: `chains/${profile.shortName}.json`, reason: profile.notes.finality };
+  }
+  finality.waitMs = Math.round(1000 * (waitAsked ?? finality.waitSeconds ?? DEFAULTS.finalityWait));
   if (!loopback && !PAIRS[pairKey(target ?? "?", feeSchedule)]) usage("UNMEASURED_PAIR", `target ${target ?? "(unknown)"} on the ${feeSchedule} schedule is not a measured pair (${Object.keys(PAIRS).join(", ")}); a network deployment runs only a measured pair (chains/<name>.json names one)`);
   return {
-    ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, factory, feeSchedule, hardfork: o.hardfork ?? (ownSchedule ? profile.hardfork : feeSchedule), profile,
+    ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, finality, factory, feeSchedule, hardfork: o.hardfork ?? (ownSchedule ? profile.hardfork : feeSchedule), profile,
     target, owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
     fixedBaseFee: fixed, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
@@ -910,6 +954,11 @@ export async function deploy(options = {}) {
     if (!o.rehearsal && isPublicDevAccount(owner)) usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} ${o.whyNetwork}; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
   };
   publicKeyRule();
+  // a chain whose rule for "done" is not decided takes no run that would send; a dry run only reads
+  const finalityRule = (untouched) => {
+    if (o.finality.rule === "undecided" && !o.dryRun) usage("FINALITY_UNDECIDED", `chain ${o.chainId} is refused on ${shownRpc(o.rpc)}: ${o.finality.source} states no rule yet for when a mined step is done (finality.rule undecided), and a run that would send needs one. The confirmation depth must be decided and written there, reviewed like code, before anyone deploys to this chain. ${untouched} --dry-run reads the chain and sends nothing, and a rehearsal on a local anvil runs by chains/local.json's rule. The profile's note: ${o.finality.reason}`);
+  };
+  finalityRule("Nothing was fetched or sent.");
   // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
   // endpoints are; the tool then never sends either method
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
@@ -958,6 +1007,7 @@ export async function deploy(options = {}) {
     o = checkOptions(options, { client });
     guard.pauseMs = o.rehearsal ? 50 : 2000;
     publicKeyRule();
+    finalityRule("Nothing was sent.");
     log(`efs-deploy: NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
   }
 
@@ -1171,6 +1221,30 @@ export async function deploy(options = {}) {
   const journal = openJournal({ out: o.out, resume: !!o.resume, facts, fee: { ...feeFacts(fees.start), feePerGasWei: fees.start.expected.toString(), feePerGas: gwei(fees.start.expected), line: feeLine(fees.start), ...(feeNote ? { note: feeNote } : {}) }, log });
   const kill = (step, at) => { if (o.testKill && o.testKill.step === step.id && o.testKill.at === at) process.kill(process.pid, "SIGKILL"); };
   let sent = 0;
+  // what each transaction must find at the address it calls (TARGET_CODE)
+  const targets = plannedTargets(plan, factory);
+  // when a mined step is done: the rule, the tag it reads and how long one wait may last
+  const fin = o.finality;
+  const stepTag = fin.rule === "final" ? "finalized" : "latest";
+  const waitWords = `${Math.round(fin.waitMs / 100) / 10} s (${options.finalityWait !== undefined && options.finalityWait !== null ? "--finality-wait" : fin.waitSeconds !== undefined ? fin.source : "the tool's default"})`;
+  log(`efs-deploy: a step is done by the rule ${ruleWords(fin)}, from ${fin.source}${waits(fin) ? `; one wait lasts at most ${waitWords}` : ""}`);
+  /** Ends the run unless `out` (untilFinal, untilBlockFinal) says final. `what` names the step or "the last
+   *  transaction"; `sentence` says what was and was not sent. A dropped transaction goes back to pending first. */
+  const finalOrStop = (out, { what, sentence, step = null }) => {
+    if (out.state === "final") return out;
+    const details = { step, finality: { rule: fin.rule, blocks: fin.blocks ?? null, source: fin.source }, seen: out.seen ?? null, need: out.need ?? null };
+    if (out.state === "reorganised") {
+      const { tx, verdict } = out;
+      const was = { blockNumber: tx.blockNumber, blockHash: tx.blockHash };
+      const entry = Object.values(journal.j.steps).find((e) => e.transactions.includes(tx));
+      unmine(tx, verdict.now);
+      if (entry) { entry.state = "pending"; delete entry.final; }
+      journal.save();
+      fail("DROPPED_BY_REORG", `${what}: ${tx.hash} was mined in block ${was.blockNumber} (${was.blockHash}), and that block is no longer part of the chain: ${verdict.state === "moved" ? `the node now shows the transaction in block ${verdict.now.blockNumber} (${verdict.now.blockHash})` : `block ${was.blockNumber} now has the hash ${verdict.now.blockHash}, and the node shows no receipt for the transaction`}. The transaction was dropped by a reorganisation. ${sentence} The journal holds it as pending again. Run again with --resume: the step is judged afresh from the chain, and is sent again only if the chain does not show it.`, EXIT.FAILURE, { ...details, hash: tx.hash, was, now: verdict.now });
+    }
+    if (out.state === "no tag") fail("NO_FINALITY_TAG", `${what}: the node does not answer eth_getBlockByNumber("finalized"): asked ${out.tries} times, ${out.error}. ${fin.source} says a step on this chain is done only when its block is final, and the finalized block is how that is read, so nothing is taken as final without it. ${sentence} Run again with --resume against a node of chain ${o.chainId} that answers the finalized tag.`, EXIT.FAILURE, { ...details, error: out.error });
+    fail("NOT_FINAL", `${what}: not final after ${Math.round(out.waitedMs / 100) / 10} s (the bound: ${waitWords}): the node's ${out.tag === "latest" ? "head" : "finalized block"} must be at or past block ${out.need}, and ${out.last}. ${sentence} Run again with --resume: it checks the same thing before it goes on (--finality-wait SECONDS waits longer).`, EXIT.FAILURE, { ...details, last: out.last, waitedMs: out.waitedMs });
+  };
   where.phase = "steps";
   try {
     writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
@@ -1275,6 +1349,15 @@ export async function deploy(options = {}) {
         journal.j.proofStep = { id: step.id, gasLimit: gas.toString(), state: "sending" };
         log(`efs-deploy: PROOF STEP ${step.id} (${entry.what}): the first transaction with a gas limit above ${n(EIP7825_CAP)} (${n(gas)}${split ? `; about ${n(split.state)} state gas, ${n(limit.execution)} execution` : ""}). The run waits for it and stops if it is not mined or reverts; nothing else is sent until it is in a block.`);
       }
+      // a call to an address with no code is mined and does nothing: the last read before the transaction is signed
+      // is of the code it calls, at the head (the node guard), and it must be the plan's
+      const target = targets.get(String(to).toLowerCase());
+      const fault = target ? await targetFault(rpc, target) : `the plan names no code for ${to}, so nothing says what a call there must find`;
+      if (fault) {
+        entry.failure = { at: "target code", to, fault };
+        journal.save();
+        fail("TARGET_CODE", `step ${step.id} (${entry.what}) was not sent: ${fault}. A transaction to an address without the planned code is mined and does nothing, or does something else; a creation that a reorganisation dropped leaves exactly that. Nothing was sent for this step. Run again with --resume: every step is judged afresh from the chain, and what is missing is sent again.`, EXIT.FAILURE, { step: step.id, to, fault });
+      }
       const nonce = replacement ? replacement.nonce : Math.max(nextNonce, Number(await rpc.call("eth_getTransactionCount", [account.address, "latest"])));
       const raw = await account.signTransaction({ chainId: o.chainId, to, data, value: 0n, gas, nonce, ...fee.tx });
       const hash = keccak256(raw);
@@ -1308,6 +1391,7 @@ export async function deploy(options = {}) {
           delete entry.replace;
           if (winner !== tx) {
             mined(winner, r);
+            if (winner.status === "success") entry.state = "mined";
             journal.save();
             log(`efs-deploy: ${step.id}: the earlier ${winner.hash} was mined (block ${winner.blockNumber}), not its replacement ${hash}`);
             if (winner.status !== "success") fail("REVERTED", `step ${step.id} (${entry.what}) was mined and reverted (${winner.hash}, block ${winner.blockNumber}).`, EXIT.FAILURE, { step: step.id, hash: winner.hash });
@@ -1316,6 +1400,8 @@ export async function deploy(options = {}) {
           log(`efs-deploy: ${step.id}: replacement ${hash} (nonce ${nonce}, ${floorLine(feeFacts(fee))}) was mined; ${replacement.of.join(", ")} replaced`);
         }
         mined(tx, r);
+        // mined, not done: done is said after the step's own check, once its block is final by the chain's rule
+        if (tx.status === "success") entry.state = "mined";
         if (reservoir) await splitStateGas(rpc, tx, o.txGasCap ?? EIP7825_CAP, log, step.id);
         journal.save();
         log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} ${tx.status === "success" ? "ok " : "REVERTED"} ${n(tx.gasUsed).padStart(11)} gas (limit ${n(gas)}${tx.stateGas !== undefined && tx.stateGas !== null ? `; state ${n(tx.stateGas)}, execution ${n(tx.executionGas)}` : ""}) block ${tx.blockNumber} ${hash}`);
@@ -1340,13 +1426,28 @@ export async function deploy(options = {}) {
       beforeStep: (step) => { where.step = step.id; where.sent = null; },
       onStep: async (step, { sent: didSend, why }) => {
         const entry = journal.stepOf(step);
-        entry.state = "done";
+        const wasDone = entry.state === "done";
         // found done on the chain while a --replace was due: the earlier transaction was mined after all, or not
         for (const t of entry.transactions.filter((x) => x.state === "replacing")) {
           const r = await rpc.call("eth_getTransactionReceipt", [t.hash]);
           if (r && r.blockNumber) mined(t, r); else t.state = "replaced";
         }
         delete entry.replace;
+        // the step is on the chain. It is done when the block of its transaction is final by the chain's rule and the
+        // receipt, read again, still names that block; until then the journal says mined. Depth 0 waits for nothing
+        // and reads nothing more. A step the journal already calls done was final when it was written.
+        const held = minedOf(entry);
+        if (!wasDone && held.length && waits(fin)) {
+          entry.state = "mined";
+          journal.save();
+          const out = finalOrStop({ ...(await untilFinal({ rpc, txs: held, tag: stepTag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs: o.pollMs })), tag: stepTag }, {
+            step: step.id, what: `step ${step.id} (${entry.what})`,
+            sentence: `The step is in the journal as mined, not done, and nothing further was sent.`,
+          });
+          entry.final = { rule: fin.rule, ...(fin.rule === "depth" ? { blocks: fin.blocks } : {}), block: out.need, seen: out.seen };
+          if (out.waitedMs >= 1000) log(`efs-deploy: ${step.id.padEnd(11)} final after ${Math.round(out.waitedMs / 100) / 10} s (${stepTag === "finalized" ? "finalized block" : "head"} ${out.seen})`);
+        }
+        entry.state = "done";
         if (!didSend) {
           entry.recognised = why;
           if (!entry.transactions.some((t) => t.status === "success")) log(`efs-deploy: ${step.id.padEnd(11)} ${entry.what.slice(0, 40).padEnd(40)} not sent: ${why}`);
@@ -1371,7 +1472,7 @@ export async function deploy(options = {}) {
     journal.end(`stopped after ${o.stopAfter}`);
     const gas = writeGasTable({ o, journal: journal.j, plan, summary, runSteps });
     log(`efs-deploy: stopped after ${o.stopAfter} as asked: ${gas.totals.transactions} transactions, ${n(gas.totals.gasUsed)} gas; largest ${gas.totals.largest?.id ?? "-"} ${gas.totals.largest ? n(gas.totals.largest.gasUsed) : ""}. No manifest and no verify: the Realm is not complete. Run again with --resume (and a later --stop-after, or none) to continue.`);
-    return { ok: true, command: "deploy", partial: true, stoppedAfter: o.stopAfter, ...summary, sent, resumed: !!o.resume, out: o.out, journal: journal.path, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs, addresses: plan.addresses, verified: { skipped: true } };
+    return { ok: true, command: "deploy", partial: true, stoppedAfter: o.stopAfter, ...summary, finality: { rule: fin.rule, blocks: fin.blocks ?? null, waitMs: fin.waitMs, source: fin.source }, sent, resumed: !!o.resume, out: o.out, journal: journal.path, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs, addresses: plan.addresses, verified: { skipped: true } };
   }
 
   // 6. the manifest, read back from the chain; 7. verify: the fixture's checks, reads only
@@ -1395,6 +1496,34 @@ export async function deploy(options = {}) {
       }
     }
     journal.save();
+    // the manifest is written only over final state. One wait until the last receipt's block is final (the node's
+    // finalized block, for every rule that waits; depth 0 says the chain does not reorganise, so nothing waits and
+    // the tag is not read: anvil answers it with its head less 64 blocks). Then every receipt of the journal is read
+    // again, and each must still name the block the journal holds.
+    const heldAll = Object.values(journal.j.steps).flatMap(minedOf);
+    if (heldAll.length) {
+      const lastTx = heldAll.reduce((a, t) => (t.blockNumber > a.blockNumber ? t : a));
+      const tag = waits(fin) ? "finalized" : "latest";
+      const sentence = "Every step is on the chain; no manifest was written, and nothing was sent.";
+      if (waits(fin)) finalOrStop({ ...(await untilFinal({ rpc, txs: [lastTx], tag, waitMs: fin.waitMs, pollMs: o.pollMs })), tag }, { what: `the last transaction of the deployment (block ${lastTx.blockNumber})`, sentence });
+      let seen = null;
+      for (let i = 0; i < heldAll.length; i += READ_AGAIN) {
+        const part = heldAll.slice(i, i + READ_AGAIN);
+        for (let attempt = 0; ; attempt++) {
+          const { at, verdicts } = await readAgain(rpc, tag, part);
+          const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
+          if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: "No manifest was written, and nothing was sent." });
+          const unsure = verdicts.find((v) => v.state === "cannot say");
+          const lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
+          if (lacks === null) { seen = at.number; break; }
+          if (attempt >= GUARD_RETRIES) fail("RECEIPTS_UNREAD", `before the manifest, every receipt of the journal is read again and must name the block the journal holds; the node could not confirm that (asked ${attempt + 1} times): ${lacks}. ${sentence} Run again with --resume, or against another node of chain ${o.chainId}.`, EXIT.FAILURE, { lacks });
+          await sleep((o.rehearsal ? 50 : 1500) * (attempt + 1));
+        }
+      }
+      journal.j.final = { rule: fin.rule, ...(fin.rule === "depth" ? { blocks: fin.blocks } : {}), tag, lastBlock: lastTx.blockNumber, seen, receiptsReadAgain: heldAll.length };
+      journal.save();
+      log(`efs-deploy: ${heldAll.length} receipts read again: each names the block the journal holds; the last is in block ${lastTx.blockNumber}${waits(fin) ? `, and the finalized block is ${seen}` : ` (${ruleWords(fin)})`}`);
+    }
     const flat = journalRows(journal.j, plan);
     const accounts = await rpc.call("eth_accounts").catch((e) => { if (e.transport) throw e; return []; });
     const signer = { signerCapable: accounts.length > 0, accounts: accounts.length, signing: "local (eth_sendRawTransaction)", unsignedSend: "not probed" };
@@ -1452,6 +1581,14 @@ export async function deploy(options = {}) {
       });
       verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin, block: v.block, guard: v.guard };
       writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
+      // where the rule waits, the block the checks read must itself be final before their manifest takes its name:
+      // a step this journal did not send (one found on the chain) has no receipt to wait for, and this covers it
+      if (v.ok && waits(fin) && v.block) {
+        const out = await untilBlockFinal({ rpc, number: v.block.number, hash: v.block.hash, waitMs: fin.waitMs, pollMs: o.pollMs });
+        if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and nothing was sent. Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
+        finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: "Every step is on the chain and every check passed; no manifest was written, and nothing was sent." });
+        verified.final = { block: v.block.number, finalized: out.seen };
+      }
       if (v.ok) {
         renameSync(unverified.manifest, final.manifest);
         renameSync(unverified.expected, final.expected);
@@ -1477,7 +1614,7 @@ export async function deploy(options = {}) {
   log(`efs-deploy: ${gas.totals.transactions} transactions, ${n(gas.totals.gasUsed)} gas, ${eth(gas.totals.costAtFeeWei)} at ${journal.j.fee.feePerGas} a gas (paid ${eth(gas.totals.paidWei)}); largest ${gas.totals.largest?.id ?? "-"} ${gas.totals.largest ? n(gas.totals.largest.gasUsed) : ""}; ${(gas.wallMs / 1000).toFixed(1)} s over ${gas.runs} run(s)`);
   log(`efs-deploy: ${paths.manifest ? `manifest ${paths.manifest}` : `no manifest (verify failed; ${paths.verify} lists the failures)`}; gas table ${gas.paths.markdown}`);
   const result = {
-    ok: verified.skipped || verified.ok, command: "deploy", ...summary, sent, resumed: !!o.resume,
+    ok: verified.skipped || verified.ok, command: "deploy", ...summary, finality: { rule: fin.rule, blocks: fin.blocks ?? null, waitMs: fin.waitMs, source: fin.source, ...(journal.j.final ?? {}) }, sent, resumed: !!o.resume,
     out: o.out, ...paths, gasTable: gas.paths.json, gasTableMarkdown: gas.paths.markdown, totals: gas.totals, wallMs: gas.wallMs, thisRunMs: Date.now() - started, runs: gas.runs,
     addresses: plan.addresses, root: plan.seed.root, verified,
   };
@@ -1506,6 +1643,153 @@ async function splitStateGas(rpc, tx, cap, log, id) {
   if (tx.executionOverCap) log(`efs-deploy: WARNING: ${id}: execution gas ${n(tx.executionGas)} (gas used ${n(tx.gasUsed)} less ${n(sg.stateGas)} of state gas, ${sg.basis}) is above the ${n(cap)} cap: a chain that enforces EIP-7825 on execution gas would not run it`);
 }
 
+// ---- when a mined step is done (the header; docs/design/node-guard.md) ----------------------------------------------
+
+/** A finality rule in a few words. */
+export const ruleWords = (f) => (f.rule === "final" ? "final (the node's finalized block is at or past the receipt's block)"
+  : f.rule === "depth" ? `depth ${f.blocks} (${f.blocks === 0 ? "the chain does not reorganise: done at the first receipt" : `the head is ${f.blocks} block${f.blocks === 1 ? "" : "s"} past the receipt's block`})` : "undecided");
+/** True when the rule makes a step wait after its receipt: every rule but depth 0. */
+const waits = (f) => !(f.rule === "depth" && f.blocks === 0);
+const sameHash = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+const blockHex = (b) => `0x${BigInt(b).toString(16)}`;
+/** The transactions a journal entry holds as mined, each with the block the journal says it is in. */
+const minedOf = (entry) => entry.transactions.filter((t) => t.state === "mined" && Number.isSafeInteger(t.blockNumber) && typeof t.blockHash === "string");
+/** What `tag`'s block is, from a settled reply: {number, hash} or {number: null, error}. */
+const tagBlock = (t) => (!t.error && t.result && /^0x[0-9a-fA-F]+$/.test(String(t.result.number)) ? { number: Number(t.result.number), hash: t.result.hash }
+  : { number: null, error: t.error ? `the node answered it with an error (${String(t.error.message ?? t.error.code).slice(0, 160)})` : "the node answered it with no block" });
+
+/**
+ * What the chain says now of transactions the journal holds as mined, in ONE batch: the block the node answers for
+ * `tag` ("finalized", or "latest" for the head), and for each transaction the chain's block of the journal's number
+ * and the transaction's receipt. The batch reads at a tag, so the node guard sends it behind eth_blockNumber and does
+ * not believe a node whose head is below the run's mark (NODE_BEHIND). Each transaction is one of:
+ *   same        its receipt names the journal's block number and hash, and the chain's block of that number has
+ *               that hash;
+ *   moved       its receipt names another block: it was mined again elsewhere;
+ *   gone        no receipt, AND the chain's block of that number has another hash. The absence is believed only
+ *               beside that positive sign that the journal's block is no longer part of the chain;
+ *   cannot say  anything else (an error, no receipt beside the journal's own block, no block of that number): the
+ *               caller asks again.
+ * Nothing is thrown for a request the node answers with an error, and nothing is read from an error's wording.
+ */
+export async function readAgain(rpc, tag, txs) {
+  const [t, ...rest] = await rpc.batch([["eth_getBlockByNumber", [tag, false]], ...txs.flatMap((x) => [["eth_getBlockByNumber", [blockHex(x.blockNumber), false]], ["eth_getTransactionReceipt", [x.hash]]])], { settled: true });
+  const verdicts = txs.map((x, i) => {
+    const [blk, rec] = [rest[2 * i], rest[2 * i + 1]];
+    if (blk.error || rec.error) return { state: "cannot say", why: `the node answered ${blk.error ? `eth_getBlockByNumber(${x.blockNumber})` : `eth_getTransactionReceipt(${x.hash})`} with an error` };
+    const b = blk.result && typeof blk.result.hash === "string" && Number(blk.result.number) === x.blockNumber ? blk.result : null;
+    const r = rec.result && typeof rec.result.blockHash === "string" && rec.result.blockNumber ? rec.result : null;
+    if (r && sameHash(r.blockHash, x.blockHash) && Number(r.blockNumber) === x.blockNumber) {
+      return b && sameHash(b.hash, x.blockHash) ? { state: "same" } : { state: "cannot say", why: `the receipt of ${x.hash} names block ${x.blockNumber} (${x.blockHash}), but the node ${b ? `shows that block with the hash ${b.hash}` : "shows no block of that number"}` };
+    }
+    if (r) return { state: "moved", now: { blockNumber: Number(r.blockNumber), blockHash: r.blockHash } };
+    if (b && !sameHash(b.hash, x.blockHash)) return { state: "gone", now: { blockNumber: x.blockNumber, blockHash: b.hash } };
+    return { state: "cannot say", why: `the node shows no receipt for ${x.hash}, ${b ? `though it shows block ${x.blockNumber} with the journal's hash` : `and no block ${x.blockNumber}`}` };
+  });
+  return { at: tagBlock(t), verdicts };
+}
+
+/**
+ * Wait, at most `waitMs`, until `txs` (transactions the journal holds as mined) are final:
+ *   tag "finalized": the node's finalized block is at or past each one's block;
+ *   tag "latest":    the head is `depth` blocks past it;
+ * and each one's receipt, read again in the same batch, still names the journal's block (readAgain). Returns
+ *   {state: "final", seen, waitedMs}            seen: the finalized block (or the head) the node showed
+ *   {state: "reorganised", tx, verdict, seen}   a receipt moved, or is gone beside another block of that number
+ *   {state: "not final", seen, need, last}      the bound passed; `last` says what the last answer lacked
+ *   {state: "no tag", error, tries}             the node did not answer the tag, GUARD_RETRIES + 1 times running
+ */
+export async function untilFinal({ rpc, txs, tag, depth = 0, waitMs, pollMs }) {
+  const need = Math.max(...txs.map((t) => t.blockNumber)) + (tag === "finalized" ? 0 : depth);
+  const t0 = Date.now();
+  for (let silent = 0; ;) {
+    const { at, verdicts } = await readAgain(rpc, tag, txs);
+    const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
+    if (bad >= 0) return { state: "reorganised", tx: txs[bad], verdict: verdicts[bad], seen: at.number };
+    let last;
+    if (at.number === null) {
+      if (++silent > GUARD_RETRIES) return { state: "no tag", error: at.error, tries: silent };
+      last = at.error;
+    } else {
+      silent = 0;
+      const unsure = verdicts.find((v) => v.state === "cannot say");
+      if (!unsure && at.number >= need) return { state: "final", seen: at.number, need, waitedMs: Date.now() - t0 };
+      last = unsure ? unsure.why : `${tag === "finalized" ? "its finalized block" : "its head"} is ${at.number}`;
+    }
+    if (Date.now() - t0 >= waitMs) return { state: "not final", seen: at.number, need, last, waitedMs: Date.now() - t0 };
+    await sleep(pollMs);
+  }
+}
+
+/** The same wait for one block with no transaction of the journal in it (the block the checks ran at): the node's
+ *  finalized block is at or past `number`, and the chain's block of that number still has `hash`. Returns "final",
+ *  "not final", "no tag" as untilFinal does, or {state: "changed", now} when that block has another hash. */
+export async function untilBlockFinal({ rpc, number, hash, waitMs, pollMs }) {
+  const t0 = Date.now();
+  for (let silent = 0; ;) {
+    const [t, b] = await rpc.batch([["eth_getBlockByNumber", ["finalized", false]], ["eth_getBlockByNumber", [blockHex(number), false]]], { settled: true });
+    const at = tagBlock(t);
+    const now = !b.error && b.result && typeof b.result.hash === "string" && Number(b.result.number) === number ? b.result.hash : null;
+    if (now !== null && !sameHash(now, hash)) return { state: "changed", now, seen: at.number };
+    let last;
+    if (at.number === null) {
+      if (++silent > GUARD_RETRIES) return { state: "no tag", error: at.error, tries: silent };
+      last = at.error;
+    } else {
+      silent = 0;
+      if (now !== null && at.number >= number) return { state: "final", seen: at.number, need: number, waitedMs: Date.now() - t0 };
+      last = now === null ? `the node shows no block ${number}` : `its finalized block is ${at.number}`;
+    }
+    if (Date.now() - t0 >= waitMs) return { state: "not final", seen: at.number, need: number, last, waitedMs: Date.now() - t0 };
+    await sleep(pollMs);
+  }
+}
+
+/** A transaction the chain no longer shows in the journal's block: the journal holds it as pending again (settle then
+ *  asks the chain about it like any other), and keeps the block it was dropped from. */
+function unmine(tx, now) {
+  tx.reorganised = [...(tx.reorganised ?? []), { blockNumber: tx.blockNumber, blockHash: tx.blockHash, ...(now ? { now } : {}) }];
+  tx.state = "pending";
+  for (const k of ["status", "gasUsed", "effectiveGasPrice", "blockNumber", "blockHash"]) delete tx[k];
+}
+
+/**
+ * The code each transaction of the plan must find at the address it calls, by address (lower case): the CREATE2
+ * factory, every contract a creation step puts in place, and what RealmGenesis creates. The two proxies also carry
+ * the implementation they must name (ERC-1967) and its code. A call to an address with no code is mined and does
+ * nothing, so nothing is sent to an address that does not hold this (TARGET_CODE).
+ */
+export function plannedTargets(plan, factory) {
+  const t = new Map();
+  const put = (address, label, runtimeCodehash) => { if (address && runtimeCodehash) t.set(address.toLowerCase(), { address: getAddress(address), label, runtimeCodehash }); };
+  put(factory.address, `the CREATE2 factory (${factory.kind})`, factory.pinnedRuntimeCodehash);
+  for (const s of plan.steps) {
+    if (s.kind === "CREATE2") put(s.address, s.contract, s.runtimeCodehash);
+    for (const c of s.creates ?? []) put(c.address, c.label, c.runtimeCodehash);
+  }
+  const a = plan.addresses;
+  for (const [proxy, impl] of [[a.ledgerProxy, a.ledgerImpl], [a.registryProxy, a.registryImpl]]) {
+    const [p, i] = [t.get(proxy.toLowerCase()), t.get(impl.toLowerCase())];
+    assert.ok(p && i, `the plan names no code for the proxy ${proxy} or its implementation ${impl}`);
+    p.implementation = i;
+  }
+  return t;
+}
+
+/** Null when `to` holds the code the plan names for it (and, for a proxy, names the planned implementation, which
+ *  holds its planned code); else what is wrong, as the end of a sentence. One batch at the head, under the node guard. */
+export async function targetFault(rpc, t) {
+  const [code, slot, implCode] = await rpc.batch([["eth_getCode", [t.address, "latest"]], ...(t.implementation ? [["eth_getStorageAt", [t.address, IMPLEMENTATION_SLOT, "latest"]], ["eth_getCode", [t.implementation.address, "latest"]]] : [])]);
+  const holds = (c) => (typeof c !== "string" || c === "0x" ? "no code" : `code with the hash ${keccak256(c)}`);
+  const is = (c, hash) => typeof c === "string" && c !== "0x" && keccak256(c) === hash;
+  if (!is(code, t.runtimeCodehash)) return `${t.label} at ${t.address} holds ${holds(code)}, not the planned code (hash ${t.runtimeCodehash})`;
+  if (!t.implementation) return null;
+  const named = typeof slot === "string" && /^0x[0-9a-fA-F]{64}$/.test(slot) ? getAddress(`0x${slot.slice(26)}`) : null;
+  if (named !== t.implementation.address) return `${t.label} at ${t.address} names the implementation ${named ?? "(no answer)"}, not the planned ${t.implementation.label} at ${t.implementation.address}`;
+  if (!is(implCode, t.implementation.runtimeCodehash)) return `${t.implementation.label} at ${t.implementation.address}, the implementation ${t.label} names, holds ${holds(implCode)}, not the planned code (hash ${t.implementation.runtimeCodehash})`;
+  return null;
+}
+
 function mined(tx, r) {
   tx.state = "mined";
   tx.status = Number(r.status) === 1 ? "success" : "reverted";
@@ -1523,6 +1807,24 @@ function mined(tx, r) {
  *  with that same nonce, so at most one of the two can ever be mined) and replaced when the nonce was used by
  *  something else. What the step needs is decided afterwards by the chain's state, not by this bookkeeping. */
 async function settle({ journal, rpc, pub, o, account, log, reservoir = false }) {
+  // first, what the journal holds as mined: is each transaction still in the block the journal names? One that
+  // moved, or is gone beside another block of that number, was dropped by a reorganisation since: it is pending
+  // again, the loop below asks the chain about it, and its step is judged afresh from the chain at its turn. What
+  // the node cannot say now is asked again where it matters (the step's own wait, and before the manifest)
+  const held = Object.entries(journal.j.steps).flatMap(([id, entry]) => minedOf(entry).map((tx) => ({ id, entry, tx })));
+  for (let i = 0; i < held.length; i += READ_AGAIN) {
+    const part = held.slice(i, i + READ_AGAIN);
+    const { verdicts } = await readAgain(rpc, "latest", part.map((h) => h.tx));
+    for (const [k, v] of verdicts.entries()) {
+      if (v.state !== "moved" && v.state !== "gone") continue;
+      const { id, entry, tx } = part[k];
+      log(`efs-deploy: ${id}: ${tx.hash} was in block ${tx.blockNumber} (${tx.blockHash}) when the journal was written and is not there now (${v.state === "moved" ? `the node shows it in block ${v.now.blockNumber}` : `that block now has the hash ${v.now.blockHash}`}): dropped by a reorganisation. The step is judged afresh from the chain`);
+      unmine(tx, v.now);
+      entry.state = "pending";
+      delete entry.final;
+    }
+  }
+  if (held.length) journal.save();
   for (const [id, entry] of Object.entries(journal.j.steps)) {
     delete entry.replace;
     for (const tx of entry.transactions) {
@@ -1776,7 +2078,7 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after"];
+const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after", "finality", "finality-wait"];
 const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
@@ -1821,6 +2123,13 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              The default on a profile whose fee model is fixedBaseFee; refused off loopback on any
                              other. A total cost can move by a large factor at any runtime upgrade.
   --receipt-timeout 180      seconds to wait for one receipt              --poll-ms 1000
+  --finality-wait SECONDS    how long one wait for a final block may last before the run stops with NOT_FINAL
+                             (default: the chain profile's finality.waitSeconds). A step is done only when its block
+                             is final by the profile's rule: "final" (the node's finalized block has reached it) or
+                             a depth in blocks; a rehearsal runs by chains/local.json's rule, depth 0, and waits for
+                             nothing. A profile whose rule is undecided takes no run that would send
+  --finality final|N         a rehearsal only: run by another rule (the finalized block, or a depth of N blocks);
+                             off a rehearsal the profile decides and a contradiction is refused
   --size-from-reference      on a node that refuses to estimate above a cap (publicnode's Sepolia: 50,000,000): send a
                              step it will not estimate with its limit from the measured reference of this release,
                              without the node simulating it (a revert would be paid for). Off by default: without it
@@ -1885,7 +2194,7 @@ async function main() {
     const result = await deploy({
       env, rpc, chain: o.chain, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], finality: o.finality, finalityWait: o["finality-wait"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,
     });
     if (json) print(result);
