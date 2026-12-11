@@ -106,7 +106,7 @@ async function refusedBy(dep, who, actions, bodies = actions.map(() => "0x")) {
   }
 }
 /** A list of the index `dep` names: [count, live] of the family `name` under (purpose, value). */
-const list = async (dep, name, purpose, value) => (await call(dep.index.address, "RealmIndex", "postingHeadOf", [familyId(name), purpose, 0, value])).slice(1, 3).map(Number);
+const list = async (dep, name, purpose, value) => (await call(dep.index.address, "IndexReads", "postingHeadOf", [familyId(name), purpose, 0, value])).slice(1, 3).map(Number);
 const everyoneAt = (dep, parent) => list(dep, "place", CHILD_MARK, parent);
 const authorsOf = (dep, parent, child) => list(dep, "position-authors", ZERO, keys.position(CHILD_MARK, parent, child));
 /** An author's head at a mark: [state is set, target kind, target]. */
@@ -220,7 +220,7 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   t.diagnostic(`the upgrade: ${r.gasUsed} gas in ${r.transactions.length} transactions; IndexDeployer.run ${run.gasUsed}; ${walks.length} walk(s) over ${made.admissions} admissions: ${walks.map((x) => x.gasUsed).join(", ")}; the activation ${r.transactions.at(-1).gasUsed}`);
   now = JSON.parse(readFileSync(r.manifest, "utf8"));
   assert.deepEqual(validate(now, `efs-deployment-${now.schema.split("/")[1]}.schema.json`), []);
-  assert.deepEqual([now.index.generation, now.index.freshStores, now.index.stores.bitmap, now.index.replaces], [was.index.generation + 1, ["posting"], was.index.stores.bitmap, was.index.address]);
+  assert.deepEqual([now.index.generation, now.index.freshStores, now.index.stores.bitmap, now.index.replaces], [was.activation.revision + 1, ["posting"], was.index.stores.bitmap, was.index.address]);
   assert.notEqual(now.index.stores.posting, was.index.stores.posting);
   assert.notEqual(now.contracts.FilesFinalValidator.address, was.contracts.FilesFinalValidator.address, "the laws are new code");
   assert.deepEqual([now.ledger, now.registry, now.proxies, now.contracts.LedgerCore, now.typeIds], [was.ledger, was.registry, was.proxies, was.contracts.LedgerCore, was.typeIds]);
@@ -251,7 +251,7 @@ test("read back: what was written is there, and the lists built from history hol
   // every list of the fresh store says it is complete from the first admission
   const through = Number((await describe(now)).admissions);
   for (const family of ["place", "position-authors", "by-type", "backlink", "scope"]) {
-    assert.deepEqual((await call(now.index.address, "RealmIndex", "coverage", [familyId(family), ZERO])).slice(0, 3).map(Number), [3, 1, through], family);
+    assert.deepEqual((await call(now.index.address, "IndexReads", "coverage", [familyId(family), ZERO])).slice(0, 3).map(Number), [3, 1, through], family);
   }
 });
 

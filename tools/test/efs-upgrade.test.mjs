@@ -201,7 +201,7 @@ test("a dry run sends nothing and needs no key; live code is nothing to swap; a 
   const before = [await nonce(), Number(await rpc("eth_blockNumber"))];
   const dry = await upgrade(options({ env: {}, swap: "ingress", salt: salt(1), dryRun: true }));
   assert.deepEqual([dry.ok, dry.dryRun, dry.sent, dry.fromRevision, dry.toRevision], [true, true, 0, 2, 3]);
-  assert.deepEqual(dry.swap, { asked: ["ingress"], units: ["LedgerIngress", "LedgerControl", "LedgerCore"], added: ["LedgerControl", "LedgerCore"] });
+  assert.deepEqual(dry.swap, { asked: ["ingress"], units: ["LedgerIngress", "LedgerControl", "LedgerCore"], added: ["LedgerControl", "LedgerCore"], index: false });
   // anvil takes a state override, so every step has the node's own estimate before any contract exists
   assert.deepEqual(dry.estimate.steps.map((s) => [s.id, s.basis, s.gas > 0]), [["ingress", "eth_estimateGas", true], ["control", "eth_estimateGas", true], ["ledger", "eth_estimateGas", true], ["activate", "eth_estimateGas", true]]);
   // without a salt the artifacts give the live address
@@ -307,6 +307,7 @@ test("a new TypeRegistry", { timeout: 120_000 }, async (t) => {
   assert.deepEqual([again.ok, again.sent, again.alreadyActivated], [true, 0, true]);
   // every Type registered before is still there
   assert.equal(Number(await call(dep.registry, "TypeRegistry", "catalogCount")), dep.profile.length);
+  manifest = r.manifest;
 });
 
 const describe = (dep) => call(dep.readers.ledgerReads, "LedgerReads", "describe", [dep.ledger]);
@@ -319,7 +320,7 @@ async function sendPublication(dep, p) {
   throw new Error("no receipt");
 }
 /** The index family `name` of the generation `dep.index.address`: [coverage, from, through] (3 is COMPLETE). */
-const coverage = async (dep, name) => (await call(dep.index.address, "RealmIndex", "coverage", [keccak256(stringToHex(`efs/family/${name}/1`)), ZERO])).slice(0, 3).map(Number);
+const coverage = async (dep, name) => (await call(dep.index.address, "IndexReads", "coverage", [keccak256(stringToHex(`efs/family/${name}/1`)), ZERO])).slice(0, 3).map(Number);
 
 test("a new index generation over the same stores: two contracts, one build call, the activation; the stores are carried and the next publication folds into them", { timeout: 180_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
@@ -336,7 +337,7 @@ test("a new index generation over the same stores: two contracts, one build call
   assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   assert.notEqual(dep.index.address, was.index.address);
   assert.notEqual(dep.index.reads.address, was.index.reads.address);
-  assert.deepEqual([dep.index.generation, dep.index.stores, dep.index.replaces, dep.index.freshStores], [was.index.generation + 1, was.index.stores, was.index.address, []]);
+  assert.deepEqual([dep.index.generation, dep.index.stores, dep.index.replaces, dep.index.freshStores], [to, was.index.stores, was.index.address, []]);
   assert.deepEqual([dep.activation.revision, dep.activation.set.components.index, dep.contracts.RealmIndex.address, dep.contracts.FilesFinalValidator.address], [to, dep.index.address, dep.index.address, was.contracts.FilesFinalValidator.address]);
   assert.deepEqual([dep.contracts.LedgerCore, dep.proxies], [was.contracts.LedgerCore, was.proxies], "the kernel does not move");
   const d = await describe(dep);
@@ -375,7 +376,7 @@ test("a new index generation with a fresh posting store: one deployer run, the b
   const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
   assert.deepEqual(validate(dep, `efs-deployment-${dep.schema.split("/")[1]}.schema.json`), []);
   assert.notEqual(dep.index.stores.posting, was.index.stores.posting);
-  assert.deepEqual([dep.index.stores.bitmap, dep.index.freshStores, dep.index.generation, dep.contracts.PostingStore.address, dep.contracts.RealmIndex.address], [was.index.stores.bitmap, ["posting"], was.index.generation + 1, dep.index.stores.posting, dep.index.address]);
+  assert.deepEqual([dep.index.stores.bitmap, dep.index.freshStores, dep.index.generation, dep.contracts.PostingStore.address, dep.contracts.RealmIndex.address], [was.index.stores.bitmap, ["posting"], was.activation.revision + 1, dep.index.stores.posting, dep.index.address]);
   for (const name of ["PostingStore", "IndexReads", "RealmIndex"]) assert.equal(keccak256(await rpc("eth_getCode", [dep.contracts[name].address, "latest"])), dep.contracts[name].runtimeCodehash, name);
   // every list of the fresh store is complete from the first admission, and the next publication folds into it
   const p = await publication(dep, "efs-upgrade-test/index-fresh");
