@@ -325,8 +325,28 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
 - **Large transactions.** Humanode's own limit is 52 million gas per transaction by its runtime's rules, but the
   largest transaction found in Testnet 5's history when it was scanned (2026-12-04) used 5.3 million. Four steps
   are larger: G10.10, the word rule (6.5 million, about 20,500 HMND into the run), G19a (6.1 million, about 40,000
-  HMND in), and the two halves of the 20 KB sample file (12.6 and 6.0 million, about 79,200 HMND in). If a large step is not taken into a block, the run stops with
-  `NOT_MINED` and everything before it stays valid. With `--no-seed` only G10.10 and G19a are above 5.3 million.
+  HMND in), and the two halves of the 20 KB sample file (12.6 and 6.0 million, about 79,200 HMND in). If a large
+  step is not taken into a block, the run stops with `NOT_MINED` and everything before it stays valid. With
+  `--no-seed` only G10.10 and G19a are above 5.3 million.
+  - **Where the 52 million comes from** (read on 2026-12-11 from the public source: `humanode-network/humanode`
+    at `aa2c8704`, with its Substrate and Frontier forks at the tag `locked/polkadot-v0.9.43-2025-03-22`). The
+    block gas limit is 60,000,000 (`crates/humanode-runtime/src/constants.rs`, `BLOCK_GAS_LIMIT`); normal
+    transactions may use 75% of a block of 2 seconds of weight (`crates/humanode-runtime/src/lib.rs`,
+    `NORMAL_DISPATCH_RATIO`, `EXPECTED_BLOCK_WEIGHT`, `BlockWeights`); so one unit of gas weighs
+    75% × 2,000 ms ÷ 60,000,000 = 25,000 (`WeightPerGas` there; Frontier `primitives/evm/src/lib.rs`,
+    `weight_per_gas`). A transaction's weight is 25,000 × its gas **limit**, not what it uses, less the base
+    weight of an extrinsic (Frontier `frame/ethereum/src/lib.rs`, the weight of `transact`; `frame/evm/src/lib.rs`,
+    `FixedGasWeightMapping`). One normal extrinsic may weigh at most the normal total (1.5 × 10^12) less 10% of the
+    block for its start (2 × 10^11) less the same base weight (Substrate `frame/system/src/limits.rs`,
+    `with_sensible_defaults` and `build`), and a heavier one is refused (`frame/system/src/extensions/check_weight.rs`,
+    `check_extrinsic_weight`). The base weight cancels: (1.5 × 10^12 − 2 × 10^11) ÷ 25,000 = **52,000,000**.
+  - **Against the chain.** Testnet 5 ran runtime version 134 that day and the source was at 135, so the deployed
+    runtime's own metadata was read (`state_getMetadata`): it declares the largest normal extrinsic as
+    1,299,886,362,000 and the normal total as 1.5 × 10^12, as the source gives, and its blocks report a gas limit
+    of 60,000,000. The weight of one gas is not a published constant; it follows from those figures.
+  - **What to hold against it** is the gas limit the tool sends, which is the estimate with its margin: 16,100,447
+    for the first half of the sample file in the rehearsal (31% of the bound). Normal transactions share
+    60,000,000 gas of weight a block, so a transaction of that limit waits for a block with room; it is not dropped.
 - **A new account sending at all.** Step 4 proves that for 2,991 HMND.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
   14853, the same block size, the same fee at the start). The gas figures are the EVM's and should match closely; a
