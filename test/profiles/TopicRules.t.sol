@@ -11,6 +11,7 @@ import {TopicTables} from "../../src/profiles/TopicTables.sol";
 import {TopicWordRule} from "../../src/profiles/TopicWordRule.sol";
 import {TopicRule} from "../../src/profiles/TopicRule.sol";
 import {TextRule} from "../../src/profiles/TextRule.sol";
+import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 
 /// The grammar library over calldata, so the tests (and the vectors suite) can call it directly.
 contract TopicProbe {
@@ -318,6 +319,45 @@ contract TopicRulesTest is Test {
         emit log_named_uint("  bytes to spare", limit - word);
         assertLe(address(topicRule).code.length, limit, "TopicRule is over EIP-170");
         assertLe(address(textRule).code.length, limit, "TextRule is over EIP-170");
+    }
+
+    /// `EfsTopics.hexWord`: an id as a word, "0x" and 64 lowercase hex digits. The word rule admits it; the same
+    /// id in capitals is refused, and so is the 42-byte form (an address is not a word). The vector is the SDK's
+    /// (sdk-v2 `packages/solidity/test/FileThread.t.sol`): a file's comment thread is the path `talk/<hexWord>`.
+    function test_hex_word_is_a_word_and_spells_an_id_one_way() public view {
+        bytes32 id = 0xadb6eaa0e491939e365e25da8ecb4b5306dc9e8d6e12e7332241de1f1c035df1;
+        bytes memory w = EfsTopics.hexWord(id);
+        assertEq(w, bytes("0xadb6eaa0e491939e365e25da8ecb4b5306dc9e8d6e12e7332241de1f1c035df1"));
+        assertEq(w.length, 66);
+        assertEq(_code(w), 0, "the hex word is admitted");
+        assertEq(
+            EfsTopics.hexWord(bytes32(0)),
+            bytes("0x0000000000000000000000000000000000000000000000000000000000000000")
+        );
+        assertEq(
+            EfsTopics.hexWord(bytes32(type(uint256).max)),
+            bytes("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+        );
+        assertTrue(
+            _code(bytes("0xADB6EAA0E491939E365E25DA8ECB4B5306DC9E8D6E12E7332241DE1F1C035DF1")) != 0,
+            "capitals are no word"
+        );
+        assertTrue(
+            _code(bytes("0xadb6eaa0e491939e365e25da8ecb4b5306dc9e8d")) != 0, "an address is no word"
+        );
+        // the thread's id is the path of the two words
+        EfsTopics.Types memory t = EfsTopics.Types(
+            keccak256("word type"), keccak256("topic type"), keccak256("text type")
+        );
+        bytes[] memory words = new bytes[](2);
+        words[0] = bytes("talk");
+        words[1] = w;
+        assertEq(
+            EfsTopics.pathId(t, words),
+            EfsTopics.childId(
+                t.topic, EfsTopics.wordPageId(t.word, "talk"), EfsTopics.wordPageId(t.word, w)
+            )
+        );
     }
 
     /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),

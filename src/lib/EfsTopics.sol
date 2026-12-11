@@ -88,6 +88,21 @@ library EfsTopics {
         }
     }
 
+    /// An id written as a word: "0x" and its 64 lowercase hex digits, 66 ASCII bytes. The word rule admits it (only
+    /// the 42-byte form, an address, is refused as a word), and lowercase is the one spelling it admits. Use it for
+    /// a path keyed on a thing: a file's comment thread is `pathId(t, ["talk", hexWord(file)])`.
+    function hexWord(bytes32 id) internal pure returns (bytes memory w) {
+        bytes16 digits = "0123456789abcdef";
+        w = new bytes(66);
+        w[0] = "0";
+        w[1] = "x";
+        for (uint256 i; i < 32; ++i) {
+            uint8 b = uint8(id[i]);
+            w[2 + 2 * i] = digits[b >> 4];
+            w[3 + 2 * i] = digits[b & 0x0f];
+        }
+    }
+
     /// The role of a `PROPERTY` statement for the ASCII key `key` (`label:en`, `definition`, `moved-to`).
     function propertyKey(bytes memory key) internal pure returns (bytes32) {
         return keccak256(abi.encode(DOM_PROPERTY_KEY, keccak256(key)));
