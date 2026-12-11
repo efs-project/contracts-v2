@@ -1,0 +1,40 @@
+{
+  "unicode": "18.0.0",
+  "files": [
+    {
+      "name": "UnicodeData.txt",
+      "sha256": "86ba59c7f85eb17aa8f8ce1cc455ada8cf5295a36a0313e142ce05e5a5740666",
+      "bytes": 22785
+    },
+    {
+      "name": "DerivedCoreProperties.txt",
+      "sha256": "c5ae9c76ee30fce41d14f895fdc47f50d0d95887d45efd50ca8d7cc6d123e301",
+      "bytes": 909
+    },
+    {
+      "name": "PropList.txt",
+      "sha256": "dcc18bcbc8a15b0238487b84183f1c31168fa0c66621ec4ffe10ad7f6bdf3770",
+      "bytes": 1472
+    },
+    {
+      "name": "DerivedNormalizationProps.txt",
+      "sha256": "466b2bd711a23cea8db3839473c8155cf3fec87325a980853cc2b4c2a4e4eb19",
+      "bytes": 1428
+    },
+    {
+      "name": "CompositionExclusions.txt",
+      "sha256": "dfd6d71620aa73f4d3a8911cb0a1b23af9b0fac7584c5531a97b554e0c2b77ef",
+      "bytes": 236
+    },
+    {
+      "name": "emoji/emoji-data.txt",
+      "sha256": "7232e446a6e11dc301ca258e761e84b55464a88ec93ab9eae3aa2978bce4595e",
+      "bytes": 308
+    },
+    {
+      "name": "NormalizationTest.txt",
+      "sha256": "38bb3866ee4135ac9292a2d3fc109e786874cf59c27998641edda378b177ea48",
+      "bytes": 852
+    }
+  ]
+}

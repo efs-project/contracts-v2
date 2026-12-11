@@ -1,0 +1,20 @@
+# DerivedCoreProperties-18.0.0.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+
+# @missing: 0000..10FFFF; InCB; None
+0041 ; Alphabetic # comment
+00AD ; Default_Ignorable_Code_Point # comment
+034F ; Default_Ignorable_Code_Point # comment
+061C ; Default_Ignorable_Code_Point # comment
+115F..1160 ; Default_Ignorable_Code_Point # comment
+180B..180F ; Default_Ignorable_Code_Point # comment
+200B..200F ; Default_Ignorable_Code_Point # comment
+202A..202E ; Default_Ignorable_Code_Point # comment
+2060..206F ; Default_Ignorable_Code_Point # comment
+3164 ; Default_Ignorable_Code_Point # comment
+FE00..FE0F ; Default_Ignorable_Code_Point # comment
+FEFF ; Default_Ignorable_Code_Point # comment
+FFA0 ; Default_Ignorable_Code_Point # comment
+FFF0..FFF8 ; Default_Ignorable_Code_Point # comment
+E0000..E0FFF ; Default_Ignorable_Code_Point # comment
+093C ; InCB; Extend # Mn

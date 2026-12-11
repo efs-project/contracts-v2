@@ -1,0 +1,19 @@
+Unicode 18.0.0: the generator's figures (tools/unicode-tables.mjs).
+chain-table.txt: 1183 ranges, 157267 scalars
+chain-table-without-fold.txt: 492 ranges, 151925 scalars
+option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1440 ranges, 955155 scalars
+text-table.txt: 42 ranges, 4045 scalars (a subset of chain-table.txt: checked)
+table-vectors.txt: 3477 vectors
+RefusedTable (option (i)): 1213 entries, 8491 bytes, at most 11 probes, keccak256 0xd6afdc88fb521b89354b35cd0bda6f1b7c31723875ae547e71213986bffa8afd
+WordTable (option (i)): 1183 entries, 7098 bytes, at most 11 probes, keccak256 0x00b2a6af039f97677ed0170fcefb3b771a4478dc834282e38dfe0cd6d6b22481
+TextTable: 42 entries, 252 bytes, at most 6 probes, keccak256 0x1abc31d900266f025aeaa2cfb2af9e065e75ac8d9caa00a8810607f925eedc1c
+fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
+fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples
+scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):
+  rule 1 (nonchar): 66 scalars
+  rule 2 (ignorable): 4174 scalars
+  rule 3 (never): 139666 scalars
+  rule 4 (cosmetic): 15 scalars
+  rule 5 (class): 147808 scalars
+  rule 6 (fold): 6876 scalars
+nfc-check.json: {"nfcQcNo":1120,"nfcQcNoAdmitted":0,"nfcQcMaybe":132,"nfcQcMaybeAdmitted":130,"cccEntriesStrict":420,"cccEntries":413,"cccBytes":2891,"cccProbes":9,"pairs":499,"pairsAll":961,"pairsWhoseCompositeTheTableRefuses":0,"pairBytesAt6":2994,"pairBytesAt8":3992,"pairProbes":9,"tcccEntries":440,"tcccBytesAt4":1760,"tcccProbes":9,"startsWithMaybe":12,"propertyEntries":642,"propertyBytesAt9":5778,"propertyProbes":10,"fallbackEntries":452,"fallbackDecompositionBytes":4835}

@@ -1,0 +1,5 @@
+# CompositionExclusions-18.0.0.txt
+# A synthetic mini file for tools/test/unicode-tables.test.mjs, in the published format.
+
+0958          #  DEVANAGARI LETTER QA
+# 0340 COMBINING GRAVE TONE MARK (a singleton: listed in a comment only)

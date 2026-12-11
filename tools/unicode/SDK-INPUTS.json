@@ -1,0 +1,19 @@
+{
+  "note": "Byte-for-byte copies of the SDK's word-character inputs, made with `git show <commit>:<path>` in the sdk-v2 repository. left-to-sdk.json is the set rule 5 leaves to the SDK; vectors.json carries the curated words (typed, and folded by ICU 79) that table-vectors.txt includes.",
+  "repo": "sdk-v2",
+  "commit": "80bb3ded166ab4b29324140c9c2e6e06fd7ef71c",
+  "files": [
+    {
+      "name": "left-to-sdk.json",
+      "path": "docs/design/word-characters/left-to-sdk.json",
+      "sha256": "3eca35026da381b5d97cdbda50d3a6d7663adaa2e5fa626da0d3e970959e291d",
+      "bytes": 12827
+    },
+    {
+      "name": "vectors.json",
+      "path": "docs/design/word-characters/vectors.json",
+      "sha256": "b82f31417d884533428573c61a2036b19cfd9c4865530d457281d7ac2803deb9",
+      "bytes": 21993
+    }
+  ]
+}
