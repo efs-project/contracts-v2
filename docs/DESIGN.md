@@ -1560,7 +1560,7 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
 
 | Type | Body | Refs | Rule and refusal codes (`E_TOPIC_REFUSED(code)`) |
 |---|---|---|---|
-| `topic-word/1` | the word's bytes; the page of the word and the root-level topic `/<word>` | none | `TopicWordRule`: 8 refs present; then `TopicProfile.wordRefusal`: 1 empty or over 255 bytes; scanning in order, 2 malformed UTF-8 (overlong, surrogate, above U+10FFFF, stray continuation, truncated), 3 an ASCII byte other than the 39 of `a`–`z`, `0`–`9`, `-`, `_` and `.` (so `A`–`Z`, space, a control, `/`, `\`, `~` and all other punctuation), 7 a code point of `TopicTables.REFUSED_WORD` (so no capital of any script and no Unicode whitespace at all); then 14 the word is not its own NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9 the word starts with `-`, 6 `0x` and exactly 40 of `0-9a-f`. Code 5 (once "starts with `~`") is unused and is not reused; 8 is the rule's refs refusal, so the leading-`-` rule is 9; 10 to 13 are the path rule's, so the NFC rule is 14 |
+| `topic-word/1` | the word's bytes; the page of the word and the root-level topic `/<word>` | none | `TopicWordRule`: 8 refs present; then `TopicProfile.wordRefusal`: 1 empty or over 255 bytes; scanning in order, 2 malformed UTF-8 (overlong, surrogate, above U+10FFFF, stray continuation, truncated), 3 an ASCII byte other than the 39 of `a`–`z`, `0`–`9`, `-`, `_` and `.` (so `A`–`Z`, space, a control, `/`, `\`, `~` and all other punctuation), 15 U+200C, U+200D or a tag character a flag can hold, standing outside the contexts of "Emoji and joiners in a word" below, 7 any other code point of `TopicTables.REFUSED_WORD` (so no capital of any script and no Unicode whitespace at all); the first scalar that fails decides the code; then 14 the word is not its own NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9 the word starts with `-`, 6 `0x` and exactly 40 of `0-9a-f`. Code 5 (once "starts with `~`") is unused and is not reused; 8 is the rule's refs refusal, so the leading-`-` rule is 9; 10 to 13 are the path rule's, so the NFC rule is 14 and the context rule 15 |
 | `topic/1` | `abi.encode(parent, wordPage)`, 64 B; a path of n ≥ 2 words is `[path of the first n − 1 words, page of the last]` | `[0 = ANY, topic-word/1]` | `TopicRule(wordTypeId)`: 10 not two refs, 11 not 64 bytes, 12 the parent is neither `topic/1` nor `topic-word/1`, 13 the second ref is not a `topic-word/1` record |
 | `text/1` | 1–255 B of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable, less the four line breaks (LF, CR, U+2028, U+2029): a short display string of one line, otherwise kept as written (a tab, spaces, `/`, capitals, emoji, direction controls and invisible characters included) | none | `TextRule`: 24 refs present; then `TopicProfile.textRefusal`: 20 length, 21 malformed UTF-8, 22 a control other than tab (C0 with LF and CR; DEL; C1), 23 U+2028, U+2029 or a noncharacter (`TopicTables.REFUSED_TEXT` holds the C1 block, the two line breaks and the noncharacters, and nothing else) |
 
@@ -1579,10 +1579,12 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   1. *The ASCII rule* (code 3): 39 characters, so no capital and no delimiter.
   2. *The word table* (code 7, `TopicTables.REFUSED_WORD`): every scalar the fold would change (a capital of any
      cased script, a final sigma, a ligature, a full-width form, a superscript), every scalar the fold removes
-     (default ignorables: joiners, variation selectors), controls, private use, surrogates, noncharacters, and every
+     (default ignorables: variation selectors, and the joiners and tag characters wherever the context rule below
+     does not keep them), controls, private use, surrogates, noncharacters, and every
      assigned scalar that is not a letter, a mark, a number or an emoji: all spaces, and all punctuation and
      symbols but the 93 code points of the next item.
-     Letters of scripts without case, combining marks, digits of any script and single emoji are word characters.
+     Letters of scripts without case, combining marks, digits of any script and every emoji are word characters
+     (an emoji is a scalar above U+007F with Unicode's property Emoji=Yes; 1,435 at 18.0.0).
   3. *The normal form* (code 14, `TopicNfc`): the word must be its own NFC, exactly: marks in canonical order, and
      no sequence that has a composed form (`e` + U+0301 is refused; U+00E9 is the spelling). Exact means the answer
      is Unicode's for every word of scalars Unicode 18.0 assigns: `test/vectors/nfc.json` holds every string of
@@ -1617,6 +1619,59 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   `test/profiles/TopicRules.t.sol` (`test_word_admits_the_93_punctuation_marks_and_symbols`) holds the chain's
   behaviour. Whether this is what is wanted, or the chain or the app should refuse them, is question 59 of
   `docs/QUESTIONS-FOR-JAMES.md`.
+- **Emoji and joiners in a word** ([design/emoji-ids.md](design/emoji-ids.md) is the rule in full; James,
+  2026-12-10: "ensure tag names can be complex emojis. Flags are definitely a great tag name. A family with
+  certain skin colors is a great tag name."). A joiner (U+200D, U+200C) or a tag character is invisible, so the
+  fold used to remove it: a family became its separate people, and the flags of England, Scotland and Wales became
+  one black flag. A word now keeps one where it shows, and only there. The four rules:
+  1. *U+200D between pictographs.* Admitted when a pictograph stands directly after it, and before it stands a
+     pictograph, a skin tone directly after a pictograph, or the end of a flag of rule 3. A pictograph is a scalar
+     with Unicode's property Extended_Pictographic. There is no list of approved sequences: any pictograph joined
+     to any pictograph is a word.
+  2. *The joiners in a word of letters.* The two contexts of IDNA2008 (RFC 5892 appendix A.1 and A.2), in full:
+     either joiner directly after a virama (the Indic conjunct forms); U+200C between two letters that join, passing
+     over transparent marks (the Persian case, where two words differ only by U+200C). Anywhere else, for example
+     between two Latin letters, a joiner is refused.
+  3. *Tag characters only as a flag.* U+1F3F4, then 3 to 7 tag digits or small tag letters, then the end tag
+     U+E007F: the shape of a subdivision flag (UTS #51 annex C). The code is not checked against a list, so a flag
+     that vendors do not draw yet is a word. A tag character anywhere else is refused.
+  4. *U+FE0F and U+FE0E stay out of a word.* The fold removes them, so a heart typed with and without U+FE0F is
+     one id (ENSIP-15 makes the same choice). A reader may put U+FE0F back when it shows the word, or show the
+     typed form (`label:und`).
+
+  What a reader should know about this rule:
+  - **No list, by design, and the design is ours.** The parts are standards: UTS #51 and UAX #29 (rule GB11) for
+    the shape of a joined emoji, UAX #31 section 7.2 for keeping joiners and tag characters inside an emoji and
+    nowhere else, UAX #31 R8 for emoji in an id, IDNA2008 for the joiners among letters. Recognising an emoji by
+    its shape, with no list of approved sequences, is this project's own assembly of them; no standard defines
+    one. The reason: this rule's code can never change, Unicode's recommended list changes every year and has no
+    stability policy, and a list fixed today would refuse next year's emoji for ever. With the shape rule an emoji
+    made later from pictographs in the ranges Unicode reserves for them is a word from its first day.
+  - **Where it departs from UAX #31 R8, on purpose.** R8 compares hashtags after NFKC_Casefold, which deletes the
+    joiners and the tag characters. The fold of a word keeps them where the four rules admit them.
+  - **Two words that differ only by a joiner are two ids, on purpose.** A person may not see the difference
+    (a family against the same people side by side is plain; a sequence no font draws as one picture is not; two
+    Persian words that differ by U+200C differ in meaning). The chain keeps "one spelling per id" (no two byte
+    strings fold to one word) and does not promise "no two ids look alike": that is a reader's matter, as with the
+    93 marks above. The alternative, admitting only listed sequences, is what the list-free rule exists to avoid.
+  - **Every emoji is a word character.** 31 emoji would otherwise be refused by the word table's own definition
+    (22 the fold would change, such as the trade mark sign, which would become `tm`; nine classed as math symbols
+    or punctuation). The table admits each and the fold maps each to itself, computed from the property and not
+    from a list. So 3,970 of Unicode's 3,972 recommended emoji sequences fold to a word. The two that do not are
+    the keycaps of `#` and `*`: neither ASCII character is in a word (`#` is the URI fragment delimiter).
+  - **Private use stays refused in a word** (IDNA2008 and UAX #31 exclude it, RFC 3987 excludes it from an IRI
+    path; it can never become a letter, so refusing it refuses no future script). A text and a name admit it.
+  - **A script encoded after Unicode 18.0** has no joining classes and no virama in this Type's tables, so a joiner
+    inside a word of that script is refused; its words without a joiner work from the first day.
+  - **The refusal code** is 15 for U+200C, U+200D and the tag characters a flag can hold, when one stands out of
+    context, and for nothing else; every other tag character and U+FE0F stay code 7.
+  - **One id for ever** (law, [EVOLUTION.md](EVOLUTION.md), "A later word Type"): a later word Type is accepted
+    as a topic only for bytes that every earlier word rule refuses. A word that an earlier rule admits keeps its
+    one id for ever.
+
+  `test/vectors/emoji.json` binds the chain rule, its JS twin (`tools/unicode/word-chain.mjs`) and the fold
+  (`tools/unicode/word-fold.mjs`) to each other: 4,539 admitted words, 285 refused with code 15, 257 with code 7,
+  244 with several faults (the order of the scan), 5,571 folds and 107 typed words the fold refuses.
 - **The tables are generated and are part of the Type.** `tools/unicode-tables.mjs` derives the word table, the text
   table and the three NFC tables from the Unicode Character Database, version 18.0.0, whose files are pinned by hash
   (`tools/unicode/18.0.0/SOURCES.json`); `tools/unicode/README.md` states the six rules of the word table.

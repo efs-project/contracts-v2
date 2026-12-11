@@ -86,10 +86,18 @@ never `/tokens/0xa0b8…`; `0xsplits` is a word.
 
 Beyond ASCII the chain holds every word to one spelling (docs/DESIGN.md §12.5 has the rule in full). It refuses
 every code point Unicode's matching fold would change or remove (a capital of any script, not only `A` to `Z`;
-ligatures, full-width forms, joiners, variation selectors), all white space (`tesla` followed by a no-break space
+ligatures, full-width forms, variation selectors), all white space (`tesla` followed by a no-break space
 could only be a look-alike), punctuation and symbols other than emoji, controls and private-use code points; and it
 refuses a word that is not in Unicode's composed normal form, NFC, so `café` has one spelling and not two. `café`,
-`москва`, `日本語` and a single emoji are words; `Москва` is refused as `Tesla` is. The chain refuses and never
+`москва`, `日本語` and an emoji are words; `Москва` is refused as `Tesla` is.
+
+An emoji made of several parts is a word too: a flag, a family with skin tones, the flags of England, Scotland and
+Wales. The joiner U+200D is kept between two pictographs, a flag keeps its tag characters, and the joiners keep
+their place in a word of letters where a language needs them (Persian, the Indic scripts); a joiner or a tag
+character anywhere else is refused. There is no list of approved emoji: the rule reads the shape, so an emoji
+Unicode adds later is a word without a change to the chain. U+FE0F is never in a word, so an emoji has one id
+however it was typed. docs/DESIGN.md §12.5 ("Emoji and joiners in a word") has the four rules, their sources and
+what the rule does not promise (two ids may look alike). The chain refuses and never
 rewrites: a writer folds first, and the SDK does. The tables come from Unicode 18.0.0 through one generator
 (`tools/unicode-tables.mjs`) and are part of the three Topics Types' identity.
 
