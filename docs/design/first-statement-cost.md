@@ -4,6 +4,18 @@ Status: a finding and proposed terms for the gas refit ([first-lasting-release-p
 item 5). Nothing in `gas/model.json` or `src/` changes here. The measurements are a kept test,
 `test/readers/FirstStatementCost.t.sol`.
 
+Every model figure quoted below is as of `gas/model.json` sha256
+`07cdf736eaf70ff782b2fdaf1fcdadc95fa63ec6cbfcbed8b35c7e84912c1b47` (`efs-gas-model/3`). The figures are history: a
+refit moves them and this note is not rewritten for it. `tools/test/first-statement-cost.test.mjs` checks them while
+the committed model is that one, and checks what the note says about the model's shape on every model.
+
+**Since `efs-gas-model/4`** two of the three things are in the model. Item 2: the measurements the constants are
+fitted on have their list terms taken off first, so `firstWriteSurcharge` no longer loses "one entry, not new" of a
+list (on prague it is within 30 gas of the kernel's own figure). Item 3: `constants.lists` prices an empty list and a
+new word for the two lists of a first TAG, FOLDER or folder-mark statement and for a record's lists
+(`tools/RELEASE.md`, "Lists"); where this note says `tagLists.priceAsNew`, read `lists`. Item 1, the store's attach,
+is still not in the model.
+
 ## In plain words
 
 [folder-marks.md](folder-marks.md) reported that a first mark measures 11% above the gas model, a first
