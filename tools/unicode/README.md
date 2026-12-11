@@ -24,7 +24,7 @@ The definition is the SDK's, agreed with the contracts dev on 2026-11-26: sdk-v2
 `docs/design/word-characters/generator/README.md`, "The definition". Its reference run was ICU 79.1 (`analyze.py`
 beside it). This generator reaches the same tables from the UCD text files, and its run on 18.0.0 is byte-identical
 to the SDK's `chain-table.txt`, `chain-table-without-fold.txt`, `chain-table-refuse-unassigned.txt` and
-`table-vectors.txt`.
+`table-vectors.txt`. The refuse-unassigned table is computed in memory for that check only, and is not emitted.
 
 The word table refuses a scalar `c` in U+0080–U+10FFFF when any of these rules holds. ASCII is the byte rule's.
 
@@ -61,9 +61,9 @@ The generator checks the explicit lists against Unicode and stops when one disag
 - every code point left to the SDK must be admitted, and its category must equal `left-to-sdk.json`'s;
 - `Full_Composition_Exclusion` must equal `CompositionExclusions.txt` plus singletons plus non-starter decompositions.
 
-**The one open question:** whether the chain refuses code points that Unicode 18.0 leaves unassigned (QUESTIONS item
-53). The default is option (i), admit. `chain-table-refuse-unassigned.txt` and `RefusedTable-refuse-unassigned.*`
-are option (ii).
+**Unassigned code points are admitted** (QUESTIONS item 53). That is option (i), which the owner ruled on 2026-12-10
+("admit"). Option (ii), refusing every code point Unicode 18.0 leaves unassigned, was ruled out, and its outputs are
+no longer emitted. `fold.json` keeps `unassigned` because the SDK uses it.
 
 **The text rule** refuses, for a scalar from U+0080, the regenerated `TopicProfile` classes 1, 2, 3 and 5:
 - C1 controls;
@@ -100,15 +100,14 @@ A new version is a new table, and so new Type ids.
 | File | What | Consumer |
 | --- | --- | --- |
 | `chain-table.txt` | Word table, rules 1–6, option (i): one `lo hi` pair per line | SDK acceptance (byte equality) |
-| `chain-table-without-fold.txt`, `chain-table-refuse-unassigned.txt` | Rules 1–5; option (ii) | Same |
+| `chain-table-without-fold.txt` | Rules 1–5 | Same |
 | `table-vectors.txt` | The word table's vectors, in the SDK's format | Solidity and SDK tests |
 | `text-table.txt` | The text rule's refused set | Review |
 | `RefusedTable.sol.txt` | The combined table as a `bytes internal constant` (see below) | `TopicProfile` (the coordinator wires it in by hand) |
 | `RefusedTable.json` | The same table as JSON | Vectors |
-| `RefusedTable-refuse-unassigned.*` | The combined table under option (ii) | — |
-| `WordTable.sol.txt`, `WordTable-refuse-unassigned.sol.txt` | `REFUSED_WORD`: the word table alone, six-byte entries `lo (3) \| hi (3)`, options (i) and (ii) | `TopicProfile`'s word rule |
-| `TextTable.sol.txt` | `REFUSED_TEXT`: the text set alone, the same six-byte layout (the same under both options) | `TopicProfile`'s text rule |
-| `tables.json` | `{ word, wordRefuseUnassigned, text }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
+| `TopicTables.sol` | A complete Solidity source: library `TopicTables` with `REFUSED_WORD` and `REFUSED_TEXT`, six-byte entries `lo (3) \| hi (3)`. ASCII only, at most 120 columns, unchanged by `forge fmt` | Copied unchanged to `src/profiles/TopicTables.sol`. `--check` compares that copy byte for byte when it exists |
+| `WordTable.sol.txt`, `TextTable.sol.txt` | The same two tables as fragments | Review |
+| `tables.json` | `{ word, text }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples | The SDK's NFC and fold tests |
 | `nfc-check.json` | What an exact on-chain "already NFC" check would need (see below) | Sizing only, no code |

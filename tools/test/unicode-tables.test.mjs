@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../unicode-tables.mjs";
 import { ASCII_OK, BIDI, INVISIBLE, TAGS, whitespaceStep } from "../unicode/derive.mjs";
-import { rangesOf, valueRuns } from "../unicode/ranges.mjs";
+import { rangesOf, tableText, valueRuns } from "../unicode/ranges.mjs";
 import { binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
 import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
 
@@ -88,7 +88,7 @@ test("property files: ranges, @missing, an empty NFKC_CF mapping, a multi-scalar
 // ---- the rules on chosen code points
 
 test("the word table, its variants and the text set, on chosen code points", () => {
-  const rows = mini.gen.files.get("chain-table-refuse-unassigned.txt").trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
+  const rows = mini.gen.tableRefuseUnassigned; // option (ii), ruled out 2026-12-10: computed, not emitted
   const refusedII = (c) => rows.some(([a, b]) => a <= c && c <= b);
   const cases = [
     // [code point, word, text, what]
@@ -153,7 +153,7 @@ test("range merging and the flags split", () => {
 
 test("tables.json and the six-byte Solidity tables equal the text tables", () => {
   const t = JSON.parse(mini.gen.files.get("tables.json"));
-  for (const [key, file, sol] of [["word", "chain-table.txt", "WordTable.sol.txt"], ["wordRefuseUnassigned", "chain-table-refuse-unassigned.txt", "WordTable-refuse-unassigned.sol.txt"], ["text", "text-table.txt", "TextTable.sol.txt"]]) {
+  for (const [key, file, sol] of [["word", "chain-table.txt", "WordTable.sol.txt"], ["text", "text-table.txt", "TextTable.sol.txt"]]) {
     const rows = mini.gen.files.get(file).trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
     const p = Buffer.from(t[key].packed.slice(2), "hex");
     assert.equal(p.length, rows.length * 6, key);
@@ -162,6 +162,42 @@ test("tables.json and the six-byte Solidity tables equal the text tables", () =>
     const body = mini.gen.files.get(sol);
     assert.ok(body.includes(t[key].keccak256), `${sol} carries the keccak256`);
     assert.equal([...body.matchAll(/hex"([0-9a-f]{12})"/g)].map((m) => m[1]).join(""), t[key].packed.slice(2), sol);
+  }
+});
+
+/** The two tables parsed back out of TopicTables.sol's text. */
+function parseTopicTables(sol) {
+  const out = {};
+  for (const name of ["REFUSED_WORD", "REFUSED_TEXT"]) {
+    const lines = sol.split("\n");
+    let i = lines.findIndex((l) => l.includes(`bytes internal constant ${name} = `));
+    assert.ok(i > 0, name);
+    let hex = "";
+    for (;; i++) {
+      const code = lines[i].replace(/\/\/.*$/, "");
+      hex += [...code.matchAll(/hex"([0-9a-f]*)"/g)].map((m) => m[1]).join("");
+      if (code.includes(";")) break;
+    }
+    out[name] = hex;
+  }
+  return out;
+}
+
+test("TopicTables.sol: a complete source whose two tables equal tables.json; ASCII, at most 120 columns", () => {
+  for (const g of [mini.gen]) {
+    const sol = g.files.get("TopicTables.sol");
+    const t = JSON.parse(g.files.get("tables.json"));
+    assert.ok(sol.startsWith("// SPDX-License-Identifier: MIT\npragma solidity 0.8.37;\n"));
+    assert.match(sol, /\nlibrary TopicTables \{\n/);
+    assert.ok(sol.endsWith("}\n"));
+    const p = parseTopicTables(sol);
+    assert.equal(`0x${p.REFUSED_WORD}`, t.word.packed);
+    assert.equal(`0x${p.REFUSED_TEXT}`, t.text.packed);
+    assert.ok(sol.includes(t.word.keccak256) && sol.includes(t.text.keccak256));
+    for (const line of sol.split("\n")) {
+      assert.ok(line.length <= 120, `over 120 columns: ${line}`);
+      assert.ok(/^[\x20-\x7e]*$/.test(line), `not ASCII: ${line}`);
+    }
   }
 });
 
@@ -348,8 +384,16 @@ const skip = pinned ? false : "tools/unicode/18.0.0/SOURCES.json is absent: plac
 
 test("real data: the SDK's three tables and table-vectors.txt, byte for byte; committed outputs are current", { skip }, () => {
   const real = run(REAL);
-  for (const [name, want] of Object.entries(SDK)) assert.equal(sha(real.gen.files.get(name)), want, name);
-  assert.equal(cli("--check").status, 0, "tools/unicode/out/ matches a fresh run");
+  const out = (name) => (name === "chain-table-refuse-unassigned.txt" ? tableText(real.gen.tableRefuseUnassigned) : real.gen.files.get(name));
+  for (const [name, want] of Object.entries(SDK)) assert.equal(sha(out(name)), want, name);
+  assert.equal(real.gen.files.has("chain-table-refuse-unassigned.txt"), false, "option (ii) is ruled out: not emitted");
+  const p = parseTopicTables(real.gen.files.get("TopicTables.sol"));
+  const t = JSON.parse(real.gen.files.get("tables.json"));
+  assert.equal(`0x${p.REFUSED_WORD}`, t.word.packed);
+  assert.equal(`0x${p.REFUSED_TEXT}`, t.text.packed);
+  const r = cli("--check");
+  assert.equal(r.status, 0, "tools/unicode/out/ matches a fresh run");
+  assert.match(r.stdout, /src\/profiles\/TopicTables\.sol: (absent, skipped|matches)/);
 });
 
 test("real data: reference NFC passes every NormalizationTest row; Part 1 invariance; rule 6 and the curated folds agree", { skip }, () => {
