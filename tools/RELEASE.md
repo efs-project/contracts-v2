@@ -4392,14 +4392,29 @@ lists of every Type but `topic/1`, and a repeated record's own list.
 **A topic word's bytes** (`constants.wordRule`, the top-level `wordRule`, `method.wordRule`; since `efs-gas-model/4`).
 A `topic-word/1` record runs the word rule on its bytes: `publishNew["topic-word/1"] + perWord·ceil(n/32) + perByte·n
 + wordRule.perByte·n` (127.1 a byte on prague), and for a word with a byte outside ASCII `+ wordRule.wideFixed` (9,540)
-and one of two upper bounds. A plain word, one with no combining mark (General_Category M) and no conjoining jamo
-(U+1160 to U+11FF, U+D7B0 to U+D7FF): `wideScalar` (4,833) × its scalars outside ASCII + `wideAscii` (955) × its ASCII
-bytes. Every other wide word, and every wide word of a planner that does not classify: `wideByteBound` (6,159) × all
-of its bytes. `tools/gas-plan.mjs` `wordOf` classifies a word and `wordRuleCost` prices it. Both bounds are the dearest
-word of their class found so far, not proven maxima (the plain bound: four scripts in turn; the byte bound: 51 times a
-letter with two accents and one overlay mark, 255 bytes, 1,580,090 above an ASCII word of that length), and an exact
-term needs the rule's tables. What the bounds over-plan is in `profiles.<pair>.wideWords` and in the composites of
-state `wideWords`, which are held to 15% of under-prediction only.
+and one of two upper bounds. A plain word: `wideScalar` (4,910) × its scalars outside ASCII + `wideAscii` (955) × its
+ASCII bytes. Every other wide word, and every wide word of a planner that does not classify: `wideByteBound` (10,159)
+× all of its bytes. `tools/gas-plan.mjs` `wordOf` classifies a word and `wordRuleCost` prices it.
+
+A word is plain when no scalar of it can make the rule take a segment apart: none is a combining mark
+(General_Category M), a conjoining jamo vowel or trailing consonant (U+1160 to U+11FF, U+D7B0 to U+D7FF), U+16D67 or
+U+16D68 (two Kirat Rai vowel signs: they join the scalar before them and are letters, not marks), or unassigned in the
+planner's own Unicode (a planner older than the chain's tables must not class a mark it does not know as plain). One
+regular expression, `NOT_PLAIN` in `tools/gas-plan.mjs`; `tools/test/gas-word-rule.test.mjs` checks it against every
+scalar of `tools/unicode/18.0.0` with a combining class or NFC_Quick_Check = Maybe.
+
+`wideByteBound` is derived from the dearest admitted word found and from the ceiling on the check. The word is the one
+the search of `test/profiles/TopicNfcVectors.t.sol` ended on (U+0DDD U+0334, then U+16127 sixty-two times with one
+U+0301 in the middle, 255 bytes), measured in the gas suite as a whole registration: 9,796 a byte on prague. The
+ceiling is that test's `GRAMMAR_GAS_CEILING` (2,600,000 for one call of the check on any admitted word): 10,159 a
+byte, the larger, so `wideFixed + wideByteBound × 255` covers a check that costs the ceiling. **If the ceiling is ever
+raised, regenerate the model**: `tools/test/gas-word-rule.test.mjs` fails until then. `wideScalar` is the dearest of
+three words of letters alone (each scalar in another stretch of the tables than the one before), not a proven maximum.
+An exact term needs the rule's tables. What the bounds over-plan is in `profiles.<pair>.wideWords` and in the
+composites of state `wideWords`, which are held to 15% of under-prediction only: an ordinary word with marks (Thai
+with a tone mark, Hindi, Bengali, Tamil, Yoruba; 9 to 18 bytes) is over-planned by about 80,000 to 165,000 gas, a
+plain word of that size by about 3,000 to 25,000. The over-plan raises the gas limit a planner asks for, not the gas
+paid.
 
 *The later statements* are selected as `laterRows.rule` says, with `Mark` for the purpose, and tiered as TAG's are. A
 mark's target is always its role, so its only re-bind is a change of number (a pin or an unpin). They are measured

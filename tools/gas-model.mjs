@@ -562,7 +562,7 @@ const VALIDATION = [
   // a word's shape (GasModel.t.sol test_model_validate_words): one topic-word/1 record a publication, the record lists in use
   ...WORDS.map(([key, text]) => {
     const a = word(text);
-    const shape = a.wide ? `${a.wide.scalars} scalars outside ASCII and ${a.wide.asciiBytes} ASCII bytes, ${a.wide.plain ? "plain (no combining mark, no conjoining jamo): wideScalar and wideAscii" : "not plain: priced by its bytes (wideByteBound)"}` : "ASCII";
+    const shape = a.wide ? `${a.wide.scalars} scalars outside ASCII and ${a.wide.asciiBytes} ASCII bytes, ${a.wide.plain ? "plain (no scalar that can make the rule take a segment apart): wideScalar and wideAscii" : "not plain: priced by its bytes (wideByteBound)"}` : "ASCII";
     return { state: a.wide ? WIDE_WORDS : "listsExist", key: `word validate ${key}`, what: `a topic-word/1 page of ${a.n} bytes, ${shape}`, actions: [a] };
   }),
   ...[
