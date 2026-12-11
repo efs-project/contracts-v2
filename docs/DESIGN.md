@@ -1713,6 +1713,11 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
 - **Builders** (`lib/EfsTopics.sol`, consumer closure; JS twins and encodings in `test/vectors/topics.json`):
   `registerWord`, `registerPath`, `registerChild`, `tag`, `deny` (a lone negative at revision 0), `property`, `label`,
   `same`, `broader`.
+- **The name to show** (`lib/EfsProperties.sol` `displayName`; docs/design/display-name.md has the rule and the
+  vector table the SDK's reader is tested against): a label in the caller's languages in order, then the label of
+  the language `und` (the form a person typed, which the writer stores on the word's own page when it differs from
+  the stored word), then for a path the `und` label of its last word's page, then the word's bytes. An author with
+  no usable label is passed over; this is not the first-speaker rule of `label` and `text`.
 - **Validator identity.** `FilesFinalValidator(name, directory, root, child, topic, topic-word)`, all six constructor
   state and inside `identity()` in that order; the manifest unit is unchanged otherwise (`purposeFilter = FOLDER`).
   Full code list: 1–6 FOLDER (§12.2), 7 HEAD to an address, 8 HEAD not a revision of its own file, 9 TAG subject,

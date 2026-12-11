@@ -503,6 +503,15 @@ Built, with the label Type:
   U+2028, U+2029; the owner's ruling that a short text is one line) and the noncharacters are refused, so it can
   hold "AC/DC", capitals, emoji and a tab. The chain does not make a text safe to show: a reader escapes it for the
   place it shows it in and isolates its direction (design §12.5).
+- **The typed form is the label of the language `und`.** A word is stored folded (`café` for "Café", `tesla` for
+  "Tesla"). When what a person typed differs from the stored word, the writer also stores what they typed as the
+  label `label:und` ("undetermined", BCP 47) on the word's own page: once per word and author, never on the paths
+  that use the word. A word typed as it is stored needs no such label.
+- **The name to show** for a topic is one rule, the same in an app and in a contract
+  (`EfsProperties.displayName`, [design/display-name.md](design/display-name.md)): a label in the reader's languages
+  in order; then the `und` label; then, for a path, the `und` label of its last word's page; then the word's own
+  bytes. Within one language the reader's authors in order, and an author with no usable label is passed over. A
+  file, a home or a folder with no label has no name here.
 - A label's language is a BCP 47 tag, lowercased before its key is derived: `pt-BR` and `pt-br` are one key
   (`label:pt-br`), and so are `EN` and `en`. The chain cannot check this (the key is a hash), so `EfsTopics.labelKey`
   and its JS twin fold ASCII `A`–`Z` themselves; a writer that derives the key some other way must do the same.
