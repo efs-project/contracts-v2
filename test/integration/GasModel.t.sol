@@ -1937,9 +1937,23 @@ contract GasModelTest is FilesRecipesBase {
         _wordRow("85 kanji", _rep(hex"e697a5", 85));
         // 21 times U+00E9 U+043C U+65E5 U+AC01: each scalar in another stretch of both tables than the one before
         _wordRow("four scripts 21 times", _rep(hex"c3a9d0bce697a5eab081", 21));
-        // 51 times U+1EBF U+0334: a letter with two accents and one overlay mark that sorts before them, so the rule
-        // takes every one of the 51 segments apart; the dearest word found so far (tools/gas-model.mjs WORD_ROWS)
-        _wordRow("51 times e-circumflex-acute overlay", _rep(hex"e1babfccb4", 51));
+        // two more words of letters alone, each scalar far from the one before in the tables: U+1EBF U+043C 51 times,
+        // and U+1EBF U+0434 U+D55C U+05D0 25 times. wordRule.wideScalar is the dearest of the three a scalar.
+        _wordRow("e-circumflex-acute and em 51 times", _rep(hex"e1babfd0bc", 51));
+        _wordRow("four far scripts 25 times", _rep(hex"e1babfd0b4ed959cd790", 25));
+        // the dearest admitted word found (test/profiles/TopicNfcVectors.t.sol `_dearestFound`, the same bytes)
+        _wordRow("dearest found", _dearestFound());
+    }
+
+    /// The dearest admitted word found by the search of test/profiles/TopicNfcVectors.t.sol (`_dearestFound` there,
+    /// the same bytes; its GRAMMAR_GAS_CEILING is a ceiling on the check for this word): U+0DDD U+0334, then U+16127
+    /// sixty-two times with one U+0301 in the middle. U+16127 is a starter that can also join the scalar before it,
+    /// so each one starts a segment check that takes in the one before.
+    function _dearestFound() internal pure returns (bytes memory) {
+        return
+            bytes.concat(
+                hex"e0b79dccb4", _rep(hex"f09684a7", 31), hex"cc81", _rep(hex"f09684a7", 31)
+            );
     }
 
     function _overlays(bytes memory letter, uint256 n) internal pure returns (bytes memory w) {
@@ -1980,6 +1994,43 @@ contract GasModelTest is FilesRecipesBase {
         _wordRow("validate e-circumflex-acute 126 overlays", _overlays(hex"e1babf", 126));
         _wordRow("validate ascii 100", _rep("abcde", 20));
         _wordRow("validate ascii 255 dots", _rep("a.b", 85));
+        // the seven named shapes of test/profiles/TopicNfcVectors.t.sol (`test_the_dearest_words_are_within_the_
+        // ceiling`), the same bytes, each a whole registration
+        _wordRow("validate ceiling dearest found", _dearestFound());
+        _wordRow(
+            "validate ceiling 01df 05c2 and 16127",
+            bytes.concat(
+                hex"c79fd782", _rep(hex"f09684a7", 35), hex"cc81", _rep(hex"f09684a7", 27), "a"
+            )
+        );
+        _wordRow("validate ceiling 63 times 16127", bytes.concat(_rep(hex"f09684a7", 63), "aaa"));
+        _wordRow(
+            "validate ceiling 16121 and 113c5 by turns",
+            bytes.concat(_rep(hex"f09684a1f0918f85", 31), hex"f09684a1", "aaa")
+        );
+        _wordRow(
+            "validate ceiling a letter and 63 times 16121",
+            bytes.concat("aaa", _rep(hex"f09684a1", 63))
+        );
+        _wordRow(
+            "validate ceiling e-acute 0316 63 times", bytes.concat(_rep(hex"c3a9cc96", 63), "aaa")
+        );
+        _wordRow("validate ceiling e-circumflex-acute 126 overlays", _overlays(hex"e1babf", 126));
+        // the dearest word of the second task, a fitted row then
+        _wordRow("validate 51 times e-circumflex-acute overlay", _rep(hex"e1babfccb4", 51));
+        // the two scalars that join the one before and are letters, not marks (U+16D67, U+16D68, Kirat Rai vowel
+        // signs): a planner's class must name them
+        _wordRow("validate 63 times 16d68", bytes.concat(_rep(hex"f096b5a8", 63), "aaa"));
+        _wordRow(
+            "validate 16d43 16d67 31 times", bytes.concat(_rep(hex"f096b583f096b5a7", 31), "aaa")
+        );
+        // ordinary words with a mark: Yoruba (a mark after a letter that has no composed form with it), Bengali and
+        // Tamil (vowel signs; U+09BE is one that can join)
+        _wordRow("validate yoruba", hex"e1bb8dcc8072e1bb8dcc80");
+        _wordRow("validate bengali", bytes(unicode"বাংলা"));
+        _wordRow("validate tamil", bytes(unicode"தமிழ்"));
+        // letters alone: a four-byte scalar and an accented letter by turns
+        _wordRow("validate 20000 and e-acute 42 times", _rep(hex"f0a08080c3a9", 42));
     }
 
     // ---- a text tagged at a topic, with the topic's registration (composites) --------------------------------------

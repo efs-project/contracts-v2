@@ -4,6 +4,20 @@
 // `fixed` is now the CREATE pair's alone (tools/gas-model.mjs fit), and every kind's first use is a term of its own.
 import assert from "node:assert/strict";
 
+/** The ceiling on one call of the word rule's check, for any admitted word: a constant of the test that searches for
+ *  the dearest word (it fails when a word of its shapes, or one its fuzz finds, costs more). gas/model.json's
+ *  wordRule.wideByteBound is derived from it (tools/gas-model.mjs fit), and tools/test/gas-word-rule.test.mjs compares
+ *  the committed model with the constant as the source has it. */
+export const GRAMMAR_CEILING = { file: "test/profiles/TopicNfcVectors.t.sol", name: "GRAMMAR_GAS_CEILING" };
+/** The constant's value, from the Solidity source text. */
+export function grammarCeilingOf(source) {
+  const m = source.match(new RegExp(`uint256\\s+internal\\s+constant\\s+${GRAMMAR_CEILING.name}\\s*=\\s*([0-9_]+)\\s*;`));
+  assert.ok(m, `${GRAMMAR_CEILING.file} declares no ${GRAMMAR_CEILING.name}`);
+  const v = Number(m[1].replaceAll("_", ""));
+  assert.ok(Number.isSafeInteger(v) && v > 0, `${GRAMMAR_CEILING.name} = ${m[1]}`);
+  return v;
+}
+
 export const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // ---- the stated bound (tools/gas-model.mjs refuses a model that breaks it; the integration owner's ruling of 2026-11-26)

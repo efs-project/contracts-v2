@@ -299,10 +299,17 @@ export function withRecordLists(model, c, actions, counts = {}) {
 
 // ---- a topic word's bytes (constants.wordRule; model.wordRule) -----------------------------------------------------------
 export const WORD_SHAPE = "topic-word/1";
+/** A word is plain when this matches none of it (model.wordRule.plain). It matches every scalar that can make the word
+ *  rule take a segment apart, which at Unicode 18.0 is every scalar with a combining class or NFC_Quick_Check = Maybe
+ *  (tools/test/gas-word-rule.test.mjs checks that against tools/unicode/18.0.0): the combining marks (General_Category
+ *  M), the conjoining jamo vowels and trailing consonants, and the two scalars that join the one before and are
+ *  letters, not marks (U+16D67 and U+16D68, Kirat Rai vowel signs). It also matches a scalar the runtime's own Unicode
+ *  does not assign (Cn): a runtime older than the chain's tables must not class a mark it does not know as plain. */
+export const NOT_PLAIN = /[\p{M}\p{Cn}\u1160-\u11FF\uD7B0-\uD7FF\u{16D67}\u{16D68}]/u;
 /** What a topic-word/1 word's bytes cost in the word rule, beyond publishNew["topic-word/1"] and the body terms:
  *  wordRule.perByte × bytes for every word; for a word with a byte outside ASCII (`wide` given) also wordRule.wideFixed
- *  and, when the planner has classified the word as plain (`wide.plain`: no combining mark and no conjoining jamo in
- *  it, model.wordRule.plain), wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; for every other
+ *  and, when the planner has classified the word as plain (`wide.plain`: NOT_PLAIN matches none of it,
+ *  model.wordRule.plain), wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; for every other
  *  wide word, and for a planner that does not classify, wideByteBound × all of its bytes (an upper bound). */
 export function wordRuleCost(c, bytes, wide) {
   assert.ok(c.wordRule, "the model has no constants.wordRule");
@@ -312,15 +319,15 @@ export function wordRuleCost(c, bytes, wide) {
   return g;
 }
 /** The planner fields of a word from its text: { bytes, wide }, `wide` undefined for an ASCII word, else
- *  { asciiBytes, scalars, plain }: its ASCII bytes, its scalars outside ASCII, and whether no scalar of it is a
- *  combining mark (General_Category M) or a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF). `classify` false
+ *  { asciiBytes, scalars, plain }: its ASCII bytes, its scalars outside ASCII, and whether NOT_PLAIN matches none of
+ *  it (no combining mark, no conjoining jamo, neither of U+16D67 and U+16D68, nothing unassigned). `classify` false
  *  leaves `plain` false: the word is priced by its bytes alone. */
 export function wordOf(text, { classify = true } = {}) {
   const utf8 = new TextEncoder().encode(text);
   let asciiBytes = 0, scalars = 0;
   for (const b of utf8) { if (b < 0x80) asciiBytes++; else if (b >= 0xc0) scalars++; }
   if (scalars === 0) return { bytes: utf8.length };
-  return { bytes: utf8.length, wide: { asciiBytes, scalars, plain: classify && !/[\p{M}\u1160-\u11FF\uD7B0-\uD7FF]/u.test(text) } };
+  return { bytes: utf8.length, wide: { asciiBytes, scalars, plain: classify && !NOT_PLAIN.test(text) } };
 }
 
 /** The per-transaction gas cap a (target, schedule) pair is planned at (`planning.txGasCapBySchedule["<target>/

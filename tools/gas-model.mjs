@@ -70,8 +70,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, floorPrices, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
-import { allGasOverBoundPercent, median, overBound as overBoundOf, targetDeltaOf } from "./gas-fit.mjs";
-import { GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, WORD_SHAPE, firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes, wordOf, wordRuleCost } from "./gas-plan.mjs";
+import { GRAMMAR_CEILING, allGasOverBoundPercent, grammarCeilingOf, median, overBound as overBoundOf, targetDeltaOf } from "./gas-fit.mjs";
+import { GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, NOT_PLAIN, WORD_SHAPE, firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes, wordOf, wordRuleCost } from "./gas-plan.mjs";
 import { ALARM, PAIRS, PAIR_KEYS, measuredPairs, parsePair, runEnv } from "./targets.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "pairs", "target", "check"]);
@@ -325,19 +325,22 @@ const LIST_KEYS = ["ownNew", "ownOpen", "postingNew", "postingOpen"];
 // state. `ascii` fits wordRule.perByte (what the word rule's scan adds a byte, beyond the body terms) and the line an
 // ASCII word of n bytes costs; every other row is read as its excess over that line at its own length.
 // wideFixed and the cost of one more scalar of the same script: the two runs of one kanji (12 and 85 scalars).
-// wideScalar: 84 scalars of four scripts in turn (each in another stretch of the tables than the one before: the dearest
-// plain word found), less wideFixed, a scalar. wideAscii: (abc + one accented letter) − (the accented letter), an ASCII
-// byte. wideByteBound: the dearest word found (51 times a letter with two accents and an overlay mark, 255 bytes), less
-// wideFixed, a byte.
+// wideScalar: three words of letters alone, each scalar in another stretch of the tables than the one before; the
+// dearest a scalar, less wideFixed. wideAscii: (abc + one accented letter) − (the accented letter), an ASCII byte.
+// wideByteBound: the larger of the dearest word found (GasModel.t.sol `_dearestFound`, the word of
+// test/profiles/TopicNfcVectors.t.sol: 255 bytes), less wideFixed, a byte, and that test's ceiling on the check
+// (GRAMMAR_CEILING), less wideFixed, a byte, rounded up.
 const WORD_ROWS = {
   ascii: [["word ascii 2", 2], ["word ascii 5", 5], ["word ascii 36", 36], ["word ascii 210", 210], ["word ascii 255", 255]],
   one: ["word e-acute", 2],
   withAscii: ["word abc e-acute", 5],
   withAsciiBytes: 3,
   runs: [["word 12 kanji", 36, 12], ["word 85 kanji", 255, 85]],
-  mixed: ["word four scripts 21 times", 210, 84],
-  dearest: ["word 51 times e-circumflex-acute overlay", 255],
+  mixed: [["word four scripts 21 times", 210, 84], ["word e-circumflex-acute and em 51 times", 255, 102], ["word four far scripts 25 times", 250, 100]],
+  dearest: ["word dearest found", 255],
 };
+/** The ceiling on one call of the word rule's check (tools/gas-fit.mjs GRAMMAR_CEILING), as the source has it. */
+const GRAMMAR_GAS_CEILING = grammarCeilingOf(readFileSync(join(root, GRAMMAR_CEILING.file), "utf8"));
 
 // The composites (GasModel.t.sol `test_model_validate_*`), as the planner would describe them, each in the state it
 // is measured in: "listsNew" (the author's lists at the positions it touches are new), "listsExist" (the ordinary
@@ -381,8 +384,20 @@ const WORDS = [
   ["85 hangul", "\uac01".repeat(85)], ["127 e-acute", "\u00e9".repeat(127)], ["126 e-acute cyrillic", "\u00e9\u043c".repeat(63)], ["63 four-byte", "\u{20000}".repeat(63)],
   ["42 hangul with trailing jamo", "\uac01\u11a8".repeat(42)], ["85 x acute", "x\u0301".repeat(85)], ["36 e-circumflex-acute 2 overlays", "\u1ebf\u0334\u0335".repeat(36)],
   ["e-circumflex-acute 126 overlays", `\u1ebf${"\u0334\u0335\u0336".repeat(42)}`], ["ascii 100", "abcde".repeat(20)], ["ascii 255 dots", "a.b".repeat(85)],
+  // the seven named shapes of test/profiles/TopicNfcVectors.t.sol, the same bytes as GasModel.t.sol
+  ["ceiling dearest found", utf8(`e0b79dccb4${"f09684a7".repeat(31)}cc81${"f09684a7".repeat(31)}`)],
+  ["ceiling 01df 05c2 and 16127", utf8(`c79fd782${"f09684a7".repeat(35)}cc81${"f09684a7".repeat(27)}61`)],
+  ["ceiling 63 times 16127", utf8(`${"f09684a7".repeat(63)}616161`)],
+  ["ceiling 16121 and 113c5 by turns", utf8(`${"f09684a1f0918f85".repeat(31)}f09684a1616161`)],
+  ["ceiling a letter and 63 times 16121", utf8(`616161${"f09684a1".repeat(63)}`)],
+  ["ceiling e-acute 0316 63 times", utf8(`${"c3a9cc96".repeat(63)}616161`)],
+  ["ceiling e-circumflex-acute 126 overlays", `\u1ebf${"\u0334\u0335\u0336".repeat(42)}`],
+  ["51 times e-circumflex-acute overlay", "\u1ebf\u0334".repeat(51)],
+  ["63 times 16d68", utf8(`${"f096b5a8".repeat(63)}616161`)], ["16d43 16d67 31 times", utf8(`${"f096b583f096b5a7".repeat(31)}616161`)],
+  ["yoruba", utf8("e1bb8dcc8072e1bb8dcc80")], ["bengali", utf8("e0a6ace0a6bee0a682e0a6b2e0a6be")], ["tamil", utf8("e0aea4e0aeaee0aebfe0aeb4e0af8d")],
+  ["20000 and e-acute 42 times", utf8("f0a08080c3a9".repeat(42))],
 ];
-const WIDE_WORDS_NOTE = "wideWords: a topic word with a byte outside ASCII is priced by an upper bound (constants.wordRule: wideScalar and wideAscii for a plain word, wideByteBound for every other), fitted on the dearest word of each class found so far, so every other word is over-predicted: stated here (maxOverErrorPercent, maxOverGas), excluded from the profile's maxima, and still held to 15% of under-prediction (minOverGas is the smallest margin; negative when a word costs more than its price).";
+const WIDE_WORDS_NOTE = "wideWords: a topic word with a byte outside ASCII is priced by an upper bound (constants.wordRule: wideScalar and wideAscii for a plain word, wideByteBound for every other), each an upper bound over its class (wideScalar: the dearest word of letters alone found; wideByteBound: the ceiling of test/profiles/TopicNfcVectors.t.sol on the check, above the dearest word its search found), so every other word is over-predicted: stated here (maxOverErrorPercent, maxOverGas), excluded from the profile's maxima, and still held to 15% of under-prediction (minOverGas is the smallest margin; negative when a word costs more than its price).";
 const BEYOND_CLAIM = "beyondClaim";
 /** A composite whose later statements run in a list of more than laterLists.shortTierMaxEntries and fewer than
  *  laterLists.claimEntries entries (assigned from its actions, whatever state it names). */
@@ -644,7 +659,7 @@ function lsq(X, y) {
 const round = (x) => Math.round(x);
 
 /** Constants from one measured quantity per row (`q(row)`: prague frame gas, amsterdam total / execution / state). */
-function fit(rows, q) {
+function fit(rows, q, ceiling) {
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
   const raw = (k) => { assert.ok(by[k], `no "model ${k}" measurement`); return q(by[k]); };
   // the list terms first (LIST_ROWS: one first FOLDER statement from five states of its two lists, no record in it)
@@ -668,17 +683,32 @@ function fit(rows, q) {
   const [runA, runB] = WORD_ROWS.runs;
   const scalarInRun = (excess(runB) - excess(runA)) / (runB[2] - runA[2]);
   const wideFixed = excess(runA) - runA[2] * scalarInRun;
+  // a scalar of a word of letters alone: the dearest of the mixed rows
+  const perScalar = (r) => (excess(r) - wideFixed) / r[2];
+  const dearMixed = WORD_ROWS.mixed.reduce((a, b) => (perScalar(b) > perScalar(a) ? b : a));
+  // a byte of any other word: the dearest word found, and the ceiling on the check where the fitted quantity holds
+  // the check's gas (`ceiling` is not passed for the state-gas part of a split: the check writes no state). Rounded
+  // up, so that wideFixed + wideByteBound × 255 is never under the ceiling by a rounding.
+  const byteMeasured = (excess(WORD_ROWS.dearest) - wideFixed) / WORD_ROWS.dearest[1];
+  const byteByCeiling = ceiling ? Math.ceil((ceiling - Math.floor(wideFixed)) / 255) : null;
   const wordRule = {
     perByte: wordPerByte,
     wideFixed,
-    wideScalar: (excess(WORD_ROWS.mixed) - wideFixed) / WORD_ROWS.mixed[2],
+    wideScalar: perScalar(dearMixed),
     wideAscii: (excess(WORD_ROWS.withAscii) - excess(WORD_ROWS.one)) / WORD_ROWS.withAsciiBytes,
-    wideByteBound: (excess(WORD_ROWS.dearest) - wideFixed) / WORD_ROWS.dearest[1],
+    wideByteBound: Math.max(byteMeasured, byteByCeiling ?? -Infinity),
   };
   const wordFit = {
     asciiResiduals: Object.fromEntries(WORD_ROWS.ascii.map(([k, n]) => [n, round(get(k) - asciiAt(n))])),
     scalarInRun: round(scalarInRun),
-    excess: Object.fromEntries([WORD_ROWS.one, WORD_ROWS.withAscii, ...WORD_ROWS.runs, WORD_ROWS.mixed, WORD_ROWS.dearest].map((r) => [r[0], round(excess(r))])),
+    excess: Object.fromEntries([WORD_ROWS.one, WORD_ROWS.withAscii, ...WORD_ROWS.runs, ...WORD_ROWS.mixed, WORD_ROWS.dearest].map((r) => [r[0], round(excess(r))])),
+    perScalar: Object.fromEntries(WORD_ROWS.mixed.map((r) => [r[0], round(perScalar(r))])),
+    wideScalarFrom: dearMixed[0],
+    byteBound: {
+      dearest: WORD_ROWS.dearest[0], byDearest: Math.ceil(byteMeasured),
+      ceiling: ceiling ?? null, ceilingFrom: `${GRAMMAR_CEILING.file} ${GRAMMAR_CEILING.name}`, byCeiling: byteByCeiling,
+      boundBy: byteByCeiling !== null && byteByCeiling >= byteMeasured ? "ceiling" : "dearest",
+    },
   };
   const publishBase = { "files-bytes/1": bytesBase };
   const publishBaseBySize = {};
@@ -755,7 +785,7 @@ const rounded = (c) => ({
   firstWriteSurcharge: round(c.firstWriteSurcharge),
   tagLevel: Object.fromEntries(Object.entries(c.tagLevel).map(([k, v]) => [k, round(v)])),
   lists: Object.fromEntries(LIST_KEYS.map((k) => [k, round(c.lists[k])])),
-  wordRule: Object.fromEntries(Object.entries(c.wordRule).map(([k, v]) => [k, k === "perByte" ? Number(v.toFixed(1)) : round(v)])),
+  wordRule: Object.fromEntries(Object.entries(c.wordRule).map(([k, v]) => [k, k === "perByte" ? Number(v.toFixed(1)) : k === "wideByteBound" ? Math.ceil(v) : round(v)])),
 });
 
 /** The kernel's quote inputs exactly as the Realm of this schedule activates them (design §10.4), by schedule (a
@@ -783,7 +813,7 @@ function floorOf(rows, name, types) {
   const kernel = fit(rows, (r) => {
     assert.ok(Number.isInteger(r.kernelFrameGas), `${name}: no "model ${r.key} kernel frame gas" measurement`);
     return r.kernelFrameGas;
-  });
+  }, GRAMMAR_GAS_CEILING);
   return {
     formula: FLOOR_FORMULA,
     quantity: "execution gas visible to the GAS opcode (on amsterdam the EIP-8037 state-gas reservoir is not visible and the cap counts execution gas only; on prague and shanghai all gas is execution gas)",
@@ -800,14 +830,14 @@ function floorOf(rows, name, types) {
 function profile({ rows, types }, name) {
   const amsterdam = parsePair(name).schedule === "amsterdam";
   const total = (r) => r.frameGas + (r.frameStateGas ?? 0);
-  const c = fit(rows, total);
+  const c = fit(rows, total, GRAMMAR_GAS_CEILING);
   const out = { quantity: amsterdam ? "frame gas + frame state gas (EIP-8037 execution + state)" : "frame gas", constants: rounded(c) };
   const sameTargetOf = (fitted) => Object.fromEntries(Object.entries(fitted.sameTarget).map(([k, v]) => [k, round(v)]));
   let ex = null;
   let st = null;
   if (amsterdam) {
     // every constant is a linear combination of measurements, so the split is the same fit on each part
-    ex = fit(rows, (r) => r.frameGas);
+    ex = fit(rows, (r) => r.frameGas, GRAMMAR_GAS_CEILING);
     st = fit(rows, (r) => r.frameStateGas ?? 0);
     out.split = { executionGas: rounded(ex), stateGas: rounded(st), note: "constants = executionGas + stateGas (up to rounding); the EIP-7825 per-transaction cap (2^24) counts executionGas only" };
   }
@@ -905,7 +935,7 @@ function profile({ rows, types }, name) {
 }
 
 const LISTS_METHOD = `Every row that appends to a list is measured with that list in use and the append inside a word; the list terms add what an empty list and a new word cost: gas += lists.ownNew | ownOpen for the author's own list at the place of a first TAG, FOLDER or folder-mark statement, lists.postingNew | postingOpen for every other list the action appends to (the top-level lists says which lists, which counts, and the reads). Measured: one first FOLDER statement from five states of its two lists, each a single publication from the same snapshot (rows "${Object.values(LIST_ROWS).join('", "')}"): ownNew = own new − inside, ownOpen = own open − inside (the own list at six entries), postingNew = all new − own new, postingOpen = posting open − inside (the shared list at five entries). TAG, FOLDER and folder-mark statements file in the same two stores, and a record list is a list of the posting store like a place's shared list, so the four constants serve them all. The suite reads every measured publication's list facts from the chain (GasModel.t.sol _listFacts) and logs them. The tool takes the list terms of a publication's own facts off its measurement before it fits any constant, so no constant holds a list word whatever state its row's lists were in (fit.rowsWithListFacts counts the publications that had any; the Topics Types' rows and the first TAG, FOLDER and folder-mark rows are also set up with their lists in use), and it adds the terms to each composite from that composite's facts (validation[].lists)`;
-const WORD_RULE_METHOD = `A topic-word/1 record runs the word rule on its bytes (src/profiles/TopicProfile.sol wordRefusal, TopicNfc.sol): cost = publishNew["topic-word/1"] + perWord·ceil(n/32) + perByte·n + wordRule.perByte·n, and for a word with a byte outside ASCII + wordRule.wideFixed + (a plain word: wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; any other word, and any word a planner does not classify: wideByteBound × n). Plain: no scalar of the word is a combining mark (General_Category M) or a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF); tools/gas-plan.mjs wordOf. The wide terms are upper bounds: what the rule costs depends on which stretch of its tables each scalar falls in and on whether marks force a segment to be taken apart, which a planner without the tables cannot tell, so each class is priced at the dearest word of the class found so far and every other word is over-predicted (profiles.<pair>.wideWords). Measured: single publications of one word from one state (fit.wordRule.rows). perByte: least squares of the ASCII rows less the body terms, over their lengths (fit.wordRule.asciiResiduals); every other row is its excess over that line at its own length (fit.wordRule.excess). wideFixed = excess(12 kanji) − 12 × (excess(85 kanji) − excess(12 kanji)) / 73; wideScalar = (excess of 84 scalars of four scripts in turn − wideFixed) / 84; wideAscii = (excess(abc + an accented letter) − excess(the accented letter)) / 3; wideByteBound = (excess of the dearest word found, 51 times a letter with two accents and one overlay mark, 255 bytes − wideFixed) / 255. publishNew["topic-word/1"] is therefore the base at zero bytes (until efs-gas-model/3 it was the average base of a 12-byte and a 40-byte word, the scan inside it)`;
+const WORD_RULE_METHOD = `A topic-word/1 record runs the word rule on its bytes (src/profiles/TopicProfile.sol wordRefusal, TopicNfc.sol): cost = publishNew["topic-word/1"] + perWord·ceil(n/32) + perByte·n + wordRule.perByte·n, and for a word with a byte outside ASCII + wordRule.wideFixed + (a plain word: wideScalar × its scalars outside ASCII + wideAscii × its ASCII bytes; any other word, and any word a planner does not classify: wideByteBound × n). Plain: no scalar of the word can make the rule take a segment apart (the top-level wordRule.plain; tools/gas-plan.mjs NOT_PLAIN, wordOf). The wide terms are upper bounds: what the rule costs depends on which stretch of its tables each scalar falls in and on whether a scalar forces a segment to be taken apart, which a planner without the tables cannot tell, so each class is priced at an upper bound over the class and every other word is over-predicted (profiles.<pair>.wideWords). Measured: single publications of one word from one state (fit.wordRule.rows). perByte: least squares of the ASCII rows less the body terms, over their lengths (fit.wordRule.asciiResiduals); every other row is its excess over that line at its own length (fit.wordRule.excess). wideFixed = excess(12 kanji) − 12 × (excess(85 kanji) − excess(12 kanji)) / 73; wideScalar = the dearest, a scalar, of three words of letters alone whose scalars are each in another stretch of the tables than the one before: (excess − wideFixed) / scalars (fit.wordRule.perScalar, wideScalarFrom); wideAscii = (excess(abc + an accented letter) − excess(the accented letter)) / 3; wideByteBound = the larger of two figures, rounded up (fit.wordRule.byteBound): (excess of the dearest admitted word found − wideFixed) / 255, that word being the one the search of ${GRAMMAR_CEILING.file} ended on (U+0DDD U+0334, then U+16127 sixty-two times with one U+0301 in the middle, 255 bytes), measured here as a whole registration; and (${GRAMMAR_CEILING.name} − wideFixed) / 255, that test's ceiling on one call of the check for any admitted word. So wideFixed + wideByteBound × 255 covers a check that costs the ceiling. If the ceiling is ever raised the model must be regenerated (tools/test/gas-word-rule.test.mjs fails until it is). publishNew["topic-word/1"] is therefore the base at zero bytes (until efs-gas-model/3 it was the average base of a 12-byte and a 40-byte word, the scan inside it)`;
 const TAG_LEVELS_METHOD = `a first TAG statement (either sign) on an n-word topic = bindTagFresh (no author has stated anything at the position) or bindTagSecondAuthor (the position exists; measured as a first yes, which files one place entry, so it is an upper bound for a first no there) + Σ over its n − 1 proper ancestors of tagLevel.mineNew | mineExisting (the author's scope-below list at that ancestor is empty | not) + (a fresh position, either sign, or a first yes at an existing position: every filing) tagLevel.sharedNew | sharedExisting (the place-below list at that ancestor is empty | not); a roll-up that is not empty and whose append opens a word (one entry, or a multiple of five) is priced as existing plus lists.postingOpen (until efs-gas-model/3 it was priced as new, about 5,300 gas too low). Measured: (k2 − k1) / ${LEVEL_SPAN} of a first statement on a 2-word and on a 6-word topic from the same state (rows "tag level all new | all existing": a first tag at a fresh position; "mine new | mine existing": a first no at an existing position, which files nothing below); shared = all − mine`;
 /** The planning rule (tools/gas-plan.mjs implements it; tools/release.mjs reads txGasCap and headroomPercent from here). */
 /** The caps the shanghai/shanghai pair, whose schedule has no protocol cap, is given planned batch sizes at. */
@@ -959,9 +989,9 @@ const LISTS = {
 const WORD_RULE = {
   shape: WORD_SHAPE,
   wide: "a word with a byte of 0x80 or more",
-  plain: "no scalar of the word has General_Category M (Mn, Mc, Me) and none is a conjoining jamo (U+1160 to U+11FF, U+D7B0 to U+D7FF); JavaScript: !/[\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF]/u.test(word)",
+  plain: `no scalar of the word has General_Category M (Mn, Mc, Me), none is a conjoining jamo vowel or trailing consonant (U+1160 to U+11FF, U+D7B0 to U+D7FF), none is U+16D67 or U+16D68 (the two scalars that join the one before and are letters), and none is unassigned in the planner's own Unicode (Cn: a planner whose Unicode is older than the chain's tables, Unicode 18.0, must not class a mark it does not know as plain). At Unicode 18.0 that is every scalar with a combining class or NFC_Quick_Check = Maybe. JavaScript: !${NOT_PLAIN}.test(word)`,
   scalars: "the word's scalars outside ASCII: its UTF-8 bytes of 0xC0 or more",
-  note: "A planner that does not classify prices every wide word by wideByteBound × all of its bytes. The bounds are the dearest words found, not proven maxima: a ceiling over every admitted word is a test of its own (test/consumer/WordPrices.t.sol), and a word dearer than the bound makes the plan too small by the difference.",
+  note: `A planner that does not classify prices every wide word by wideByteBound × all of its bytes. wideByteBound is derived from the dearest word of ${GRAMMAR_CEILING.file} and from its ceiling on the check, ${GRAMMAR_CEILING.name} (method.wordRule; profiles.<pair>.fit.wordRule.byteBound): it must be refitted, by regenerating this document, if that ceiling is ever raised, and a word dearer than the ceiling makes a plan too small by the difference. wideScalar is the dearest word of letters alone found, not a proven maximum.`,
 };
 
 const profiles = Object.fromEntries(MEASURED.map((pair) => [pair, profile(run(pair), pair)]));
