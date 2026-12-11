@@ -138,8 +138,10 @@ planned for (`deepestPaths`, `DEPTH_CASES`; the only action with a depth term), 
 `test/integration/FloorPlan.t.sol` proves, twelve of them folder marks (`mark…`: first marks under the root and under
 a topic, one mark alone, the walk of a path, a second author's first marks, first "not this" statements and hides,
 and masks, releases, restores, pins and marks after a lone "not this" at one parent). A folder mark's rows say `Mark`
-in their constants key (`bindMarkFreshTopic`, `unbindMark`, ...; `purposeOf` reads the purpose word from it), and the
-floor quotes a mark by the three class rows every purpose shares. `pnpm release` writes `test/vectors/floor-plan.json`
+in their constants key (`bindMarkFreshTopic`, `unbindMark`, ...; `purposeOf` reads the purpose word from it), a first
+mark adds `markLists.mineNew` and `markLists.sharedNew` when a list at its parent is priced as new (`markListIsNew`,
+`markListsOf`, from the model's `markLists`; an action's `lists`), and the floor quotes a mark by the three class rows
+every purpose shares. `pnpm release` writes `test/vectors/floor-plan.json`
 (`efs/vectors/floor-plan/2`) from it (`planVectors`): every per-pair figure (`schedules`, `caps`, `deepestPaths`,
 `txGasCap`) is keyed `"<target>/<schedule>"`; shanghai/shanghai has no cap of its own (`cap: null`) and is planned at
 each of `planning.txGasCapBySchedule["shanghai/shanghai"].plannedAt`; `pnpm release:check` compares it byte for byte, and `tools/test/gas-plan.test.mjs` tests the rule.

@@ -330,6 +330,35 @@ runs; a first "not this" about one is `E_FILES_FINAL(18, leaf)`.
 
 ## 8. Cost on the current release
 
+**Since the gas model has rows for marks, the SDK prices a mark with them, not with the `PROPERTY` rows below.** The
+index now keeps the two lists a named entry has for a mark (everyone's marks at a parent, and everyone who marked or
+refused one child), so a first mark costs more than the table below says, and the test this section cites no longer
+exists. The rows, the rule that selects them and how they were measured are in
+[tools/RELEASE.md](../../tools/RELEASE.md), "Folder marks"; `gas/model.json` `method.keys` and `method.markLists` carry
+the rule. In short, on prague (measured on the branch that added the rows; a publication of that one statement by an
+author who has written before is the row, its first use and the shared terms on top of `fixed`):
+
+| Statement | The author's head before | Row | Row, prague |
+|---|---|---|---:|
+| A first yes (the walk, New folder), nobody has stated anything about the child there | never set | `bindMarkFreshTopic` (`bindMarkFreshRoot` for a top-level folder) | 391,788 (362,431) |
+| A first yes, another author has | never set | `bindMarkSecondAuthorTopic` (`...Root`) | 337,731 (308,398) |
+| A first "not this", nobody has stated anything about the child there | never set | `unbindMarkLoneTopic` (`...Root`) | 326,692 (297,335) |
+| A hide: a first "not this" about a child another author marked | never set | `unbindMarkLoneSecondAuthorTopic` (`...Root`) | 254,032 (234,311) |
+| Added to a first statement when the author's own list at the parent is new | | `markLists.mineNew` | 11,551 |
+| Added to it when it files and the shared list at the parent is new | | `markLists.sharedNew` | 11,759 |
+| A change of number (pin, unpin) | yes | `bindMarkNumberChange` | 152,377 |
+| "Not this" on a yes | yes | `unbindMark` | 156,871 |
+| Release of a yes (the cascade), or of a first "not this" | yes, or "not this" | `releaseMark` | 155,551 |
+| Yes again (after a release, or after a "not this" that followed a yes) | released or "not this", was yes once | `restoreMark` | 185,407 |
+| Yes after a first "not this" | "not this", never yes | `bindMarkAfterNo` | 228,581 |
+
+Whole publications, measured on prague: the walk of a new five-word path (five first marks) 2,314,328; a file saved
+into a new four-word folder with its four marks 3,284,683; a new folder (its word page, its path record and its
+pinned mark) 1,305,816. The model predicts each within 2.1%. The Glamsterdam and Shanghai figures come with the
+regenerated model.
+
+What follows is the earlier measurement, from before the index kept lists for marks. It is kept for the record.
+
 **A mark statement costs what the same statement costs at `PROPERTY`.** Both are purposes nothing judges and no
 all-authors list is kept for. `test_a_mark_statement_costs_what_a_property_statement_costs` asserts it for each
 statement below: the same kernel floor, and the same gas within 100 (measured 12 apart). So the SDK prices a mark

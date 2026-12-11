@@ -4302,6 +4302,88 @@ which also writes the topic lists. `tools/gas-plan.mjs` prices every one of them
 "bind", cost: "bindSameFreshWord", first: true }`) with no purpose-specific code; `first` is true for the three first
 statements and false for every later one.
 
+**Folder marks (`CHILD_MARK`, [docs/design/folder-marks.md](../docs/design/folder-marks.md)).** A folder mark is
+`BIND(CHILD_MARK, parent, role = child → child)`; the purpose word is `efs/purpose/child-mark/1` and its constants keys
+say `Mark`. It has rows of its own, measured as TAG's and FOLDER's are, because none of the other purposes' rows is
+its cost: a first mark runs `FilesFinalValidator`'s laws 17 to 19 and files in two lists and no roll-up, so it has no
+per-level term.
+
+*The first statement* (the author's head at (parent, child) is UNSET) is selected by three things a planner knows:
+the sign, whether any author has stated anything at the position (`TopicLookupReader.authorCount(position)`; not read:
+price it as nobody has), and the parent (`Root` when it is the root place, `Topic` when it is a registered topic):
+
+| | nobody has stated at the position | the position exists |
+|---|---|---|
+| a yes (the walk, New folder) | `bindMarkFreshRoot`, `bindMarkFreshTopic` | `bindMarkSecondAuthorRoot`, `bindMarkSecondAuthorTopic` |
+| a first "not this" | `unbindMarkLoneRoot`, `unbindMarkLoneTopic` | `unbindMarkLoneSecondAuthorRoot`, `unbindMarkLoneSecondAuthorTopic` (the ordinary hide: it files nothing) |
+
+The `Topic` rows are measured one statement a parent, as the levels of a walk are, so they carry a parent's cold reads
+(about 29k above the `Root` rows on prague, 20k for a hide; under the root those are in the row's first use, once). A second first
+statement at the same parent in one publication finds them warm and is over-stated by about 23k on prague
+(`validate first marks of 3 children of one parent`, +3.26%). The second-author rows are measured at a position one
+author has stated, where the position's list of authors opens a word: the dear case for any later author.
+
+*The two lists at the parent (`markLists`).* Every row is measured with both lists in use and each measured append
+inside a word. A planner adds `markLists.mineNew` when the author's own list at the parent is priced as new
+(`TopicLookupReader.entryCount(author, CHILD_MARK, parent, false).count`: 0 entries, or 1, 6, 11, ...) and
+`markLists.sharedNew` when the statement files and the shared list there is priced as new
+(`placeCount(CHILD_MARK, parent, false).filings`: 0 or 1 entries, or a multiple of 5). A first "not this" at a position
+that exists files nothing and never adds `sharedNew`. A count not read is priced as new, and a publication counts its
+own earlier first statements at that parent. The top-level `markLists` of the model carries both rules as data
+(`priceAsNew`), and `tools/gas-plan.mjs` `markListsOf` is the reference. The two lists open words at different counts
+because they are laid out differently (`BitmapStore.sol:94`, `PostingStore.sol:178`). A list that opens a word costs
+more than a new list and is priced as one: measured once on prague, a new list adds 11.5k (the author's) and 11.8k
+(the shared), a list of one entry 17.0k and 17.1k, the author's list at six entries 19.1k and the shared list at five
+17.1k, so the rule is 5.3k to 7.6k low for such a statement, inside the headroom. The terms are measured by two more
+pairs: `mark lists mine new` (a hide under a parent the author has stated nothing at, less
+`unbindMarkLoneSecondAuthorTopic`) and `mark lists all new` (a first mark under a parent nobody has marked at, less
+`bindMarkFreshTopic` and `mineNew`).
+
+*The later statements* are selected as `laterRows.rule` says, with `Mark` for the purpose, and tiered as TAG's are. A
+mark's target is always its role, so its only re-bind is a change of number (a pin or an unpin). They are measured
+with the root as the parent; under a topic they cost the same (masks, releases, restores and pins measured both ways
+on prague differ by 0 to 24 gas, the calldata of a parent id), so there is one row each.
+
+The rows on prague/prague (gas; this change measured that pair only, and the regeneration that commits the model
+measures the others). `first` is the row's own first use; the shared terms are `first.anyIndexed` and `first.anyBind`
+as for every bind.
+
+| constant | statement | prague | first use |
+|---|---|---:|---:|
+| `bindMarkFreshRoot` | a first mark of a top-level place nobody has stated anything about | 362,431 | 23,451 |
+| `bindMarkFreshTopic` | the same, the child under a topic | 391,788 | 4,225 |
+| `bindMarkSecondAuthorRoot` | a first mark of a top-level place another author has stated about | 308,398 | 22,925 |
+| `bindMarkSecondAuthorTopic` | the same, the child under a topic | 337,731 | 3,747 |
+| `unbindMarkLoneRoot` | a first "not this" about a top-level place nobody has stated anything about | 297,335 | 23,469 |
+| `unbindMarkLoneTopic` | the same, the child under a topic | 326,692 | 4,255 |
+| `unbindMarkLoneSecondAuthorRoot` | a hide: a first "not this" about a top-level place another author marked | 234,311 | 13,330 |
+| `unbindMarkLoneSecondAuthorTopic` | the same, the child under a topic | 254,032 | 3,764 |
+| `markLists.mineNew` | added when the author's own list at the parent is priced as new | 11,551 | none |
+| `markLists.sharedNew` | added when the statement files and the shared list at the parent is priced as new | 11,759 | none |
+| `bindMarkNumberChange` (`NewPlace`) | a pin or an unpin of the author's mark | 152,377 (157,177) | 3,940 (−872) |
+| `unbindMark` (`NewPlace`; `LongNewPlace`, `LongSamePlace`) | "not this" on the author's mark | 156,871 (161,289; 201,624, 196,775) | 7,587 (−854; −818, −29,043) |
+| `releaseMark` (the same four) | a release of the author's mark | 155,551 (159,993; 200,328, 195,479) | 7,661 (−828; −792, −29,017) |
+| `restoreMark` (the same four) | a mark again after "not this" or a release that followed a yes | 185,407 (189,861; 247,297, 225,349) | 7,630 (−872; −836, −29,063) |
+| `bindMarkAfterNo` (the same four) | a first yes after the author's own lone "not this" | 228,581 (226,963; 284,423, 262,475) | −335 (−860; −860, −29,087) |
+
+Against the other purposes on prague (the committed model): a first mark under a topic is 23k below `bindTagFresh`
+(414,994) and 18k below `bindFolderFreshFile` (409,763); the later rows are within 2.2k of TAG's (`unbindTag` 156,780,
+`releaseTag` 155,484, `restoreTag` 187,472, `bindTagNumberChange` 154,484, `bindTagAfterNo` 230,622). They stay rows
+of their own, as SAME's and BROADER's do at 11 to 40 gas apart, so a planner needs no rule that maps one purpose to
+another. The kernel's floor has no row for a mark: it is quoted by the three class rows every purpose shares (a first
+statement, a re-bind, a later statement), and the HEAD surcharge does not apply.
+
+Twenty-nine composites check the rows, never fitted (prague: measured, predicted, error): the walk of a new five-word
+path 2,314,328 / 2,333,745 (+0.84%); the same walk by a second author 2,081,855 / 2,074,031 (−0.38%); a file saved
+into a new four-word folder with its four marks 3,284,683 / 3,307,488 (+0.69%); a new folder (word page, path record,
+pinned mark) where both lists are new 1,305,816 / 1,332,473 (+2.04%), beside one folder 1,265,961 / 1,332,484 (+5.25%)
+and beside two 1,214,858 / 1,309,174 (+7.76%; the growing over-statement is the two PUBLISH rows', which are measured
+at a parent with no child yet); three first marks at three parents another author marked in 1,496,988 / 1,497,488
+(+0.03%); six first "not this" statements at fresh positions 2,134,097 / 2,183,051 (+2.29%); six hides 1,786,422 /
+1,800,022 (+0.76%); and the later statements across 32 parents (−1.07% to −1.52%), of 8 children of 12 at one parent
+(+0.01% to +4.75%), of 8 children of 1,025 at one parent (+0.02% to +7.29%) and at entry 1,024 across 4 parents
+(−0.03% to −0.05%). The profile's stated maxima do not move.
+
 **The list tiers: later statements across places and in long lists (design §10.4).** A later statement (a mask, a
 release, a restore, a re-bind) costs more than its single-place row in two ordinary states. The index rewrites the
 place's scope head on every later statement, so statements at distinct places rewrite one head each (+4.4k a
@@ -4354,6 +4436,7 @@ rows predict publications at entry 4,096 2.9% low on prague and 1.8% low on amst
 | PROPERTY | `unbindProperty`, `releaseProperty` (`LongNewPlace`, `LongSamePlace`; the row itself is already a new-place row) | `bindPropertyRebind` |
 | SAME | `unbindSame`, `releaseSame`, `restoreSame` (`LongNewPlace`, `LongSamePlace`) | — |
 | BROADER | `unbindBroader`, `releaseBroader`, `restoreBroader` (`LongNewPlace`, `LongSamePlace`) | — |
+| CHILD_MARK (folder marks) | `unbindMark`, `releaseMark`, `restoreMark`, `bindMarkAfterNo` (each with `NewPlace`, `LongNewPlace`, `LongSamePlace`) | `bindMarkNumberChange` (`bindMarkNumberChangeNewPlace`) |
 | HEAD | none: a HEAD scope list (subject = the file, role 0) holds at most one entry per author, so it is always the short tier and every HEAD later statement is at its own place; the model has no HEAD mask, release or restore row | `bindHeadRebind` (already measured at distinct files) |
 
 FOLDER is priced on its own rows, measured like TAG's (their long rows come out within 0.1k of TAG's: the same bitmap path), and
@@ -4420,7 +4503,7 @@ of the under- and over-prediction of all gas) are stated, not bounded at 15%. A 
 when it holds a number of entries in `tagLists.priceAsNew.entries` (`[1]`) or a multiple of
 `tagLists.priceAsNew.entriesMultipleOf` (5, zero included); the prose rule above is that field. `tools/gas-plan.mjs` is
 the reference implementation (it imports nothing and reads only the model it is given; `tools/test/gas-plan.test.mjs`);
-`pnpm run release` writes its verdict for thirty-five shapes, and since item 89 the deepest path a first tag is planned for (`deepestPaths`), to `test/vectors/floor-plan.json` (the largest planned count per
+`pnpm run release` writes its verdict for forty-seven shapes, and since item 89 the deepest path a first tag is planned for (`deepestPaths`), to `test/vectors/floor-plan.json` (the largest planned count per
 schedule with E, K, V, P and F, and the refusal of one unit more), and `test/integration/FloorPlan.t.sol` builds each
 shape at that count, checks the kernel's own `prepare` quote equals the rule's P and F (read from the `E_INDEX_GAS` the
 first callback reverts with on just enough gas, or `indexFloor` for a publication with no BIND or UNBIND, whose quote
@@ -4432,10 +4515,19 @@ depth 8; masks, releases and restores of tags; number changes of asserted tags; 
 root-folder entries to another file; repeat PUBLISHes of existing name records; fresh name records; a mix of fresh
 name records and first tags (one of each per unit); a registration chunk of word pages; create-file recipes; and since
 the list release yeses after lone noes on a one-word topic, create-file recipes at removed names and moves into removed
-names, each with the name PUBLISH a repeat and with none. For each
+names, each with the name PUBLISH a repeat and with none; and twelve of folder marks: first marks of top-level places
+and of the children of one topic, one first mark alone (k fixed at 1), the walk of a new path (one mark a level), a
+second author's first marks, first "not this" statements at fresh positions, hides, and masks, releases, restores, pins
+and marks after a lone "not this" at one parent. For each
 the suite also logs the callbacks' prefix spend (E − K − the final phase) and the final phase against P and F, and
-for every shape but the first tags (whose depth the floor does not know) and the folder re-binds' final phase it
-asserts the quote covers them.
+for every shape but the first tags (whose depth the floor does not know), the folder re-binds' final phase and a
+first folder-mark statement's final phase it asserts the quote covers them. A first mark's final phase is the Files
+validator's check of the parent and the child (three record reads under a topic), which the per-bind final reserve
+does not cover: on prague the reserve is 0.50 to 0.59 of the final phase at the planned batch (0.82 for one mark
+alone, 1.04 under the root), where a folder re-bind's is 0.56. The planner's E pays it, and every mark shape is
+admitted with exactly the planned gas, one mark alone included. The walk is the closest prefix (prague 1.027 against
+the 1.020 the suite requires): each of its marks opens six slots in the index's stores against the 5.5 the
+first-statement row quotes.
 
 **`ILedgerCommitments.indexFloor` is an upper bound only.** It quotes without a principal, so it prices every
 bind-kind action with the largest of formula 3's three rows field by field, surcharge included (with the later row of

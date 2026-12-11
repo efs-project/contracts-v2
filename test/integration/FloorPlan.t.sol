@@ -902,16 +902,21 @@ contract FloorPlanTest is FloorBase {
     }
 
     // First statements. `FilesFinalValidator` judges a mark's parent and child in the final phase (one record read
-    // under the root, three under a topic), which the per-bind final reserve does not cover: as for a create-file
-    // recipe (design §10.4), only the prefix quote is asserted, and the planner's E pays the final phase.
+    // under the root, three under a topic), which the per-bind final reserve does not cover under a topic: on
+    // prague the reserve is 0.50 to 0.59 of the final phase at the planned batch and 0.82 for one mark alone (1.04
+    // under the root). As for a create-file recipe and a folder re-bind (design §10.4), only the prefix quote is
+    // asserted, and the planner's E pays the final phase. The prefix floor covers the callbacks in every shape; the
+    // walk is the closest (prague 1.027): each of its marks opens six slots in the index's stores (both lists at its
+    // parent are new) against the 5.5 the first-statement row quotes, and the row's rewrites and compute cover the
+    // rest.
 
-    /// k first marks of top-level places nobody has marked.
+    /// k first marks of top-level places, nobody having marked anything at the root.
     function test_plan_mark_firsts_root() public {
         bytes32[] memory id = _places();
         _covers(_proveMarks("markFirstsRoot", _marks(EfsTopics.ROOT, id, 65, 0, 0)), false);
     }
 
-    /// k first marks of children of the one-word topic nobody has marked.
+    /// k first marks of children of the one-word topic, nobody having marked anything there.
     function test_plan_mark_firsts_topic() public {
         bytes32[] memory id = _children();
         _covers(_proveMarks("markFirstsTopic", _marks(topic, id, 65, 0, 0)), false);
@@ -943,7 +948,8 @@ contract FloorPlanTest is FloorBase {
         _covers(_proveMarks("markWalk", all), false);
     }
 
-    /// A second author's k first marks of children another author marked (the positions exist).
+    /// A second author's k first marks of children another author marked (the positions exist; the other author
+    /// marked 64 children first: tools/gas-plan.mjs OTHER_FIRST_MARKS).
     function test_plan_mark_firsts_second_author() public {
         bytes32[] memory id = _children();
         _sendSliced(OTHER, _marks(topic, id, 64, 0, 0), _bodies(64), 16);
