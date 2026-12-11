@@ -5,9 +5,13 @@ sections 3 to 5) with figures measured by the tests named beside them. Nothing u
 `ab941683e4e6e8d1adbee499368f8b14df33638a`.
 
 **How every figure was taken.** A write is one `ILedger.execute` from a cold Realm: every account the publication can
-touch is cooled, storage included (`test/consumer/PricesBase.sol`, `_gas`). The figure is the gas the call spends,
-without the 21,000 base and the calldata. A read is one call, or one stated sequence of calls, from the same cold
-state. Prague only (`FOUNDRY_PROFILE=ci`). **Shanghai: not measured** (the coordinator measures it once at the end).
+touch is cooled, storage included (`test/consumer/PricesBase.sol`, `_gas`). The figure is that publication as a
+transaction of its own: forge's isolate mode, which is on in this repository's profiles, runs a test's
+state-changing call as one and charges the caller its gas, so the 21,000 base, the calldata and a transaction's cold
+accesses are in every write figure (corrected 2026-12-10: this page first said they were not; a call that does
+nothing measures 26,248, `WordPricesTest.test_what_a_figure_includes`). Differences between two rows are unaffected.
+A read is one call, or one stated sequence of calls, from the same cold state (the probe above covers writes; whether
+isolate mode also adds a base cost to a view call was not measured). Prague only (`FOUNDRY_PROFILE=ci`). **Shanghai: not measured** (the coordinator measures it once at the end).
 **Glamsterdam (amsterdam profile): not measured** (the testing rule of 2026-12-10 18:45 allows no amsterdam run from a
 builder).
 

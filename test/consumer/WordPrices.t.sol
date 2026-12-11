@@ -7,8 +7,8 @@ import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {Action} from "../../src/interfaces/Actions.sol";
 
 /// @notice What registering a word costs, whole: one `execute` that publishes one `topic-word/1` record, from a cold
-///         Realm (`PricesBase._gas`: the call's own gas, no 21,000 base, no calldata), by an author who has published
-///         before. The word rule runs once, here; the rest of the figure is the record (its header and its body, one
+///         Realm (`PricesBase._gas`: a transaction of its own, base cost and calldata included), by an author who
+///         has published before. The word rule runs once, here; the rest of the figure is the record (its header and its body, one
 ///         fresh slot per 32 bytes) and the lists it is filed in. The words: ASCII alone, short and at the 255-byte
 ///         limit; three ordinary words outside ASCII; and the two dearest shapes the rule admits at 255 bytes.
 ///         No figure is asserted: the suite prints them, for both targets, and asserts only that each word is one.
