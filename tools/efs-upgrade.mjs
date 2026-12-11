@@ -356,7 +356,8 @@ export async function upgrade(opts) {
     const shape = indexParts({ ledger, decoder: decoder.address, posting: { address: livePosting, runtimeCodehash: ZERO }, bitmap: { address: liveBitmap, runtimeCodehash: ZERO }, ids, validator, liveCopy });
     const notCarried = (storeAddress) => shape.families
       .filter((f) => same(f.store, storeAddress) && BigInt(f.fromAdmission) !== NOT_MAINTAINED)
-      .filter((f) => !theirs[1].some((t) => same(t.familyId, f.familyId) && same(t.store, storeAddress) && BigInt(t.fromAdmission) === 1n && same(t.recipe, f.recipe)))
+      .filter((f) => !theirs[1].some((t) => same(t.familyId, f.familyId) && same(t.store, storeAddress) && BigInt(t.fromAdmission) === 1n && same(t.recipe, f.recipe)
+        && Number(t.kind) === f.kind && Number(t.universe) === f.universe && Number(t.shape) === f.shape && Number(t.liveSemantics) === f.liveSemantics))
       .map((f) => name[f.familyId.toLowerCase()] ?? f.familyId);
     const why = { posting: notCarried(livePosting), bitmap: notCarried(liveBitmap) };
     // the tests' switch (a rehearsal only): a fresh store although the live index keeps its families the same way

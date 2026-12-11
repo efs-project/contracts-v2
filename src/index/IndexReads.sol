@@ -4,7 +4,7 @@ pragma solidity 0.8.37;
 import {IndexProfiles} from "./IndexProfiles.sol";
 import {Layout} from "../core/layout/Layout.sol";
 import {Keys} from "../lib/Keys.sol";
-import {FamilyId, PostingKey, ScopeKey, TypeId} from "../interfaces/Actions.sol";
+import {FamilyId, PostingKey, Purpose, ScopeKey, TypeId} from "../interfaces/Actions.sol";
 import {Coverage, Phase} from "../interfaces/Results.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ITypeRegistry} from "../interfaces/ITypeRegistry.sol";
@@ -124,6 +124,10 @@ contract IndexReads {
             _specs.push(specs[i]);
         }
         _work = work;
+        // each family's recipe, from everything that decides what this generation files under it
+        for (uint256 i; i < _families.length; ++i) {
+            _families[i].recipe = _recipe(_families[i].kind, specs, topicTypeId, topicWordTypeId);
+        }
     }
 
     /// Creates the data contract that holds `copy` as code after one STOP byte (so it can never run): initcode
@@ -142,17 +146,37 @@ contract IndexReads {
         codehash = data.codehash;
     }
 
-    /// What this generation's code files under a family of `kind`, as the hash a later generation compares before it
-    /// carries the family's store (`_carriedCheck`). The first release's recipe names the kind alone. A release that
-    /// changes what is filed under a kind gives the kind a new recipe here, and a generation with the new rule then
-    /// cannot carry a store an older rule filled: the entries the old rule never filed would be missing from a list
-    /// the new generation calls complete from admission 1. Such a generation needs a fresh store, built from history.
-    ///   place (6) and position-authors (20), recipe 2: the mark of a child place is filed beside TAG and FOLDER.
-    function _recipe(uint8 kind) internal pure virtual returns (bytes32) {
+    /// What this generation files under a family of `kind`, as the hash a later generation compares before it
+    /// carries the family's store (`_carriedCheck`): the kind, then every word and constructor value that decides
+    /// which entries the fold appends there. Two generations with one recipe file the same entries for the same
+    /// history; a generation whose recipe differs cannot carry a store the other filled, because the entries the
+    /// other never filed would be missing from a list this one calls complete from admission 1. It needs a fresh
+    /// store, built from history.
+    ///   - a kind with no such input: the kind alone (this is every family's recipe in the first release);
+    ///   - place (6) and position-authors (20): the purposes filed there (TAG, FOLDER, the folder mark);
+    ///   - place-below (7) and scope-below (19): TAG and the two topic Types whose records the roll-up walks;
+    ///   - digest (15): the digest specs, in order (which word of which Type is filed, under which algorithm);
+    ///   - role-places (21): TAG; head-authors (22): HEAD.
+    /// A release that changes what the fold files under a kind changes that kind's inputs here in the same commit
+    /// (`RealmIndex._foldBind`, `_firstStatementLists`, `_authorsList`, `_walk`, and the record fold's digest loop
+    /// are the code this describes). The recipe is this generation's word about its own code: nothing on chain can
+    /// check it against the fold, so it is part of what a release review reads.
+    function _recipe(
+        uint8 kind,
+        DigestSpec[] memory specs,
+        bytes32 topicTypeId,
+        bytes32 topicWordTypeId
+    ) internal pure virtual returns (bytes32 r) {
+        r = keccak256(abi.encodePacked("efs/family-recipe/", kind));
         if (kind == 6 || kind == 20) {
-            return keccak256(abi.encodePacked("efs/family-recipe/", kind, "/2"));
+            return keccak256(abi.encode(r, Purpose.TAG, Purpose.FOLDER, Purpose.CHILD_MARK));
         }
-        return keccak256(abi.encodePacked("efs/family-recipe/", kind));
+        if (kind == 7 || kind == 19) {
+            return keccak256(abi.encode(r, Purpose.TAG, topicTypeId, topicWordTypeId));
+        }
+        if (kind == 15) return keccak256(abi.encode(r, specs));
+        if (kind == 21) return keccak256(abi.encode(r, Purpose.TAG));
+        if (kind == 22) return keccak256(abi.encode(r, Purpose.HEAD));
     }
 
     function _declare(
@@ -173,7 +197,7 @@ contract IndexReads {
                 shape: shape,
                 mandatory: from == 1,
                 liveSemantics: liveSemantics,
-                recipe: _recipe(kind),
+                recipe: 0, // set at the end of the constructor (`_recipe`)
                 fromAdmission: from,
                 store: store,
                 storeCodehash: store.codehash
@@ -298,9 +322,9 @@ contract IndexReads {
     /// it names the generation as `INITIAL_WRITER` and is not attached, and carried otherwise. The generation did not
     /// fold a carried store's history; the live index did. So every family it maintains in a carried store must be
     /// declared by the live index (`ledger.index()`), with the same family id, in the same store, from admission 1,
-    /// under the same recipe (`_recipe`: what a generation's code files under the family), as the live index's
-    /// manifest says. A family whose recipe differs was filled by another rule, so the store is not this
-    /// generation's to vouch for. That manifest is read from this generation's copy of it (`_liveManifest`),
+    /// of the same kind, universe, shape and live-count rule, under the same recipe (`_recipe`: everything that
+    /// decides what a generation files under the family), as the live index's manifest says. A family whose recipe
+    /// differs was filled by another rule, so the store is not this generation's to vouch for. That manifest is read from this generation's copy of it (`_liveManifest`),
     /// checked against the hash the kernel recorded when it activated the live index, never from the live index, so
     /// the check does not depend on the live index answering (docs INDEX-BUILD §3.5, §10). The live index folds every
     /// admission synchronously, so while this holds and the ledger is idle those families are complete through
@@ -339,7 +363,7 @@ contract IndexReads {
             FamilyEntry storage f = _families[i];
             if (f.fromAdmission == IndexProfiles.NOT_MAINTAINED) continue;
             if (!(f.store == POSTING ? postingCarried : bitmapCarried)) continue;
-            if (!_declaresFromOne(theirs, f.familyId, f.store, f.recipe)) return false;
+            if (!_declaresFromOne(theirs, f)) return false;
         }
         return _unitsCarried(theirUnits, !postingCarried || !bitmapCarried);
     }
@@ -408,15 +432,20 @@ contract IndexReads {
         return (!mine || attached, mine && attached);
     }
 
-    function _declaresFromOne(FamilyEntry[] memory list, bytes32 id, address store, bytes32 recipe)
+    /// Does the live index (`list`, from the verified copy) keep the family `f` as this generation would: the same
+    /// family, in the same store, from admission 1, of the same kind, universe, shape and live-count rule, under the
+    /// same recipe.
+    function _declaresFromOne(FamilyEntry[] memory list, FamilyEntry memory f)
         internal
         pure
         returns (bool)
     {
         for (uint256 i; i < list.length; ++i) {
+            FamilyEntry memory t = list[i];
             if (
-                list[i].familyId == id && list[i].store == store && list[i].fromAdmission == 1
-                    && list[i].recipe == recipe
+                t.familyId == f.familyId && t.store == f.store && t.fromAdmission == 1
+                    && t.recipe == f.recipe && t.kind == f.kind && t.universe == f.universe
+                    && t.shape == f.shape && t.liveSemantics == f.liveSemantics
             ) {
                 return true;
             }

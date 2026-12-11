@@ -414,23 +414,44 @@ family I carry is complete through the frontier, because the live index keeps it
 generation can check that claim itself:
 
 > for every family the manifest marks carried, the live index (`ledger.index()`) declares the same family id, in
-> the same store, maintained from admission 1 (`fromAdmission == 1`, read from the live index's
-> `replayReadiness().families`).
+> the same store, maintained from admission 1 (`fromAdmission == 1`), of the same kind, universe, shape and
+> live-count rule, under the same recipe (below). The live index's declarations are read from the generation's own
+> copy of the live manifest, checked against the hash the kernel recorded (§3.5, §10), never from the live index.
+> The rule applies once the Realm has admissions; with none there is no history to miss (§6).
 
 The live index folds every admission synchronously (a publication without its callbacks is not admitted), so while
 that holds and the ledger is idle, the carried families are complete through `counts().admissions`.
 
 **The recipe (places release).** "The live index keeps it" is only true if both generations file the same things
-under the family. A family's manifest entry carries a `recipe`: the hash of what the generation's code files under
-it (`IndexReads._recipe`; the first release's names the kind alone). The generation's own check also asks that the
-live index declares the family under the same recipe. A release that changes what a family holds gives it a new
-recipe, and its generation then cannot carry a store filled under the old one: the check fails, `build` refuses,
-readiness claims nothing and the kernel refuses the activation (8). The first case: the places release files the
-mark of a child place in `place` and `position-authors` (recipe 2), so on a Realm that ran an earlier release its
-generation needs a fresh posting store built from history; carried, the two lists would hold only the marks made
-after the activation and still report complete from admission 1. The kernel does not compare recipes (reason 12
-below is unchanged): a recipe is the generation's word about its own code, which the kernel cannot check, and the
-generation's check runs on a Realm whose kernel is older than the rule.
+under the family. A family's manifest entry carries a `recipe`. It is not a hash of code: it is a hash of the kind
+and of every word and constructor value that decides which entries the fold appends there (`IndexReads._recipe`):
+
+| family (kind) | the recipe hashes, after the kind |
+| --- | --- |
+| `place` (6), `position-authors` (20) | the purposes filed: TAG, FOLDER and the folder mark's word |
+| `place-below` (7), `scope-below` (19) | TAG and the two topic Type ids whose records the roll-up walks |
+| `digest` (15) | the digest specs, in order |
+| `role-places` (21) | TAG |
+| `head-authors` (22) | HEAD |
+| every other family | nothing: the kind alone (as every family's recipe was in the first release) |
+
+The generation's own check asks that the live index declares the family under the same recipe. A generation whose
+rule differs (another purpose filed, another topic Type, one more digest spec, or the same specs in another order)
+has another recipe, and it cannot carry a store the live index filled: the check fails, `build` refuses, readiness
+claims nothing and the kernel refuses the activation (8). It needs a fresh store, built from history. The first
+case: the places release files the folder mark in `place` and `position-authors`, so on a Realm that ran an earlier
+release its generation needs a fresh posting store; carried, the two lists would hold only the marks made after the
+activation and still report complete from admission 1. The refusal is per store, so that upgrade rebuilds every
+posting family from history, not only the two (the bitmap store's three families keep the first recipe and are
+carried).
+
+Two limits, stated plainly. The kernel does not compare recipes (reason 12 below is unchanged): a recipe is the
+generation's word about its own code, which the kernel cannot check, and the generation's check runs on a Realm
+whose kernel is older than the rule. And nothing on chain ties the recipe to the fold: a release that changes what
+the fold files under a kind must change that kind's inputs in `_recipe` in the same commit, and a generation that
+declares one recipe and files by another is not caught on chain. That is what the release review reads and what
+the choice of who may activate protects. The inputs are the words and values themselves, so renaming a filed
+purpose or changing a spec moves the recipe without anyone remembering to.
 
 So the build step does two things: it walks history for the built families, and, for a generation with no built
 family (case (a)), `build(0, maxFacts)` folds nothing and moves the frontier straight to `counts()` once the

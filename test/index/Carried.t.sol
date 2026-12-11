@@ -63,7 +63,12 @@ contract FirstRecipeReads is IndexReads {
         )
     {}
 
-    function _recipe(uint8 kind) internal pure override returns (bytes32) {
+    function _recipe(uint8 kind, DigestSpec[] memory, bytes32, bytes32)
+        internal
+        pure
+        override
+        returns (bytes32)
+    {
         return keccak256(abi.encodePacked("efs/family-recipe/", kind));
     }
 }
@@ -325,6 +330,17 @@ contract CarriedTest is Test {
         internal
         returns (IndexDeployer d, IGeneration1 ix)
     {
+        return _genWith(R, posting, bitmap, readsInitcode, _specs());
+    }
+
+    /// The same, with the digest specs `specs`.
+    function _genWith(
+        Realm storage R,
+        address posting,
+        address bitmap,
+        bytes memory readsInitcode,
+        DigestSpec[] memory specs
+    ) internal returns (IndexDeployer d, IGeneration1 ix) {
         IndexDeployer.Plan memory plan;
         plan.hotAbiId = KernelDeploy.HOT_ABI_ID;
         plan.decoder = address(new IndexReplayDecoder());
@@ -337,7 +353,7 @@ contract CarriedTest is Test {
         plan.readsInitcode = readsInitcode;
         plan.generationInitcode = type(RealmIndex).creationCode;
         plan.units = new Unit[](0);
-        plan.specs = _specs();
+        plan.specs = specs;
         plan.work = IndexDoubleDefaults.workModel();
         plan.liveManifest = ManifestCopy.ofLive(R.k.proxy);
         d = new IndexDeployer(R.k.proxy, keccak256(abi.encode(plan)));
@@ -720,15 +736,15 @@ contract CarriedTest is Test {
     // 5b. A family filed under another recipe is not carried (docs INDEX-BUILD §3.5, the recipe)
     // =============================================================================================
 
-    /// A release that changes what a family holds gives it a new recipe. Its generation then cannot carry a store
-    /// the live index filled under the old one: the lists would miss what the old rule never filed and still report
-    /// complete from admission 1. Here the candidate declares `place` and `position-authors` under the first
-    /// release's recipe while the live index declares recipe 2; the check is an equality, so it is the same refusal
+    /// A generation whose rule for a family differs from the live index's has another recipe for it. It then cannot
+    /// carry a store the live index filled: the lists would miss what the live rule never filed and still report
+    /// complete from admission 1. Here the candidate declares every family under the first release's recipe (the
+    /// kind alone) while the live index declares this release's; the check is an equality, so it is the same refusal
     /// as a places-release generation meets on a Realm of an earlier release.
     function testAFamilyUnderAnotherRecipeIsNotCarried() public {
         _history(a);
         bytes memory first = type(FirstRecipeReads).creationCode;
-        // both stores carried: every other family matches, the two posting families do not
+        // both stores carried: the bitmap store's families match, six of the posting store's do not
         (, IGeneration1 other) = _genReads(a, address(a.g.posting), address(a.g.bitmap), first);
         assertFalse(ICarried(address(other)).carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
@@ -740,7 +756,7 @@ contract CarriedTest is Test {
         // readiness is what refuses it
         _expectActivateRevert(a, address(other), 8);
         // the bitmap store's families are under the same recipes, so carrying that one alone is no better while the
-        // posting store is carried too; with a fresh posting store the generation folds the two lists itself from
+        // posting store is carried too; with a fresh posting store the generation folds those lists itself from
         // history, and is carried, built and activated
         (IndexDeployer d, IGeneration1 built) = _genReads(a, address(0), address(a.g.bitmap), first);
         assertTrue(ICarried(address(built)).carriedCheck());
@@ -753,6 +769,38 @@ contract CarriedTest is Test {
         // and a generation of the live recipes can no longer carry what the first-recipe generation now fills
         (, IGeneration1 back) = _gen(a, d.postingStore(), d.bitmapStore());
         assertFalse(ICarried(address(back)).carriedCheck());
+    }
+
+    /// The digest list files what the digest specs name, and the specs are a constructor value, not code. The same
+    /// code with one more spec cannot carry the posting store: the list of the new spec would lack every earlier
+    /// record of its Type and `coverageOfSpec` would still call it complete from admission 1. The specs are part of
+    /// the digest family's recipe, so the carried check refuses; with a fresh posting store the generation folds
+    /// the digest list from history under its own specs.
+    function testADigestSpecTheLiveIndexDoesNotKeepIsNotCarried() public {
+        _history(a);
+        DigestSpec[] memory more = new DigestSpec[](2);
+        more[0] = _specs()[0];
+        more[1] = DigestSpec({typeId: TYPE_OK, wordIndex: 1, algorithm: 1});
+        bytes memory reads = type(IndexReads).creationCode;
+        (, IGeneration1 other) = _genWith(a, address(a.g.posting), address(a.g.bitmap), reads, more);
+        assertFalse(ICarried(address(other)).carriedCheck());
+        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
+        other.build(bytes32(0), 64);
+        _expectActivateRevert(a, address(other), 8);
+        // the same specs in another order are another recipe too: the order is the order of the fold's appends
+        DigestSpec[] memory swapped = new DigestSpec[](2);
+        swapped[0] = more[1];
+        swapped[1] = more[0];
+        (, IGeneration1 first) = _genWith(a, address(0), address(a.g.bitmap), reads, more);
+        assertTrue(ICarried(address(first)).carriedCheck());
+        while (first.build(bytes32(0), 64) != 11) {}
+        _activate(a, address(first));
+        (, IGeneration1 second) =
+            _genWith(a, first.postingStore(), address(a.g.bitmap), reads, swapped);
+        assertFalse(ICarried(address(second)).carriedCheck());
+        // and the live index's own specs are carried
+        (, IGeneration1 same) = _genWith(a, first.postingStore(), address(a.g.bitmap), reads, more);
+        assertTrue(ICarried(address(same)).carriedCheck());
     }
 
     // =============================================================================================

@@ -551,12 +551,24 @@ export const MANIFEST_PROFILES = {
   callback: h("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs"),
 };
 /** IndexReads' constructor `_declare` table: (name, kind, universe, shape, liveSemantics, store, fromAdmission). */
-/** What a generation files under a family of `kind` (IndexReads._recipe): the kind alone, and a version for a kind
- *  whose rule a release changed. place (6) and position-authors (20) are at recipe 2: the mark of a child place is
- *  filed beside TAG and FOLDER. A later generation carries a store only when the live one declares the same recipe. */
-export const familyRecipe = (kind) => [6, 20].includes(kind)
-  ? keccak256(encodePacked(["string", "uint8", "string"], ["efs/family-recipe/", kind, "/2"]))
-  : keccak256(encodePacked(["string", "uint8"], ["efs/family-recipe/", kind]));
+/** What a generation files under a family of `kind` (IndexReads._recipe): the kind, then every word and constructor
+ *  value that decides which entries the fold appends there (the purposes of the first-statement lists, the topic
+ *  Types of the two roll-ups, the digest specs in order). A later generation carries a store only when the live one
+ *  declares the same recipe. `parts` is `{ specs, topicType, topicWordType }`. */
+/** The folder mark's purpose word (Purpose.CHILD_MARK; tools/folder-mark-vectors.mjs checks the same string). It is
+ *  not in PURPOSE: that table is the six words the gas planner prices. */
+const CHILD_MARK = h("efs/purpose/child-mark/1");
+const SPEC_TUPLE = { type: "tuple[]", components: [{ name: "typeId", type: "bytes32" }, { name: "wordIndex", type: "uint8" }, { name: "algorithm", type: "uint8" }] };
+export const familyRecipe = (kind, parts) => {
+  const r = keccak256(encodePacked(["string", "uint8"], ["efs/family-recipe/", kind]));
+  const words = (...w) => keccak256(enc(["bytes32", ...w.map(() => "bytes32")], [r, ...w]));
+  if (kind === 6 || kind === 20) return words(PURPOSE.TAG, PURPOSE.FOLDER, CHILD_MARK);
+  if (kind === 7 || kind === 19) return words(PURPOSE.TAG, parts.topicType, parts.topicWordType);
+  if (kind === 15) return keccak256(encodeAbiParameters([{ type: "bytes32" }, SPEC_TUPLE], [r, parts.specs]));
+  if (kind === 21) return words(PURPOSE.TAG);
+  if (kind === 22) return words(PURPOSE.HEAD);
+  return r;
+};
 const FAMILY_TABLE = [
   ["by-type", 1, 1, 1, 2, "posting", 1n], ["by-author", 4, 2, 1, 2, "posting", 1n], ["backlink", 5, 4, 1, 3, "posting", 1n],
   ["history", 8, 3, 1, 1, "posting", 1n], ["scope", 10, 3, 1, 1, "bitmap", 1n], ["reference-position", 11, 1, 1, 1, "posting", 1n],
@@ -601,8 +613,9 @@ export const familySlots = (names, capacity) => Object.fromEntries(Array.from({ 
 export function indexParts({ ledger, decoder, posting, bitmap, ids, validator, liveCopy = "0x" }) {
   const units = [{ foldHook: zeroAddress, foldCodehash: ZERO, finalHook: validator.address, finalCodehash: validator.runtimeCodehash, familyIds: [], purposeFilter: PURPOSE.FOLDER, hotAbiId: HOT_ABI_ID, identity: validatorIdentityOf(ids) }];
   const specs = [{ typeId: ids[T.CONTENT], wordIndex: 5, algorithm: 1 }, { typeId: ids[T.EXTERNAL], wordIndex: 5, algorithm: 1 }];
+  const recipeParts = { specs, topicType: ids[T.TOPIC], topicWordType: ids[T.TOPIC_WORD] };
   const families = FAMILY_TABLE.map(([n, kind, universe, shape, live, s, from]) => ({
-    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: familyRecipe(kind),
+    familyId: familyId(n), kind, universe, shape, mandatory: from === 1n, liveSemantics: live, recipe: familyRecipe(kind, recipeParts),
     fromAdmission: from, store: s === "posting" ? posting.address : bitmap.address, storeCodehash: s === "posting" ? posting.runtimeCodehash : bitmap.runtimeCodehash,
   }));
   const F = Object.fromEntries(FAMILY_TABLE.map(([n]) => [`F_${n.toUpperCase().replace(/-/g, "_")}`, familyId(n)]));
