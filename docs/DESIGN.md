@@ -1676,10 +1676,20 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   table and the three NFC tables from the Unicode Character Database, version 18.0.0, whose files are pinned by hash
   (`tools/unicode/18.0.0/SOURCES.json`); `tools/unicode/README.md` states the six rules of the word table.
   `src/profiles/TopicTables.sol` and `NfcTables.sol` are the generator's output byte for byte (`--check`, and the
-  release tool, compare them). They are constants compiled into `TopicWordRule` and `TextRule`: there is no data
-  contract and no address to set. A Type's id commits to its rule's code hash (`ruleCodehash`, §9.2), so the tables,
-  the grammar and the NFC algorithm are one identity: nothing can change which bytes are a word without making
-  another Type, whose words have other ids.
+  release tool, compare them). They are constants compiled into `TopicWordRule` and `TextRule`, with one exception:
+  the two context tables a joiner is judged by (`TopicContextTables.sol`, 4,632
+  bytes) do not fit in the rule beside the rest, so the rule's constructor creates one code-only contract that
+  holds them (4,633 bytes: a STOP byte, then the tables) and reads it only for a word with a joiner. There is still
+  no address to set and nothing to configure: the table stands at the CREATE address of (the rule, nonce 1), which
+  the rule derives, its bytes are constants of the rule's creation code, and it has no code that runs. The rule's
+  runtime code does not hold the table, so what ties the table to the Type is the constructor: the registry admits a
+  native rule only at the CREATE2 address of its creation code, so a registered rule ran this constructor and has
+  this table. A rule put in place any other way (code set directly, as a test double or a genesis allocation may)
+  has no table and reverts `E_TOPIC_NO_TABLE` on a word that needs one; the fixture and the deployer check the
+  table's code hash after the rule's step and in `verify`. A Type's id commits to its
+  rule's code hash (`ruleCodehash`, §9.2), so the tables, the grammar and the NFC algorithm are one identity: nothing
+  can change which bytes are a word without making another Type, whose words have other ids. `TopicWordRule` is
+  24,373 bytes, 203 under the limit: a later word table with more rows needs code moved out of the rule first.
 - **Code points Unicode 18.0 does not assign are admitted** (James, 2026-12-10: refusing them "would be really cruel
   to people or agents 50 years from now using new languages that can't be used in EFS"), except noncharacters and
   the ranges Unicode reserves for default ignorables. A word's identity comes from this Type's tables for ever: a

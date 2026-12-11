@@ -66,7 +66,57 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**The raw-text release (2026-12-11; items 101 to 106).** It is a full re-vendor point and the first regeneration
+**The emoji release (2026-12-11; items 107 to 112).** A full re-vendor point, on top of the raw-text release
+below. Re-vendor `release/`, `artifacts/<t>/`, `deploy/<t>/plan.json`, `gas/`, `test/vectors/`, `chains/`, `compat/`
+and `schemas/` together. Digests are read from `release/release.json`. What changes:
+
+- **A word may hold an emoji made of several parts** (item 107; design §12.5 "Emoji and joiners in a word",
+  [../docs/design/emoji-ids.md](../docs/design/emoji-ids.md)). The joiner U+200D is admitted between two
+  pictographs; U+200C and U+200D are admitted in a word of letters in the two contexts of IDNA2008 (after a virama;
+  U+200C between two joining letters); a tag character is admitted only inside a flag (U+1F3F4, 3 to 7 tag digits
+  or small tag letters, U+E007F). Every emoji (a scalar above U+007F with Emoji=Yes) is a word character: 31 that
+  the word table used to refuse are admitted. U+FE0F and U+FE0E stay refused, and the fold removes them. A word
+  that was admitted before is admitted now, with the same bytes. Words that were refused before and are admitted
+  now: those with a joiner or a flag's tag characters in context, and those holding one of the 31.
+- **A new refusal code, 15** (item 108): U+200C, U+200D or a tag character a flag can hold, standing out of
+  context. For no other scalar: every other tag character and U+FE0F are still code 7. One scan, front to back; the
+  first scalar that fails decides the code. A client that maps codes to messages needs one more.
+- **The fold changed, and a writer must use the new one** (item 109). `test/vectors/fold.json` has three new keys
+  (`extendedPictographic`, `joiningType`, `emojiKept`) and a `wordContext` paragraph in `notes` that states the algorithm: an emoji
+  maps to itself; a flag in the typed word is kept whole; a joiner is kept where the rule admits it and removed
+  elsewhere, judged again after each NFC pass. `nfkcCasefold` is still Unicode's own mapping. A writer that folds
+  with the old data turns a family into its separate people and the flag of Scotland into a black flag: both are
+  valid words, and not the ones the person typed. Reference implementations: `tools/unicode/word-fold.mjs` (the
+  fold) and `tools/unicode/word-chain.mjs` (the chain rule's twin).
+- **`test/vectors/topics.json`** (item 109): ten named rows for the context rule, `wordCodes` has 15, and the note
+  of `refused` now states the packed format in full (a step row carries bit 23 of its lo; `count` is rows and
+  `ranges` the expanded ranges), which it left out before.
+- **`test/vectors/emoji.json` is new** (item 109): 4,539 admitted words, 285 refused with code 15, 257 with code
+  7, 244 with several faults (which code comes first), 5,571 typed forms with their folds and 107 typed words the
+  fold refuses. `test/profiles/EmojiIdVectors.t.sol` holds the contract to it; the SDK's fold and its copy of the
+  rule should be held to it too. `test/vectors/topics.json` and `nfc.json` changed with the 31 emoji.
+- **`TopicWordRule` creates a second contract** (item 110): its constructor creates the context table (4,633 bytes
+  of data behind a STOP byte) at the CREATE address of (the rule, nonce 1). Nothing names that address but the
+  rule's own. A deployer needs no new step: the rule's creation does it. `efs-fixture verify` gained two lines
+  (`codehash TopicWordRule context table`, `code TopicWordRule context table bytes`), and the deployer checks the
+  table straight after the rule's step. A rule placed without its constructor (code set directly, as a test
+  double may do) has no table and reverts `E_TOPIC_NO_TABLE(address)` on a word with a joiner.
+- **Two Type ids moved** (item 111): `topic-word/1` (`0xc0782f25…4471`) and `topic/1` (`0x9095c6d4…d394`), with
+  every record id of those Types; the other 11 are unchanged. Read all 13 from `release.json` `shared.typeIds`.
+  Six units moved on each target, bytes and address: `TopicWordRule` (its runtime code is the same bytes on both
+  targets) and the five that hold one of the two ids as a constant, `TopicRule`, `TopicLookupReader`, `IndexReads`,
+  `RealmIndex` and `FilesFinalValidator`. No ABI changed. `release/errors.json` has 144 errors (was 143):
+  `E_TOPIC_NO_TABLE(address)` is the new one.
+- **Planned gas** (item 112). A word holding U+200C or U+200D is not plain: `gas/model.json` `wordRule.plain` says
+  so and `tools/gas-plan.mjs` `NOT_PLAIN` matches them, so a planner prices it by `wideByteBound`. A flag's tag
+  characters stay plain. The ceiling on the word check (`GRAMMAR_GAS_CEILING`) went from 2,600,000 to 2,630,000,
+  and `wideByteBound` follows it: 10,159 to 10,275 a byte. `wideFixed` went from 9,540 to 10,025 and `wideScalar`
+  from 4,910 to 5,067; `perByte` (127.1) and `wideAscii` (955) are unchanged. Measured on prague, one call of the rule: a woman-technologist emoji (one joiner)
+  25,499 gas, a family of four 45,668, the flag of Scotland 23,629, a Persian word with U+200C 45,874; a word with
+  no joiner costs 13 gas more if ASCII and up to about 500 more otherwise. Deploying the rule costs 6,506,941 gas
+  for its creation frame (was 4,924,829).
+
+**The raw-text release (2026-12-11; items 101 to 106; the re-vendor point before the emoji release).** It is a full re-vendor point and the first regeneration
 since the build-targets release below, so it also carries what was merged in between and described in its own
 section: folder marks ("Folder marks" below; [../docs/design/folder-marks.md](../docs/design/folder-marks.md)), the
 93 punctuation marks and symbols a word admits (design §12.5), the index deployer split (`IndexDeployer` is a new
@@ -1192,6 +1242,14 @@ unhelpful arguments.
   (which adds the guard suites and 13 planned shapes to both jobs: expect both to be longer again). When the n²
   term is modelled: measure which suites account for the growth and propose a split (fast on every push, slow per
   release) or a cut. No test is dropped without the integration owner's review.
+  **One headroom rule for a capped schedule (queued for the gas refit, 2026-12-11).** `tools/README.md`, the
+  NatSpec of `IndexDeployer` and two tests quote 15,978,300 (2^24 x 20 / 21) as what one transaction may use, but
+  nothing refuses there: on prague and shanghai `gasLimitFor` (tools/efs-deploy.mjs, used by efs-upgrade too) and
+  sdk-v2's `gasLimitOf` refuse only above the bare cap, so an estimate near the cap is sent with less than the usual
+  margin, down to none at the cap. Nothing reaches it today: the largest step of a deployment or an upgrade is
+  6,334,431 gas on prague. At the refit: one rule for the tools and the SDK, its figure taken from the refit's
+  measured spread between estimate and receipt, written once and enforced in both, and the three documents then
+  quote the enforced figure.
   **The amsterdam run of a release branch (2026-12-11).** The raw-text release went to `main` green on its pull
   request and red on `main`'s amsterdam run (48753038345, `06c8d97`): `test/index/IndexDeployer.t.sol`, a test new in
   that release, held each deployer step's whole gas under 8,000,000, and on the amsterdam profile that sum holds the
@@ -4455,22 +4513,24 @@ lists of every Type but `topic/1`, and a repeated record's own list.
 
 **A topic word's bytes** (`constants.wordRule`, the top-level `wordRule`, `method.wordRule`; since `efs-gas-model/4`).
 A `topic-word/1` record runs the word rule on its bytes: `publishNew["topic-word/1"] + perWord·ceil(n/32) + perByte·n
-+ wordRule.perByte·n` (127.1 a byte on prague), and for a word with a byte outside ASCII `+ wordRule.wideFixed` (9,540)
-and one of two upper bounds. A plain word: `wideScalar` (4,910) × its scalars outside ASCII + `wideAscii` (955) × its
-ASCII bytes. Every other wide word, and every wide word of a planner that does not classify: `wideByteBound` (10,159)
++ wordRule.perByte·n` (127.1 a byte on prague), and for a word with a byte outside ASCII `+ wordRule.wideFixed` (10,025)
+and one of two upper bounds. A plain word: `wideScalar` (5,067) × its scalars outside ASCII + `wideAscii` (955) × its
+ASCII bytes. Every other wide word, and every wide word of a planner that does not classify: `wideByteBound` (10,275)
 × all of its bytes. `tools/gas-plan.mjs` `wordOf` classifies a word and `wordRuleCost` prices it.
 
 A word is plain when no scalar of it can make the rule take a segment apart: none is a combining mark
 (General_Category M), a conjoining jamo vowel or trailing consonant (U+1160 to U+11FF, U+D7B0 to U+D7FF), U+16D67 or
-U+16D68 (two Kirat Rai vowel signs: they join the scalar before them and are letters, not marks), or unassigned in the
+U+16D68 (two Kirat Rai vowel signs: they join the scalar before them and are letters, not marks), a joiner (U+200C or
+U+200D: judging one costs about 9,000 to 16,000 gas, more than a letter; a flag's tag characters cost less than a
+letter and stay plain), or unassigned in the
 planner's own Unicode (a planner older than the chain's tables must not class a mark it does not know as plain). One
 regular expression, `NOT_PLAIN` in `tools/gas-plan.mjs`; `tools/test/gas-word-rule.test.mjs` checks it against every
 scalar of `tools/unicode/18.0.0` with a combining class or NFC_Quick_Check = Maybe.
 
 `wideByteBound` is derived from the dearest admitted word found and from the ceiling on the check. The word is the one
-the search of `test/profiles/TopicNfcVectors.t.sol` ended on (U+0DDD U+0334, then U+16127 sixty-two times with one
-U+0301 in the middle, 255 bytes), measured in the gas suite as a whole registration: 9,796 a byte on prague. The
-ceiling is that test's `GRAMMAR_GAS_CEILING` (2,600,000 for one call of the check on any admitted word): 10,159 a
+the search of `test/profiles/TopicNfcVectors.t.sol` and `EmojiIds.t.sol` ended on (U+0626, then U+16127 sixty-two
+times, U+200C, U+076B, 255 bytes), measured in the gas suite as a whole registration: 9,954 a byte on prague. The
+ceiling is that test's `GRAMMAR_GAS_CEILING` (2,630,000 for one call of the check on any admitted word): 10,275 a
 byte, the larger, so `wideFixed + wideByteBound × 255` covers a check that costs the ceiling. **If the ceiling is ever
 raised, regenerate the model**: `tools/test/gas-word-rule.test.mjs` fails until then. `wideScalar` is the dearest of
 three words of letters alone (each scalar in another stretch of the tables than the one before), not a proven maximum.

@@ -293,8 +293,17 @@ REFUSED_WORD.forEach(([lo, hi], k) => {
 // composes by arithmetic (no table row names the pair)
 for (let v = 0x1161; v <= 0x1175; v++) WORDS.push([`U+1100 and the vowel jamo ${U(v)}`, cat(cp(0x1100), cp(v)), "code 14"]);
 for (let t = 0x11a8; t <= 0x11c2; t++) WORDS.push([`U+AC00 and the trailing jamo ${U(t)}`, cat(cp(0xac00), cp(t)), "code 14"]);
-WORDS.push(["a joiner between two letters", cat("a", cp(0x200d), "b"), "code 7: joiners are refused in a word"]);
-WORDS.push(["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "code 7: each emoji is a word character, the joiner is not"]);
+// the context rule (docs/design/emoji-ids.md; test/vectors/emoji.json has the full set)
+WORDS.push(["a joiner between two letters", cat("a", cp(0x200d), "b"), "code 15: U+200D stands only between two pictographs or directly after a virama"]);
+WORDS.push(["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "admitted: U+200D between two pictographs"]);
+WORDS.push(["a joiner after an emoji, at the end", cat(cp(0x1f468), cp(0x200d)), "code 15: no pictograph follows it"]);
+WORDS.push(["a joiner after a virama", cat(cp(0x915), cp(0x94d), cp(0x200d), cp(0x937)), "admitted: U+200D directly after a virama (RFC 5892 A.2)"]);
+WORDS.push(["U+200C between two joining letters", cat(cp(0x645), cp(0x6cc), cp(0x200c), cp(0x62e), cp(0x648), cp(0x627), cp(0x647), cp(0x645)), "admitted: a Persian word (RFC 5892 A.1)"]);
+WORDS.push(["U+200C between two Latin letters", cat("a", cp(0x200c), "b"), "code 15: neither a virama before it nor joining letters around it"]);
+WORDS.push(["the flag of Scotland", cat(cp(0x1f3f4), cp(0xe0067), cp(0xe0062), cp(0xe0073), cp(0xe0063), cp(0xe0074), cp(0xe007f)), "admitted: U+1F3F4, three to seven tag letters or digits, U+E007F"]);
+WORDS.push(["a tag letter outside a flag", cat("a", cp(0xe0067)), "code 15: a tag character a flag can hold, with no flag before it"]);
+WORDS.push(["a flag that does not end", cat(cp(0x1f3f4), cp(0xe0067), cp(0xe0062)), "code 15: no U+E007F"]);
+WORDS.push(["a tag character no flag holds", cat("a", cp(0xe0001)), "code 7: U+E0001 LANGUAGE TAG"]);
 WORDS.push(["a variation selector after an emoji", cat(cp(0x2764), cp(0xfe0f)), "code 7: variation selectors are refused in a word"]);
 WORDS.push(["ASCII whitespace", x("0x0a"), "code 3: U+0009-000D and U+0020 are the byte rule's (see also a tab, a space)"]);
 WORDS.push(["U+000D", cat("a", x("0x0d")), "code 3"]);
@@ -442,7 +451,7 @@ export function topicVectors(plan) {
     if (row.code === 0) row.pageId = keys.record(t.word, hex);
     return row;
   });
-  for (const c of [1, 2, 3, 4, 6, 7, 9]) if (!words.some((w) => w.code === c)) throw new Error(`topic vectors: no word with code ${c}`);
+  for (const c of [1, 2, 3, 4, 6, 7, 9, 14, 15]) if (!words.some((w) => w.code === c)) throw new Error(`topic vectors: no word with code ${c}`);
   if (words.some((w) => w.code === 5)) throw new Error("topic vectors: code 5 is unused");
   // a note that names a code agrees with the verdict (the order of refusals, pinned for the SDK)
   for (const w of words) {
@@ -517,7 +526,7 @@ export function topicVectors(plan) {
     generator: "tools/topic-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256; the grammars from the NatSpec of src/profiles/TopicProfile.sol)",
     spec: "docs/DESIGN.md §12.5; docs/TAG-DESIGN.md §1, §8; TopicProfile.wordRefusal / textRefusal; EfsTopics",
     grammar: {
-      word: "1..255 bytes of strict UTF-8; of ASCII only the 39 characters of `wordAscii` (a-z 0-9 - _ .); no scalar of `refused` (so no Unicode whitespace); not ending with '.' (so not '.' or '..'); not '0x' and exactly 40 of 0-9a-f",
+      word: "1..255 bytes of strict UTF-8; of ASCII only the 39 characters of `wordAscii` (a-z 0-9 - _ .); no scalar of `refused` (so no Unicode whitespace), except that U+200C, U+200D and a flag's tag characters are admitted in context (code 15 out of it; docs/design/emoji-ids.md); not ending with '.' (so not '.' or '..'); not '0x' and exactly 40 of 0-9a-f",
       wordAscii: WORD_ASCII,
       wordAsciiRulings: [
         "James, 2026-11-26: \"? # etc shouldn't be allowed as they are literally urlencode protected params. Nothing that breaks URLs. Nothing that breaks OS file paths.\"",
@@ -525,7 +534,7 @@ export function topicVectors(plan) {
       ],
       wordAsciiNote: "the 39 characters never need escaping in a link and leave every delimiter free. The non-ASCII side (`refused`) is unchanged and will be replaced by a generated table in a later release; Windows device names are words",
       wordTrailingDot: "code 4 refuses a word ending in '.' for link trimming (an auto-linker drops a full stop after a pasted link, so /inc. would open /inc): the tag design session's proposal, not a ruling; it also refuses '.' and '..'",
-      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a scalar of `refused.word`", 14: "not its own NFC (Unicode 18.0): marks out of canonical order, or a sequence that has a composed form. test/vectors/nfc.json has the words" },
+      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a scalar of `refused.word` (U+FE0F and U+FE0E among them)", 15: "U+200C, U+200D or a tag character a flag can hold (U+E0030..E0039, U+E0061..E007A, U+E007F), out of context. In context: U+200D between two pictographs (Extended_Pictographic, each with its skin tone modifier if any) or directly after a virama; U+200C directly after a virama or between two joining letters (RFC 5892 A.1); tag characters only as U+1F3F4, three to seven tag digits or small letters, U+E007F. test/vectors/emoji.json has the words", 14: "not its own NFC (Unicode 18.0): marks out of canonical order, or a sequence that has a composed form. test/vectors/nfc.json has the words" },
       wordCodeUnused: { 5: "once 'starts with ~'; a '~' is now code 3 wherever it stands. The number is left unused, never reused" },
       wordRuleCodes: { 8: "refs present (checked before the grammar); so the leading '-' rule is 9" },
       wordLeadingDash: "code 9 refuses a word starting with '-': it keeps -word free to mean 'not' in EFS link syntax (the founder's test that words leave delimiters free); the tag design session's default applied by the integration owner, not the founder's words. A '-' elsewhere is admitted (a-b, a-, a--b)",
@@ -536,12 +545,12 @@ export function topicVectors(plan) {
       textAsciiAdmittedControls: [9],
       textAdmittedSince20261210: "tab; bidi controls; every format (Cf) and default-ignorable code point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, tag characters, the Arabic number signs); U+FFF9..U+FFFD",
       textRuleCodes: { 24: "refs present (checked before the grammar)" },
-      order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first; then the word's NFC (14); the whole-word shapes (4, then 9, then 6) last",
+      order: "the byte codes (2, 3, 7, 15; 21, 22, 23) are the first found scanning from the start; the length code comes first; then the word's NFC (14); the whole-word shapes (4, then 9, then 6) last",
       error: "E_TOPIC_REFUSED(uint8 code) on a direct call; through the kernel E_REJECTED(leaf, typeId)",
-      sdk: "fold (NFKC_Casefold, tools/unicode/out/fold.json) and refuse before building a plan; the chain never normalizes, and refuses every scalar the fold would change",
+      sdk: "fold (NFKC_Casefold, tools/unicode/out/fold.json, with the emoji and joiner steps its `notes` state under wordContext) and refuse before building a plan; the chain never normalizes, and refuses every scalar the fold would change",
     },
     refused: {
-      note: "generated from the Unicode Character Database by tools/unicode-tables.mjs; fixed at the first lasting deployment of topic-word/1 and text/1. Sorted, disjoint, inclusive ranges of scalars from U+0080, packed as six bytes lo (3) | hi (3). `word`: rules 1 to 6 of tools/unicode/README.md: every scalar the fold (NFKC_Casefold) changes, every control, format, invisible, private-use, surrogate and noncharacter code point, and every assigned code point that is not a letter, a mark, a number or an emoji (93 listed code points apart); a code point Unicode does not assign is admitted (ruled 2026-12-10). `text`: the C1 controls and the noncharacters, which is what RFC 9839 'Unicode Assignables' leaves out from U+0080, and the two line breaks U+2028 and U+2029 (a short text is one line); a files-name/3 name refuses the same scalars there",
+      note: "generated from the Unicode Character Database by tools/unicode-tables.mjs; fixed at the first lasting deployment of topic-word/1 and text/1. `packed` is rows of six bytes, lo (3) | hi (3), sorted by lo and disjoint, from U+0080. A row is an inclusive range lo..hi, except in `word`, where bit 23 of lo (0x800000) marks a step row: with the bit masked off it refuses lo, lo+2, lo+4, ... up to hi, and the scalars in between are not in it. `count` is the number of rows (so `bytes` = 6 x count); `ranges`, given for `word`, is the number of plain ranges the rows expand to. `word`: rules 1 to 6 of tools/unicode/README.md: every scalar the fold (NFKC_Casefold) changes, every control, format, invisible, private-use, surrogate and noncharacter code point, and every assigned code point that is not a letter, a mark, a number or an emoji (93 listed code points apart); a code point Unicode does not assign is admitted (ruled 2026-12-10). The two joiners and a flag's tag characters are rows of the table and are judged by their context first (code 15, test/vectors/emoji.json). `text`: the C1 controls and the noncharacters, which is what RFC 9839 'Unicode Assignables' leaves out from U+0080, and the two line breaks U+2028 and U+2029 (a short text is one line); a files-name/3 name refuses the same scalars there",
       unicode: TABLES.unicode,
       source: "tools/unicode/out/tables.json (the chain copy is src/profiles/TopicTables.sol)",
       word: TABLES.word,

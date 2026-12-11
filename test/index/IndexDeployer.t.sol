@@ -242,8 +242,9 @@ contract IndexDeployerTest is Test {
     ///
     /// What is held to the cap is the transaction's execution gas: the 21,000 base, the calldata (16 gas a nonzero
     /// byte, 4 a zero byte: the creation code is the calldata) and the execution gas of the call, which is the
-    /// creation and the constructor. The bound is the single-send rule the SDK sends by and tools/README.md quotes
-    /// for these steps: gas x 21 <= 2^24 x 20, so 15,978,300 (the cap less the 5 per cent an estimate may be short).
+    /// creation and the constructor. The bound is the line tools/README.md quotes for these steps: gas x 21 <=
+    /// 2^24 x 20, so 15,978,300. It is stricter than what the tools and the SDK refuse at today (the bare cap;
+    /// tools/RELEASE.md section 15 queues one rule for both).
     ///
     /// State gas is logged and not held to the cap. On prague and shanghai there is none: the code deposit (200 gas
     /// a byte) is execution gas and is in the bound. On a schedule with EIP-8037 (amsterdam) the new account and the
@@ -268,7 +269,8 @@ contract IndexDeployerTest is Test {
                 "  runtime bytes", made.code.length, "execution gas of the transaction", execution
             );
             console2.log("  state gas (0 where the schedule has none)", frame.gasStateUsed);
-            assertGe(frame.gasStateUsed, 0, "a creation undoes no state");
+            // the field is signed: negative when a frame undoes state made earlier in its transaction
+            assertGe(frame.gasStateUsed, int64(0), "a creation undoes no state");
             assertLe(execution * 21, TX_CAP * 20, names[s]);
         }
     }
