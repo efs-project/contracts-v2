@@ -110,7 +110,8 @@ contract TopicRulesTest is Test {
         assertEq(_code(bytes("caf\xc3\xa9")), 0);
         assertEq(_code(hex"e69db1e4baac"), 0);
         assertEq(_code(hex"f09f9a97"), 0);
-        assertEq(_code(_utf8(0x10fffd)), 0);
+        assertEq(_code(_utf8(0x2a6df)), 0, "the last four-byte CJK character of extension B");
+        assertEq(_code(_utf8(0x10fffd)), 7, "private use is refused, well formed or not");
         assertEq(_code(hex"c080"), 2, "overlong 2-byte");
         assertEq(_code(hex"c1bf"), 2, "overlong 2-byte");
         assertEq(_code(hex"e08080"), 2, "overlong 3-byte");
