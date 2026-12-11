@@ -1,111 +1,267 @@
-# Layer check: what sits in which layer, and where a file idea limits the graph
+# Layer check: what sits where, what a contract can use, and where a file idea limits the rest
 
-**Status (2026-12-10).** A check asked for by the integration owner after James set out EFS in layers (planning
-`Designs/efsv2/owner-rulings.md`, 2026-12-10 evening and night). Three or four layers is not ruled; this page uses
-the four the integration owner recommends. It describes the places release branch. Nothing here is built by this
-page: each row says leave, rename now, or change later in place, and names the row of
-[upgrade-map.md](upgrade-map.md) that makes "later" possible.
+**Status (2026-12-10, second revision).** A check asked for by the integration owner after James set out EFS in
+layers and then said that anything vital must work on chain (planning `Designs/efsv2/owner-rulings.md`, three
+sections dated 2026-12-10). This revision takes the corrected sort (Codex's answer on the layers, the same date) and
+the owner's later asks. It describes the places release branch. Sections 6 and 9 describe code this branch adds
+(`src/lib/EfsRead.sol`, `examples/OnchainFiles.sol`, `test/consumer/`); everything else is a verdict: leave, rename
+now, or change later in place, with the row of [upgrade-map.md](upgrade-map.md) that makes "later" possible.
 
-The four layers. Dependencies point down only.
+Four categories, not steps: an app may use any of the three below it directly.
 
-1. **Data.** Records, Types, bytes, subjects, principals, the ledger.
-2. **Graph.** Places (the root, topics, homes), statements at a position, tags, properties, same, broader, the mark
-   of a child place, lenses.
-3. **File system.** Named entries, files, versions, folders owned by an author, content carriers. Shipped with EFS
-   on every chain, with the same ids, checked by the chain.
+1. **Data.** Typed records, publication, validation, byte storage, commitments, locators.
+2. **Graph.** Places (the root, topics, homes), tags, same, broader, the mark of a child place, and the general
+   mechanism under all of them: an attributed statement at a place, a named pointer whose head moves.
+3. **File System.** The file rules on top: what a file name may be, what an entry may point at, that a file's head
+   selects a valid revision, lookup, bounded file operations. Shipped with EFS on every chain.
 4. **App schemas.** Whatever a third party registers.
+
+A setting is all three: its value is Data, attaching it to a place is Graph, and what it means belongs to whoever
+reads it.
 
 ## 1. Where each thing sits
 
-| Thing | Layer | Note |
+| Thing | Category | Note |
 |---|---|---|
-| Kernel: actions, admission, heads, target kinds (record, subject, address), the lock, limits | 1 | Names no purpose and no Type. The floor's one purpose surcharge is a number in the work model, not code |
-| Type registry, descriptors, rules, `DescribedTypeRule` | 1 | Anyone registers a Type; its rule judges each record |
-| Stores, generations, the build walk, coverage | 1 | |
-| Lists every purpose gets: an author's scope at a subject, history, `role-scope`, `backlink` by (purpose, target), `by-type`, `by-author`, `by-record` | 1 and 2 | From genesis, for any purpose word, an app's included |
-| Purposes `tag`, `property`, `same`, `broader`, the mark (`subfolder`, word reopened) | 2 | |
-| `Place.ROOT`, `topic-word/1`, `topic/1`, `text/1` (namespace `efs/topics/1`) | 2 | |
-| Laws 9 to 15 (tag, same, broader) and 17 to 19 (mark) | 2 | Need only the two topic Types |
-| Lists `place`, `place-below`, `scope-below`, `position-authors`, `role-places` | 2 | Kept for TAG; `place` and `position-authors` also for FOLDER and the mark |
-| `LensReader`, `TopicMineReader`, `TopicEveryoneReader`, `TopicLookupReader`, `KeysView` | 2 | `LensReader` has one file check (a HEAD's revision names its file) |
-| Purposes `folder` (a named entry) and `head` (a file's current version) | 3 | |
-| The ten Types of namespace `efs/files/1` (`files-root`, `-child`, `-directory`, `-name`, `-bytes`, `-span`, `-content`, `-external`, `directory-alias`, `realm-notice`) | 3 | `realm-notice/1` is the Realm's own, not a file's |
-| Laws 1 to 8 and 16 (named entry, HEAD) | 3 | Law 2 reads topics: a dependency downward, as it should be |
-| Lists `head-authors`, `digest` (sha256 of `files-content/1`) | 3 | Each is a family a later generation can stop keeping |
-| `FilesPageReader`, the `web3://` gateway and content server, `EfsFiles` | 3 | Readers and the gateway are replaced by deploying new ones |
-| The seed's sample files | 3 | |
+| Kernel: actions, admission, heads, target kinds, the lock, limits | Data, and the Graph's mechanism | Names no purpose and no Type. A statement at a position with a moving head is the kernel's own; the Graph is what the words mean |
+| Type registry, descriptors, rules (`IAcceptor`) | Data | Anyone registers a Type; its rule judges each record, with its typed references and their headers |
+| Stores, generations, the build walk, coverage | Data | |
+| `files-bytes/1`, `files-span/1`, `files-content/1`, `files-external/1` | Data | Chunks, the span tree, a content descriptor, a location outside the chain. Any app can use them today. Their names say "files" (section 2, row e) |
+| Lists every purpose gets: an author's scope at a subject, history, `role-scope`, `backlink` by (purpose, target) | Graph | From genesis, for any purpose word, an app's included |
+| Lists every Type gets: `by-type`, `by-author`, `by-record`, `reference-position` | Data | From genesis, for a Type registered at any later time |
+| Purposes `tag`, `property`, `same`, `broader`, the mark (`subfolder`, word reopened) | Graph | |
+| `Place.ROOT`, `topic-word/1`, `topic/1`, `text/1` (namespace `efs/topics/1`) | Graph | |
+| Laws 9 to 15 (tag, same, broader) and 17 to 19 (mark) | Graph | Need only the two topic Types |
+| Lists `place`, `place-below`, `scope-below`, `position-authors`, `role-places` | Graph | Kept for TAG; `place` and `position-authors` also for FOLDER and the mark |
+| `LensReader`, `TopicMineReader`, `TopicEveryoneReader`, `TopicLookupReader`, `KeysView` | Graph | `LensReader` has one file check (section 8) |
+| Purposes `folder` (a named entry) and `head` (a file's current revision) | File System | The words are the File System's; the mechanism under them is the Graph's |
+| `files-root/1`, `files-child/1`, `files-directory/1`, `files-name/3`, `directory-alias/1` | File System | |
+| Laws 1 to 8 and 16 (named entry, HEAD) | File System | Law 2 reads topics: a dependency downward, as it should be |
+| Lists `head-authors`, `digest` | File System, Data | `digest` is keyed by the sha256 of a content descriptor |
+| `FilesPageReader`, the `web3://` gateway and content server, `EfsFiles`, `EfsRead` | File System | |
+| `realm-notice/1` | The Realm's own | In the Files namespace by history (section 8) |
 
-## 2. Where a file idea limits layer 1 or 2 today
+## 2. Where a file idea limits Data or Graph today
 
 | # | What | Verdict | Why, and how it changes |
 |---|---|---|---|
-| a | **One validator unit, named for Files, holds the graph's laws too** (`efs/unit/files-final/2`, error `E_FILES_FINAL`) | **Rename now, split later if wanted** | The unit's name and the number of units are in no data id: they are in the index manifest only, so both change in place (map: "the laws"). Two units work today: the index calls every unit's final hook with the whole publication. A second unit costs every publication one more call carrying every effect (estimate 5,000 to 15,000 gas; not measured) whether or not it has anything to judge, for good. Recommended: one unit named for what it holds (`efs/unit/laws/1`), its code in two parts, graph and file system, so a split is a move of code. Renaming the error to match is an SDK change, not a chain change; do it with this release or never |
-| b | **A named entry may point only at a created subject or a folder record** (codes 4 to 6) | **Leave; widen later in place** | An app's versioned thing is a subject, so `/games/chess/game-1` works today. Its plain record cannot be named. Widening code 5 to "any record" is a law relaxed: in place, and the safe direction (refused now, allowed later leaves nothing behind). Not wanted yet: a file listing would meet rows it cannot open, and the gateway answers 501 for them. Widen when the first app needs it, with the reader rule for such a row written first |
-| c | **HEAD admits only file revisions** (code 8) | **Leave** | HEAD is the file system's word. Another app's "current version of my thing" is its own purpose word: admitted, unjudged, resolved by `LensReader.select` like any position. It gets no `head-authors` list |
-| d | **Which purposes have all-authors lists by place: TAG, FOLDER and the mark only** | **Leave, with the rule in section 3** | Decided before the release is regenerated, because a genesis store cannot be widened |
-| e | **Type names that say "files" for things any app would use**: `files-name/3` (every name), `files-bytes/1`, `files-span/1`, `files-content/1`, `files-external/1` | **Leave** | A Type's name is inside its id. Renaming moves the id of every name, chunk and descriptor, and with them every file of a library copied between Realms. With four layers the names are right: these are the file system's Types, and an app that wants bytes or a name depends on layer 3 on purpose. With three layers the same Types sit in layer 1 under a file name; that is a label, and still not worth new ids |
-| f | **The mark's purpose word is a file word** (`subfolder`) | **Rename now** (reopened by the integration owner) | A purpose word can never change once a Realm is kept. It is one constant in the source |
-| g | **The index names the file system's purposes** (`FOLDER`, `HEAD`) beside the graph's when it picks lists | **Leave** | A generation is replaceable (map: "the laws", and "a new list"). The stores do not know purposes |
+| a | **One validator unit, named for Files, holds the Graph's laws too** (`efs/unit/files-final/2`, error `E_FILES_FINAL`) | **Rename now, split later if wanted** | The unit's name and the number of units are in no data id: they are in the index manifest only, so both change in place (map: "the laws"). Two units work today: the index calls every unit's final hook with the whole publication. A second unit costs every publication one more call carrying every effect (estimate 5,000 to 15,000 gas; not measured) whether or not it has anything to judge, for good. Recommended: one unit named for what it holds (`efs/unit/laws/1`), its code in two parts, graph and file system, so a split is a move of code. Renaming the error to match is an SDK change, not a chain change; do it with this release or never |
+| b | **A named entry may point only at a created subject or a folder record** (codes 4 to 6) | **Leave, for good** | The idea of widening it is withdrawn: a file entry stays a file entry. Another app's thing gets a name through the Graph's mechanism: a statement under its own purpose word, whose role is the name. It is found by its tag or its typed reference (section 3) |
+| c | **HEAD admits only file revisions** (code 8) | **Leave** | HEAD is the File System's word. Another app's "current version of my thing" is its own purpose word: admitted, unjudged, resolved by `LensReader.resolve` like any position. It gets no `head-authors` list |
+| d | **Which purposes have all-authors lists by place: TAG, FOLDER and the mark only** | **Leave** | Section 3 |
+| e | **Four Data Types carry a file word in their names** | **Rename now or never; see below** | A Type's name is inside its id |
+| f | **The mark's purpose word is a file word** (`subfolder`) | **Rename now** (reopened by the integration owner) | A purpose word can never change once a Realm is kept. It is one constant in the source. My word: `efs/purpose/child/1` (the statement says "this is a child of this place, shown here"; it does not say folder) |
+| g | **The index names the File System's purposes** (`FOLDER`, `HEAD`) beside the Graph's when it picks lists | **Leave** | Section 8 |
 | h | **The work model's surcharge purpose is HEAD** | **Leave** | A manifest number, set per generation |
-| i | **`LensReader` checks that a HEAD's revision names its file** | **Leave** | One branch on `Purpose.HEAD` in a layer-2 reader. A reader is replaced by deploying a new one |
-| j | **The gateway serves files only** and answers 501 for topic paths and for any other record | **Leave; its own piece of work** | Layer 3, outside the execution set. Serving shared paths, with named entries as files and marks as folders, is already listed as work the root makes possible |
-| k | **The root took no tag** (law 9) while every other place does | **Open with the integration owner** | See the report of the same date: no hazard found in the chain; the roll-up lists do not reach the root, so "at the root and below" must be refused by the readers or it would read as the whole Realm and return almost nothing |
+| i | **`LensReader.resolveRecord` checks that a HEAD's revision names its file** | **Leave; drop at the next reader** | Section 8 |
+| j | **The gateway serves files only** and answers 501 for topic paths and for any other record | **Leave; its own piece of work** | File System, outside the execution set. Serving shared paths is already listed as work the root makes possible |
+| k | **The root took no tag** (law 9) while every other place does | **Open with the integration owner** | No hazard found in the chain; the roll-up lists do not reach the root, so "at the root and below" must be refused by the readers or it would read as the whole Realm and return almost nothing |
 
-## 3. All-authors lists for any purpose (item d)
+**Row e, the cost of renaming `files-bytes/1`, `files-span/1`, `files-content/1` and `files-external/1`.** Nothing is
+ruled and nothing is renamed.
 
-What an app's own purpose word gets today, with no chain change:
+- **Ids that move: six Types, not four.** `files-root/1` and `files-child/1` each pin the ids of the content and
+  external Types in their rule's constructor, and the rule's initcode hash is in the Type's descriptor
+  (`FilesRootRule`, `FilesChildRule`). So the ids of the four, of root and of child move, and with them the id of
+  every chunk, descriptor and file revision. File subjects, names, folders, topics, tags and marks keep their ids.
+- **In this repo:** about 3 to 4 of my hours inside the regeneration that happens anyway (ten source files, the
+  vectors, the tools, the gas tables regenerated; no gas figure moves beyond the calldata of shorter names).
+- **In the SDK and the client:** the names are string keys in about 45 SDK source files and 150 client files (most
+  of the client's are recorded chain transcripts, which hold record ids and are recorded again whenever ids move).
+  Mechanical, wide, and theirs to size.
+- **An existing Realm cannot follow.** Its root rule accepts only the old content Types, for good. The Realm on
+  Humanode Testnet 5 would keep the old names for its life, or be deployed again (a full run there is about
+  101,604 eHMND of gas before the seed).
+- **Recommendation.** With Data a category of its own, a game's chunks typed `files-bytes/1` are a wrong label
+  for good, and no later release can fix it. It changes nothing a user or a contract can do. If the Testnet 5
+  Realm is not the one to be kept, rename in this release, with the mark's word, to `bytes/1`, `span/1`,
+  `content/1`, `external/1`. If it is to be kept, leave the names and write down that the prefix is history. The
+  HEAD word stays: it does not say file, and an app's own "current version" is its own word.
 
-- **Through a lens: everything.** `LensReader.list` and `select` take any purpose word.
-- **From everyone, by target: yes.** `backlink` lists every author's BIND under (purpose, target), for any
-  purpose, from genesis. It holds yes statements only and an author can move their own entry to the front by
-  stating again.
-- **From everyone, by place (the subject): no.** `TopicEveryoneReader` answers INVALID for it. A list added later
-  is built from history in a fresh store (map: "a new list"): one list added to a Realm of a million files was
-  measured at about 479,000 gas a file, several times what keeping it from the start costs.
+## 3. Three ways an app's data is found at a place by a reader who names no author
 
-**What a general list would cost.** Filing every purpose in `place` and `position-authors` is two conditions in
-the index. Each first statement at a position then pays for two more list entries: measured for the mark at about
-52,000 gas on prague, 16% on top of a statement that costs about 330,000; on the Glamsterdam schedule the same two
-entries are about 250,000 on top of about 1,300,000 (scaled from the model's FOLDER and PROPERTY rows, 1,634,521
-against 1,304,568; not measured for a general list). Every setting, label, same and broader statement would pay
-it for good, to keep a list that for most of them nobody reads. The lists that exist would not change: their keys
-hold the purpose, so TAG and FOLDER lists stay as they are. Widening later, on a Realm that is kept, is not a
-switch: the two lists get a new recipe, and the new generation must build a fresh posting store from the whole
-history ([INDEX-BUILD.md](../INDEX-BUILD.md) section 3.5). So this is decided once, before the release.
+Through a lens everything is found: `LensReader.list` and `resolve` take any purpose word. The question is
+discovery from everyone. Measured by `test/consumer/FoundByAnyone.t.sol` (twenty authors each put one thing at
+`/games`; the write is the twentieth author's, the read one page of the twenty, both from cold accounts; prague,
+with shanghai in brackets).
 
-**Recommended: do not widen.** The rule for an app is: *tag your thing at the place where everyone should find
-it, and use your own words for structure.* A tag has every list (the place, the roll-up above it, the thing's
-places, the position's authors). An app pays for a list only for the things it wants found, one tag each (about
-415,000 gas for a first tag on prague). Where an app wants everyone's statements about one target, it shapes its
-statement so that target is the target and reads `backlink`. Cost to an app author, in one line: one more
-statement per thing that everyone should find at a place.
+| | a. Typed reference | b. Tag at the place | c. A general all-authors list |
+|---|---|---|---|
+| Exists | Yes, from genesis, for any Type registered at any time (`reference-position`) | Yes (`place`, with roll-ups, counts and "not this") | No |
+| What is listed | Every record of a known Type whose reference slot is the place | Every thing anyone tagged there, of any Type | Every statement anyone made at the place under any purpose word |
+| A write | GAS_REFW (S_REFW): the record's own publication, nothing added for the list | GAS_TAGW (S_TAGW): one more statement per thing | GAS_LISTED (S_LISTED) for a first statement filed in the two lists against GAS_UNLISTED (S_UNLISTED) for one filed in neither; about 20,000 of the difference is the mark's laws, the rest the lists, on every first statement under every purpose, for good |
+| A page of 20 | GAS_REFR (S_REFR) | GAS_TAGR (S_TAGR) | As b |
+| Limits | The Type must be known. A reference is to a record: a place qualifies, a file (a subject), a home and the root do not. A record is shared by every author who publishes the same bytes, so "who stands behind it" is another read (`backlink`, or the author's own statement). The list holds admission numbers; the reader turns each into a record. No "not this": a record is withdrawn or it is there. No packaged reader for a Type other than topics | A tag needs a place that is a topic or a home. The thing's Type is a read per row | Adding it later is section 3.1 |
 
-## 4. A second app's own laws
+A fourth way exists and costs nothing more: **`backlink`** lists every author's BIND under (purpose, target), for
+any purpose word, from genesis. An app that makes the thing the target of its statement has everyone's statements
+about that thing. It holds yes statements only.
 
-- **Record laws: yes, today, by anyone.** An app registers its Types; each Type's rule judges every record of it at
-  admission.
-- **Statement laws: no.** A law over statements (what may be bound where) lives in a unit that the index
-  generation pins. Only the Realm's controller can activate a generation, so an app cannot bring one. The plain
-  answer for an app: its statements under its own purpose words are admitted unjudged, and its readers check.
-- A second unit can sit beside the Files unit without touching it, by a new generation (map: "the laws"). That is
-  a decision of the Realm's owner about what the Realm enforces, never something an app does for itself.
+### 3.1 Adding a general list later
 
-## 5. What layer 3 has that a layer-4 app cannot get
+A list added later is built by walking the whole history, and the walk is nearly all of the cost: about 42,600 gas
+a leaf of history on prague, whatever the list (479.32B over 11.26M leaves in the measured Realm of a million files,
+[INDEX-BUILD.md](../INDEX-BUILD.md) section 6.2, of which the list's own entries are 34.5B). So for a Realm with H
+leaves of history and S first statements under purposes that have no list today:
+
+- kept from genesis: about 52,000 × S;
+- added later: about 42,600 × H, plus 52,000 × S.
+
+At the size of that Realm (H = 11.26M) with one app's 100,000 statements, that is 5.2B kept against about 485B
+later. The ratio is not a constant: it is the Realm's whole history against one app's statements. Widening the two
+lists that exist is worse than adding new ones: their recipe changes, so the posting store cannot be carried and
+every list in it is built again ([INDEX-BUILD.md](../INDEX-BUILD.md) section 3.5).
+
+### 3.2 Recommendation: which must exist from the first kept Realm
+
+**a, b and `backlink`, which exist. Not c.** A general list makes every setting, label, same and broader statement
+pay for two list entries nobody reads, and the app that wants to be found already has two ways that cost it one
+record or one tag. The rule for an app: *publish a record of your own Type whose reference is the place, or tag
+your thing there; make the thing the target where you want everyone's statements about it.* The one thing none of
+the three gives is "every statement anyone made about a file or a home, under my word, with its not-this": a file
+is no record, so it takes no typed reference. An app that needs it tags the file, or points its statement at it.
+
+## 4. An app's own laws
+
+- **Record laws: yes, today, by anyone.** An app registers its Types; each Type's rule (`IAcceptor`) runs at
+  admission with the record's body, its typed references and the headers of the referenced records.
+- **Statement laws for an app's own purpose word: no.** A law over statements (who may bind what to what) lives in
+  a unit that the index generation pins, and only the Realm's controller activates a generation.
+- **What that leaves an app.** Its statements under its own word are admitted unjudged. A statement is only ever
+  its author's, at its author's own head, so a reader that asks named authors never meets a stranger's junk. Junk
+  matters where everyone's statements are listed together, and an app's word has no such list (section 3). So the
+  reader's check is one header read: the head's target is a record of the app's Type, and the Type's rule has
+  already judged the record. The laws of tags, entries and marks exist because those words have all-authors lists
+  to keep clean.
+- **If it is wanted later**, in place, by the Realm's owner: a second unit, or one general law that reads a
+  declared table ("a statement under word W must point at a record of Type T whose reference n is the subject").
+  Either is a new generation (map: "the laws"). Not recommended for the first kept Realm: no app has asked, and a
+  law can be added over a word that was unjudged (it judges from its activation on).
+
+## 5. What the File System has that an app cannot get
 
 | Power | An app today | Verdict |
 |---|---|---|
 | Statement laws in the validator | No (section 4) | Deliberate. A law binds every author of the Realm |
-| All-authors lists by place | Only for its tags | Deliberate (section 3) |
+| All-authors lists by place | For its tags and its typed references | Deliberate (section 3) |
 | `head-authors`: everyone's versions of one thing | No. Its own version word has `backlink` by target only | Fine until an app needs "all versions by anyone"; then a new family in a fresh store |
 | The gateway | No: 501 for its records | An app should be able to get this. A gateway is a contract anyone deploys; nothing stops an app's own |
 | The HEAD word | No, by law 8 | Deliberate |
-| Present on every EFS chain with the same ids | Its Types have the same ids wherever the same rule code is registered; nobody registers them for it | Deliberate: that guarantee is what layer 3 is |
+| Present on every EFS chain with the same ids | Its Types have the same ids wherever the same rule code is registered; nobody registers them for it | Deliberate: that guarantee is what the File System is |
 
-## 6. Sizes, in my hours
+## 6. What a contract can use today
+
+"Contract" means a third party's contract calling EFS inside a transaction, with no off-chain help. Tests are in
+`test/consumer/OnchainFiles.t.sol` unless named; gas is the whole call from another contract, every account cold,
+prague (shanghai in brackets). `EfsRead` is the new read library (section 9).
+
+| Core feature | A contract today | Gas | Vital or presentation |
+|---|---|---|---|
+| Save a file at a named shared place | Yes: `EfsFiles.createFile` + `EfsNative` (`test_a_contract_saves_a_file_and_another_contract_uses_its_value`) | GAS_SAVE (S_SAVE) | Vital |
+| Save a new revision | Yes, same test. The writer reads its own two heads first (`EfsRead.own`) | GAS_REV (S_REV) | Vital |
+| Save in its own folder | Yes, same test: its home needs no registration | GAS_HOME (S_HOME) | Vital |
+| Resolve a name under a fixed list of authors and read the bytes | Yes: `EfsRead.read`, bytes or a named revert, same test | GAS_READ (S_READ) for 1 author and 32 bytes | Vital |
+| Only the listed author is read | Yes (`test_an_author_outside_the_list_writing_the_same_name_changes_nothing`) | | Vital |
+| Check a name exists | Yes: `EfsRead.exists` (`test_a_contract_makes_lists_renames_moves_and_removes`) | GAS_EXISTS (S_EXISTS) | Vital |
+| List a folder page | Yes: `EfsRead.list`, same test | GAS_LIST (S_LIST) for 2 files | Vital |
+| Make a folder | Yes: `EfsFiles.createFolder`, same test | GAS_MKDIR (S_MKDIR) | Vital |
+| Rename, move | Yes: `EfsFiles.move`, same test | GAS_RENAME (S_RENAME), GAS_MOVE (S_MOVE) | Vital |
+| Remove | Yes: `EfsFiles.remove`, same test | GAS_REMOVE (S_REMOVE) | Vital |
+| Make a shared place and show it | Yes: `EfsTopics.registerChild` + `mark` (`test_a_contract_makes_a_shared_place_and_lists_the_places_shown`) | GAS_MKPLACE (S_MKPLACE) | Vital |
+| List the sub-folders of a shared place | Yes after this release: `EfsRead.children` lists the marks of named authors, and the chain admits only a mark of the place's own child. A Realm upgraded from an earlier release may hold older marks; a reader that must be sure checks each child's parent word (two reads a row) | GAS_PLACES (S_PLACES) for 1 mark | Vital |
+| Tag a thing; "is X tagged T by any of these authors" | Yes: `EfsTopics.tag`, `EfsRead.taggedByAny` and `tagged` (`test_is_a_thing_tagged_by_any_of_these_authors`) | write GAS_TAG (S_TAG); read GAS_TAG1 (S_TAG1) for 1 author, GAS_TAG2 (S_TAG2) for 2 | Vital |
+| Read one setting at one place | Yes: `LensReader.resolve` at (PROPERTY, place, key); no library call yet (`test/readers/LensReader.t.sol`) | Not measured for a contract | Vital |
+| Settings nearest-first (walk up the path until one is set) | TypeScript only. A contract can do it: one `resolve` per level, the parent read from the topic record's first word. It must bound the levels itself: a path has no depth limit | | Useful, not vital: a contract should name the place it trusts. A bounded helper is 2 to 3 hours |
+| "Same as" merging of tag lists | TypeScript only. The statements are readable on chain (a list under SAME at the topic); the merge is unbounded hops with cycles | | Presentation: search quality. A contract names its topics |
+| The everyone view (what anyone put at a place) | The list is on chain and a contract can call it (`TopicEveryoneReader.everyone`, `test/readers/TopicEveryone.t.sol`, `FolderMarks.t.sol`). Choosing among everyone's entries (newest file wins) is TypeScript only | GAS_TAGR (S_TAGR) a page of 20 | Presentation: discovery. A contract must not take a value from authors it did not name |
+| Read a large file (chunks) | Not from the library: `EfsRead.read` reverts `E_EFS_NOT_INLINE`. The gateway's content server reads a chunk by offset on chain | | Vital for the guarantee; 2 to 3 hours for `EfsRead` |
+| Read a file kept outside the chain | Never the bytes. Its hash, length and location are on chain | | By nature |
+
+So of the four the owner listed as TypeScript only, two are (nearest-first, same-as merging), and two are not after
+this release (sub-folder listing, the everyone list).
+
+**Where a contract works around a reader shaped for off-chain callers** (each is wrapped by `EfsRead`, and each is
+a finding):
+
+1. **Statuses instead of answers.** Every reader returns a status the caller must interpret, and three of them
+   (UNKNOWN, UNSUPPORTED, LIMIT_EXCEEDED) are "I cannot tell". A contract that reads `status != PRESENT` as "no"
+   takes a refusal for an absence. `EfsRead` returns the answer or reverts with a named error.
+2. **The basis.** Every read takes an expected basis; a contract passes all zeros. It costs calldata only.
+3. **Listing fields nobody on chain uses.** A directory page returns fourteen fields (pins, counts, frontiers); a
+   contract needs the rows, whether there is more, and whether the index vouches.
+4. **`gasReserve`.** A page stops early when gas runs low and says so; a contract bounds rows and passes 0.
+5. **A write must expect the head's revision.** `EfsFiles.createFile` and `createFolder` write 0, so saving a name
+   the author removed before is refused (`E_CAS`) unless the caller patches the last action. Every writer needs
+   "my own statement here" first; there was no call for it (`EfsRead.own` is one hot read).
+6. **`reference-position` returns admission numbers**, so a list of records by reference is a second read per
+   row. Only the topic reader wraps it.
+7. **A contract cannot write from its constructor** (the ledger refuses a caller with no code,
+   `E_NATIVE_AMBIGUOUS`): its first file is written by a later call.
+8. **Type ids and reader addresses are the caller's to carry.** Nothing on chain hands a contract "the Files
+   Types and readers of this Realm" in one read (section 7b).
+
+## 7. The guarantee: "every full EFS deployment includes the File System at a stated version"
+
+What it takes, in my hours:
+
+| Piece | What | Hours |
+|---|---|---|
+| a. The written minimum | Which operations (section 6's vital rows), what each costs at most, and what "bounded" means: a contract states the most bytes, rows or levels it will pay for, and a read past the bound reverts with its own error; a file kept in chunks is read a chunk at a time; a file kept outside the chain is named by hash and never read | 2 to 3 |
+| b. One on-chain read | A stateless contract, the same on every chain, with `fileSystem(ledger) → version` (0 for none). It reads the live index's manifest and checks the unit's identity, the lists a folder read needs, and that the file Types are registered under the release's rule code. It also returns the Type ids. Readers are outside the execution set and replaceable, so it does not vouch for a reader: a contract pins the readers it was built with, or takes them from the Realm's directory and checks their code | 4 to 6 |
+| c. The Solidity library | `EfsRead`, beside `EfsFiles`, `EfsTopics` and `EfsNative`. Built here: a name, a file's bytes, a folder page, the places shown, a tag, an author's own statement. Left: chunked content, one setting and nearest-first, the everyone list, "does this Realm provide version N" over b | built; 4 to 6 for the rest |
+
+## 8. Every place outside the File System that names a file word
+
+"Data and Graph never need to know what a file is." Checked across `src/`:
+
+| Place | What it names | Fine, or a leak |
+|---|---|---|
+| Kernel (`src/core/`) | Nothing: no purpose, no Type, no Files constant | Fine |
+| `RealmIndex` (`_authorsList`, `_firstStatementLists`) | FOLDER and HEAD beside TAG and the mark, in the code that picks a statement's lists | **Fine as a part that serves both.** The index is one generation that keeps the Graph's lists and the File System's. The table of which word gets which list is code, so another word gets a list only by a new generation. A generation is replaceable |
+| `IndexReads`, `Keys` | The family `head-authors` | Fine: a File System list |
+| `IndexProfiles.requireTopicUnit` | The unit's topic Type getters | Fine: Graph |
+| `LensReader.resolveRecord` | `Purpose.HEAD`: a record read through HEAD must name the subject in its first or second word | **A small leak.** A Graph reader knows a file word. The file reader makes the full check, and `EfsRead` reads files through it. Drop the branch when `LensReader` is next replaced (1 hour; readers are deployed again, nothing in a Realm moves) |
+| `TopicEveryoneReader` | Accepts TAG, FOLDER and the mark, the words that have the lists | **A small leak**, of the index's table into a reader. Leave: it must match the generation it reads |
+| The validator unit | One unit, named for Files, with the Graph's laws inside | **A leak in name and packaging** (section 2, row a) |
+| `RealmController` | `Purpose.HEAD` for the position of the Realm's notice canary; `realm-notice/1` is in the Files namespace | **A small leak**: the Realm's own notice is written with a file word. Harmless, and its id would move if renamed. Leave unless names are reopened wholesale |
+| `Actions.sol`, library `Purpose` | Every word in one list | Fine: source arrangement, no id |
+| Gateway and content server | Wholly Files | Fine: File System parts |
+| `EfsTopics` | Comments cite the unit's law numbers | Fine |
+
+## 9. The on-chain SDK, and contracts as authors
+
+**The library lives in `src/lib/`, versioned with the release** (the integration owner's ruling). `EfsRead` is
+internal functions only, no storage, importing only `src/interfaces/` and `Keys`, like its three siblings. Its
+errors are file-level, so they join `release/errors.json` when the release is regenerated.
+
+**A contract author is a different principal in every Realm.** Trouble the docs did not already warn of (the
+library's header now does):
+
+1. **A list of authors is built on the Realm being read.** The same contract address is a different author on
+   another Realm, on another chain, and after a Realm is reset. A list copied across reads nothing and says only
+   "no entry". Key accounts are the same author everywhere, so a mixed list half works.
+2. **It is built after the contract has code.** Computed for an address with no code yet (a planned CREATE2
+   address, or inside the constructor), `principalOf` gives the key principal of that address, which nobody can
+   write as. Again: "no entry", no error.
+3. **A reset strands every reader contract that holds a list in immutables.** Each must be deployed again or be
+   built so its list can be set by its owner.
+4. **A contract's home is not its principal.** For a key account the two are the same word; for a contract the
+   home is its padded address (the same everywhere) and the author is Realm-qualified. Reading "the contract's
+   home" needs both.
+5. **A link that names a contract author is good on one Realm only**; one that names a key author is good on all.
+
+None of these breaks a law. All five are the same shape: a wrong list reads as an empty folder. A helper that
+refuses a principal with no publication on this Realm would turn the first three into an error; it costs one read
+per author and is not built.
+
+## 10. Sizes, in my hours
 
 | Piece | Hours |
 |---|---|
 | One unit renamed for what it holds, error renamed, tests and tools | 1 to 2 |
 | Two units instead (split the contract, the plan, the floor and final reserve remeasured) | 4 to 6 |
-| Widen code 5 to any record, with the reader rule | 2 to 3 |
-| The Solidity half of the experiment: a consumer that reads a config file at a shared path under a fixed list of authors, then the review-record case, with the gas of each read | 3 to 4 |
+| Rename the four content Types (this repo only) | 3 to 4 |
+| The rest of `EfsRead` (chunks, settings, the everyone list) | 4 to 6 |
+| The version read (section 7b) | 4 to 6 |
+| The written minimum (section 7a) | 2 to 3 |
+| The review cases of the experiment (an app's own Type and word, two questions, gas of each) | 3 to 4 |

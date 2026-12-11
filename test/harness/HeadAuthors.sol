@@ -121,7 +121,7 @@ contract HeadAuthorsReads is IndexReads {
             if (f.fromAdmission == IndexProfiles.NOT_MAINTAINED) continue;
             uint256 at = f.store == s[0] ? 0 : f.store == s[1] ? 1 : 2;
             if (!carried[at]) continue;
-            if (!_declaresFromOne(theirs, f.familyId, f.store)) return false;
+            if (!_declaresFromOne(theirs, f.familyId, f.store, f.recipe)) return false;
         }
         return _unitsCarried(theirUnits, !(carried[0] && carried[1] && carried[2]));
     }
