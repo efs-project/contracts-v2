@@ -57,7 +57,7 @@ const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "p
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -315,6 +315,10 @@ emit("test/vectors/locators.json", toJSON(locatorVectors(plan)));
 emit("test/vectors/numbers.json", toJSON(numberVectors()));
 // ---- test/vectors/topics.json: the Topics grammars, refused code points, path ids, property keys and builders -----
 emit("test/vectors/topics.json", toJSON(topicVectors(plan)));
+// ---- test/vectors/nfc.json: words that are and are not their own NFC (the word rule's code 14) -------------------
+// The generator's file (tools/unicode-tables.mjs, from Unicode's NormalizationTest.txt), copied byte for byte so the
+// vector directory holds everything a client checks itself against.
+emit("test/vectors/nfc.json", src("tools/unicode/out/nfc-vectors.json"));
 // ---- test/vectors/names.json: the files-name/3 grammar's verdicts, roles and record ids -----------------------------
 emit("test/vectors/names.json", toJSON(nameVectors(plan)));
 
@@ -367,15 +371,22 @@ const vocabulary = src(RESULTS).match(/STATUS_VOCABULARY_ID = keccak256\("([^"]+
 assert.ok(vocabulary, `${RESULTS}: STATUS_VOCABULARY_ID not found`);
 const efsFiles = libraryConstants(FILES_LIB, "EfsFiles"), filesProfile = libraryConstants(FILES_PROFILE, "FilesProfile");
 const topicProfile = libraryConstants(TOPIC_PROFILE, "TopicProfile");
-/** The two refused code point tables of the Topics rules: generated (tools/unicode-tables.mjs), and the chain's copy
- *  must be the generator's output byte for byte. The packed bytes are in test/vectors/topics.json. */
-function refusedTables() {
-  const generated = "tools/unicode/out/TopicTables.sol", chain = "src/profiles/TopicTables.sol";
-  assert.equal(src(chain), src(generated), `${chain} is not ${generated}: regenerate with node tools/unicode-tables.mjs and copy it`);
+/** The generated tables of the Topics rules (tools/unicode-tables.mjs): the two refused code point tables and the
+ *  three tables of the word rule's NFC check. The chain's copies must be the generator's output byte for byte. The
+ *  packed bytes of the refused tables are in test/vectors/topics.json. */
+function generatedTables() {
+  for (const name of ["TopicTables.sol", "NfcTables.sol"]) {
+    const generated = `tools/unicode/out/${name}`, chain = `src/profiles/${name}`;
+    assert.equal(src(chain), src(generated), `${chain} is not ${generated}: regenerate with node tools/unicode-tables.mjs and copy it`);
+  }
   const t = JSON.parse(src("tools/unicode/out/tables.json"));
   const brief = ({ count, bytes, probes, keccak256 }) => ({ count, bytes, probes, keccak256 });
-  return { unicode: t.unicode, format: t.format, word: brief(t.word), text: brief(t.text), source: chain, generator: "tools/unicode-tables.mjs" };
+  return {
+    refused: { unicode: t.unicode, format: t.format, word: { ...brief(t.word), ranges: t.word.ranges }, text: brief(t.text), source: "src/profiles/TopicTables.sol", generator: "tools/unicode-tables.mjs" },
+    nfc: { unicode: t.unicode, props: brief(t.nfc.props), pairs: brief(t.nfc.pairs), byComposite: brief(t.nfc.byComposite), source: "src/profiles/NfcTables.sol", generator: "tools/unicode-tables.mjs", twin: "tools/unicode/nfc-chain.mjs", vectors: "test/vectors/nfc.json" },
+  };
 }
+const topicTables = generatedTables();
 const constants = {
   note: "parsed from the sources in `from` at release time; the ids are keccak256 of the UTF-8 preimage. Value 0 of each enum is reserved and never returned.",
   from: [ACTIONS, RESULTS, FILES_LIB, FILES_PROFILE, TOPIC_PROFILE],
@@ -395,7 +406,7 @@ const constants = {
     // test/profiles/FilesLocatorVectors.t.sol holds to the rule's behaviour (that many bytes admitted, one more refused)
     locator: { maxLength: LOCATOR_MAX, spec: "docs/LARGE-FILES.md \"Carriers\"", vectors: "test/vectors/locators.json", convention: "efs/locators/1" },
   },
-  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refused: refusedTables(), spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
+  topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refused: topicTables.refused, nfc: topicTables.nfc, spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
 for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 6]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
 assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
@@ -405,6 +416,9 @@ assert.equal(constants.files.chunking.chunkPayload, 8160);
 assert.equal(constants.files.locator.maxLength, 2048);
 assert.equal(constants.topics.refused.word.bytes, 6 * constants.topics.refused.word.count);
 assert.equal(constants.topics.refused.text.bytes, 6 * constants.topics.refused.text.count);
+assert.equal(constants.topics.nfc.props.bytes, 9 * constants.topics.nfc.props.count);
+assert.equal(constants.topics.nfc.pairs.bytes, 9 * constants.topics.nfc.pairs.count);
+assert.equal(constants.topics.nfc.byComposite.count, constants.topics.nfc.pairs.count);
 assert.equal(constants.topics.wordMax, 255);
 assert.equal(constants.purposes.FOLDER.id, plan.index.units[0].purposeFilter ?? constants.purposes.FOLDER.id, "Purpose.FOLDER != the validator unit's purpose filter");
 

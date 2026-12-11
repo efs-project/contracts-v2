@@ -79,16 +79,25 @@ What this gives, with no new kernel code:
 
 **Word rules, checked once per word, on the word page:** 1 to 255 bytes of well-formed UTF-8; of ASCII only the 39
 characters `a`–`z`, `0`–`9`, `-`, `_` and `.`, so no capitals, no space, no control byte, no `/`, `\` or `~` and no
-other punctuation; never ending with `.` (so not `.` or `..`); no Unicode white space at all (every fold rule turns
-white space into `_`, so `tesla` followed by a no-break space could only be a look-alike); none of the refused code
-points (C1 controls, format and bidirectional controls, invisible separators, joiners and variation selectors,
-noncharacters); not `0x` followed by 40 hex digits. The ends-with-`.` and address rules apply to every word, not
-only the first in a path, because every word has a root-level page. An address belongs in a tag as its target: tag
-the USDC contract's address under `/tokens/usdc`, never `/tokens/0xa0b8…`; `0xsplits` is a word. The check costs
-about 121 gas per byte of ASCII and 478 per byte of multi-byte text. Everything else about folding (Unicode case,
-look-alike letters, normalisation) stays in the SDK; the chain cannot check it. The refused table is one constant
-(`TopicProfile.REFUSED`, from Unicode 15.1) shared with the SDK's vectors; it is hand-written until one generator
-produces it from a pinned Unicode version (Q53), so the three Topics Type ids are provisional until then.
+other punctuation; never ending with `.` (so not `.` or `..`); not `0x` followed by 40 hex digits. The
+ends-with-`.` and address rules apply to every word, not only the first in a path, because every word has a
+root-level page. An address belongs in a tag as its target: tag the USDC contract's address under `/tokens/usdc`,
+never `/tokens/0xa0b8…`; `0xsplits` is a word.
+
+Beyond ASCII the chain holds every word to one spelling (docs/DESIGN.md §12.5 has the rule in full). It refuses
+every code point Unicode's matching fold would change or remove (a capital of any script, not only `A` to `Z`;
+ligatures, full-width forms, joiners, variation selectors), all white space (`tesla` followed by a no-break space
+could only be a look-alike), punctuation and symbols other than emoji, controls and private-use code points; and it
+refuses a word that is not in Unicode's composed normal form, NFC, so `café` has one spelling and not two. `café`,
+`москва`, `日本語` and a single emoji are words; `Москва` is refused as `Tesla` is. The chain refuses and never
+rewrites: a writer folds first, and the SDK does. The tables come from Unicode 18.0.0 through one generator
+(`tools/unicode-tables.mjs`) and are part of the three Topics Types' identity.
+
+Gas for the grammar alone (prague, optimizer as released; a word is checked once, when it is registered): about 140
+per byte of ASCII, and nothing more for a word of ASCII alone. The first scalar outside ASCII loads the tables: about
+14,000 for a short word (`café` 15,555, `日本語` 15,096, `москва` 19,054), and about 1,700 per scalar after that in
+one script (85 Chinese characters, 255 bytes: 144,188). The dearest word that is admitted is a letter followed by
+126 combining marks: about 1,060,000.
 
 **The ASCII of a word: ruled on 2026-11-26.** James: "? # etc shouldn't be allowed as they are literally urlencode
 protected params. Nothing that breaks URLs. Nothing that breaks OS file paths." Later the same day he withdrew the

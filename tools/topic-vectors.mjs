@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { encodeAbiParameters, keccak256, pad, stringToHex, toHex } from "viem";
 import { actionsHash } from "./number-vectors.mjs";
 import { keys } from "./deploy-plan.mjs";
+import { makeChainNfc } from "./unicode/nfc-chain.mjs";
 
 const ZERO = pad("0x", { size: 32 });
 const h = (s) => keccak256(stringToHex(s));
@@ -41,6 +42,9 @@ const ranges = (packed) => {
   return out;
 };
 export const REFUSED_WORD = ranges(TABLES.word.packed);
+/** The chain's exact "this word is already NFC" check (`src/profiles/TopicNfc.sol`) over the same three packed
+ *  tables (`src/profiles/NfcTables.sol`); `isNfc` takes the word's scalars. */
+export const NFC = makeChainNfc({ props: TABLES.nfc.props.packed, pairs: TABLES.nfc.pairs.packed, byComposite: TABLES.nfc.byComposite.packed });
 export const REFUSED_TEXT = ranges(TABLES.text.packed);
 /** The last range whose `lo` is at or below `s`, then one test against its `hi`. */
 const within = (table, s) => {
@@ -80,25 +84,32 @@ export const WORD_ASCII = "abcdefghijklmnopqrstuvwxyz0123456789-_.";
 const WORD_OK = new Set([...WORD_ASCII].map((c) => c.charCodeAt(0)));
 
 /** The `topic-word/1` grammar (`TopicProfile.wordRefusal`, hex in): 0 admitted, else 1 length; scanning in order
- *  2 malformed UTF-8, 3 an ASCII byte outside `WORD_ASCII` or 7 a refused scalar; then 4 the word ends with `.`
- *  (so `.` and `..` too), 9 it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a
- *  leading `~`) is unused: a `~` is code 3. Code 8 is the rule's (refs present). */
+ *  2 malformed UTF-8, 3 an ASCII byte outside `WORD_ASCII` or 7 a refused scalar; then 14 the word is not its own
+ *  NFC (asked only of a word with a scalar outside ASCII); then 4 the word ends with `.` (so `.` and `..` too), 9
+ *  it starts with `-`, 6 `0x` and exactly 40 lowercase hex characters. Code 5 (once a leading `~`) is unused: a `~`
+ *  is code 3. Code 8 is the rule's (refs present); 10 to 13 are the path rule's. */
 export function wordRefusal(hex) {
   const b = bytesOf(hex);
   const n = b.length;
   if (n === 0 || n > 255) return 1;
+  const scalars = [];
+  let wide = false;
   for (let i = 0; i < n;) {
     const c = b[i];
     if (c < 0x80) {
       if (!WORD_OK.has(c)) return 3;
+      scalars.push(c);
       i++;
     } else {
       const [s, w] = scalar(b, i);
       if (w === 0) return 2;
       if (refusedInWord(s)) return 7;
+      scalars.push(s);
+      wide = true;
       i += w;
     }
   }
+  if (wide && !NFC.isNfc(scalars)) return 14;
   if (b[n - 1] === 0x2e) return 4;
   if (b[0] === 0x2d) return 9;
   if (n === 42 && b[0] === 0x30 && b[1] === 0x78 && [...b.subarray(2)].every((c) => (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66))) return 6;
@@ -174,7 +185,23 @@ const WORDS = [
   ["a symbol that is not an emoji", cp(0xac), "code 7: U+00AC NOT SIGN"],
   ["punctuation outside ASCII", cat("a", cp(0x3001), "b"), "code 7: U+3001 IDEOGRAPHIC COMMA"],
   ["a currency sign", cp(0x20ac), "code 7: U+20AC EURO SIGN"],
+  ["e and a combining acute", cat("caf", "e", cp(0x301)), "code 14: not NFC; the one spelling is U+00E9"],
+  ["a mark after a letter it does not compose with", cat("q", cp(0x301)), "admitted: there is no composed q with acute, so this is NFC"],
+  ["a lone combining mark", cp(0x301), "admitted: a mark with nothing before it is its own NFC"],
+  ["two marks out of canonical order", cat("q", cp(0x301), cp(0x323)), "code 14: the mark below (class 220) comes before the mark above (230)"],
+  ["the same two marks in order", cat("q", cp(0x323), cp(0x301)), "admitted"],
+  ["a composed letter and a mark that reorders under its accent", cat(cp(0xe9), cp(0x323)), "code 14: NFC is U+1EB9 U+0301"],
+  ["a composed letter and a mark that stays", cat(cp(0xe9), cp(0x329)), "admitted: e with acute and a vertical line below (Yoruba) is NFC as written"],
+  ["a composed letter that takes one more accent", cat(cp(0xea), cp(0x301)), "code 14: NFC is U+1EBF"],
+  ["Hangul: a leading and a vowel jamo", cat(cp(0x1100), cp(0x1161)), "code 14: they compose to U+AC00"],
+  ["Hangul: a syllable and a trailing jamo", cat(cp(0xac00), cp(0x11a8)), "code 14: they compose to U+AC01"],
+  ["Hangul: a syllable that already has a trailing consonant, and a trailing jamo", cat(cp(0xac01), cp(0x11a8)), "admitted: nothing composes"],
+  ["Hangul syllables", "\ud55c\uae00", ""],
+  ["a kana and its voicing mark", cat(cp(0x304b), cp(0x3099)), "code 14: they compose to U+304C"],
+  ["a refused scalar and a spelling that is not NFC", cat("e", cp(0x301), cp(0xc9)), "code 7: the byte scan comes before the NFC check"],
+  ["not NFC and a trailing dot", cat("e", cp(0x301), "."), "code 14: the NFC check comes before the whole-word shapes"],
   ["a code point Unicode 18.0 does not assign", cp(0x378), "admitted (ruled 2026-12-10): a later script needs no new chain"],
+  ["a letter and an unassigned code point", cat("e", cp(0x378)), "admitted: a code point with no row is a starter that composes with nothing, whatever a later Unicode makes of it"],
   ["an unassigned code point of plane 14", cp(0xe1000), "admitted"],
   ["U+10FFFD", cp(0x10fffd), "code 7: private use"],
   ["tesla and a NO-BREAK SPACE", cat("tesla", cp(0xa0)), "code 7: a look-alike of tesla; every fold rule turns whitespace into _"],
@@ -280,6 +307,10 @@ REFUSED_WORD.forEach(([lo, hi], k) => {
     if (s >= 0x80 && s <= 0x10ffff && !(s >= 0xd800 && s <= 0xdfff)) WORDS.push([`${U(s)}, beside the refused range ${U(lo)}..${U(hi)}`, cp(s), ""]);
   }
 });
+// code 14, Hangul: every vowel jamo after a leading jamo, and every trailing jamo after a syllable that has none,
+// composes by arithmetic (no table row names the pair)
+for (let v = 0x1161; v <= 0x1175; v++) WORDS.push([`U+1100 and the vowel jamo ${U(v)}`, cat(cp(0x1100), cp(v)), "code 14"]);
+for (let t = 0x11a8; t <= 0x11c2; t++) WORDS.push([`U+AC00 and the trailing jamo ${U(t)}`, cat(cp(0xac00), cp(t)), "code 14"]);
 WORDS.push(["a joiner between two letters", cat("a", cp(0x200d), "b"), "code 7: joiners are refused in a word"]);
 WORDS.push(["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "code 7: each emoji is a word character, the joiner is not"]);
 WORDS.push(["a variation selector after an emoji", cat(cp(0x2764), cp(0xfe0f)), "code 7: variation selectors are refused in a word"]);
@@ -476,7 +507,7 @@ export function topicVectors(plan) {
       ],
       wordAsciiNote: "the 39 characters never need escaping in a link and leave every delimiter free. The non-ASCII side (`refused`) is unchanged and will be replaced by a generated table in a later release; Windows device names are words",
       wordTrailingDot: "code 4 refuses a word ending in '.' for link trimming (an auto-linker drops a full stop after a pasted link, so /inc. would open /inc): the tag design session's proposal, not a ruling; it also refuses '.' and '..'",
-      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a refused scalar (any class of `refused`)" },
+      wordCodes: { 0: "admitted", 1: "empty or longer than 255 bytes", 2: "malformed UTF-8", 3: "an ASCII byte outside the 39 of `wordAscii`", 4: "ends with '.' (so '.' and '..' too)", 9: "starts with '-'", 6: "'0x' and 40 lowercase hex characters (an address)", 7: "a scalar of `refused.word`", 14: "not its own NFC (Unicode 18.0): marks out of canonical order, or a sequence that has a composed form. test/vectors/nfc.json has the words" },
       wordCodeUnused: { 5: "once 'starts with ~'; a '~' is now code 3 wherever it stands. The number is left unused, never reused" },
       wordRuleCodes: { 8: "refs present (checked before the grammar); so the leading '-' rule is 9" },
       wordLeadingDash: "code 9 refuses a word starting with '-': it keeps -word free to mean 'not' in EFS link syntax (the founder's test that words leave delimiters free); the tag design session's default applied by the integration owner, not the founder's words. A '-' elsewhere is admitted (a-b, a-, a--b)",
@@ -484,7 +515,7 @@ export function topicVectors(plan) {
       text: "1..255 bytes of strict UTF-8; no C0, DEL or C1 control; no scalar of `refused.text`; '/', '\\', U+0020, the no-break and typographic spaces, uppercase, punctuation, symbols, joiners and variation selectors admitted",
       textCodes: { 0: "admitted", 20: "empty or longer than 255 bytes", 21: "malformed UTF-8", 22: "a control character (C0, DEL, C1)", 23: "any other scalar of `refused.text`: a bidi control, a format or other invisible scalar, a line or paragraph separator, a noncharacter, U+FFFC, U+FFFD" },
       textRuleCodes: { 24: "refs present (checked before the grammar)" },
-      order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first and the whole-word shapes (4, then 9, then 6) last",
+      order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first; then the word's NFC (14); the whole-word shapes (4, then 9, then 6) last",
       error: "E_TOPIC_REFUSED(uint8 code) on a direct call; through the kernel E_REJECTED(leaf, typeId)",
       sdk: "fold (NFKC_Casefold, tools/unicode/out/fold.json) and refuse before building a plan; the chain never normalizes, and refuses every scalar the fold would change",
     },
