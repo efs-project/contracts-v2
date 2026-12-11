@@ -436,11 +436,26 @@ full-width `ｔesla` is refused, character by character. And the word must be it
 the spelling. The second check is exact: it gives Unicode's answer on every string of Unicode's own conformance
 file that a word can contain (33,663 strings, 0 wrong, the contract and its JS twin both).
 
-What it costs. The rule's contract is about 22,500 bytes of the 24,576 allowed (the tables are constants in its
-code, so they are part of the Type's identity and cannot be changed under it). A word of ASCII alone pays nothing
-new. The first character outside ASCII loads the tables, about 14,000 gas, and each further one about 1,700; a
-word is checked once, when it is registered. The whole-admission prices on both targets are in the report that
-brings this rule for review.
+What it costs. The rule's contract is 22,747 bytes of the 24,576 allowed, the same on both targets (the tables are
+constants in its code, so they are part of the Type's identity and cannot be changed under it). A word is checked
+once, when it is registered. Whole registrations, each a transaction of its own
+(`test/consumer/WordPrices.t.sol`), before the check and with it:
+
+| Word | prague before | prague with | shanghai before | shanghai with |
+|---|---|---|---|---|
+| `tesla` | 566,628 | 566,373 | 595,620 | 595,353 |
+| 255 bytes of ASCII | 760,610 | 760,355 | 790,470 | 790,203 |
+| `москва` | 574,015 | 583,998 | 603,007 | 612,978 |
+| `café` | 567,713 | 580,479 | 596,705 | 609,459 |
+| `日本語` | 570,278 | 580,047 | 599,270 | 609,027 |
+| 85 Hangul syllables (255 bytes) | 848,675 | 871,966 | 878,535 | 901,814 |
+| 85 Chinese characters (255 bytes) | 848,713 | 871,790 | 878,573 | 901,638 |
+| a letter and 126 combining marks (255 bytes) | 897,974 | 1,596,398 | 927,834 | 1,626,246 |
+
+A word of ASCII alone pays nothing (it measures 255 gas less on prague, 267 on shanghai). An ordinary word outside
+ASCII pays about 10,000 to 13,000 more, a full-length one about 23,000, and the dearest word the rule admits about
+700,000 more: a letter under 126 combining marks, which no one writes by accident and which still fits one
+transaction many times over.
 
 What "exact for Unicode 18.0" leaves open, with an example from history. A code point Unicode 18.0 does not assign
 is admitted and treated for ever as a plain letter: never a capital, never part of a composed form. Unicode keeps

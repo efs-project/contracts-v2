@@ -93,11 +93,13 @@ refuses a word that is not in Unicode's composed normal form, NFC, so `café` ha
 rewrites: a writer folds first, and the SDK does. The tables come from Unicode 18.0.0 through one generator
 (`tools/unicode-tables.mjs`) and are part of the three Topics Types' identity.
 
-Gas for the grammar alone (prague, optimizer as released; a word is checked once, when it is registered): about 140
-per byte of ASCII, and nothing more for a word of ASCII alone. The first scalar outside ASCII loads the tables: about
-14,000 for a short word (`café` 15,555, `日本語` 15,096, `москва` 19,054), and about 1,700 per scalar after that in
-one script (85 Chinese characters, 255 bytes: 144,188). The dearest word that is admitted is a letter followed by
-126 combining marks: about 1,060,000.
+What the check costs, measured on a whole registration (one publication of one word, a transaction of its own,
+`test/consumer/WordPrices.t.sol`; prague, and shanghai is the same difference within 12 gas): a word of ASCII alone
+pays nothing for it (`tesla` 566,373 gas, 255 less than before the check existed). The first character outside
+ASCII loads the tables: `москва` 583,998 (9,983 more than before), `café` 580,479 (12,766 more), `日本語` 580,047
+(9,769 more). A 255-byte word of 85 Chinese or Hangul characters pays about 23,100 more (871,790 and 871,966). The
+dearest word the rule admits is a letter followed by 126 combining marks, 255 bytes: 1,596,398, which is 698,424
+more than before. A word is checked once, when it is registered; naming it afterwards costs nothing more.
 
 **The ASCII of a word: ruled on 2026-11-26.** James: "? # etc shouldn't be allowed as they are literally urlencode
 protected params. Nothing that breaks URLs. Nothing that breaks OS file paths." Later the same day he withdrew the
