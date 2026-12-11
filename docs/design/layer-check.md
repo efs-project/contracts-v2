@@ -49,34 +49,19 @@ reads it.
 | b | **A named entry may point only at a created subject or a folder record** (codes 4 to 6) | **Leave, for good** | The idea of widening it is withdrawn: a file entry stays a file entry. Another app's thing gets a name through the Graph's mechanism: a statement under its own purpose word, whose role is the name. It is found by its tag or its typed reference (section 3) |
 | c | **HEAD admits only file revisions** (code 8) | **Leave** | HEAD is the File System's word. Another app's "current version of my thing" is its own purpose word: admitted, unjudged, resolved by `LensReader.resolve` like any position. It gets no `head-authors` list |
 | d | **Which purposes have all-authors lists by place: TAG, FOLDER and the mark only** | **Leave** | Section 3 |
-| e | **Four Data Types carry a file word in their names** | **Rename now or never; see below** | A Type's name is inside its id |
-| f | **The mark's purpose word is a file word** (`subfolder`) | **Rename now** (reopened by the integration owner) | A purpose word can never change once a Realm is kept. It is one constant in the source. My word: `efs/purpose/child/1` (the statement says "this is a child of this place, shown here"; it does not say folder) |
+| e | **Four Data Types carry a file word in their names** | **Keep (ruled by the integration owner, 2026-12-10)** | The serialized names `files-bytes/1`, `files-content/1`, `files-span/1`, `files-external/1` stay, and `efs/purpose/head/1` keeps its strict file meaning. Neutral names (byte body, content descriptor, span tree, external content descriptor) go in documents and library aliases only. No concrete harm found: nothing a user or a contract can do depends on the prefix |
+| f | **The folder mark's purpose word** | **Ruled: `efs/purpose/child-mark/1`** (2026-12-10) | Not `subfolder` (a file word on a graph relation), not `child` (reads as creating parenthood), not `shown` (predicts the screen). One constant, `Purpose.CHILD_MARK` |
 | g | **The index names the File System's purposes** (`FOLDER`, `HEAD`) beside the Graph's when it picks lists | **Leave** | Section 8 |
 | h | **The work model's surcharge purpose is HEAD** | **Leave** | A manifest number, set per generation |
 | i | **`LensReader.resolveRecord` checks that a HEAD's revision names its file** | **Leave; drop at the next reader** | Section 8 |
 | j | **The gateway serves files only** and answers 501 for topic paths and for any other record | **Leave; its own piece of work** | File System, outside the execution set. Serving shared paths is already listed as work the root makes possible |
 | k | **The root took no tag** (law 9) while every other place does | **Open with the integration owner** | No hazard found in the chain; the roll-up lists do not reach the root, so "at the root and below" must be refused by the readers or it would read as the whole Realm and return almost nothing |
 
-**Row e, the cost of renaming `files-bytes/1`, `files-span/1`, `files-content/1` and `files-external/1`.** Nothing is
-ruled and nothing is renamed.
-
-- **Ids that move: six Types, not four.** `files-root/1` and `files-child/1` each pin the ids of the content and
-  external Types in their rule's constructor, and the rule's initcode hash is in the Type's descriptor
-  (`FilesRootRule`, `FilesChildRule`). So the ids of the four, of root and of child move, and with them the id of
-  every chunk, descriptor and file revision. File subjects, names, folders, topics, tags and marks keep their ids.
-- **In this repo:** about 3 to 4 of my hours inside the regeneration that happens anyway (ten source files, the
-  vectors, the tools, the gas tables regenerated; no gas figure moves beyond the calldata of shorter names).
-- **In the SDK and the client:** the names are string keys in about 45 SDK source files and 150 client files (most
-  of the client's are recorded chain transcripts, which hold record ids and are recorded again whenever ids move).
-  Mechanical, wide, and theirs to size.
-- **An existing Realm cannot follow.** Its root rule accepts only the old content Types, for good. The Realm on
-  Humanode Testnet 5 would keep the old names for its life, or be deployed again (a full run there is about
-  101,604 eHMND of gas before the seed).
-- **Recommendation.** With Data a category of its own, a game's chunks typed `files-bytes/1` are a wrong label
-  for good, and no later release can fix it. It changes nothing a user or a contract can do. If the Testnet 5
-  Realm is not the one to be kept, rename in this release, with the mark's word, to `bytes/1`, `span/1`,
-  `content/1`, `external/1`. If it is to be kept, leave the names and write down that the prefix is history. The
-  HEAD word stays: it does not say file, and an app's own "current version" is its own word.
+**Row e, for the record: what a rename would have moved.** Six Type ids, not four: `files-root/1` and
+`files-child/1` each pin the ids of the content and external Types in their rule's constructor, and the rule's
+initcode hash is in the Type's descriptor (`FilesRootRule`, `FilesChildRule`). So the id of every chunk, descriptor
+and file revision would move, and a Realm that exists could not follow (its root rule accepts only the old content
+Types, for good). The names stay.
 
 ## 3. Three ways an app's data is found at a place by a reader who names no author
 
