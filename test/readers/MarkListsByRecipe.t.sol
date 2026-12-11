@@ -5,10 +5,18 @@ import {TopicReadersBase} from "./TopicReadersBase.sol";
 import {TopicListsHistory} from "../integration/TopicListsHistory.sol";
 import {FirstRecipeReads} from "../harness/FirstRecipeReads.sol";
 import {IGeneration1} from "../harness/IndexDeploy.sol";
+import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {FamilyRecipe} from "../../src/lib/FamilyRecipe.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {FamilyId, Place, Purpose} from "../../src/interfaces/Actions.sol";
+import {
+    Action,
+    ActionKind,
+    FamilyId,
+    Place,
+    Purpose,
+    TypeId
+} from "../../src/interfaces/Actions.sol";
 import {DigestSpec} from "../../src/interfaces/Index.sol";
 import {IIndexReads} from "../../src/interfaces/IIndexReads.sol";
 import {
@@ -261,5 +269,90 @@ contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
         );
         _all(_ask(CHILD_MARK, a, ab), Status.UNSUPPORTED, "unknown recipe, mark");
         _all(_ask(Purpose.TAG, a, thing), Status.UNSUPPORTED, "unknown recipe, tag");
+    }
+
+    // ---- the recipe against the fold --------------------------------------------------------------------------------
+
+    /// What the fold filed for one statement, read raw: an entry in `place` under the statement's purpose and
+    /// subject, in `position-authors` at its position, and in `file-versions` (the head-authors list) at its
+    /// position.
+    function _filed(Action memory x)
+        internal
+        view
+        returns (bool place, bool authors, bool versions)
+    {
+        bytes32 position = Keys.position(x.purpose, x.subject, x.role);
+        uint64 n;
+        (, n,,,) =
+            r.g.index.postingHeadOf(FamilyId.wrap(F_PLACE), TypeId.wrap(x.purpose), 0, x.subject);
+        place = n != 0;
+        (, n,,,) =
+            r.g.index.postingHeadOf(FamilyId.wrap(F_POSITION_AUTHORS), TypeId.wrap(0), 0, position);
+        authors = n != 0;
+        (, n,,,) = r.g.index
+            .postingHeadOf(
+                FamilyId.wrap(Keys.familyId("file-versions")), TypeId.wrap(0), 0, position
+            );
+        versions = n != 0;
+    }
+
+    /// Nothing on chain ties a recipe to the fold (`FamilyRecipe`): the recipe is the generation's word about its
+    /// own code. This test is the tie. One first statement under each purpose the release knows, and under a word
+    /// it does not; then, for each, what the fold in fact filed in the three all-authors lists must be exactly
+    /// what `FamilyRecipe.covers` says of the generation's declared recipe. A release that makes the fold file a
+    /// purpose more (or less) without changing the recipe and `covers` fails here.
+    function test_the_fold_files_exactly_what_the_recipe_covers() public {
+        (Action[] memory fa, bytes[] memory fb,,) =
+            EfsFiles.createFile(ft, _pid(alice), a, keccak256("tripwire"), "notes.txt", "doc", true);
+        _execAs(alice, fa, fb);
+
+        Action memory app = EfsTopics.property(a, EfsTopics.propertyKey("k"), thing, 0);
+        app.purpose = keccak256("test/an-app-purpose/1");
+        Action[] memory said = new Action[](6);
+        said[0] = EfsTopics.tag(a, thing, 0, 1);
+        said[1] = EfsTopics.mark(a, ab, 0, 0); // alice's, from setUp
+        said[2] = EfsTopics.property(a, EfsTopics.propertyKey("k"), thing, 0);
+        said[3] = EfsTopics.same(a, ab, 0);
+        said[4] = EfsTopics.broader(ab, a, 0);
+        said[5] = app;
+        for (uint256 i; i < said.length; ++i) {
+            if (i != 1) _say(alice, said[i]);
+        }
+
+        IIndexReads ix = IIndexReads(r.hot.index());
+        bytes32 placeRecipe = ix.familyRecipe(FamilyId.wrap(F_PLACE));
+        bytes32 authorsRecipe = ix.familyRecipe(FamilyId.wrap(F_POSITION_AUTHORS));
+        bytes32 versionsRecipe = ix.familyRecipe(FamilyId.wrap(Keys.familyId("file-versions")));
+        uint256 kept;
+        uint256 notKept;
+        uint256 binds;
+        for (uint256 i; i < said.length + fa.length; ++i) {
+            Action memory x = i < said.length ? said[i] : fa[i - said.length];
+            if (x.kind != ActionKind.BIND) continue;
+            ++binds;
+            (bool place, bool authors, bool versions) = _filed(x);
+            string memory at = vm.toString(x.purpose);
+            assertEq(
+                place,
+                FamilyRecipe.covers(placeRecipe, FamilyRecipe.KIND_PLACE, x.purpose),
+                string.concat("place, purpose ", at)
+            );
+            assertEq(
+                authors,
+                FamilyRecipe.covers(authorsRecipe, FamilyRecipe.KIND_POSITION_AUTHORS, x.purpose),
+                string.concat("position-authors, purpose ", at)
+            );
+            assertEq(
+                versions,
+                FamilyRecipe.covers(versionsRecipe, FamilyRecipe.KIND_HEAD_AUTHORS, x.purpose),
+                string.concat("file-versions, purpose ", at)
+            );
+            if (place) ++kept;
+            else ++notKept;
+        }
+        // the file save stated FOLDER and HEAD; with the six above that is every purpose word of the release
+        assertEq(binds, 8, "six statements, and the save's FOLDER and HEAD");
+        assertEq(kept, 3, "TAG, FOLDER and the folder mark");
+        assertEq(notKept, 5, "PROPERTY, SAME, BROADER, HEAD and the app's word");
     }
 }
