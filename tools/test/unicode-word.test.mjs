@@ -6,7 +6,9 @@
 // idempotent, and the chain admits what it gives unless the length, an ASCII rule or a shape rule refuses it) are
 // searched over every vector and 200,000 seeded random strings each: half drawn scalar by scalar from a pool built
 // to hurt (tools/unicode/emoji.mjs, hurtPool), half built from the shapes the rules admit and then damaged in one
-// place (randomShaped).
+// place (randomShaped). Then what the fold removes (a bidi control, an invisible character, a tag character
+// outside a flag: every code point of those groups in fixed contexts, and a seeded search), and the display rule
+// of section 2.4 (tools/unicode/word-show.mjs).
 //
 // These tests need the pinned Unicode files (tools/unicode/18.0.0/). When they are absent the tests FAIL, as in
 // tools/test/unicode-tables.test.mjs; only EFS_UNICODE_REAL_DATA=skip skips them.
@@ -19,12 +21,13 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../unicode-tables.mjs";
-import { CURATED_OVERRIDES, EMOJI_KEPT_18, EMOJI_KEPT_BY_CATEGORY_18, curatedNow } from "../unicode/derive.mjs";
+import { BIDI, CURATED_OVERRIDES, EMOJI_KEPT_18, EMOJI_KEPT_BY_CATEGORY_18, INVISIBLE, NEVER_ACTION, TAGS, curatedNow } from "../unicode/derive.mjs";
 import { CAPITAL_FLAG, EMOJI_VECTORS_MAX_BYTES, EMOJI_VECTORS_SEED, emojiVectors, flag, hurtPool, randomHurt, randomShaped, viramasOf } from "../unicode/emoji.mjs";
 import { keccak256 } from "../keccak.mjs";
 import { mulberry32, utf8Hex } from "../unicode/ranges.mjs";
 import { BLACK_FLAG, TAG_END, WORD_ASCII, ZWJ, ZWNJ, isFlagTag, makeChainWord, needsContext } from "../unicode/word-chain.mjs";
-import { makeWordFold } from "../unicode/word-fold.mjs";
+import { NEVER_RULE, makeWordFold } from "../unicode/word-fold.mjs";
+import { makeWordShow } from "../unicode/word-show.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TOOL = join(here, "..", "unicode-tables.mjs");
@@ -47,6 +50,7 @@ const tables = pinned ? JSON.parse(gen.files.get("tables.json")) : null;
 const foldData = pinned ? JSON.parse(gen.files.get("fold.json")) : null;
 const chain = pinned ? makeChainWord(tables) : null;
 const F = pinned ? makeWordFold(foldData) : null;
+const S = pinned ? makeWordShow(foldData) : null;
 const V = pinned ? JSON.parse(gen.files.get("emoji-vectors.json")) : null;
 const sets = pinned ? Object.fromEntries(["admitted", "refused15", "refused7", "mixed15", "mixed7", "foldRefuses"].map((k) => [k, new Set(V[k])])) : null;
 const folds = pinned ? new Map(V.folds) : null;
@@ -80,7 +84,7 @@ function foldsTo(typed, want, what) {
   assert.equal(folds.get(hex(typed)), hex(want), `${what}: ${U(typed)} is in folds`);
   assert.equal(code(want), 0, `${what}: the fold ${U(want)} is admitted`);
 }
-/** A typed word the fold refuses before it maps anything, listed under foldRefuses. */
+/** A typed word the fold gives no word for, and the rule it answers; listed under foldRefuses. */
 function foldRefuses(typed, rule, what) {
   const r = F.fold(typed);
   assert.ok(!r.ok, `${what}: the fold refuses ${U(typed)}`);
@@ -376,24 +380,29 @@ test("acceptance: a valid flag no vendor draws (California, usca) is admitted; 3
   admitted([...SCOTLAND, ZWJ, RAINBOW], "a flag joined to a pictograph");
 });
 
-test("acceptance: a tag sequence with no end tag, a capital tag letter, 2 or 8 tag characters, or after a scalar that is not the black flag: refused 15 as stored, refused by the fold as typed", { skip }, () => {
+test("acceptance: a tag sequence with no end tag, a capital tag letter, 2 or 8 tag characters, or after a scalar that is not the black flag: refused 15 as stored; as typed the fold removes the tag characters", { skip }, () => {
   const bad = [
-    [[BLACK_FLAG, ...tags("gbeng")], "no end tag"],
-    [[0x1f3f4, 0xe0067, 0xe0062, 0xe0045, 0xe006e, 0xe0067, 0xe007f], "a capital tag letter"],
-    [[BLACK_FLAG, ...tags("gb"), TAG_END], "2 tag characters"],
-    [[BLACK_FLAG, ...tags("gbenglan"), TAG_END], "8 tag characters"],
-    [[0x61, ...tags("gbeng"), TAG_END], "tag characters after a Latin letter"],
-    [[FACE, ...tags("gbeng"), TAG_END], "tag characters after another pictograph"],
+    [[BLACK_FLAG, ...tags("gbeng")], [BLACK_FLAG], "no end tag"],
+    [[0x1f3f4, 0xe0067, 0xe0062, 0xe0045, 0xe006e, 0xe0067, 0xe007f], [BLACK_FLAG], "a capital tag letter"],
+    [[BLACK_FLAG, ...tags("gb"), TAG_END], [BLACK_FLAG], "2 tag characters"],
+    [[BLACK_FLAG, ...tags("gbenglan"), TAG_END], [BLACK_FLAG], "8 tag characters"],
+    [[0x61, ...tags("gbeng"), TAG_END], [0x61], "tag characters after a Latin letter"],
+    [[FACE, ...tags("gbeng"), TAG_END], [FACE], "tag characters after another pictograph"],
   ];
-  for (const [cps, what] of bad) {
+  for (const [cps, left, what] of bad) {
     refused(cps, 15, what);
-    foldRefuses(cps, "tag-character", what);
+    foldsTo(cps, left, `${what}, typed: the tag characters go`);
   }
   refused([BLACK_FLAG, TAG_END], 15, "the end tag directly after the black flag");
   refused([...tags("gbeng"), TAG_END], 15, "tag characters first");
   refused([...ENGLAND, ...tags("gb")], 15, "tag characters after a whole flag");
   refused([WHITE_FLAG, ...tags("gbeng"), TAG_END], 15, "tag characters after the white flag");
-  foldRefuses([BLACK_FLAG, VS16, ...tags("gbeng"), TAG_END], "tag-character", "U+FE0F between the black flag and its tag characters");
+  foldsTo([BLACK_FLAG, TAG_END], [BLACK_FLAG], "the end tag directly after the black flag, typed");
+  foldRefuses([...tags("gbeng"), TAG_END], "empty", "tag characters and nothing else, typed: nothing is left");
+  foldsTo([...ENGLAND, ...tags("gb")], ENGLAND, "tag characters after a whole flag, typed: the flag is whole");
+  foldsTo([WHITE_FLAG, ...tags("gbeng"), TAG_END], [WHITE_FLAG], "tag characters after the white flag, typed");
+  // a flag is looked for in the word as typed: U+FE0F between the black flag and its tag characters makes it none
+  foldsTo([BLACK_FLAG, VS16, ...tags("gbeng"), TAG_END], [BLACK_FLAG], "U+FE0F between the black flag and its tag characters");
   assert.deepEqual(CAPITAL_FLAG, [0x1f3f4, 0xe0067, 0xe0062, 0xe0045, 0xe006e, 0xe0067, 0xe007f]);
   // a tag character that is not a flag's (a capital, the language tag) is a scalar of the word table: code 7
   assert.equal(code([0x61, 0xe0041]), 7, "a capital tag letter alone is not asked of the context rule");
@@ -545,13 +554,26 @@ test("the scan stops at the first scalar that fails; the look-ahead reads nothin
 });
 
 test("the fold: what it refuses, what it removes, and a word that needs two passes", { skip }, () => {
-  assert.deepEqual(F.fold([0x61, 0x202e, 0x62]), { ok: false, rule: "bidi-control", at: 1, char: 0x202e });
-  assert.deepEqual(F.fold([0x61, 0x200b]), { ok: false, rule: "invisible", at: 1, char: 0x200b });
-  assert.deepEqual(F.fold([0x61, 0xe0041]), { ok: false, rule: "tag-character", at: 1, char: 0xe0041 });
-  assert.deepEqual(F.fold([...ENGLAND, 0xe0067]), { ok: false, rule: "tag-character", at: 7, char: 0xe0067 }, "a tag character after a whole flag");
+  // removed, never refused: a bidi control, an invisible character, a tag character outside a flag
+  assert.deepEqual(F.fold([0x61, 0x202e, 0x62]), { ok: true, word: [0x61, 0x62] });
+  assert.deepEqual(F.fold([0x61, 0x200b]), { ok: true, word: [0x61] });
+  assert.deepEqual(F.fold([0x61, 0xe0041]), { ok: true, word: [0x61] });
+  assert.deepEqual(F.fold([...ENGLAND, 0xe0067]), { ok: true, word: ENGLAND }, "a tag character after a whole flag");
+  assert.deepEqual(F.removedAt([0x61, 0x202e, 0x62, 0x200b, ...ENGLAND, 0xe0067]), [1, 3, 11], "the flag's own tag characters are not removed");
+  // refused before anything is mapped: a control, a private-use character (the groups the data marks "refuse")
+  assert.deepEqual(F.fold([0x41, 0xe000]), { ok: false, rule: "private-use", at: 1, char: 0xe000 });
+  assert.deepEqual(F.fold([0x41, 0x1b]), { ok: false, rule: "control", at: 1, char: 0x1b });
+  assert.deepEqual(F.fold([0x200b, 0x41, 0x9b]), { ok: false, rule: "control", at: 2, char: 0x9b }, "the index is the typed word's");
+  assert.deepEqual(F.fold([0xd800]), { ok: false, rule: "surrogate", at: 0, char: 0xd800 }, "a lone surrogate, which no UTF-8 holds");
+  // nothing left
+  assert.deepEqual(F.fold([]), { ok: false, rule: "empty" });
+  assert.deepEqual(F.fold([0x200b]), { ok: false, rule: "empty" });
+  assert.deepEqual(F.fold([VS16]), { ok: false, rule: "empty" });
+  assert.deepEqual(F.fold([ZWJ]), { ok: false, rule: "empty" }, "a joiner out of context goes, and nothing is left");
+  assert.equal(chain.wordRefusal("0x"), 1, "the chain's code for an empty word");
   // a scalar the fold cannot cure: it says so, and gives the word it reached
-  assert.deepEqual(F.fold([0x41, 0xe000]), { ok: false, rule: "refused-character", at: 1, char: 0xe000, word: [0x61, 0xe000] });
   assert.deepEqual(F.fold([0x41, 0x2190]), { ok: false, rule: "refused-character", at: 1, char: 0x2190, word: [0x61, 0x2190] });
+  assert.deepEqual(F.fold([0x41, 0x200b, 0xfff9]), { ok: false, rule: "refused-character", at: 1, char: 0xfff9, word: [0x61, 0xfff9] }, "the index is the folded word's");
   assert.deepEqual(F.fold([0x41, 0x42]).word, [0x61, 0x62]);
   assert.deepEqual(F.fold([0x41, ZWJ, 0x301]).word, [0xe1], "the joiner goes and the letter composes with its accent");
   // two passes: the first joiner fails and goes; NFC then moves the virama before the accent, away from the
@@ -588,21 +610,31 @@ test("emoji-vectors.json: every entry by the twin and by the fold, both built he
     assert.ok(r.ok && hex(r.word) === folded, `fold of ${typed}`);
     assert.ok(sets.admitted.has(folded), `${folded} is in admitted`);
   }
+  const rules = new Map();
   for (const h of V.foldRefuses) {
     const r = F.fold(scalarsOf(h));
-    assert.ok(!r.ok && r.rule !== "refused-character", h);
+    assert.ok(!r.ok, h);
+    rules.set(r.rule, (rules.get(r.rule) ?? 0) + 1);
+    // a scalar no mapping cures: the chain refuses the word the fold reached (7, or 3 for an ASCII character before it)
+    if (r.rule === "refused-character") assert.ok([7, 3].includes(chain.wordRefusal(hex(r.word))), h);
   }
-  // a refused15 word, typed: the fold removes its joiners or refuses its tag characters, never returns it
+  // the four rules the file's note names, and no other: the fold never refuses for a character it removes
+  assert.deepEqual([...rules.keys()].sort(), ["control", "empty", "private-use", "refused-character"]);
+  assert.deepEqual(Object.fromEntries(rules), { control: 6, "private-use": 3, "refused-character": 11, empty: 126 });
+  // no typed word is in both lists, and every typed word of either holds no surrogate (it is UTF-8)
+  for (const h of V.foldRefuses) assert.ok(!folds.has(h), `${h} is in folds and in foldRefuses`);
+  // a refused15 word, typed: the fold removes its joiners and its stray tag characters, never returns it
   for (const h of V.refused15) {
     const r = F.fold(scalarsOf(h));
     assert.ok(!r.ok || hex(r.word) !== h, `refused15 ${h}`);
   }
   // the seeded random part filled every quota
-  assert.deepEqual(gen.emojiV.counts.random, { admitted: 250, refused15: 250, refused7: 250, mixed15: 120, mixed7: 120, folds: 300, foldRefuses: 100 });
+  assert.deepEqual(gen.emojiV.counts.random, { admitted: 250, refused15: 250, refused7: 250, mixed15: 120, mixed7: 120, folds: 300, removals: 100, removalsFolded: 85, removalsRefused: 10, removalsUnfiled: 5 });
+  assert.equal(gen.emojiV.counts.removed, 118, "the code points the fold removes by their group");
   assert.match(V.note, new RegExp(`seed 0x${EMOJI_VECTORS_SEED.toString(16)}`));
   assert.equal(gen.emojiV.counts.rgiMergedPairs, 0);
   assert.ok(gen.emojiV.counts.bytes <= EMOJI_VECTORS_MAX_BYTES && gen.emojiV.counts.bytes === Buffer.byteLength(gen.files.get("emoji-vectors.json")));
-  assert.throws(() => emojiVectors(d, { UNICODE: "18.0.0", chain, F, word: gen.word, kept: gen.emojiKept }, { maxBytes: 10_000 }), /over the limit of 10000 \(EMOJI_VECTORS_MAX_BYTES\); nothing is written/);
+  assert.throws(() => emojiVectors(d, { UNICODE: "18.0.0", chain, F, S, word: gen.word, kept: gen.emojiKept, never: foldData.never, neverAction: foldData.neverAction }, { maxBytes: 10_000 }), /over the limit of 10000 \(EMOJI_VECTORS_MAX_BYTES\); nothing is written/);
 });
 
 // ---- the two implementations held to each other, and the fold's promises
@@ -647,18 +679,23 @@ test(`the twin's forward scan and the fold's pattern match judge every joiner an
 test(`the fold is idempotent and the chain admits what it gives, unless the length, an ASCII rule or a shape rule refuses it: every vector and ${SEARCH} seeded random strings that reach the mapping`, { skip }, (t) => {
   const pool = hurtPool(d, gen.word, gen.emojiKept);
   const seenCodes = new Map();
-  let refusedBefore = 0, cannotCure = 0, changed = 0, keptJoiner = 0, lostJoiner = 0;
+  let refusedBefore = 0, cannotCure = 0, changed = 0, keptJoiner = 0, lostJoiner = 0, removed = 0;
   /** The two promises on one typed word. */
   const check = (s) => {
     const r = F.fold(s);
     if (!r.ok && r.rule !== "refused-character") {
+      // a control or a private-use character (refused before the mapping), or nothing left: never a character the
+      // fold removes
+      if (!["control", "private-use", "empty"].includes(r.rule)) assert.fail(`${U(s)}: the fold refuses with ${r.rule}`);
       refusedBefore++;
       return false;
     }
+    if (F.removedAt(s).length > 0) removed++;
     const joiners = (x) => x.filter((ch) => ch === ZWJ || ch === ZWNJ).length;
     if (joiners(r.word) > 0) keptJoiner++;
     if (joiners(r.word) < joiners(s)) lostJoiner++;
-    const c = r.word.length ? chain.wordRefusal(hex(r.word)) : 1;
+    if (r.word.length === 0) assert.fail(`${U(s)}: the fold is empty and not refused`);
+    const c = chain.wordRefusal(hex(r.word));
     if (!r.ok) {
       // a scalar no fold cures: the chain refuses the result for it (or, before reaching it, for the length or ASCII)
       cannotCure++;
@@ -682,26 +719,328 @@ test(`the fold is idempotent and the chain admits what it gives, unless the leng
     check(scalarsOf(folded));
   }
   for (const s of [...d.sequences, ...d.zwjSequences, ...d.emojiTest]) check(s.cps);
-  // random strings, until 200,000 of them have reached the mapping (the fold refuses the others before it: a tag
-  // character outside a flag, a bidi control, an invisible character)
+  // random strings, until 200,000 of them have reached the mapping (the fold refuses the others before it, for a
+  // control or a private-use character, or after it, because nothing is left)
   const rng = mulberry32((SEARCH_SEED ^ 0x5a5a5a5a) >>> 0);
-  const before = { refusedBefore, cannotCure, changed, keptJoiner, lostJoiner };
+  const before = { refusedBefore, cannotCure, changed, keptJoiner, lostJoiner, removed };
   let reached = 0, drawn = 0;
   for (; reached < SEARCH && drawn < 5 * SEARCH; drawn++) {
     if (check(drawn % 2 === 0 ? randomShaped(rng, pool) : randomHurt(rng, pool, { max: 12, tight: drawn % 4 === 1 }))) reached++;
   }
   assert.equal(reached, SEARCH, `${drawn} strings drawn`);
-  // the search is not vacuous: it folds, it refuses, it keeps joiners and it removes them, and it meets each code
+  // the search is not vacuous: it folds, it refuses, it removes scalars by their group, it keeps joiners and it
+  // removes them, and it meets each code
   // the fold cannot cure that a random string reaches (4 a final full stop, 9 a first hyphen, 3 ASCII outside a
   // word, 0)
-  const got = { refusedBefore: refusedBefore - before.refusedBefore, cannotCure: cannotCure - before.cannotCure, changed: changed - before.changed, keptJoiner: keptJoiner - before.keptJoiner, lostJoiner: lostJoiner - before.lostJoiner };
+  const got = { refusedBefore: refusedBefore - before.refusedBefore, cannotCure: cannotCure - before.cannotCure, changed: changed - before.changed, keptJoiner: keptJoiner - before.keptJoiner, lostJoiner: lostJoiner - before.lostJoiner, removed: removed - before.removed };
   t.diagnostic(`seed 0x${((SEARCH_SEED ^ 0x5a5a5a5a) >>> 0).toString(16)}: ${drawn} strings drawn, ${reached} reached the mapping; ${JSON.stringify(got)}; codes of the folds ${JSON.stringify([...seenCodes].sort((a, b) => a[0] - b[0]))} (every vector included); no counter-example`);
-  assert.ok(got.changed > 50_000 && got.refusedBefore > 10_000 && got.cannotCure > 1000 && got.keptJoiner > 20_000 && got.lostJoiner > 20_000, JSON.stringify(got));
+  assert.ok(got.changed > 50_000 && got.refusedBefore > 5000 && got.removed > 50_000 && got.cannotCure > 1000 && got.keptJoiner > 20_000 && got.lostJoiner > 20_000, JSON.stringify(got));
   for (const c of [0, 3, 4, 9]) assert.ok(seenCodes.get(c) > 100, `code ${c} seen ${seenCodes.get(c)} times`);
   // the two codes the pool does not reach, by hand: 6 an address-shaped word, 1 a fold over 255 bytes
   const address = Array.from(`0X${"aB".repeat(20)}`, (ch) => ch.charCodeAt(0));
   assert.equal(code(F.fold(address).word), 6);
   assert.equal(code(F.fold(Array(20).fill(0xfdfa)).word), 1, "U+FDFA folds to 18 scalars");
+});
+
+// ---- what the fold removes (docs/design/emoji-ids.md section 3; fold.json `never` and `neverAction`)
+
+/** The code points of the groups of fold.json's `never` whose action is `action`, in order. */
+const membersOf = (action) => Object.entries(foldData.never).flatMap(([group, rows]) =>
+  foldData.neverAction[group] === action ? rows.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => [a + i, group])) : []);
+
+test("the data says what the fold does with each group: three groups refuse, three remove, and NFKC_Casefold removes every code point of the three", { skip }, () => {
+  assert.deepEqual(foldData.neverAction, { controls: "refuse", privateUse: "refuse", surrogates: "refuse", bidiControls: "remove", invisibles: "remove", tagCharacters: "remove" });
+  assert.deepEqual(foldData.neverAction, NEVER_ACTION);
+  assert.deepEqual(Object.keys(foldData.neverAction), Object.keys(foldData.never), "the groups of never, in their order");
+  assert.deepEqual(Object.keys(NEVER_RULE), Object.keys(foldData.never));
+  const removed = membersOf("remove");
+  assert.equal(removed.length, 118);
+  assert.deepEqual(removed.map(([c]) => c).sort((a, b) => a - b), [...BIDI, ...INVISIBLE, ...TAGS].sort((a, b) => a - b), "the three groups are the generator's three lists");
+  assert.deepEqual([BIDI.size, INVISIBLE.size, TAGS.size], [12, 9, 97]);
+  // Unicode's own mapping removes each of them: the fold invents no removal. And it changes none of the others.
+  for (const [c, group] of removed) assert.deepEqual(F.mapped(c), [], `NFKC_Casefold maps U+${c.toString(16)} of ${group} to nothing`);
+  for (const [c, group] of removed) assert.deepEqual(d.nfkcCf.get(c), [], `DerivedNormalizationProps.txt: U+${c.toString(16)} of ${group}`);
+  const refusedMembers = membersOf("refuse");
+  assert.equal(refusedMembers.length, 65 + 137_468 + 2048);
+  for (const [c, group] of refusedMembers) assert.deepEqual(F.mapped(c), [c], `NFKC_Casefold leaves U+${c.toString(16)} of ${group} as it is`);
+  // no code point is in two groups
+  assert.equal(new Set([...removed, ...refusedMembers].map(([c]) => c)).size, removed.length + refusedMembers.length);
+});
+
+test("the fold reads the action from the data: a group marked refuse refuses with its rule, a group marked remove is removed; a missing or unknown action stops the loader", { skip }, () => {
+  const withAction = (over) => makeWordFold({ ...foldData, neverAction: { ...foldData.neverAction, ...over } });
+  // the fold of 2026-12-10, from the same file with three words changed
+  const strict = withAction({ bidiControls: "refuse", invisibles: "refuse", tagCharacters: "refuse" });
+  assert.deepEqual(strict.fold([0x61, 0x202e, 0x62]), { ok: false, rule: "bidi-control", at: 1, char: 0x202e });
+  assert.deepEqual(strict.fold([0x61, 0x200b]), { ok: false, rule: "invisible", at: 1, char: 0x200b });
+  assert.deepEqual(strict.fold([0x61, 0xe0041]), { ok: false, rule: "tag-character", at: 1, char: 0xe0041 });
+  assert.deepEqual(strict.fold(ENGLAND), { ok: true, word: ENGLAND }, "a flag keeps its tag characters whatever the action");
+  assert.deepEqual(strict.fold([...ENGLAND, 0xe0067]), { ok: false, rule: "tag-character", at: 7, char: 0xe0067 });
+  // one group at a time
+  assert.deepEqual(withAction({ invisibles: "refuse" }).fold([0x61, 0x202e, 0x200b]), { ok: false, rule: "invisible", at: 2, char: 0x200b });
+  assert.deepEqual(withAction({ invisibles: "refuse" }).fold([0x61, 0x202e, 0x62]), { ok: true, word: [0x61, 0x62] });
+  // where the strict fold gives a word, it is the word of the pinned fold: a reader of the file that ignores
+  // neverAction and refuses the three groups never computes a different id
+  for (const [typed, folded] of V.folds) {
+    const r = strict.fold(scalarsOf(typed));
+    if (r.ok) assert.equal(hex(r.word), folded, typed);
+  }
+  const { neverAction: _a, ...without } = foldData;
+  assert.throws(() => makeWordFold(without), /fold data has no neverAction/);
+  assert.throws(() => withAction({ invisibles: "strip" }), /invisibles/);
+  assert.throws(() => makeWordFold({ ...foldData, neverAction: { ...foldData.neverAction, other: "remove" } }), /other/);
+  const { invisibles: _i, ...short } = foldData.neverAction;
+  assert.throws(() => makeWordFold({ ...foldData, neverAction: short }), /invisibles/);
+});
+
+test("every code point the fold removes, in twelve fixed places: alone, between letters, beside a joiner, inside and beside a flag, after a virama, before a combining mark", { skip }, () => {
+  const KA = 0x915, VIRAMA = 0x94d, SSA = 0x937, ACUTE = 0x301;
+  let cases = 0, flagsKept = 0;
+  for (const [m, group] of membersOf("remove")) {
+    const name = `U+${m.toString(16).toUpperCase()} (${group})`;
+    /** typed -> the word stated by hand; `gone` the indices of the typed word the fold removes by their group. */
+    const one = (typed, want, gone, what) => {
+      cases++;
+      const r = F.fold(typed);
+      assert.ok(r.ok, `${name} ${what}: the fold of ${U(typed)} is refused (${r.rule})`);
+      assert.deepEqual(r.word, want, `${name} ${what}: ${U(typed)}`);
+      assert.deepEqual(F.removedAt(typed), gone, `${name} ${what}: the indices removed`);
+      assert.equal(code(r.word), 0, `${name} ${what}: the chain admits ${U(r.word)}`);
+      assert.deepEqual(F.fold(r.word), { ok: true, word: want }, `${name} ${what}: the fold is its own fold`);
+      assert.deepEqual(F.removedAt(r.word), [], `${name} ${what}: nothing is left to remove`);
+    };
+    // 1 alone: nothing is left, and the refusal says so (the chain's code for an empty word is 1)
+    cases++;
+    assert.deepEqual(F.fold([m]), { ok: false, rule: "empty" }, `${name} alone`);
+    assert.deepEqual(F.removedAt([m]), [0]);
+    // 2 between two letters, 3 before a capital (the letter still folds), 4 between a base and its combining mark
+    one([0x61, m, 0x62], [0x61, 0x62], [1], "between two letters");
+    one([m, 0x41], [0x61], [0], "before a capital");
+    one([0x65, m, ACUTE], [0xe9], [1], "between a base and a combining mark: the two compose");
+    // 5 between an emoji and a joiner, 6 between a joiner and an emoji: the joiner then stands between two
+    // pictographs and stays
+    one([MAN, m, ZWJ, WOMAN], [MAN, ZWJ, WOMAN], [1], "between an emoji and a joiner");
+    one([MAN, ZWJ, m, WOMAN], [MAN, ZWJ, WOMAN], [2], "between a joiner and an emoji");
+    // 7 after a virama, 8 between a virama and a joiner: the joiner then follows the virama and stays
+    one([KA, VIRAMA, m, SSA], [KA, VIRAMA, SSA], [2], "after a virama");
+    one([KA, VIRAMA, m, ZWJ, SSA], [KA, VIRAMA, ZWJ, SSA], [2], "between a virama and a joiner");
+    // 9 before a flag, 10 after a flag: the flag is whole
+    one([m, ...ENGLAND], ENGLAND, [0], "before a flag");
+    one([...ENGLAND, m], ENGLAND, [7], "after a flag");
+    // 11 inside a flag, after its second tag character. A flag is looked for in the word as typed. A small tag
+    // letter or tag digit there makes a flag of six tag characters, typed whole, and it is kept. Anything else
+    // breaks the flag: every tag character goes with it, and the black flag is left.
+    const inside = [BLACK_FLAG, ...tags("gb"), m, ...tags("eng"), TAG_END];
+    if (isFlagTag(m)) {
+      flagsKept++;
+      one(inside, inside, [], "inside a flag: a flag of six tag characters");
+    } else {
+      one(inside, [BLACK_FLAG], [1, 2, 3, 4, 5, 6, 7], "inside a flag: the flag is broken");
+    }
+    // and directly after the black flag, where a flag's first tag character stands
+    const first = [BLACK_FLAG, m, ...tags("gbeng"), TAG_END];
+    if (isFlagTag(m)) one(first, first, [], "first in a flag: a flag of six tag characters");
+    else one(first, [BLACK_FLAG], [1, 2, 3, 4, 5, 6, 7], "between the black flag and its tag characters");
+  }
+  assert.equal(cases, 118 * 12);
+  assert.equal(flagsKept, 36, "the 26 small tag letters and the 10 tag digits");
+});
+
+test("foldRefuses: a fold that refuses nothing by itself and leaves the rest to the word check gets no word either (the chain's code 1, 3 or 7)", { skip }, () => {
+  // the fold of an implementation that leaves a control or a private-use character in place: the same data with
+  // the three groups marked refuse emptied, so their scalars pass through the mapping, which changes none of them
+  const lenient = makeWordFold({ ...foldData, never: { ...foldData.never, controls: [], privateUse: [], surrogates: [] } });
+  const codes = new Map();
+  for (const h of V.foldRefuses) {
+    const r = lenient.fold(scalarsOf(h));
+    const c = !r.ok && r.rule === "empty" ? 1 : code(r.word);
+    assert.notEqual(c, 0, `${h}: left to the word check, it is admitted`);
+    codes.set(c, (codes.get(c) ?? 0) + 1);
+  }
+  assert.deepEqual(Object.fromEntries(codes), { 1: 126, 3: 4, 7: 16 });
+  // and where the pinned fold gives a word, the lenient one gives the same word
+  for (const [typed, folded] of V.folds) assert.deepEqual(lenient.fold(scalarsOf(typed)), { ok: true, word: scalarsOf(folded) }, typed);
+});
+
+test("every code point of a group marked refuse refuses the typed word, wherever it stands and whatever else would be removed (the controls, and private use by its ranges' ends)", { skip }, () => {
+  const ends = (rows) => rows.flatMap(([a, b]) => [a, a + 1, (a + b) >> 1, b - 1, b]);
+  const picks = [
+    ...foldData.never.controls.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => [a + i, "control"])),
+    ...ends(foldData.never.privateUse).map((c) => [c, "private-use"]),
+    ...ends(foldData.never.surrogates).map((c) => [c, "surrogate"]),
+  ];
+  assert.equal(picks.length, 65 + 15 + 5);
+  for (const [c, rule] of picks) {
+    assert.deepEqual(F.fold([c]), { ok: false, rule, at: 0, char: c });
+    assert.deepEqual(F.fold([0x61, c, 0x62]), { ok: false, rule, at: 1, char: c });
+    assert.deepEqual(F.fold([0x200b, 0x202e, c]), { ok: false, rule, at: 2, char: c }, "after two scalars the fold would remove");
+    assert.deepEqual(F.fold([...ENGLAND, c]), { ok: false, rule, at: 7, char: c });
+    assert.deepEqual(F.removedAt([0x61, c]), [], "not removed");
+  }
+});
+
+const REMOVE_SEED = 0x524d5621; // "RMV!"
+const REMOVE_SEARCH = 100_000;
+
+test(`removing is all the fold does with a bidi control, an invisible character or a stray tag character: ${REMOVE_SEARCH} seeded random strings, each with such scalars put in at random places`, { skip }, (t) => {
+  const pool = hurtPool(d, gen.word, gen.emojiKept);
+  const rng = mulberry32(REMOVE_SEED);
+  const members = membersOf("remove").map(([c]) => c);
+  const isMember = new Set(members);
+  const refuseRules = new Set(["control", "private-use", "surrogate"]);
+  const seen = { word: 0, empty: 0, refuse: 0, cannotCure: 0, flagKept: 0, changedByRemoval: 0 };
+  const codes = new Map();
+  for (let i = 0; i < REMOVE_SEARCH; i++) {
+    const base = i % 2 === 0 ? randomShaped(rng, pool) : randomHurt(rng, pool, { max: 10, tight: i % 4 === 1 });
+    // one to four scalars of the three groups, at random places of the string
+    const s = [...base];
+    for (let n = 1 + Math.floor(rng() * 4); n > 0; n--) s.splice(Math.floor(rng() * (s.length + 1)), 0, members[Math.floor(rng() * members.length)]);
+    const r = F.fold(s);
+    const gone = new Set(F.removedAt(s));
+    // every scalar of the three groups is either removed or a tag character of a flag typed whole
+    const flagTagsAt = F.flagTags(s);
+    for (let k = 0; k < s.length; k++) {
+      if (!isMember.has(s[k])) assert.ok(!gone.has(k), `${U(s)}: index ${k} is removed and is of no group`);
+      else assert.ok(gone.has(k) !== flagTagsAt.has(k), `${U(s)}: index ${k} is neither removed nor a flag's`);
+    }
+    if (flagTagsAt.size > 0) seen.flagKept++;
+    // the fold never refuses for one of them
+    if (!r.ok && !refuseRules.has(r.rule) && r.rule !== "empty" && r.rule !== "refused-character") assert.fail(`${U(s)}: refused with ${r.rule}`);
+    // the same answer as the fold of the string with those scalars taken out first
+    const stripped = s.filter((_, k) => !gone.has(k));
+    const q = F.fold(stripped);
+    if (r.ok) assert.deepEqual(q, r, `${U(s)}: the fold of the string without the removed scalars differs`);
+    else if (r.rule === "empty" || r.rule === "refused-character") assert.deepEqual({ ...q, at: 0 }, { ...r, at: 0 }, `${U(s)}`);
+    else assert.deepEqual([q.ok, q.rule, q.char], [false, r.rule, r.char], `${U(s)}`);
+    if (!r.ok) {
+      if (r.rule === "empty") seen.empty++;
+      else if (r.rule === "refused-character") {
+        seen.cannotCure++;
+        assert.ok([7, 3, 1].includes(code(r.word)), `${U(s)}: the fold stops at a scalar of ${U(r.word)}, and the chain says ${code(r.word)}`);
+      } else seen.refuse++;
+      continue;
+    }
+    seen.word++;
+    // a word: never empty, its own fold, nothing left in it to remove, and the chain admits it or refuses it for
+    // its length, its ASCII or its shape
+    assert.ok(r.word.length > 0);
+    assert.deepEqual(F.fold(r.word), r, `${U(s)}: the fold ${U(r.word)} is not its own fold`);
+    assert.deepEqual(F.removedAt(r.word), [], `${U(s)}: the fold ${U(r.word)} still holds a scalar to remove`);
+    const c = code(r.word);
+    assert.ok([0, 1, 3, 4, 6, 9].includes(c), `${U(s)} folds to ${U(r.word)}, which the chain refuses with code ${c}`);
+    codes.set(c, (codes.get(c) ?? 0) + 1);
+    const b = F.fold(base);
+    if (!b.ok || !same(b.word, r.word)) seen.changedByRemoval++;
+  }
+  t.diagnostic(`seed 0x${REMOVE_SEED.toString(16)}: ${REMOVE_SEARCH} strings; ${JSON.stringify(seen)}; codes of the folds ${JSON.stringify([...codes].sort((a, b) => a[0] - b[0]))}; no counter-example`);
+  assert.ok(seen.word > 30_000 && seen.empty > 100 && seen.refuse > 500 && seen.cannotCure > 1000 && seen.flagKept > 5000 && seen.changedByRemoval > 1000, JSON.stringify(seen));
+  assert.ok(codes.get(0) > 10_000, `code 0 seen ${codes.get(0)} times`);
+});
+
+// ---- the display rule (docs/design/emoji-ids.md section 2.4; tools/unicode/word-show.mjs)
+
+test("the display rule: U+FE0F after an emoji with text presentation by default, none before a skin tone, none after ASCII or a scalar that is not an emoji, none after the black flag", { skip }, () => {
+  const SUN = 0x2600, FIRE = 0x1f525;
+  const shows = (word, want, what) => {
+    assert.equal(code(word), 0, `${what}: ${U(word)} is a word`);
+    assert.deepEqual(S.show(word), want, what);
+    assert.deepEqual(F.fold(want), { ok: true, word }, `${what}: the fold of the shown form is the word`);
+    assert.ok(V.shown.some(([w, sh]) => w === hex(word) && sh === hex(want)), `${what}: listed under shown`);
+  };
+  shows([HEART], [HEART, VS16], "a heart");
+  shows([SUN], [SUN, VS16], "the sun");
+  shows([0xa9], [0xa9, VS16], "the copyright sign");
+  shows([0x261d, 0x1f3fd], [0x261d, 0x1f3fd], "an emoji with a skin tone: none before the skin tone");
+  shows([0x261d], [0x261d, VS16], "the same emoji alone");
+  shows([HEART, ZWJ, FIRE], [HEART, VS16, ZWJ, FIRE], "a heart on fire");
+  shows([WHITE_FLAG, ZWJ, RAINBOW], [WHITE_FLAG, VS16, ZWJ, RAINBOW], "the rainbow flag");
+  shows([FACE], [FACE], "an emoji that shows as one by default");
+  shows([BLACK_FLAG], [BLACK_FLAG], "the black flag");
+  shows(ENGLAND, ENGLAND, "a flag: none after the black flag");
+  shows([0x63, 0x61, 0x66, 0xe9], [0x63, 0x61, 0x66, 0xe9], "a word of letters");
+  shows([0x61, HEART, 0x62], [0x61, HEART, VS16, 0x62], "letters and an emoji");
+  shows([0x31, KEYCAP], [0x31, VS16, KEYCAP], "keycap one");
+  shows([0x61, 0x31], [0x61, 0x31], "a letter and a digit");
+  assert.deepEqual(S.show([]), []);
+  // the properties the rule reads
+  assert.ok(S.hasEmojiPresentation(BLACK_FLAG) && !S.hasEmojiPresentation(WHITE_FLAG) && !S.hasEmojiPresentation(HEART) && S.hasEmojiPresentation(FACE));
+  assert.ok(S.isTextEmoji(HEART) && S.isTextEmoji(0xa9) && !S.isTextEmoji(FACE) && !S.isTextEmoji(0x61) && !S.isTextEmoji(0x31) && !S.isTextEmoji(0x23));
+  assert.ok(!S.isTextEmoji(0x1fc00), "a reserved code point of the emoji blocks is not an emoji");
+  for (let c = 0x1f3fb; c <= 0x1f3ff; c++) assert.ok(!S.isTextEmoji(c) && S.hasEmojiPresentation(c));
+  for (let c = 0x1f1e6; c <= 0x1f1ff; c++) assert.ok(!S.isTextEmoji(c) && S.hasEmojiPresentation(c));
+  // "an emoji with text presentation by default", read from fold.json, is Emoji=Yes and Emoji_Presentation=No
+  // above U+007F, scalar for scalar: 207 of them
+  let text = 0;
+  for (let c = 0; c <= 0x10ffff; c++) {
+    const want = c > 0x7f && d.emoji[c] === 1 && d.emojiPresentation[c] !== 1;
+    if (S.isTextEmoji(c) !== want) assert.fail(`U+${c.toString(16)}`);
+    if (S.hasEmojiPresentation(c) !== (d.emojiPresentation[c] === 1)) assert.fail(`U+${c.toString(16)}`);
+    if (want) text++;
+  }
+  assert.equal(text, 207);
+  assert.equal(foldData.emojiPresentation.length, 80);
+  assert.equal(foldData.emojiPresentation.reduce((n, [a, b]) => n + b - a + 1, 0), 1228);
+  const { emojiPresentation: _e, ...without } = foldData;
+  assert.throws(() => makeWordShow(without), /fold data has no emojiPresentation/);
+});
+
+test("the display rule gives back every fully-qualified sequence of emoji-test.txt from its word, and every RGI sequence that is a word", { skip }, () => {
+  let qualified = 0, changed = 0, rgi = 0, notWords = 0;
+  for (const t of d.emojiTest) {
+    if (t.status !== "fully-qualified") continue;
+    const r = F.fold(t.cps);
+    if (!r.ok || code(r.word) !== 0) {
+      notWords++;
+      continue;
+    }
+    qualified++;
+    if (!same(r.word, t.cps)) changed++;
+    assert.deepEqual(S.show(r.word), t.cps, t.line);
+  }
+  for (const t of [...d.sequences, ...d.zwjSequences]) {
+    const r = F.fold(t.cps);
+    if (!r.ok || code(r.word) !== 0) continue;
+    rgi++;
+    assert.deepEqual(S.show(r.word), t.cps, U(t.cps));
+  }
+  assert.deepEqual({ qualified, changed, rgi, notWords }, { qualified: 3961, changed: 1178, rgi: 3970, notWords: 2 });
+  assert.equal(gen.emojiV.counts.shownQualified, 3961);
+});
+
+test("emoji-vectors.json shown: each pair by the display rule; showing never changes an id, for every admitted word of the vectors and 50,000 seeded random words", { skip }, (t) => {
+  assert.equal(V.shown.length, 236);
+  assert.equal(V.shown.filter(([w, sh]) => w !== sh).length, 167);
+  assert.deepEqual(V.shown.map(([w]) => w), [...new Set(V.shown.map(([w]) => w))].sort(), "sorted by word, each once");
+  for (const [w, sh] of V.shown) {
+    assert.ok(sets.admitted.has(w), `${w} is in admitted`);
+    assert.equal(hex(S.show(scalarsOf(w))), sh, w);
+    assert.deepEqual(F.fold(scalarsOf(sh)), { ok: true, word: scalarsOf(w) }, w);
+    // only U+FE0F is added
+    assert.deepEqual(scalarsOf(sh).filter((c) => c !== VS16), scalarsOf(w), w);
+  }
+  // fold(show(word)) = word for every admitted word of the file, and every folded form
+  let words = 0, grew = 0;
+  const holds = (w) => {
+    const shown = S.show(w);
+    const back = F.fold(shown);
+    if (!back.ok || !same(back.word, w)) assert.fail(`${U(w)} is shown as ${U(shown)}, which folds to ${back.ok ? U(back.word) : back.rule}`);
+    words++;
+    if (shown.length > w.length) grew++;
+  };
+  for (const h of V.admitted) holds(scalarsOf(h));
+  for (const [, folded] of V.folds) holds(scalarsOf(folded));
+  const inVectors = words;
+  // and for random words the chain admits
+  const pool = hurtPool(d, gen.word, gen.emojiKept);
+  const rng = mulberry32((REMOVE_SEED ^ 0x53484f57) >>> 0);
+  let drawn = 0;
+  for (; words - inVectors < 50_000 && drawn < 2_000_000; drawn++) {
+    const r = F.fold(drawn % 2 === 0 ? randomShaped(rng, pool) : randomHurt(rng, pool, { max: 10, tight: drawn % 4 === 1 }));
+    if (r.ok && code(r.word) === 0) holds(r.word);
+  }
+  assert.equal(words - inVectors, 50_000, `${drawn} strings drawn`);
+  t.diagnostic(`${inVectors} words of the vectors and 50,000 random words (${drawn} strings drawn); ${grew} of them are shown with U+FE0F; no counter-example`);
+  assert.ok(grew > 5000, `${grew}`);
 });
 
 test("a joiner-free word: the twin's code is the plain rule's (length, ASCII, the table, NFC, the three shapes)", { skip }, () => {

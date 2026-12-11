@@ -194,7 +194,7 @@ A new version is a new table, and so new Type ids.
 | `TopicContextTables.sol` | A complete Solidity source: library `TopicContextTables` with `PICTOGRAPH` (six-byte rows `lo (3) \| hi (3)`: `Extended_Pictographic`), `JOINING` (seven-byte rows `lo (3) \| hi (3) \| class (1)`, class 1 D, 2 L, 3 R, 4 T: `Joining_Type`) and their byte lengths. Same emit rules as `TopicTables.sol`. Its header states each table's rows, bytes and keccak256, and the keccak256 of the table contract's code, `0x00 \| PICTOGRAPH \| JOINING` | Copied unchanged to `src/profiles/TopicContextTables.sol`; `--check` compares that copy when it exists |
 | `tables.json` | `{ word, text, nfc: { props, pairs, byComposite }, context: { pictograph, joining, code } }`, each `{ count, bytes, probes, keccak256, packed }`; `word` adds `ranges`, and its `count` is rows; `context.code` is `{ bytes, keccak256 }` of the table contract's code | The Solidity test, the vector tool and the chain's twin |
 | `emoji-vectors.json` | Stored words and typed words for the joiner, flag and emoji rules (see "Joiners, flags and emoji in a word") | The Solidity test, the JS twin, the SDK's fold; a release carries it as `test/vectors/emoji.json` |
-| `emoji-facts.txt` | The facts those rules rest on, stated from the data: the 69 viramas, the 31 kept emoji with the rule that would refuse each, that the table refuses no emoji, the unassigned ranges that are pictographs, the unassigned ranges that are default-ignorable | Review; `docs/design/emoji-ids.md` section 4 quotes it |
+| `emoji-facts.txt` | The facts those rules rest on, stated from the data: the 69 viramas, the 31 kept emoji with the rule that would refuse each, that the table refuses no emoji, the unassigned ranges that are pictographs, the unassigned ranges that are default-ignorable, the groups of `never` with what the fold does with each, the format characters the fold still refuses, the emoji with text presentation by default | Review; `docs/design/emoji-ids.md` section 4 quotes it |
 | `nfc-vectors.json` | Words split into `nfc` and `notNfc` (see "The NFC check") | The Solidity NFC test and the JS twin |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples. Unicode's own answers: the word fold's three exceptions are not in it (its `nfkcCf` sample of U+2122 is `tm`); the word fold's vectors are `emoji-vectors.json` `folds` | The SDK's NFC and fold tests |
@@ -236,8 +236,21 @@ and the header gives the entry count, the byte size, the binary-search depth and
 - `unassigned`: every `Cn` code point at the pin, noncharacters included. The SDK uses it only if the owner rules
   "refuse".
 - `never`: rule 3's groups, assigned code points only, from U+0000: `controls`, `privateUse`, `surrogates`,
-  `bidiControls`, `invisibles` and `tagCharacters`. From U+0080, their union equals rule 3 (checked).
+  `bidiControls`, `invisibles` and `tagCharacters`, each a list of ranges `[lo, hi]`. From U+0080, their union
+  equals rule 3 (checked). No code point is in two groups (checked).
+- `neverAction`: what the fold of a typed word does with a scalar of each group of `never`, one entry for each
+  group and in the same order, `"refuse"` or `"remove"`:
+  `{ "controls": "refuse", "privateUse": "refuse", "surrogates": "refuse", "bidiControls": "remove",
+  "invisibles": "remove", "tagCharacters": "remove" }`. A reader takes the action from this key and hard-codes
+  none. `remove`: the scalar is dropped from the typed word, which is never refused for it (a tag character inside
+  a flag typed whole is kept). `refuse`: the typed word is refused. The generator holds each group to its action
+  (`checkNever`): it stops if a group marked `remove` holds a code point that `NFKC_CF` does not map to nothing
+  (no Unicode mapping removes it, so it belongs in a group marked `refuse`), if a group marked `refuse` holds one
+  that `NFKC_CF` changes, or if `NFKC_CF` maps anything to a code point of a group. At 18.0.0 all 118 code points
+  of the three groups marked `remove` are mapped to nothing.
 - `extendedPictographic`: `Extended_Pictographic` as ranges `[lo, hi]` from U+0000 (the `PICTOGRAPH` table's rows).
+- `emojiPresentation`: `Emoji_Presentation` as ranges `[lo, hi]` from U+0000, the shape of `extendedPictographic`
+  (80 ranges, 1,228 code points; `[[8986, 8987], ...]`). The display rule reads it (below). No contract holds it.
 - `joiningType`: rows `[lo, hi, "D" | "L" | "R" | "T"]` (the `JOINING` table's rows); a code point in no row is none
   of them.
 - `emojiKept`: the 31 kept emoji. The word fold maps each to itself (as it maps every emoji; for 22 of these that
@@ -368,18 +381,37 @@ forms of the data, so that the tests can hold one to the other:
   tag character is judged where the scan meets it, by looking behind and ahead (`contextAt`). A Solidity port can
   be read against it line by line.
 - **`word-fold.mjs`, the reference fold.** `makeWordFold(fold.json)` reads only the plain data and gives
-  `fold(typed scalars)`: `{ ok: true, word }`, or `{ ok: false, rule, at, char }`. It judges a joiner by matching
+  `fold(typed scalars)`: `{ ok: true, word }`, or `{ ok: false, rule, ... }`. It judges a joiner by matching
   patterns over the classes of the scalars before and after it, and shares no code with the twin. It has no
-  white-space step (the SDK's fold runs one before and after).
+  white-space step (the SDK's fold runs one before and after). `removedAt(typed scalars)` gives the indices the
+  fold removes by their group.
+- **`word-show.mjs`, the reference display rule.** `makeWordShow(fold.json)` reads `extendedPictographic`,
+  `emojiPresentation` and `unassigned` and gives `show(word scalars)`: the scalars a reader shows, with U+FE0F put
+  back where an emoji needs it (`docs/design/emoji-ids.md` section 2.4).
 
-The fold refuses in two places. Before it maps anything it refuses, and never strips, a `never` scalar that the
-mapping would change: a tag character outside a flag, a bidi control, an invisible character (the SDK's rule names:
-`tag-character`, `bidi-control`, `invisible`). After the joiners are settled it refuses a result that still holds a
-scalar of the word table (`refused-character`, with the word it reached): private use, a symbol rule 5 refuses.
-No fold cures such a scalar, and the chain would refuse the word with code 7. So what `fold` returns with `ok` is
-a word the chain admits unless its length (1), its ASCII (3) or a shape rule (4, 9, 6) refuses it. The SDK's
-`foldWord` leaves the second kind of scalar in the word for its `checkWord`; the two agree on every pair of
-`emoji-vectors.json` `folds`, whose folded forms are all admitted.
+The fold removes where Unicode removes, and refuses only what no mapping removes or changes (ruled 2026-12-11;
+`docs/design/emoji-ids.md` section 3 has the steps in order). It finds the flags in the word as typed, and keeps
+their tag characters. Then, for every other scalar of a group of `never`, it does what `neverAction` says for the
+group: it drops a bidi control, an invisible character and a tag character outside a flag, and never refuses the
+typed word for one; it refuses a control or a private-use character before it maps anything
+(`{ ok: false, rule: "control" | "private-use" | "surrogate", at, char }`, `at` an index of the typed word).
+After the mapping and the joiners, it refuses a typed word of which nothing is left (`{ ok: false, rule: "empty" }`;
+the chain's code for an empty word is 1), and a result that still holds a scalar of the word table
+(`{ ok: false, rule: "refused-character", at, char, word }`, with the word it reached and `at` an index of that
+word): a symbol rule 5 refuses, a noncharacter. No fold cures such a scalar, and the chain would refuse the word
+with code 7. So what `fold` returns with `ok` is a word, never empty, that the chain admits unless its length (1),
+its ASCII (3) or a shape rule (4, 9, 6) refuses it. The rule names `bidi-control`, `invisible` and `tag-character`
+are still in the file, for data that marks those groups `refuse`; the pinned data does not. A fold step that
+refuses nothing by itself and leaves a control, a private-use character, an empty result or a scalar of the
+`refused-character` kind for its word check (the SDK's `foldWord` and `checkWord`) agrees with this one: it gives
+the same word on every pair of `emoji-vectors.json` `folds`, whose folded forms are all admitted, and its word
+check refuses every entry of `foldRefuses` (code 1, 3 or 7).
+
+The display rule: `show` gives each scalar of the word in turn, and U+FE0F directly after it when the scalar is an
+emoji with text presentation by default (a scalar of `extendedPictographic` in neither `emojiPresentation` nor
+`unassigned`: at the pin exactly `Emoji=Yes` and `Emoji_Presentation=No` above U+007F, 207 scalars) and the next
+scalar is not a skin tone U+1F3FB..U+1F3FF, or when the scalar is an ASCII digit and the next is U+20E3. Nowhere
+else. `fold(show(word))` is the word, for every word.
 
 `emoji.mjs` makes `emoji-vectors.json` and `emoji-facts.txt`. The vector file:
 
@@ -391,7 +423,11 @@ a word the chain admits unless its length (1), its ASCII (3) or a shape rule (4,
   "mixed15", "mixed7":        stored words with more than one kind of fault, under the code of the first
                               refused scalar in scan order
   "folds":       [["0x typed", "0x folded"]],   the word fold; every folded form is in "admitted"
-  "foldRefuses": ["0x typed"],                  typed words the fold refuses before it maps anything
+  "foldRefuses": ["0x typed"],                  typed words the fold gives no word for: it holds a control or a
+                                                private-use character, nothing is left of it, or its fold
+                                                holds a scalar of the word table that no mapping changes
+  "shown":       [["0x word", "0x shown"]],     the display rule; every word is in "admitted", and the fold of
+                                                every shown form is its word
   "keycapsRefused": { reason, code: 3, words, typed }   the keycaps of # and *: the only sequences of the
                                                         emoji files that are not words
 }
@@ -406,8 +442,17 @@ places it there, and the scan meets the small letters first). Three words of `mi
 UTF-8: a joiner whose look-ahead meets a malformed byte is refused with 15 before the byte is refused with 2.
 
 Its contents: every sequence of `emoji-sequences.txt` and `emoji-zwj-sequences.txt` and every line of
-`emoji-test.txt`, as typed and as folded; about 210 named cases, each with its answer stated by hand in `emoji.mjs`
-(the generator stops when the twin or the fold gives another); and seeded random words and folds from `hurtPool`.
+`emoji-test.txt`, as typed and as folded; about 300 named cases, each with its answer stated by hand in `emoji.mjs`
+(the generator stops when the twin, the fold or the display rule gives another); seeded random words and folds
+from `hurtPool`; each of the 118 code points the fold removes by its group, alone (`foldRefuses`: nothing is left)
+and between two letters (`folds`); and 236 `shown` pairs (39 named, and the words of 197 fully-qualified sequences
+of `emoji-test.txt`, evenly spread over the file: 148 the rule changes and 49 it does not).
+
+The seeded part draws the same strings as before the fold removed anything. The 100 typed words that hold a bidi
+control, an invisible character or a tag character outside a flag were all in `foldRefuses`; each is now filed by
+what the fold makes of it: 85 in `folds`, 10 in `foldRefuses` (a control beside it, or nothing left), and 5 in
+neither, because the chain refuses their fold for an ASCII character or a shape rule, which neither list holds.
+
 The generator also stops when:
 - a sequence of the emoji files does not fold to an admitted word, unless it is a keycap of `#` or `*` (3,970 of
   the 3,972 RGI sequences are words at 18.0.0);
@@ -424,7 +469,15 @@ The generator also stops when:
 - the fold of a curated vector of `vectors.json` differs from the file's and `CURATED_OVERRIDES` does not list it
   with exactly the old and the new fold (`vectors.json` is a byte-for-byte copy and is never edited; six vectors
   are listed: the Persian word with U+200C, the family, the trade mark sign and the three flags);
-- `emoji-vectors.json` would pass 1,500,000 bytes (`EMOJI_VECTORS_MAX_BYTES`; it is about 553,000 at 18.0.0).
+- a group of `never` does not fit its action in `neverAction` (above), or the fold of a typed word is empty and
+  not refused;
+- the display rule's reading of "an emoji with text presentation by default" from `fold.json` differs from
+  `Emoji=Yes` and `Emoji_Presentation=No` above U+007F for any scalar (the rule would then need `Emoji` as a table
+  of its own); a code point has `Emoji_Presentation` and not `Emoji`; U+1F3F4 has no `Emoji_Presentation`;
+- the display rule does not give back, from its word, a sequence of `emoji-test.txt` marked fully-qualified or an
+  RGI sequence (3,961 fully-qualified sequences and 3,970 RGI sequences are words at 18.0.0); or the fold of a
+  shown form is not its word;
+- `emoji-vectors.json` would pass 1,500,000 bytes (`EMOJI_VECTORS_MAX_BYTES`; it is about 585,000 at 18.0.0).
 
 `tools/test/unicode-word.test.mjs` states the acceptance list of the specification item by item, checks every
 entry of the vector file with a twin and a fold it builds itself from `tables.json` and `fold.json`, and searches
@@ -434,6 +487,23 @@ shapes the rules admit, then damaged in one place):
 - the fold is idempotent, and the chain admits what it returns unless the length, an ASCII rule or a shape rule
   refuses it (never 2, 7, 14 or 15), on 200,000 strings that reach the mapping; and a word the chain admits is its
   own fold.
+
+It then holds the removals and the display rule:
+- each of the 118 code points the fold removes, in twelve fixed places, each answer stated by hand: alone
+  (`empty`), between two letters, before a capital, between a base and a combining mark, on each side of a joiner
+  between two emoji, after a virama, between a virama and a joiner, before a flag, after a flag, and at two places
+  inside a flag (a small tag letter or a tag digit there makes a flag of six tag characters, which is kept; any
+  other breaks the flag, and the black flag is left);
+- every control, and private use and the surrogates by the ends of their ranges, refuse wherever they stand;
+- on 100,000 seeded strings with one to four such code points put in at random places: the fold never refuses for
+  one, gives the same answer as the fold of the string with them taken out first, and its word is its own fold,
+  holds nothing left to remove, and is admitted by the chain unless the length, an ASCII rule or a shape rule
+  refuses it;
+- the action is the data's: the same file with a group marked `refuse` refuses with that group's rule name, and a
+  missing or unknown action stops the loader;
+- the display rule gives back every fully-qualified sequence and every RGI sequence from its word; each `shown`
+  pair is the rule's; and `fold(show(word))` is the word for every admitted word of the vectors and 50,000 seeded
+  random words.
 
 `tools/topic-vectors.mjs` still has its own `wordRefusal`, written before the context rule; it knows nothing of
 code 15 and should come to call `makeChainWord` when the chain rule is merged.

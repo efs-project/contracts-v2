@@ -2,8 +2,9 @@
 // Emoji, flags and joiners in a word (docs/design/emoji-ids.md): the vectors that bind the chain's word check, an
 // SDK's fold and this repository's two implementations (emoji-vectors.json), the facts the rule rests on
 // (emoji-facts.txt), and the pool of scalars the random searches draw from. Pure: everything comes from the parsed
-// Unicode data `d` and from the two implementations handed in, the chain's twin (tools/unicode/word-chain.mjs, over
-// the packed tables) and the reference fold (tools/unicode/word-fold.mjs, over fold.json's plain data).
+// Unicode data `d` and from the implementations handed in: the chain's twin (tools/unicode/word-chain.mjs, over
+// the packed tables), the reference fold (tools/unicode/word-fold.mjs) and the reference display rule
+// (tools/unicode/word-show.mjs), both over fold.json's plain data.
 import { GC } from "./ucd.mjs";
 import { hex4, mulberry32, rangesOf, utf8Hex } from "./ranges.mjs";
 import { BLACK_FLAG, TAG_END, ZWJ, ZWNJ, isFlagTag } from "./word-chain.mjs";
@@ -164,7 +165,7 @@ export const viramasOf = (d) => {
 };
 
 /** emoji-facts.txt: what the context rule and the fold rest on, stated from the pinned data. */
-export function emojiFacts(d, { UNICODE, nameOf, word, kept, keptBy, foldOf, vectors }) {
+export function emojiFacts(d, { UNICODE, nameOf, word, kept, keptBy, foldOf, vectors, never, neverAction, S }) {
   const lines = [`Unicode ${UNICODE}: the facts the word rule's joiner, flag and emoji handling rests on (tools/unicode-tables.mjs;`, "docs/design/emoji-ids.md section 4). Generated; do not edit.", ""];
   const count = (rs) => rs.reduce((n, [a, b]) => n + b - a + 1, 0);
   const list = (rs) => rs.map(([a, b]) => `  ${U(a)}${a === b ? "" : `..${U(b)}`} (${b - a + 1})`);
@@ -203,11 +204,72 @@ export function emojiFacts(d, { UNICODE, nameOf, word, kept, keptBy, foldOf, vec
   lines.push(
     "",
     `(ii) Unassigned code points with Default_Ignorable_Code_Point: ${count(diUnassigned)} in ${diUnassigned.length} ranges. NFKC_Casefold maps`,
-    `every one of them to nothing: ${diMapped ? "yes" : "NO"} (so the fold deletes it from a typed word, without refusing: none is in fold.json's`,
-    `\`never\`, which holds assigned code points only). The word table refuses every one of them (rule 2): ${diRefused ? "yes" : "NO"}. So no`,
+    `every one of them to nothing: ${diMapped ? "yes" : "NO"} (so the fold deletes it from a typed word, without refusing, as it deletes the`,
+    `assigned ones). The word table refuses every one of them (rule 2): ${diRefused ? "yes" : "NO"}. So no`,
     "stored word holds one, and \"a word equals its own fold\" holds for them as for every other code point:",
     ...list(diUnassigned),
   );
+  if (never && neverAction) {
+    const mapsToNothing = (c) => (d.nfkcCf.get(c) ?? [c]).length === 0;
+    const unchanged = (c) => {
+      const m = d.nfkcCf.get(c);
+      return m === undefined || (m.length === 1 && m[0] === c);
+    };
+    const members = (rs) => rs.flatMap(([a, b]) => range(a, b));
+    lines.push(
+      "",
+      "What the fold of a typed word does with a character no stored word holds (fold.json `never` and `neverAction`;",
+      "docs/design/emoji-ids.md section 3). It removes one where Unicode's own mapping removes it, and never refuses the",
+      "typed word for it; it refuses the typed word where no mapping removes or changes the character. No code point is",
+      "in two groups (checked).",
+    );
+    const kept = [];
+    for (const [group, rows] of Object.entries(never)) {
+      const all = members(rows);
+      if (neverAction[group] === "remove") {
+        const not = all.filter((c) => !mapsToNothing(c));
+        kept.push(...not);
+        lines.push(`  ${group}: remove; ${all.length} code points; NFKC_Casefold maps every one of them to nothing: ${not.length === 0 ? "yes" : "NO"}`);
+        if (all.length <= 16) for (const c of all) lines.push(`    ${U(c)} ${nameOf(c)}`);
+        else lines.push(...list(rows).map((l) => `  ${l}`));
+      } else {
+        lines.push(`  ${group}: refuse; ${all.length} code points; NFKC_Casefold changes none of them: ${all.every(unchanged) ? "yes" : "NO"}`, ...list(rows).map((l) => `  ${l}`));
+      }
+    }
+    lines.push(`Code points of a "remove" group that NFKC_Casefold does not map to nothing: ${kept.length === 0 ? "none (checked)" : kept.map(U).join(" ")}.`);
+    // the format characters Unicode's mapping keeps: outside every group, refused by the class rule
+    const cfKept = [];
+    for (let c = 0x80; c <= 0x10ffff; c++) if (d.gc[c] === GC.Cf && d.di[c] !== 1) cfKept.push(c);
+    const cfBad = cfKept.filter((c) => !unchanged(c) || !word(c) || Object.values(never).some((rs) => rs.some(([a, b]) => a <= c && c <= b)));
+    if (cfBad.length !== 0) throw new Error(`emoji facts: the format character ${cfBad.map(U).join(" ")} is not default-ignorable, and NFKC_Casefold changes it, the word table admits it or a group of never holds it`);
+    lines.push(
+      "",
+      `Format characters (general category Cf) that are not default-ignorable: ${cfKept.length} code points. NFKC_Casefold changes`,
+      "none of them and none is in a group of `never`; the word table refuses each (rule 5), so the fold gives no word",
+      "for a typed word that holds one (refused-character) (checked):",
+      ...cfKept.map((c) => `  ${U(c)} ${nameOf(c)}`),
+    );
+  }
+  if (S) {
+    const pres = rangesOf((c) => d.emojiPresentation[c] === 1, 0, 0x10ffff);
+    const text = rangesOf((c) => c > 0x7f && d.emoji[c] === 1 && d.emojiPresentation[c] !== 1, 0, 0x10ffff);
+    lines.push(
+      "",
+      `Emoji_Presentation: ${count(pres)} code points in ${pres.length} ranges (fold.json \`emojiPresentation\`). Emoji with text presentation by`,
+      `default (Emoji=Yes and Emoji_Presentation=No, above U+007F): ${count(text)} code points in ${text.length} ranges. They are exactly the`,
+      "pictographs (Extended_Pictographic) that have no Emoji_Presentation and are assigned (checked, scalar by scalar):",
+      "the display rule of a word (docs/design/emoji-ids.md section 2.4) shows U+FE0F after each, unless a skin tone",
+      "follows it:",
+      ...list(text),
+    );
+    if (vectors) {
+      const c = vectors.counts;
+      lines.push(
+        `The display rule gives back, from its word, each of the ${c.shownQualified} sequences of emoji-test.txt marked fully-qualified whose`,
+        `fold is a word, and each of the ${c.rgiAdmitted} RGI sequences that are words (checked).`,
+      );
+    }
+  }
   if (vectors) {
     const c = vectors.counts;
     lines.push(
@@ -222,12 +284,15 @@ export function emojiFacts(d, { UNICODE, nameOf, word, kept, keptBy, foldOf, vec
   return lines.join("\n") + "\n";
 }
 
-/** emoji-vectors.json. `chain` is the twin (makeChainWord), `F` the reference fold (makeWordFold), `word(c)` the
- *  word table. Every verdict on a stored word is the twin's, every fold the reference's, and each named case also
- *  states its answer by hand: a difference stops the generator. `opts.maxBytes` replaces the size limit (tests). */
-export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
+/** emoji-vectors.json. `chain` is the twin (makeChainWord), `F` the reference fold (makeWordFold), `S` the reference
+ *  display rule (makeWordShow), `word(c)` the word table, `never` and `neverAction` the groups of fold.json and
+ *  what the fold does with each. Every verdict on a stored word is the twin's, every fold the reference fold's,
+ *  every shown form the display rule's, and each named case also states its answer by hand: a difference stops the
+ *  generator. `opts.maxBytes` replaces the size limit (tests). */
+export function emojiVectors(d, { UNICODE, chain, F, S, word, kept, never, neverAction }, opts = {}) {
   const lists = { admitted: new Set(), refused15: new Set(), refused7: new Set(), mixed15: new Set(), mixed7: new Set(), foldRefuses: new Set() };
   const folds = new Map(); // typed hex -> folded hex
+  const shown = new Map(); // word hex -> shown hex
   const assigned = (cps) => cps.every((c) => c < 0x80 || d.gc[c] !== GC.Cn);
 
   /** The twin's verdict on a stored word, filed: 0 admitted; 15 or 7 under `refused` when the word has that one
@@ -244,23 +309,26 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     }
     return code;
   }
-  /** The reference fold of a typed word, filed: a refusal before the mapping under `foldRefuses`; a fold the chain
-   *  admits under `folds` and `admitted`. A fold must be its own fold, and the chain may refuse it only for its
-   *  length, its ASCII or its shape: anything else stops the generator. */
+  /** The reference fold of a typed word, filed: a typed word the fold gives no word for under `foldRefuses`
+   *  (whatever the rule: a control, a private-use character, nothing left, a scalar no mapping cures); a fold the
+   *  chain admits under `folds` and `admitted`. A fold must be its own fold, and the chain may refuse it only for
+   *  its length, its ASCII or its shape: anything else stops the generator. A fold is never empty. */
   function foldOf(typed) {
     const r = F.fold(typed);
-    if (!r.ok && r.rule !== "refused-character") {
+    if (!r.ok) {
+      if (r.rule === "refused-character") {
+        // the fold reached a word and cannot cure a scalar of it: the chain refuses that word for it (or, before
+        // reaching it, for an ASCII character)
+        const code = chain.wordRefusal(hexOf(r.word));
+        if (code !== 7 && code !== 3) stop(`the fold refuses ${Us(typed)} for ${U(r.char)}, and the chain's code for its result is ${code}, not 7`);
+      }
       lists.foldRefuses.add(hexOf(typed));
       return { ...r, code: null };
     }
-    if (!r.ok) {
-      const code = r.word.length ? chain.wordRefusal(hexOf(r.word)) : 1;
-      if (code !== 7 && code !== 3) stop(`the fold refuses ${Us(typed)} for ${U(r.char)}, and the chain's code for its result is ${code}, not 7`);
-      return { ...r, code };
-    }
+    if (r.word.length === 0) stop(`the fold of ${Us(typed)} is empty and not refused`);
     const again = F.fold(r.word);
     if (!again.ok || !same(again.word, r.word)) stop(`the fold of ${Us(typed)} is ${Us(r.word)}, which is not its own fold`);
-    const code = r.word.length ? chain.wordRefusal(hexOf(r.word)) : 1;
+    const code = chain.wordRefusal(hexOf(r.word));
     if (![0, 1, 3, 4, 6, 9].includes(code)) stop(`the fold of ${Us(typed)} is ${Us(r.word)}, which the chain refuses with code ${code}`);
     if (code === 0) {
       folds.set(hexOf(typed), hexOf(r.word));
@@ -287,7 +355,7 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
       keycaps.typed.push(pair());
       if (t.rgi) counts.rgiKeycaps++;
     } else {
-      stop(`${Us(t.cps)} of the emoji files does not fold to an admitted word: ${r.ok ? `its fold ${Us(r.word)} is refused with code ${r.code}` : `the fold refuses it (${r.rule}, ${U(r.char)})`}. That is a hole in the rule (docs/design/emoji-ids.md section 6)`);
+      stop(`${Us(t.cps)} of the emoji files does not fold to an admitted word: ${r.ok ? `its fold ${Us(r.word)} is refused with code ${r.code}` : `the fold refuses it (${r.rule}${r.char === undefined ? "" : `, ${U(r.char)}`})`}. That is a hole in the rule (docs/design/emoji-ids.md section 6)`);
     }
     const key = hexOf(r.word);
     if (!byFold.has(key)) byFold.set(key, []);
@@ -328,6 +396,17 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     for (const g of group) if (bare(g.cps) !== bare(group[0].cps)) stop(`${Us(g.cps)} and ${Us(group[0].cps)} fold to one word (${key}) and differ by more than U+FE0F`);
   }
   Object.assign(counts, { mergedGroups, mergedPairs, rgiMergedPairs });
+  // the display rule gives back the fully-qualified form: from the word of every sequence of emoji-test.txt marked
+  // fully-qualified, and of every RGI sequence, that is a word (the keycaps of # and * are not)
+  const qualified = []; // [word, typed] of emoji-test.txt, in the file's order
+  for (const t of [...d.emojiTest.filter((x) => x.status === "fully-qualified"), ...rgi]) {
+    const r = F.fold(t.cps);
+    if (!r.ok || chain.wordRefusal(hexOf(r.word)) !== 0) continue;
+    const back = S.show(r.word);
+    if (!same(back, t.cps)) stop(`the display rule shows the word of ${Us(t.cps)} as ${Us(back)}: not the fully-qualified form the emoji files give`);
+    if (t.status === "fully-qualified") qualified.push([r.word, t.cps]);
+  }
+  counts.shownQualified = qualified.length;
   // ---- named cases: each states its answer by hand
   const named = [];
   /** A stored word and the code the chain must give it. */
@@ -349,17 +428,33 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     lists.mixed15.add(h);
     named.push({ kind: "stored", what, hex: h, code });
   };
-  /** A typed word and its fold (`want` null: the fold refuses it before mapping). */
-  const typed = (cps, want, what) => {
-    if (!assigned(cps) || (want !== null && !assigned(want))) return;
+  /** A typed word and its fold, which the chain admits. */
+  const typed = (cps, want, what, { unassigned = false } = {}) => {
+    if (!unassigned && (!assigned(cps) || !assigned(want))) return;
     const r = foldOf(cps);
-    if (want === null) {
-      if (r.ok || r.rule === "refused-character") stop(`named fold "${what}" (${Us(cps)}): stated refused, the fold gives ${Us(r.word)}`);
-      named.push({ kind: "foldRefuses", what, hex: hexOf(cps), rule: r.rule });
-      return;
-    }
     if (!r.ok || !same(r.word, want)) stop(`named fold "${what}" (${Us(cps)}): the fold gives ${r.ok ? Us(r.word) : `a refusal (${r.rule})`}, stated ${Us(want)}`);
+    if (r.code !== 0) stop(`named fold "${what}" (${Us(cps)}): the chain refuses its fold with code ${r.code}`);
     named.push({ kind: "fold", what, hex: hexOf(cps), folded: hexOf(r.word), code: r.code });
+  };
+  /** A typed word the fold gives no word for, and the rule it answers. Left out when the data does not assign one
+   *  of its scalars, ASCII included (a small data set may not list every control). */
+  const noWord = (cps, rule, what, { unassigned = false } = {}) => {
+    if (!unassigned && !cps.every((c) => d.gc[c] !== GC.Cn)) return;
+    const r = foldOf(cps);
+    if (r.ok || r.rule !== rule) stop(`named fold "${what}" (${Us(cps)}): stated refused (${rule}), the fold gives ${r.ok ? Us(r.word) : `a refusal (${r.rule})`}`);
+    named.push({ kind: "foldRefuses", what, hex: hexOf(cps), rule: r.rule });
+  };
+  /** A stored word and what a reader shows for it. The word is admitted, and showing never changes the id: the
+   *  fold of the shown form is the word. */
+  const shows = (cps, want, what, { unassigned = false } = {}) => {
+    if (!unassigned && (!assigned(cps) || !assigned(want))) return;
+    if (store(cps) !== 0) stop(`named shown form "${what}" (${Us(cps)}): not an admitted word`);
+    const got = S.show(cps);
+    if (!same(got, want)) stop(`named shown form "${what}" (${Us(cps)}): the display rule gives ${Us(got)}, stated ${Us(want)}`);
+    const back = F.fold(got);
+    if (!back.ok || !same(back.word, cps)) stop(`named shown form "${what}": the fold of ${Us(got)} is not the word ${Us(cps)}`);
+    shown.set(hexOf(cps), hexOf(got));
+    named.push({ kind: "shown", what, hex: hexOf(cps), shown: hexOf(got) });
   };
   /** Two stored words that must be different words, both admitted. */
   const differ = (a, b, what) => {
@@ -403,13 +498,14 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
   typed(SCOTLAND, SCOTLAND, "the flag of Scotland, typed");
   typed(WALES, WALES, "the flag of Wales, typed");
   typed(flag("usca"), flag("usca"), "the flag of California, typed");
-  typed([BLACK_FLAG, ...tags("gbeng")], null, "a flag with no end tag, typed");
-  typed([BLACK_FLAG, ...tags("gb"), 0xe0045, ...tags("ng"), TAG_END], null, "a flag with a capital tag letter, typed");
-  typed([BLACK_FLAG, ...tags("gb"), TAG_END], null, "a flag with 2 tag characters, typed");
-  typed([BLACK_FLAG, ...tags("gbenglan"), TAG_END], null, "a flag with 8 tag characters, typed");
-  typed([0x61, ...tags("gbeng"), TAG_END], null, "tag characters after a Latin letter, typed");
-  typed([FACE, ...tags("gbeng"), TAG_END], null, "tag characters after another pictograph, typed");
-  typed([BLACK_FLAG, VS16, ...tags("gbeng"), TAG_END], null, "U+FE0F between the black flag and its tag characters, typed");
+  // a broken flag, typed: its tag characters are removed (refused until 2026-12-11), and what is left is the word
+  typed([BLACK_FLAG, ...tags("gbeng")], [BLACK_FLAG], "a flag with no end tag, typed (its tag characters go: the black flag is left)");
+  typed([BLACK_FLAG, ...tags("gb"), 0xe0045, ...tags("ng"), TAG_END], [BLACK_FLAG], "a flag with a capital tag letter, typed (the black flag is left)");
+  typed([BLACK_FLAG, ...tags("gb"), TAG_END], [BLACK_FLAG], "a flag with 2 tag characters, typed (the black flag is left)");
+  typed([BLACK_FLAG, ...tags("gbenglan"), TAG_END], [BLACK_FLAG], "a flag with 8 tag characters, typed (the black flag is left)");
+  typed([0x61, ...tags("gbeng"), TAG_END], [0x61], "tag characters after a Latin letter, typed (the letter is left)");
+  typed([FACE, ...tags("gbeng"), TAG_END], [FACE], "tag characters after another pictograph, typed (the pictograph is left)");
+  typed([BLACK_FLAG, VS16, ...tags("gbeng"), TAG_END], [BLACK_FLAG], "U+FE0F between the black flag and its tag characters, typed (a flag is looked for in the word as typed: this is not one, and the black flag is left)");
   typed([BLACK_FLAG, ZWJ, SKULL, VS16], [BLACK_FLAG, ZWJ, SKULL], "the pirate flag, typed");
   // the rainbow flag, a family, a heart, a keycap
   typed([WHITE_FLAG, VS16, ZWJ, RAINBOW], [WHITE_FLAG, ZWJ, RAINBOW], "the rainbow flag, typed");
@@ -528,23 +624,166 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     random[key]++;
     store(cps);
   }
-  for (let tries = 0; tries < RANDOM_TRIES && (random.folds < 300 || random.foldRefuses < 100); tries++) {
+  // Two kinds of typed word. `folds`: 300 that hold no scalar the fold removes by its group (a bidi control, an
+  // invisible character, a tag character outside a flag), that hold a joiner or a tag character, and whose fold
+  // differs from them and is a word. `removals`: 100 that do hold such a scalar; each is filed by what the fold
+  // makes of it: a word (`folds`), no word (`foldRefuses`), or a fold the chain refuses for its ASCII or its shape
+  // (filed nowhere). Until 2026-12-11 the fold refused every typed word of the second kind, and they were the
+  // seeded part of `foldRefuses`; the draws are the same ones.
+  const random2 = { removals: 0, removalsFolded: 0, removalsRefused: 0, removalsUnfiled: 0 };
+  for (let tries = 0; tries < RANDOM_TRIES && (random.folds < 300 || random2.removals < 100); tries++) {
     const cps = randomHurt(rng, pool, { max: 10, tight: tries % 2 === 0 });
     const h = hexOf(cps);
     if (folds.has(h) || lists.foldRefuses.has(h)) continue;
-    const r = F.fold(cps);
-    if (!r.ok && r.rule === "refused-character") continue;
-    if (!r.ok) {
-      if (random.foldRefuses >= 100) continue;
-      random.foldRefuses++;
-      foldOf(cps);
+    if (F.removedAt(cps).length > 0) {
+      if (random2.removals >= 100) continue;
+      random2.removals++;
+      const r = foldOf(cps);
+      if (!r.ok) random2.removalsRefused++;
+      else if (r.code === 0) random2.removalsFolded++;
+      else random2.removalsUnfiled++;
       continue;
     }
-    if (random.folds >= 300 || !r.word.length || same(r.word, cps) || !interesting(cps)) continue;
+    const r = F.fold(cps);
+    if (!r.ok) continue;
+    if (random.folds >= 300 || same(r.word, cps) || !interesting(cps)) continue;
     if (chain.wordRefusal(hexOf(r.word)) !== 0) continue;
     random.folds++;
     foldOf(cps);
   }
+  delete random.foldRefuses;
+  Object.assign(random, random2);
+
+  // ---- what the fold removes, and what it still refuses (docs/design/emoji-ids.md section 3; ruled 2026-12-11).
+  // These cases stand after the seeded part, so that its draws are the ones of the emoji release.
+  // Every code point of a "remove" group: alone nothing is left of the typed word, and between two letters it goes.
+  const members = { remove: 0, refuse: 0 };
+  for (const [group, rows] of Object.entries(never)) {
+    if (neverAction[group] !== "remove") continue;
+    for (const [a, b] of rows) {
+      for (let c = a; c <= b; c++) {
+        members.remove++;
+        for (const [cps, want] of [[[c], null], [[0x61, c, 0x62], [0x61, 0x62]]]) {
+          const r = foldOf(cps);
+          if (want === null ? r.ok || r.rule !== "empty" : !r.ok || !same(r.word, want) || r.code !== 0) stop(`${U(c)} of never.${group}, typed as ${Us(cps)}: the fold gives ${r.ok ? Us(r.word) : `a refusal (${r.rule})`}`);
+        }
+      }
+    }
+  }
+  const ZWSP = 0x200b, LRM = 0x200e, RLM = 0x200f, BOM = 0xfeff, SHY = 0xad, WJ = 0x2060, RLO = 0x202e, ALM = 0x61c;
+  typed([0x5e9, 0x5dc, 0x5d5, 0x5dd, RLM], [0x5e9, 0x5dc, 0x5d5, 0x5dd], "a Hebrew word with the U+200F a right-to-left keyboard adds, typed (removed)");
+  typed([0x633, 0x644, 0x627, 0x645, ALM], [0x633, 0x644, 0x627, 0x645], "an Arabic word with U+061C after it, typed (removed)");
+  typed([BOM, 0x74, 0x61, 0x67], [0x74, 0x61, 0x67], "a word pasted with a byte order mark before it, typed (removed)");
+  typed([0x74, 0x61, 0x67, ZWSP], [0x74, 0x61, 0x67], "a word pasted with a zero width space after it, typed (removed)");
+  typed([0x63, 0x6f, SHY, 0x6f, 0x70], [0x63, 0x6f, 0x6f, 0x70], "a soft hyphen inside a word, typed (removed)");
+  typed([0x61, WJ, 0x62], [0x61, 0x62], "a word joiner between two letters, typed (removed)");
+  typed([LRM, 0x61, 0x62, LRM], [0x61, 0x62], "U+200E before and after a word, typed (both removed)");
+  typed([0x61, RLO, 0x63, 0x62], [0x61, 0x63, 0x62], "a right-to-left override inside a word, typed (removed: the word is the letters in the order they were typed, not the order the override showed them in)");
+  typed([0x2067, 0x5e9, 0x5dc, 0x2069], [0x5e9, 0x5dc], "a word inside a right-to-left isolate and its pop, typed (both removed)");
+  typed([0x202b, 0x61, 0x202c], [0x61], "a letter inside an embedding and its pop, typed (both removed)");
+  typed([0x61, 0x180e, 0x62], [0x61, 0x62], "the Mongolian vowel separator between two letters, typed (removed)");
+  typed([0x61, 0x2062, 0x62], [0x61, 0x62], "an invisible times between two letters, typed (removed)");
+  // a removed scalar leaves no trace: its neighbours meet
+  typed([0x65, ZWSP, 0x301], [0xe9], "a zero width space between a letter and its accent, typed (it goes and the two compose)");
+  typed([0x41, SHY, 0x301], [0xe1], "a soft hyphen between a capital and its accent, typed (it goes, the two compose and fold)");
+  typed([MAN, ZWSP, ZWJ, WOMAN], [MAN, ZWJ, WOMAN], "a zero width space between a pictograph and a joiner, typed (it goes; the joiner then stands between two pictographs and stays)");
+  typed([MAN, ZWJ, RLM, WOMAN], [MAN, ZWJ, WOMAN], "U+200F between a joiner and a pictograph, typed (it goes and the joiner stays)");
+  typed([0x915, 0x94d, ZWSP, ZWJ, 0x937], [0x915, 0x94d, ZWJ, 0x937], "a zero width space between a virama and a joiner, typed (it goes; the joiner then follows the virama and stays)");
+  typed([0x915, 0x94d, BOM, 0x937], [0x915, 0x94d, 0x937], "U+FEFF after a virama, typed (removed)");
+  typed([0x645, 0x6cc, RLM, ZWNJ, 0x62e, 0x648, 0x627, 0x647, 0x645], PERSIAN, "a Persian word with U+200F before its U+200C, typed (U+200F goes; U+200C then stands between two joining letters and stays)");
+  typed([0x61, ZWSP, ZWJ, 0x62], [0x61, 0x62], "a zero width space and a joiner between two Latin letters, typed (both go)");
+  // flags: looked for in the word as typed, before anything is removed
+  typed([BLACK_FLAG, ZWSP, ...tags("gbeng"), TAG_END], [BLACK_FLAG], "a zero width space between the black flag and its tag characters, typed (not a flag as typed: the tag characters go with it and the black flag is left)");
+  typed([BLACK_FLAG, ...tags("gb"), ZWSP, ...tags("eng"), TAG_END], [BLACK_FLAG], "a zero width space inside a flag's tag characters, typed (the black flag is left)");
+  typed([BLACK_FLAG, ...tags("gb"), TAG_END, ...tags("eng"), TAG_END], [BLACK_FLAG], "an end tag after two tag characters, typed (no flag: the black flag is left)");
+  typed([BLACK_FLAG, TAG_END], [BLACK_FLAG], "the end tag directly after the black flag, typed (no flag: the black flag is left)");
+  typed([ZWSP, ...ENGLAND], ENGLAND, "a zero width space before a flag, typed (removed; the flag is whole)");
+  typed([...ENGLAND, LRM], ENGLAND, "U+200E after a flag, typed (removed; the flag is whole)");
+  typed([...ENGLAND, ...tags("gb")], ENGLAND, "tag characters after a whole flag, typed (they go; the flag is whole)");
+  typed([...ENGLAND, TAG_END], ENGLAND, "a second end tag after a flag, typed (removed)");
+  typed([...tags("gb"), ...ENGLAND], ENGLAND, "tag characters before a flag, typed (they go; the flag is whole)");
+  typed([0x61, 0xe0041], [0x61], "a capital tag letter after a Latin letter, typed (removed)");
+  typed([0xe0001, 0x61], [0x61], "the language tag before a Latin letter, typed (removed)");
+  typed([WHITE_FLAG, ...tags("gbeng"), TAG_END], [WHITE_FLAG], "tag characters after the white flag, typed (the white flag is left)");
+  typed([BLACK_FLAG, ...tags("gb"), TAG_END, ZWJ, RAINBOW], [BLACK_FLAG, ZWJ, RAINBOW], "a flag with 2 tag characters joined to a pictograph, typed (the tag characters go; the joiner then follows the black flag and stays)");
+  // nothing left
+  noWord([...tags("gbeng"), TAG_END], "empty", "tag characters and nothing else, typed (nothing is left)");
+  noWord([ZWSP, BOM, RLM], "empty", "three invisible characters and nothing else, typed (nothing is left)");
+  noWord([VS16], "empty", "U+FE0F alone, typed (nothing is left)");
+  noWord([ZWJ], "empty", "U+200D alone, typed (it is out of context and goes: nothing is left)");
+  noWord([ZWSP, ZWNJ, VS16], "empty", "a zero width space, U+200C and U+FE0F, typed (nothing is left)");
+  // still refused: no Unicode mapping removes or changes these, and no word holds them
+  noWord([0x61, 0x07], "control", "the bell character after a letter, typed (a control)");
+  noWord([0x61, 0x1b, 0x62], "control", "the escape character inside a word, typed (a control)");
+  noWord([0x00], "control", "the null character, typed (a control)");
+  noWord([0x61, 0x9b], "control", "a C1 control after a letter, typed");
+  noWord([0x61, 0x7f], "control", "the delete character after a letter, typed (a control)");
+  noWord([0xe000], "private-use", "a private-use character, typed");
+  noWord([0x61, 0xf0000], "private-use", "a private-use character of plane 15 after a letter, typed");
+  noWord([0x41, ZWSP, 0xe000], "private-use", "a zero width space and a private-use character, typed (the refusal stands whatever else would be removed)");
+  noWord([0x61, 0xfff9], "refused-character", "the interlinear annotation anchor after a letter, typed (a format character that is not default-ignorable: no mapping removes it)");
+  noWord([0x600, 0x661], "refused-character", "the Arabic number sign before a digit, typed (a visible format character)");
+  noWord([0x61, 0x13430], "refused-character", "an Egyptian hieroglyph format control after a letter, typed");
+  noWord([0x61, 0x2028, 0x62], "refused-character", "the line separator inside a word, typed (the white-space step of a writer's fold, which is not part of this one, comes before it)");
+  noWord([0x61, 0x2190], "refused-character", "the leftwards arrow after a letter, typed (a symbol that is not an emoji)");
+  noWord([ZWSP, 0x2190], "refused-character", "a zero width space and the leftwards arrow, typed (the first goes, the second no mapping cures)");
+  noWord([0x61, 0xfdd0], "refused-character", "a noncharacter after a letter, typed", { unassigned: true });
+  noWord([0x61, 0x640], "refused-character", "the tatweel after a letter, typed (a cosmetic letter: rule 4)");
+
+  // ---- what a reader shows (docs/design/emoji-ids.md section 2.4): U+FE0F back where an emoji needs it
+  const SUN = 0x2600;
+  shows([HEART], [HEART, VS16], "a heart: an emoji with text presentation by default");
+  shows([SUN], [SUN, VS16], "the sun");
+  shows([0xa9], [0xa9, VS16], "the copyright sign");
+  if (isKept(0x2139)) shows([0x2139], [0x2139, VS16], "the information sign, a kept emoji");
+  shows([HEART, SUN], [HEART, VS16, SUN, VS16], "a heart then the sun: each gets its own");
+  shows([0x261d], [0x261d, VS16], "the index pointing up, alone");
+  shows([0x261d, 0x1f3fd], [0x261d, 0x1f3fd], "the index pointing up with a skin tone: none before a skin tone");
+  shows([0x270c, 0x1f3fb], [0x270c, 0x1f3fb], "the victory hand with a skin tone");
+  shows([HEART, 0x1f3fd], [HEART, 0x1f3fd], "a heart then a skin tone: none before a skin tone, whatever the emoji (the rule reads no table of persons)");
+  shows([HEART, ZWJ, FIRE], [HEART, VS16, ZWJ, FIRE], "a heart on fire: before the joiner");
+  shows([WHITE_FLAG, ZWJ, RAINBOW], [WHITE_FLAG, VS16, ZWJ, RAINBOW], "the rainbow flag: the white flag has text presentation by default");
+  shows([WHITE_FLAG, ZWJ, 0x26a7], [WHITE_FLAG, VS16, ZWJ, 0x26a7, VS16], "the transgender flag: both elements");
+  shows([BLACK_FLAG, ZWJ, SKULL], [BLACK_FLAG, ZWJ, SKULL, VS16], "the pirate flag: after the skull, none after the black flag");
+  shows([WOMAN, ZWJ, HEART, ZWJ, MAN], [WOMAN, ZWJ, HEART, VS16, ZWJ, MAN], "a couple with a heart: the heart in the middle");
+  shows([0x1f575, ZWJ, 0x2642], [0x1f575, VS16, ZWJ, 0x2642, VS16], "a man detective: both elements");
+  shows([0x1f575, 0x1f3fb, ZWJ, 0x2642], [0x1f575, 0x1f3fb, ZWJ, 0x2642, VS16], "a man detective with a skin tone: none before the skin tone");
+  shows([0x1f642, ZWJ, 0x2194], [0x1f642, ZWJ, 0x2194, VS16], "head shaking horizontally: after the arrow");
+  shows([FACE], [FACE], "a face: it shows as an emoji by default");
+  shows([FIRE], [FIRE], "fire");
+  shows([MAN, 0x1f3fb], [MAN, 0x1f3fb], "a man with a skin tone");
+  shows([MAN, ZWJ, WOMAN, ZWJ, GIRL], [MAN, ZWJ, WOMAN, ZWJ, GIRL], "a family");
+  if (isKept(0x1f21a)) shows([0x1f21a], [0x1f21a], "a squared ideograph that shows as an emoji by default (a kept emoji)");
+  shows([BLACK_FLAG], [BLACK_FLAG], "the black flag");
+  shows(ENGLAND, ENGLAND, "the flag of England: none after the black flag, none among the tag characters");
+  shows([0x1f1ec, 0x1f1e7], [0x1f1ec, 0x1f1e7], "a flag of two regional indicators");
+  shows([0x63, 0x61, 0x66, 0xe9], [0x63, 0x61, 0x66, 0xe9], "a word of letters");
+  shows(PERSIAN, PERSIAN, "a Persian word with U+200C");
+  shows([0x915, 0x94d, ZWJ, 0x937], [0x915, 0x94d, ZWJ, 0x937], "a Devanagari conjunct with U+200D");
+  shows([0x61, 0x31], [0x61, 0x31], "a letter and a digit: none after ASCII");
+  shows([0x31, KEYCAP], [0x31, VS16, KEYCAP], "keycap one: between the digit and U+20E3");
+  shows([0x31, 0x32], [0x31, 0x32], "two digits");
+  shows([0x61, KEYCAP], [0x61, KEYCAP], "a letter and U+20E3: not a keycap");
+  shows([0x61, HEART, 0x62], [0x61, HEART, VS16, 0x62], "a heart between two letters");
+  shows([0x69, HEART, 0x6e, 0x79], [0x69, HEART, VS16, 0x6e, 0x79], "letters, a heart, letters");
+  shows([0x61, FACE], [0x61, FACE], "a letter and a face");
+  if (isKept(0x2122)) shows([0x61, 0x2122], [0x61, 0x2122, VS16], "the trade mark sign after a letter: an emoji in a word shows as one");
+  shows([HEART, 0x5f, FIRE, 0x5f, SUN], [HEART, VS16, 0x5f, FIRE, 0x5f, SUN, VS16], "three emoji with underscores between");
+  shows([FACE, ZWJ, 0x1fc00], [FACE, ZWJ, 0x1fc00], "a pictograph joined to a reserved code point of the emoji blocks: a reserved code point is not an emoji, so none after it", { unassigned: true });
+  shows([0x1fc00], [0x1fc00], "a reserved code point of the emoji blocks, alone", { unassigned: true });
+  counts.shownNamed = shown.size;
+  // and from emoji-test.txt, the words of fully-qualified sequences: 150 that the rule changes and 50 it does not
+  const fromFiles = { changed: 0, unchanged: 0 };
+  const distinct = [...new Map(qualified.map(([w, t]) => [hexOf(w), [w, t]])).values()];
+  for (const [list, n, key] of [[distinct.filter(([w, t]) => !same(w, t)), 150, "changed"], [distinct.filter(([w, t]) => same(w, t)), 50, "unchanged"]]) {
+    for (const [w, t] of spread(list, n)) {
+      if (shown.has(hexOf(w))) continue;
+      if (store(w) !== 0) stop(`${Us(w)} is the fold of a sequence of emoji-test.txt and not an admitted word`);
+      shown.set(hexOf(w), hexOf(t));
+      fromFiles[key]++;
+    }
+  }
+  for (const [w, s] of shown) if (!lists.admitted.has(w) || !/^0x([0-9a-f]{2})+$/.test(s)) stop(`shown: ${w} is not in admitted`);
 
   // ---- the document
   for (const h of lists.admitted) {
@@ -563,18 +802,35 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     "fault is a scalar of the word table (U+FE0F and U+FE0E among them). mixed15, mixed7: stored words with faults of " +
     "more than one kind, under the code of the first refused scalar in scan order (section 2.7); three words of " +
     "mixed15 end in bytes that are not UTF-8. folds: [typed, folded] " +
-    "pairs of the word fold (section 3; no white-space step), each folded form admitted and its own fold. foldRefuses: " +
-    "typed words the fold refuses before it maps anything (a tag character outside a flag, a bidi control, an invisible " +
-    "character). keycapsRefused: the keycaps of # and *, whose fold starts with an ASCII character no word holds " +
+    "pairs of the word fold (section 3; no white-space step), each folded form admitted and its own fold. The fold " +
+    "removes a bidi control, an invisible character and a tag character outside a flag (the groups of fold.json's " +
+    "never whose neverAction is remove) and never refuses a typed word for one; until 2026-12-11 it refused. " +
+    "foldRefuses: typed words the fold gives no word for. The reference fold answers one of four rules: control or " +
+    "private-use (the typed word holds one: the groups whose neverAction is refuse; refused before anything is " +
+    "mapped), empty (nothing is left after the removals), refused-character (the fold holds a scalar of the word " +
+    "table that no mapping changes). A writer whose fold step refuses nothing by itself and leaves these for its " +
+    "word check agrees when that check refuses the result: with the chain's code 3 or 7 for a control, 7 for a " +
+    "private-use character or another scalar of the word table (3 when an ASCII character no word holds stands " +
+    "before it), 1 for an empty word. shown: [word, shown] pairs of the display rule " +
+    "(section 2.4): a stored word, in admitted, and the string a reader shows for it, with U+FE0F after each emoji " +
+    "that has text presentation by default unless a skin tone follows it, and between a digit and U+20E3; the " +
+    "fold of every shown form is its word. keycapsRefused: the keycaps of # and *, whose fold starts with an ASCII character no word holds " +
     "(code 3): `words` are the folded forms and `typed` the [typed, folded] pairs. They are the only sequences of the " +
     "emoji files that are not words. " +
     `Contents: every sequence of emoji-sequences.txt (${counts.sequences}) and emoji-zwj-sequences.txt (${counts.zwjSequences}) and every line of ` +
     `emoji-test.txt (${counts.test}), ${counts.typed} distinct typed forms; ${named.length} named cases (tools/unicode/emoji.mjs states each answer by ` +
     `hand); and seeded random words and folds (mulberry32, seed 0x${EMOJI_VECTORS_SEED.toString(16)}, 1 to 10 scalars from the pool of ` +
     `hurtPool): ${random.admitted} admitted, ${random.refused15} refused15, ${random.refused7} refused7, ${random.mixed15} mixed15, ${random.mixed7} mixed7, ` +
-    `${random.folds} folds, ${random.foldRefuses} foldRefuses. Every verdict on a stored word is that of the chain's JS twin ` +
+    `${random.folds} folds of typed words that hold nothing the fold removes by its group, and ${random.removals} typed words that hold a bidi ` +
+    `control, an invisible character or a tag character outside a flag (${random.removalsFolded} in folds, ${random.removalsRefused} in foldRefuses, ${random.removalsUnfiled} whose ` +
+    "fold the chain refuses for its ASCII or its shape, in neither); " +
+    `each of the ${members.remove} code points the fold removes by its group, alone (foldRefuses: nothing is left) and between two ` +
+    `letters (folds); and ${shown.size} shown forms: ${counts.shownNamed} named, ${fromFiles.changed} words of fully-qualified sequences of emoji-test.txt that ` +
+    `the display rule changes and ${fromFiles.unchanged} that it does not, evenly spread over the file. Every verdict on a stored word is that of the chain's JS twin ` +
     "(tools/unicode/word-chain.mjs, over the packed tables); every fold is the reference fold's " +
-    "(tools/unicode/word-fold.mjs, over fold.json). Each list is de-duplicated and sorted by hex.";
+    "(tools/unicode/word-fold.mjs, over fold.json); every shown form is the reference display rule's " +
+    "(tools/unicode/word-show.mjs, over fold.json). Each list is de-duplicated and sorted by hex.";
+  const shownPairs = [...shown].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const special = (o, reason, code, extra = {}) => `{\n    "reason": ${JSON.stringify(reason)},\n    "code": ${code},${Object.entries(extra).map(([k, v]) => `\n    ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join("")}\n    "words": ${JSON.stringify(sorted(o.words))},\n    "typed": ${JSON.stringify(sortPairs(o.typed))}\n  }`;
   const body = [
     "{",
@@ -587,6 +843,7 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
     `  "mixed7": ${arr(sorted(lists.mixed7))},`,
     `  "folds": ${arr(pairs)},`,
     `  "foldRefuses": ${arr(sorted(lists.foldRefuses))},`,
+    `  "shown": ${arr(shownPairs)},`,
     `  "keycapsRefused": ${special(keycaps, "the fold of the keycap of # or * starts with that ASCII character, which no word holds: # is the URI fragment delimiter", 3)}`,
     "}",
     "",
@@ -596,8 +853,8 @@ export function emojiVectors(d, { UNICODE, chain, F, word, kept }, opts = {}) {
   if (bytes > maxBytes) stop(`the file would be ${bytes} bytes, over the limit of ${maxBytes} (EMOJI_VECTORS_MAX_BYTES); nothing is written`);
   Object.assign(counts, {
     admitted: lists.admitted.size, refused15: lists.refused15.size, refused7: lists.refused7.size, mixed15: lists.mixed15.size,
-    mixed7: lists.mixed7.size, folds: folds.size, foldRefuses: lists.foldRefuses.size, keycapsRefused: keycaps.words.size,
-    named: named.length, random, bytes,
+    mixed7: lists.mixed7.size, folds: folds.size, foldRefuses: lists.foldRefuses.size, shown: shown.size, shownFromFiles: fromFiles,
+    keycapsRefused: keycaps.words.size, named: named.length, removed: members.remove, random, bytes,
   });
   return { body, counts, named };
 }

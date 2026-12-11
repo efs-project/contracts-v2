@@ -410,6 +410,28 @@ function checkFoldShape(d, fold) {
   for (const c of [...INVISIBLE]) assert.ok(inR(fold.never.invisibles, c));
   for (const c of [...TAGS]) assert.ok(inR(fold.never.tagCharacters, c));
   assert.deepEqual(fold.never.surrogates, [[0xd800, 0xdfff]]);
+  // what the fold does with each group, in the data: the three groups Unicode's mapping removes are marked
+  // "remove", and NFKC_CF maps every code point of them to nothing; no code point is in two groups
+  assert.deepEqual(fold.neverAction, { controls: "refuse", privateUse: "refuse", surrogates: "refuse", bidiControls: "remove", invisibles: "remove", tagCharacters: "remove" });
+  const groupsOf = new Map();
+  for (const [group, rs] of Object.entries(fold.never)) {
+    for (const [lo, hi] of rs) {
+      for (let c = lo; c <= hi; c++) {
+        assert.ok(!groupsOf.has(c), `U+${c.toString(16)} is in ${groupsOf.get(c)} and in ${group}`);
+        groupsOf.set(c, group);
+        const m = d.nfkcCf.get(c);
+        if (fold.neverAction[group] === "remove") assert.deepEqual(m, [], `NFKC_CF removes U+${c.toString(16)} of ${group}`);
+        else assert.ok(m === undefined || (m.length === 1 && m[0] === c), `NFKC_CF leaves U+${c.toString(16)} of ${group}`);
+      }
+    }
+  }
+  // Emoji_Presentation, in the shape of extendedPictographic
+  const ep = new Uint8Array(0x110000);
+  fold.emojiPresentation.forEach(([lo, hi], i, rows) => {
+    assert.ok(lo <= hi && (i === 0 || rows[i - 1][1] + 1 < lo), `emojiPresentation ascends, merged: ${lo}`);
+    ep.fill(1, lo, hi + 1);
+  });
+  for (let c = 0; c <= 0x10ffff; c++) if (ep[c] !== (d.emojiPresentation[c] === 1 ? 1 : 0)) assert.fail(`emojiPresentation differs at U+${c.toString(16)}`);
   return fold.nfkcCasefold;
 }
 

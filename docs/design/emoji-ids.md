@@ -99,9 +99,10 @@ A tag character is admitted only inside this sequence:
 The black flag, tag digits and small tag letters, the end tag. The shape is a CLDR subdivision id (a region of two
 letters or three digits, then one to four letters or digits) or a three-digit region code: UTS #51 annex C. The
 code is not checked against a list, so a valid flag that vendors do not draw yet (California, `usca`) and a
-subdivision created later are words. A tag character anywhere else is refused: a capital tag letter, a sequence
-with no end tag, fewer than 3 or more than 7 tag characters, a tag character after any scalar but U+1F3F4 or
-another tag character of the same flag. The black flag alone stays a word, different from every flag made with it.
+subdivision created later are words. A tag character anywhere else is refused in a stored word: a capital tag
+letter, a sequence with no end tag, fewer than 3 or more than 7 tag characters, a tag character after any scalar but
+U+1F3F4 or another tag character of the same flag. (In a typed word the fold removes such a tag character: §3.) The
+black flag alone stays a word, different from every flag made with it.
 
 Decided while building (2026-12-11): the tag characters a flag can hold (U+E0030..U+E0039, U+E0061..U+E007A,
 U+E007F) are the ones the context rule judges. Every other tag character (a capital tag letter, U+E0001,
@@ -114,9 +115,55 @@ The variation selectors are refused in a stored word, and the fold removes them.
 typed with U+FE0F and without it are the same word. This is ENSIP-15's choice (U+FE0F is stripped from the hashed
 name and a display step puts it back) and the U+FE0F-dropping variant of UAX #31 §7.2.
 
-A reader may put U+FE0F back when it shows a word: after a pictograph (Extended_Pictographic) with
-Emoji_Presentation=No that is not followed by a skin tone, and between a digit and U+20E3 (a keycap). Or it shows
-the `label:und`, which holds the form that was typed. This is display, and the reader's choice.
+**The display rule** (2026-12-11). A reader that shows a word puts U+FE0F back, by this rule and from the word
+alone. It shows each scalar of the word in turn, and U+FE0F directly after it in two cases:
+
+- a. the scalar is an emoji with text presentation by default (Emoji=Yes and Emoji_Presentation=No, above U+007F),
+  and the scalar after it is not a skin tone (U+1F3FB to U+1F3FF);
+- b. the scalar is an ASCII digit and the scalar after it is U+20E3 (a keycap).
+
+Nowhere else: not after an emoji that shows as an emoji by default (the black flag of a flag among them:
+Emoji_Presentation=Yes), not after a scalar that is not an emoji (a letter, a joiner, a tag character), not after
+any other ASCII character, and never U+FE0E. So a heart U+2764 is shown as U+2764 U+FE0F; the rainbow flag U+1F3F3
+U+200D U+1F308 as U+1F3F3 U+FE0F U+200D U+1F308; U+261D U+1F3FD as it is; a face, the flag of England and a word of
+letters as they are.
+
+This is display. It never changes an id: the fold removes every U+FE0F again, so `fold(show(word)) = word` for
+every word (tested on every admitted word of the vectors and by a random search). The reference function is
+`tools/unicode/word-show.mjs`; it reads three tables of `fold.json` (§4) and nothing else, and the `shown` pairs of
+`test/vectors/emoji.json` bind any other implementation to it.
+
+The rule follows the fully-qualified form of UTS #51 (ED-18) as far as a rule with no list can. For every
+sequence of the pinned `emoji-test.txt` marked fully-qualified whose fold is a word (3,961 of the 3,963; the other
+two are the keycaps of `#` and `*`), and for every RGI sequence that is a word, the rule gives that sequence back
+from its word. The generator checks each one and stops if one differs. Chosen where UTS #51 or the earlier text of
+this section said nothing:
+
+- **Which scalars count.** "An emoji with text presentation by default" is read from `fold.json` as a scalar of
+  `extendedPictographic` that is in neither `emojiPresentation` nor `unassigned`. At the pin that is Emoji=Yes and
+  Emoji_Presentation=No above U+007F, scalar for scalar: 207 scalars (the generator checks it, and stops if a later
+  data set breaks it; the list is in `tools/unicode/out/emoji-facts.txt`). The earlier text said "a pictograph with
+  Emoji_Presentation=No", which also covers the 1,426 reserved code points of the emoji blocks (§4 (i)). A
+  reserved code point is not an emoji, and UTS #51 defines a presentation sequence for an emoji only, so the rule
+  puts nothing after one.
+- **No selector before any skin tone,** whatever the emoji before it. UTS #51 puts none between a person and its
+  skin tone (U+261D U+1F3FD) and would put one after an emoji that is no person (a heart, then a skin tone, are two
+  emoji). Telling the two apart needs Emoji_Modifier_Base, a table the rule does not read. No sequence of the emoji
+  files has a skin tone after a text-presentation emoji that is no person, and the word is an odd one; such a heart
+  is shown without its selector.
+- **A keycap gets its selector** (case b), though the scalar before it is ASCII. The ten digit keycaps are words
+  (§6), and their fully-qualified form is digit, U+FE0F, U+20E3. No other ASCII character is followed by a selector:
+  `#` and `*` are in no word.
+- **An emoji inside a word of letters is treated like any other.** The rule reads no context but the next scalar,
+  so the trade mark sign in a word of letters is shown with U+FE0F too. A person who types an emoji into a tag
+  meant an emoji, and a rule that looked at the neighbours would need a rule for every script.
+
+**The typed form is not kept for a variation selector** (ruled 2026-12-11). When a typed form differs from its word
+only by variation selectors, the writer stores no label for it (the `und` label of `docs/design/display-name.md`);
+the display rule does that work. The reason is cost: almost every emoji a keyboard sends with U+FE0F would
+otherwise carry a typed form, and a first typed form adds 585,059 gas on prague to a save in which a tag costs
+393,075 to 705,204 (`docs/design/display-name.md`, "What a write costs"). A typed form that differs from its word in
+any other way (a capital letter) is kept as before.
 
 ### 2.5 No other new rule
 
@@ -160,6 +207,33 @@ The fold is NFKC_Casefold then NFC, as before, with three exceptions that make e
 the result (a word must equal its own fold); the fold itself runs off chain (`fold.json` is its data; the SDK and
 `tools/unicode/` each implement it; the vectors bind them).
 
+**The fold removes where Unicode removes** (working ruling of 2026-12-11; until then the fold refused these). A
+bidi control, an invisible character and a tag character outside a flag are removed from a typed word, and the
+typed word is never refused for one. These are three groups of `never` in `fold.json` (`bidiControls`, 12 code
+points; `invisibles`, 9; `tagCharacters`, 97), and NFKC_Casefold maps every one of their 118 code points to
+nothing: the removal is Unicode's own mapping, as it already was for every other default-ignorable code point
+(the combining grapheme joiner, the variation selectors, U+206A to U+206F). The fold removes nothing that
+NFKC_Casefold does not. A control, a private-use character and a surrogate still refuse the typed word: no mapping
+removes or changes one. `fold.json` says which, group by group, in `neverAction` (§4); an implementation reads the
+action from there and hard-codes none.
+
+The steps, in order:
+
+1. **Flags.** Find every flag of the shape of §2.3 in the word as typed. Its tag characters are kept as they are
+   (exception 2 below).
+2. **Refuse or remove, by group.** For each other scalar of a group of `never`: if the group's action is `refuse`
+   (`controls`, `privateUse`, `surrogates`), the typed word is refused (`control`, `private-use`, `surrogate`).
+   If it is `remove` (`bidiControls`, `invisibles`, `tagCharacters`), the scalar is dropped.
+3. **Map.** Every other scalar is mapped by NFKC_Casefold, except an emoji and the two joiners, which are kept
+   (exceptions 1 and 3). Then NFC.
+4. **Joiners.** Each U+200D and U+200C is judged by §2.1 and §2.2 in the string as it now stands; the ones that
+   fail are removed together, NFC runs again, and the rest are judged again, until nothing changes.
+5. **Empty.** If nothing is left, the typed word is refused (`empty`). The chain's code for an empty word is 1.
+6. **What no mapping cures.** If the result holds a scalar of the word table, the fold has no word
+   (`refused-character`); the chain's code for that result is 7.
+
+The exceptions:
+
 1. **Every emoji is a word character, and is not folded as text** (ruled 2026-12-11). An emoji here is a scalar
    above U+007F with Emoji=Yes in the pinned `emoji-data.txt`: the property, not a list. The word table admits
    every one, and the fold maps every one to itself. For most emoji that changes nothing. It changes 31 scalars at
@@ -180,7 +254,7 @@ the result (a word must equal its own fold); the fold itself runs off chain (`fo
    default-ignorable, rule 3 or rule 4). At 18.0.0 none is. The ASCII scalars with Emoji=Yes (the digits, `#`, `*`)
    are the byte rule's, as before.
 2. **A flag keeps its tag characters.** A sequence of the shape of §2.3 in the typed word is kept whole. A tag
-   character outside such a sequence refuses the input, as before (`never`).
+   character outside such a sequence is removed (step 2).
 3. **A joiner is kept where it shows.** U+200D and U+200C are not removed by the NFKC_Casefold step. After that
    step and NFC, each joiner is judged by §2.1 and §2.2 in the string as it then stands (so U+FE0F between a
    pictograph and a joiner is already gone); a joiner that fails is removed. If any was removed, NFC runs again
@@ -188,10 +262,27 @@ the result (a word must equal its own fold); the fold itself runs off chain (`fo
 
 Decided while building (2026-12-11), each bound by a vector:
 
-- **A typed word is refused, not cleaned, in the same cases as before**: a tag character outside a flag of §2.3, a
-  bidi control, an invisible character (the `never` groups of `fold.json`, where the mapping would change the
-  scalar). The fold looks for flags in the word as typed, before it maps anything. So U+FE0F typed inside a flag's
-  tag characters refuses the input, and so does a flag with a capital tag letter: neither is repaired.
+- **A flag is looked for in the word as typed, before anything is removed or mapped** (step 1 before step 2).
+  So the black flag, a zero width space, the tag letters of England and the end tag (U+1F3F4 U+200B U+E0067 U+E0062
+  U+E0065 U+E006E U+E0067 U+E007F) is not a flag: the zero width space and all six tag characters go, and the fold is
+  the black flag U+1F3F4. The other order (remove first, then look for flags) would give the flag of England. This
+  order was chosen because the fold then never builds a flag that was not typed as one, because step 1 reads the
+  typed word once and nothing later can make or unmake a flag (no mapping gives a tag character or the black flag;
+  the generator checks that), and because no sequence of the emoji files has anything between the black flag and
+  its tag characters. U+FE0F typed there has the same effect.
+- **A broken flag folds to what is left around its tag characters.** A flag with no end tag, with a capital tag
+  letter, or with fewer than 3 or more than 7 tag characters is not a flag: every tag character is removed. U+1F3F4
+  U+E0067 U+E0062 U+E0065 U+E006E U+E0067 (England without its end tag) folds to the black flag U+1F3F4, and the
+  letter `a` followed by the same tag characters folds to `a`. A tag character after a whole flag is removed and
+  the flag stays whole.
+- **A removed scalar leaves no trace.** What stood on its two sides meets: `e`, a zero width space, U+0301 folds to
+  U+00E9; a pictograph, a zero width space, U+200D, a pictograph keeps its joiner (step 4 judges the joiner after
+  the removal).
+- **A typed word of which nothing is left is refused with `empty`**: a zero width space alone, tag characters
+  alone, U+FE0F alone, a joiner alone. The fold never returns an empty word.
+- **A removal can change what a person saw.** A right-to-left override (U+202E) changes the order letters are
+  drawn in, and the fold removes it: the word is the letters in the order they were typed. A writer's interface
+  should show the word it will store.
 - **All failing joiners of one pass are removed together**, then NFC runs, then every joiner left is judged again.
   Two passes are needed for U+0915 U+0301 U+200D U+094D U+200D: the first pass removes the first joiner (it
   follows an accent) and keeps the last (it follows the virama); NFC then moves the virama before the accent, the
@@ -199,16 +290,57 @@ Decided while building (2026-12-11), each bound by a vector:
 - **A doubled joiner loses both.** Between two pictographs, U+200D U+200D folds to nothing between them: neither
   joiner has a pictograph on both sides.
 - **U+FE0F after a kept emoji is removed like any other**: U+2122 U+FE0F folds to U+2122.
-- **The fold does not cure a scalar the word table refuses and no mapping changes** (private use, a symbol that
-  is not an emoji and is outside the admitted set). The reference fold in `tools/unicode/` reports it
+- **The fold does not cure a scalar the word table refuses and no mapping changes** (a symbol that is not an
+  emoji and is outside the admitted set). The reference fold in `tools/unicode/` reports it
   (`refused-character`); the chain's answer for the word is code 7.
-- **An unassigned default-ignorable code point is deleted from a typed word without a refusal, while an assigned
-  invisible character refuses the input. Left as it was before this note.** NFKC_Casefold itself removes every
-  default-ignorable code point, so that removal is Unicode's mapping at work. The fold refuses only what it would
-  otherwise have to clean by a rule of its own: the `never` groups, which hold assigned code points only.
+- **Every default-ignorable code point is deleted from a typed word without a refusal**, assigned or not.
+  NFKC_Casefold itself removes each of them (and nothing else), so the removal is Unicode's mapping at work. Until
+  2026-12-11 the fold refused the assigned ones of the three groups and deleted the rest.
 
 The fold must be idempotent (`fold(fold(x)) = fold(x)`), and the chain must admit `fold(x)` unless a shape rule,
-the length or an ASCII rule refuses it. Both are tested on the vectors and by a random search.
+the length or an ASCII rule refuses it. Both are tested on the vectors and by a random search; and each of the 118
+code points the fold removes is tested alone, between two letters, before a capital, between a base and a combining
+mark, on each side of a joiner between two emoji, after a virama, between a virama and a joiner, before a flag,
+after a flag, and at two places inside a flag (`tools/test/unicode-word.test.mjs`).
+
+**What the fold still refuses.** The reference fold answers one of five rules, and each has one cause:
+
+| Rule | The typed word holds | Example | Can a person see it? |
+|---|---|---|---|
+| `control` | a control: U+0000 to U+001F, U+007F to U+009F (65 code points) | the escape character U+001B | No, but for the ones that are white space (tab, line feed), which a writer's white-space step takes before the fold |
+| `private-use` | a private-use character (137,468 code points) | U+E000 | Sometimes: a font may draw it, or it shows as an empty box |
+| `surrogate` | a lone surrogate (2,048 code points) | U+D800 | No. It cannot be in well-formed UTF-8; only a program's malformed string holds one |
+| `empty` | nothing after the removals | a zero width space alone | No |
+| `refused-character` | a scalar of the word table that no mapping changes (7,065 code points from U+0080, below) | the arrow U+2190 | Mostly yes |
+
+No Unicode mapping removes or changes a control, a private-use character or a surrogate, so the fold has nothing
+to do with one but refuse. An implementation whose fold step refuses nothing by itself, and leaves these for its
+check of the folded word, gives no word either: the chain's code is 3 or 7 for a control, 7 for a private-use
+character or another scalar of the word table, 1 for an empty word (tested on every `foldRefuses` entry). The
+scalars behind `refused-character`, by kind, each with one example:
+
+- punctuation and symbols that are not emoji (general categories Pc, Pd, Pe, Pf, Pi, Po, Ps, Sc, Sk, Sm, So: 6,949
+  code points): the arrow U+2190, the section sign U+00A7. Visible, with a few that are drawn blank (the blank
+  braille pattern U+2800);
+- the 15 cosmetic letters and overlays of rule 4: the tatweel U+0640. Visible;
+- format characters that are not default-ignorable (32 code points: U+0600 to U+0605, U+06DD, U+070F, U+0890,
+  U+0891, U+08E2, U+FFF9 to U+FFFB, U+110BD, U+110CD, U+13430 to U+1343F): the Arabic number sign U+0600 is drawn;
+  the interlinear annotation characters U+FFF9 to U+FFFB and the Egyptian hieroglyph format controls U+13430 to
+  U+1343F are not;
+- the 66 noncharacters: U+FDD0. Not drawn;
+- the line and paragraph separators U+2028 and U+2029 and the Ogham space mark U+1680: white space, which a
+  writer's white-space step takes before the fold.
+
+So a refusal whose cause a person cannot see remains in these cases: a control that is not white space, a
+noncharacter, U+FFF9 to U+FFFB, U+13430 to U+1343F, a symbol that is drawn blank, a private-use character no font
+draws, and a typed word made only of characters the fold removes. An interface should name the character (the
+reference fold returns its index and its code point). None of them is a character a keyboard sends or that
+copying a word from a page carries along, which the three groups were: the marks U+200E and U+200F a right-to-left
+keyboard can send, a zero width space or a byte order mark from a page, a soft hyphen.
+
+After the fold the chain may still refuse the word, as before and for causes a person can see: an ASCII character
+outside a word's set (a space, `#`: code 3), a final full stop (4), a first hyphen (9), the shape of an address
+(6), more than 255 bytes (1).
 
 Two RGI keycaps cannot be words, for a reason older than this note: keycap `#` and keycap `*` fold to `#` and `*`
 followed by U+20E3, and neither ASCII character is in a word (`#` is the URI fragment delimiter).
@@ -239,6 +371,21 @@ bytes, keccak256 `0x9ab311a2c849f439095ee2f6f652753a7a2d6d97bdf3894ade34a418772e
 674 rows, 4,044 bytes). U+200C, U+200D, the variation selectors and every tag character are still rows of it. The
 text table and the three NFC tables are the same bytes as before.
 
+Two more tables are data of the fold and of the display rule only. No contract holds them and the chain reads
+neither (`fold.json`, pinned at the same version):
+
+| Key of `fold.json` | From | Shape |
+|---|---|---|
+| `neverAction` | this note, §3; held to NFKC_Casefold by the generator | one entry for each group of `never`, `"refuse"` or `"remove"`: `{"controls": "refuse", "privateUse": "refuse", "surrogates": "refuse", "bidiControls": "remove", "invisibles": "remove", "tagCharacters": "remove"}` |
+| `emojiPresentation` | Emoji_Presentation, `emoji/emoji-data.txt` | ranges `[lo, hi]` from U+0000, the shape of `extendedPictographic`: 80 ranges, 1,228 code points |
+
+`never` keeps its shape (ranges by group) and no code point is in two groups. The generator stops if a group marked
+`remove` holds a code point that NFKC_Casefold does not map to nothing, if a group marked `refuse` holds one that
+NFKC_Casefold changes, or if NFKC_Casefold maps anything to a code point of a group. At 18.0.0 every code point of
+the three groups marked `remove` is mapped to nothing, so none of them stays a refusal. A reader of the file that
+does not know `neverAction` and refuses all six groups is stricter and never computes a different id: where it
+gives a word, it is the same word (tested on every `folds` pair).
+
 Stated from the data by the generator (`tools/unicode/out/emoji-facts.txt` has each list in full):
 
 **(i) Reserved ranges that are pictographs.** Extended_Pictographic covers 2,830 code points. 1,426 of them are
@@ -252,7 +399,7 @@ until a new word Type.
 **(ii) Reserved ranges that are default-ignorable.** 3,769 unassigned code points carry
 Default_Ignorable_Code_Point, in 6 ranges: U+2065, U+FFF0..U+FFF8, U+E0000, U+E0002..U+E001F, U+E0080..U+E00FF and
 U+E01F0..U+E0FFF. NFKC_Casefold maps every one of them to nothing, so the fold deletes one from a typed word
-(without refusing: `never` holds assigned code points only). The word table refuses every one of them (rule 2 of
+without refusing, as it deletes the assigned ones (§3). The word table refuses every one of them (rule 2 of
 the definition: every default-ignorable, assigned or not; code 7). So no stored word holds one, and "a word equals
 its own fold" holds for them as for every other code point. They are the one kind of unassigned code point a word
 does not admit, with the noncharacters.
@@ -266,7 +413,11 @@ Checked by the generator on every run, because the rules above rely on it: each 
 the word table and reads as class 9 from the NFC table; U+200C and U+200D are in no JOINING row; no skin tone and
 no regional indicator is in PICTOGRAPH, and U+1F3F4 is; every element of every RGI zwj sequence starts with a
 pictograph, and the fold takes nothing from any sequence of the emoji files but U+FE0F; each kept emoji is its own
-NFC in every word (U+2194 composes only with the overlay U+0338, which no word holds).
+NFC in every word (U+2194 composes only with the overlay U+0338, which no word holds); the groups of `never`
+against their actions, as above; and for the display rule of §2.4, that its reading of "an emoji with text
+presentation by default" equals Emoji=Yes and Emoji_Presentation=No above U+007F for every scalar, that U+1F3F4 has
+Emoji_Presentation, and that it gives back every fully-qualified sequence of `emoji-test.txt` and every RGI
+sequence from its word.
 
 ## 5. Where the tables live on chain
 
@@ -314,7 +465,8 @@ hash is `0x3818fda8f200a8594d9c62287ffa1ae39b8095568aa90c324c57a536d9165009`.
   to the same word unless they differ only by U+FE0F. (Named exceptions: keycap `#` and keycap `*`, §3.)
 - England, Scotland and Wales are three ids, each different from the bare black flag. A valid non-RGI subdivision
   (California, `usca`) is admitted. A flag tag sequence with no terminator, with a capital tag letter, or over the
-  length is refused.
+  length is refused. (As stored. As typed, the fold removes its tag characters and the black flag is left: §3,
+  2026-12-11.)
 - Rainbow flag differs from white flag then rainbow; a family differs from its separate people; a heart with and
   without U+FE0F is one id; a keycap works.
 - A Persian word with U+200C keeps it and differs from the same letters without it; an Indic conjunct with U+200D

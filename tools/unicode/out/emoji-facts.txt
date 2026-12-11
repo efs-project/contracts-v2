@@ -151,8 +151,8 @@ reading in this Realm whatever a later Unicode version assigns there:
   U+1FC00..U+1FFFD (1022)
 
 (ii) Unassigned code points with Default_Ignorable_Code_Point: 3769 in 6 ranges. NFKC_Casefold maps
-every one of them to nothing: yes (so the fold deletes it from a typed word, without refusing: none is in fold.json's
-`never`, which holds assigned code points only). The word table refuses every one of them (rule 2): yes. So no
+every one of them to nothing: yes (so the fold deletes it from a typed word, without refusing, as it deletes the
+assigned ones). The word table refuses every one of them (rule 2): yes. So no
 stored word holds one, and "a word equals its own fold" holds for them as for every other code point:
   U+2065 (1)
   U+FFF0..U+FFF8 (9)
@@ -160,6 +160,207 @@ stored word holds one, and "a word equals its own fold" holds for them as for ev
   U+E0002..U+E001F (30)
   U+E0080..U+E00FF (128)
   U+E01F0..U+E0FFF (3600)
+
+What the fold of a typed word does with a character no stored word holds (fold.json `never` and `neverAction`;
+docs/design/emoji-ids.md section 3). It removes one where Unicode's own mapping removes it, and never refuses the
+typed word for it; it refuses the typed word where no mapping removes or changes the character. No code point is
+in two groups (checked).
+  controls: refuse; 65 code points; NFKC_Casefold changes none of them: yes
+    U+0000..U+001F (32)
+    U+007F..U+009F (33)
+  privateUse: refuse; 137468 code points; NFKC_Casefold changes none of them: yes
+    U+E000..U+F8FF (6400)
+    U+F0000..U+FFFFD (65534)
+    U+100000..U+10FFFD (65534)
+  surrogates: refuse; 2048 code points; NFKC_Casefold changes none of them: yes
+    U+D800..U+DFFF (2048)
+  bidiControls: remove; 12 code points; NFKC_Casefold maps every one of them to nothing: yes
+    U+061C ARABIC LETTER MARK
+    U+200E LEFT-TO-RIGHT MARK
+    U+200F RIGHT-TO-LEFT MARK
+    U+202A LEFT-TO-RIGHT EMBEDDING
+    U+202B RIGHT-TO-LEFT EMBEDDING
+    U+202C POP DIRECTIONAL FORMATTING
+    U+202D LEFT-TO-RIGHT OVERRIDE
+    U+202E RIGHT-TO-LEFT OVERRIDE
+    U+2066 LEFT-TO-RIGHT ISOLATE
+    U+2067 RIGHT-TO-LEFT ISOLATE
+    U+2068 FIRST STRONG ISOLATE
+    U+2069 POP DIRECTIONAL ISOLATE
+  invisibles: remove; 9 code points; NFKC_Casefold maps every one of them to nothing: yes
+    U+00AD SOFT HYPHEN
+    U+180E MONGOLIAN VOWEL SEPARATOR
+    U+200B ZERO WIDTH SPACE
+    U+2060 WORD JOINER
+    U+2061 FUNCTION APPLICATION
+    U+2062 INVISIBLE TIMES
+    U+2063 INVISIBLE SEPARATOR
+    U+2064 INVISIBLE PLUS
+    U+FEFF ZERO WIDTH NO-BREAK SPACE
+  tagCharacters: remove; 97 code points; NFKC_Casefold maps every one of them to nothing: yes
+    U+E0001 (1)
+    U+E0020..U+E007F (96)
+Code points of a "remove" group that NFKC_Casefold does not map to nothing: none (checked).
+
+Format characters (general category Cf) that are not default-ignorable: 32 code points. NFKC_Casefold changes
+none of them and none is in a group of `never`; the word table refuses each (rule 5), so the fold gives no word
+for a typed word that holds one (refused-character) (checked):
+  U+0600 ARABIC NUMBER SIGN
+  U+0601 ARABIC SIGN SANAH
+  U+0602 ARABIC FOOTNOTE MARKER
+  U+0603 ARABIC SIGN SAFHA
+  U+0604 ARABIC SIGN SAMVAT
+  U+0605 ARABIC NUMBER MARK ABOVE
+  U+06DD ARABIC END OF AYAH
+  U+070F SYRIAC ABBREVIATION MARK
+  U+0890 ARABIC POUND MARK ABOVE
+  U+0891 ARABIC PIASTRE MARK ABOVE
+  U+08E2 ARABIC DISPUTED END OF AYAH
+  U+FFF9 INTERLINEAR ANNOTATION ANCHOR
+  U+FFFA INTERLINEAR ANNOTATION SEPARATOR
+  U+FFFB INTERLINEAR ANNOTATION TERMINATOR
+  U+110BD KAITHI NUMBER SIGN
+  U+110CD KAITHI NUMBER SIGN ABOVE
+  U+13430 EGYPTIAN HIEROGLYPH VERTICAL JOINER
+  U+13431 EGYPTIAN HIEROGLYPH HORIZONTAL JOINER
+  U+13432 EGYPTIAN HIEROGLYPH INSERT AT TOP START
+  U+13433 EGYPTIAN HIEROGLYPH INSERT AT BOTTOM START
+  U+13434 EGYPTIAN HIEROGLYPH INSERT AT TOP END
+  U+13435 EGYPTIAN HIEROGLYPH INSERT AT BOTTOM END
+  U+13436 EGYPTIAN HIEROGLYPH OVERLAY MIDDLE
+  U+13437 EGYPTIAN HIEROGLYPH BEGIN SEGMENT
+  U+13438 EGYPTIAN HIEROGLYPH END SEGMENT
+  U+13439 EGYPTIAN HIEROGLYPH INSERT AT MIDDLE
+  U+1343A EGYPTIAN HIEROGLYPH INSERT AT TOP
+  U+1343B EGYPTIAN HIEROGLYPH INSERT AT BOTTOM
+  U+1343C EGYPTIAN HIEROGLYPH BEGIN ENCLOSURE
+  U+1343D EGYPTIAN HIEROGLYPH END ENCLOSURE
+  U+1343E EGYPTIAN HIEROGLYPH BEGIN WALLED ENCLOSURE
+  U+1343F EGYPTIAN HIEROGLYPH END WALLED ENCLOSURE
+
+Emoji_Presentation: 1228 code points in 80 ranges (fold.json `emojiPresentation`). Emoji with text presentation by
+default (Emoji=Yes and Emoji_Presentation=No, above U+007F): 207 code points in 116 ranges. They are exactly the
+pictographs (Extended_Pictographic) that have no Emoji_Presentation and are assigned (checked, scalar by scalar):
+the display rule of a word (docs/design/emoji-ids.md section 2.4) shows U+FE0F after each, unless a skin tone
+follows it:
+  U+00A9 (1)
+  U+00AE (1)
+  U+203C (1)
+  U+2049 (1)
+  U+2122 (1)
+  U+2139 (1)
+  U+2194..U+2199 (6)
+  U+21A9..U+21AA (2)
+  U+2328 (1)
+  U+23CF (1)
+  U+23ED..U+23EF (3)
+  U+23F1..U+23F2 (2)
+  U+23F8..U+23FA (3)
+  U+24C2 (1)
+  U+25AA..U+25AB (2)
+  U+25B6 (1)
+  U+25C0 (1)
+  U+25FB..U+25FC (2)
+  U+2600..U+2604 (5)
+  U+260E (1)
+  U+2611 (1)
+  U+2618 (1)
+  U+261D (1)
+  U+2620 (1)
+  U+2622..U+2623 (2)
+  U+2626 (1)
+  U+262A (1)
+  U+262E..U+262F (2)
+  U+2638..U+263A (3)
+  U+2640 (1)
+  U+2642 (1)
+  U+265F..U+2660 (2)
+  U+2663 (1)
+  U+2665..U+2666 (2)
+  U+2668 (1)
+  U+267B (1)
+  U+267E (1)
+  U+2692 (1)
+  U+2694..U+2697 (4)
+  U+2699 (1)
+  U+269B..U+269C (2)
+  U+26A0 (1)
+  U+26A7 (1)
+  U+26B0..U+26B1 (2)
+  U+26C8 (1)
+  U+26CF (1)
+  U+26D1 (1)
+  U+26D3 (1)
+  U+26E9 (1)
+  U+26F0..U+26F1 (2)
+  U+26F4 (1)
+  U+26F7..U+26F9 (3)
+  U+2702 (1)
+  U+2708..U+2709 (2)
+  U+270C..U+270D (2)
+  U+270F (1)
+  U+2712 (1)
+  U+2714 (1)
+  U+2716 (1)
+  U+271D (1)
+  U+2721 (1)
+  U+2733..U+2734 (2)
+  U+2744 (1)
+  U+2747 (1)
+  U+2763..U+2764 (2)
+  U+27A1 (1)
+  U+2934..U+2935 (2)
+  U+2B05..U+2B07 (3)
+  U+3030 (1)
+  U+303D (1)
+  U+3297 (1)
+  U+3299 (1)
+  U+1F170..U+1F171 (2)
+  U+1F17E..U+1F17F (2)
+  U+1F202 (1)
+  U+1F237 (1)
+  U+1F321 (1)
+  U+1F324..U+1F32C (9)
+  U+1F336 (1)
+  U+1F37D (1)
+  U+1F396..U+1F397 (2)
+  U+1F399..U+1F39B (3)
+  U+1F39E..U+1F39F (2)
+  U+1F3CB..U+1F3CE (4)
+  U+1F3D4..U+1F3DF (12)
+  U+1F3F3 (1)
+  U+1F3F5 (1)
+  U+1F3F7 (1)
+  U+1F43F (1)
+  U+1F441 (1)
+  U+1F4FD (1)
+  U+1F549..U+1F54A (2)
+  U+1F56F..U+1F570 (2)
+  U+1F573..U+1F579 (7)
+  U+1F587 (1)
+  U+1F58A..U+1F58D (4)
+  U+1F590 (1)
+  U+1F5A5 (1)
+  U+1F5A8 (1)
+  U+1F5B1..U+1F5B2 (2)
+  U+1F5BC (1)
+  U+1F5C2..U+1F5C4 (3)
+  U+1F5D1..U+1F5D3 (3)
+  U+1F5DC..U+1F5DE (3)
+  U+1F5E1 (1)
+  U+1F5E3 (1)
+  U+1F5E8 (1)
+  U+1F5EF (1)
+  U+1F5F3 (1)
+  U+1F5FA (1)
+  U+1F6CB (1)
+  U+1F6CD..U+1F6CF (3)
+  U+1F6E0..U+1F6E5 (6)
+  U+1F6E9 (1)
+  U+1F6F0 (1)
+  U+1F6F3 (1)
+The display rule gives back, from its word, each of the 3961 sequences of emoji-test.txt marked fully-qualified whose
+fold is a word, and each of the 3970 RGI sequences that are words (checked).
 
 The emoji files: 3972 RGI sequences (emoji-sequences.txt 2358, emoji-zwj-sequences.txt 1614) and 5244 lines of
 emoji-test.txt; 5244 distinct typed forms in all. 3970 of the RGI sequences fold to an admitted word; the
