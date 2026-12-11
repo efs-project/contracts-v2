@@ -47,12 +47,13 @@ function scalar(b, i) {
   return u < 0x10000 || u > 0x10ffff ? [0, 0] : [u, 4];
 }
 
-/** The scalars a name refuses from U+0080, as inclusive ranges (`FilesName.excluded`): the C1 controls and the
- *  noncharacters (U+FDD0..U+FDEF, then U+xFFFE and U+xFFFF of each of the 17 planes). They are the scalars a text
- *  refuses there (`TopicTables.REFUSED_TEXT`; tools/unicode-tables.mjs checks the two agree). */
-export const NAME_REFUSED_SCALARS = [[0x80, 0x9f], [0xfdd0, 0xfdef], ...Array.from({ length: 17 }, (_, p) => [(p << 16) | 0xfffe, (p << 16) | 0xffff])];
+/** The scalars a name refuses from U+0080, as inclusive ranges (`FilesName.excluded`): the C1 controls, the two
+ *  line breaks U+2028 and U+2029, and the noncharacters (U+FDD0..U+FDEF, then U+xFFFE and U+xFFFF of each of the 17
+ *  planes). They are the scalars a text refuses there (`TopicTables.REFUSED_TEXT`; tools/unicode-tables.mjs checks
+ *  the two agree). */
+export const NAME_REFUSED_SCALARS = [[0x80, 0x9f], [0x2028, 0x2029], [0xfdd0, 0xfdef], ...Array.from({ length: 17 }, (_, p) => [(p << 16) | 0xfffe, (p << 16) | 0xffff])];
 /** `FilesName.excluded` for a multi-byte scalar. */
-const excluded = (s) => s <= 0x9f || (s >= 0xfdd0 && s <= 0xfdef) || (s & 0xfffe) === 0xfffe;
+const excluded = (s) => s <= 0x9f || s === 0x2028 || s === 0x2029 || (s >= 0xfdd0 && s <= 0xfdef) || (s & 0xfffe) === 0xfffe;
 
 /** The `files-name/3` grammar (`FilesName.valid`, hex in): "" when admitted, else the first failed check in the
  *  order `valid` runs them (informative only: the chain answers one refusal, `E_FILES_REFUSED(2)`): length,
@@ -167,7 +168,7 @@ function cases() {
     ["U+0080, a C1 control", "0xc280", "refused"], ["U+00A1", "0xc2a1", "admitted"], ["U+07FF", "0xdfbf", "admitted"], ["U+0800", "0xe0a080", "admitted"],
     ["U+E000", "0xee8080", "admitted"], ["U+10000", "0xf0908080", "admitted"], ["U+10FFFD", "0xf48fbfbd", "admitted"], ["U+10FFFF, a noncharacter", "0xf48fbfbf", "refused"],
     ["a leading NBSP", "0xc2a061", "admitted"], ["a trailing ideographic space", "0x61e38080", "admitted"], ["an inner ideographic space", "0x61e3808061", "admitted"],
-    ["U+2028", "0x61e280a8", "admitted"], ["U+2066", "0x61e281a6", "admitted"], ["U+FDD0", "0x61efb790", "refused"], ["U+1FFFE", "0x61f09fbfbe", "refused"],
+    ["U+2028", "0x61e280a8", "refused"], ["U+2029 inside", "0x61e280a962", "refused"], ["U+2066", "0x61e281a6", "admitted"], ["U+FDD0", "0x61efb790", "refused"], ["U+1FFFE", "0x61f09fbfbe", "refused"],
     ["U+FFFD", "0x61efbfbd", "admitted"], ["ZWJ", "0x61e2808d62", "admitted"], ["variation selector 16", "0x61efb88f", "admitted"],
   ]) add(`scalar: ${label}`, x(hex), note);
   // both ends of every refused range of scalars, alone and inside a name, and the scalars just outside it
@@ -188,12 +189,18 @@ function cases() {
     [0x180e, "MONGOLIAN VOWEL SEPARATOR"], [0x200b, "ZERO WIDTH SPACE"], [0x2060, "WORD JOINER"], [0x2064, "INVISIBLE PLUS"], [0x206a, "INHIBIT SYMMETRIC SWAPPING"],
     [0x206f, "NOMINAL DIGIT SHAPES"], [0xfeff, "ZERO WIDTH NO-BREAK SPACE (BOM)"], [0xfff9, "INTERLINEAR ANNOTATION ANCHOR"], [0xfffc, "OBJECT REPLACEMENT CHARACTER"],
     [0xfffd, "REPLACEMENT CHARACTER"], [0x00a0, "NO-BREAK SPACE"], [0x1680, "OGHAM SPACE MARK"], [0x2000, "EN QUAD"], [0x200a, "HAIR SPACE"], [0x202f, "NARROW NO-BREAK SPACE"],
-    [0x205f, "MEDIUM MATHEMATICAL SPACE"], [0x3000, "IDEOGRAPHIC SPACE"], [0x2028, "LINE SEPARATOR"], [0x2029, "PARAGRAPH SEPARATOR"],
+    [0x205f, "MEDIUM MATHEMATICAL SPACE"], [0x3000, "IDEOGRAPHIC SPACE"],
   ]) {
     add(`once refused: ${U(c)} ${what} first`, cat(cp(c), "a"), "admitted");
     add(`once refused: ${U(c)} inside`, cat("a", cp(c), "b"), "admitted");
     add(`once refused: ${U(c)} last`, cat("a", cp(c)), "admitted");
     add(`once refused: ${U(c)} alone`, cp(c), "admitted");
+  }
+  // the two line breaks from U+0080, first and last (the refused-range rows above hold them alone and inside): a name
+  // is one line, as a short text is
+  for (const [c, what] of [[0x2028, "LINE SEPARATOR"], [0x2029, "PARAGRAPH SEPARATOR"]]) {
+    add(`line break: ${U(c)} ${what} first`, cat(cp(c), "a"), "refused");
+    add(`line break: ${U(c)} last`, cat("a", cp(c)), "refused");
   }
   // other invisible or unassigned code points a name has always admitted: tag characters, the Hangul fillers, a
   // private-use and an unassigned code point
@@ -250,7 +257,7 @@ export function nameVectors(plan) {
     generator: "tools/name-vectors.mjs via tools/release.mjs (viem keccak256; the grammar from the NatSpec of src/profiles/FilesNameRule.sol)",
     spec: "docs/DESIGN.md §12.1, §12.1.1; FilesName.valid; FilesNameRule",
     grammar: {
-      name: "1..255 bytes of strict UTF-8, byte-exact and case-sensitive (nothing normalized); refused: the 12 ASCII characters of `asciiRefused`; a control character (C0 with tab, LF and CR, DEL, C1); a noncharacter; the whole names '.' and '..'; a name starting with `~efs`. Everything else is a name",
+      name: "1..255 bytes of strict UTF-8, byte-exact and case-sensitive (nothing normalized); refused: the 12 ASCII characters of `asciiRefused`; a control character (C0 with tab, LF and CR, DEL, C1); the line breaks U+2028 and U+2029; a noncharacter; the whole names '.' and '..'; a name starting with `~efs`. Everything else is a name",
       rulings: [
         "James, 2026-11-26: \"? # etc shouldn't be allowed as they are literally urlencode protected params. Nothing that breaks URLs. Nothing that breaks OS file paths.\"",
         "James, 2026-11-26, later the same day (withdraws the OS-path test): \"Don't refuse windows reserved names. I only care about URI safety and us having some delimiters we can use for URL syntax\"",
@@ -264,16 +271,17 @@ export function nameVectors(plan) {
       },
       refusedBecause: {
         controls: "C0 (U+0000..U+001F, so tab, LF and CR too), DEL (U+007F), C1 (U+0080..U+009F): RFC 3986 admits no control in a URI, the WHATWG URL parser removes a raw tab or newline from its input, and POSIX.1-2024 encourages implementations to refuse a newline in a new file name",
+        lineBreaks: "U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, the two line breaks that are not controls: a name is one line, as a short text is (the owner's ruling on text/1, 2026-12-11), so every line break is refused in both",
         noncharacters: "U+FDD0..U+FDEF and U+xFFFE, U+xFFFF of every plane: RFC 9839 (Unicode Assignables) excludes them, and Unicode guarantees they will never be characters, so refusing them never refuses a language",
         dotSegments: "the whole names '.' and '..' only: a URL resolver removes dot-segments (RFC 3986 section 5.2.4), and the WHATWG parser does so even when they are percent-encoded, so such a name could never be addressed",
         reservedPrefix: "a name starting with ~efs is reserved for the system's own synthetic entries",
       },
       refusedScalars: NAME_REFUSED_SCALARS,
-      refusedScalarsNote: "every scalar a name refuses from U+0080, as inclusive ranges; the same set a text refuses (test/vectors/topics.json `refused.text`). Below U+0080 a text also admits tab, LF, CR and the 12 characters of `asciiRefused`; a name does not",
-      admittedSince20261210: "bidirectional controls (U+061C, U+200E, U+200F, U+202A..U+202E, U+2066..U+2069); the invisible format characters U+00AD, U+180E, U+200B, U+2060..U+2064, U+206A..U+206F, U+FEFF; U+2028 and U+2029; U+FFF9..U+FFFD; white space at the start or the end of a name (U+0020 included); a trailing '.' on any name but '.' and '..'. None breaks a URL once percent-encoded and no standard forbids storing one. A client that shows names decides how to show them",
+      refusedScalarsNote: "every scalar a name refuses from U+0080, as inclusive ranges; the same set a text refuses (test/vectors/topics.json `refused.text`). Below U+0080 a text also admits tab and the 12 characters of `asciiRefused`; a name does not",
+      admittedSince20261210: "bidirectional controls (U+061C, U+200E, U+200F, U+202A..U+202E, U+2066..U+2069); the invisible format characters U+00AD, U+180E, U+200B, U+2060..U+2064, U+206A..U+206F, U+FEFF; U+FFF9..U+FFFD; white space at the start or the end of a name (U+0020 included); a trailing '.' on any name but '.' and '..'. None breaks a URL once percent-encoded and no standard forbids storing one. A client that shows names decides how to show them",
       admitted: "spaces anywhere in a name, & ( ) ' , + = ! @ $ [ ] { } ^ ~ ` - _, dots anywhere but as the whole name '.' or '..', a leading '-'; ZWJ/ZWNJ, variation selectors, tag characters, private use and unassigned code points; Windows device names (CON, nul.txt) are ordinary names",
       ruleCodes: { 0: "admitted", 1: "refs present (checked before the grammar)", 2: "not a files-name/3 name" },
-      reasons: { length: "empty or longer than 255 bytes", "reserved-prefix": "starts with ~efs", "dot-segment": "the whole name is '.' or '..'", ascii: "a C0 control, DEL or a character of asciiRefused", utf8: "malformed UTF-8", excluded: "a C1 control or a noncharacter" },
+      reasons: { length: "empty or longer than 255 bytes", "reserved-prefix": "starts with ~efs", "dot-segment": "the whole name is '.' or '..'", ascii: "a C0 control, DEL or a character of asciiRefused", utf8: "malformed UTF-8", excluded: "a C1 control, U+2028, U+2029 or a noncharacter" },
       reasonNote: "informative: the chain answers one refusal (E_FILES_REFUSED(2)); `reason` is the first failed check in the order FilesName.valid runs them (length, reserved-prefix, dot-segment, the scan in byte order)",
       error: "E_FILES_REFUSED(uint8 code) on a direct call; through the kernel E_REJECTED(leaf, typeId)",
       sdk: "refuse before building a plan; NFC and any case policy are the SDK's, the chain never normalizes",

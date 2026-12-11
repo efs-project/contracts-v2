@@ -32,14 +32,17 @@ contract EmojiProbe {
 ///         - A text and a name admit every emoji sequence here: joined families with skin tones, flags of two
 ///           regional indicators, keycaps, and the flags of England, Scotland and Wales, which are spelled with
 ///           tag characters. (A text refused the tag characters until 2026-12-10.)
-///         - A text is 1 to 255 bytes whose code points are all RFC 9839 "Unicode Assignables": it refuses the
-///           legacy controls (C0 other than tab, LF and CR; DEL; C1) with code 22 and the 66 noncharacters with
-///           code 23, and nothing else. So it may hold tabs, line breaks, U+2028, bidi controls, invisible format
-///           characters and U+FFFD; a reader decides how to show them.
-///         - A name refuses the same code points from U+0080 up (the C1 controls and the noncharacters). Below
-///           that it also refuses every control, tab, LF and CR included, and the 12 characters of URI syntax and
-///           EFS delimiters; and it refuses the whole names `.` and `..` and the `~efs` prefix. A space at either
-///           end and a trailing `.` are admitted.
+///         - A text is 1 to 255 bytes of RFC 9839 "Unicode Assignables", less the four line breaks (LF, CR,
+///           U+2028, U+2029). It refuses every control but tab (C0 with LF and CR, DEL, C1) with code 22, and
+///           U+2028, U+2029 and the 66 noncharacters with code 23, and nothing else. The four line breaks are
+///           refused by the owner's ruling that a short text is one line (James, 2026-12-11: "No line breaks in
+///           short texts seem good for this humanode demo. Line breaks and markdown and such in later dev is good
+///           when we have time to design it and the UI better."). So a text may hold a tab, bidi controls,
+///           invisible format characters and U+FFFD, and no line break; whoever shows one escapes it.
+///         - A name refuses the same code points from U+0080 up (the C1 controls, U+2028, U+2029 and the
+///           noncharacters). Below that it also refuses every control, tab included, and the 12 characters of URI
+///           syntax and EFS delimiters; and it refuses the whole names `.` and `..` and the `~efs` prefix. A space
+///           at either end and a trailing `.` are admitted.
 ///         - A word admits a single emoji, a skin tone, a flag made of two regional indicators and a keycap
 ///           without its style mark. It refuses the zero-width joiner, the variation selectors and the tag
 ///           characters (code 7): a writer folds first, and the fold removes them, so a joined emoji becomes its
@@ -198,15 +201,35 @@ contract EmojiVectorsTest is Test {
         _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), OK, true, 7);
     }
 
-    /// Raw text: what a text keeps and the little it refuses. Tab, LF and CR are the three controls RFC 9839
-    /// keeps; a text may hold line breaks and a reader decides how to show them. Every other legacy control is
-    /// code 22 and a noncharacter is code 23.
+    /// Raw text: what a text keeps and the little it refuses. A tab is the only control a text holds. The four
+    /// line breaks are refused, LF and CR with the controls (22), U+2028 and U+2029 with the table's rows (23): a
+    /// short text is one line, by the owner's ruling, and line breaks come with a later multi-line text Type. Every
+    /// other control is code 22 and a noncharacter is code 23. A name refuses each of the four too.
     function test_a_text_is_kept_raw() public view {
         _is("a tab", "a\tb", OK, false, WORD_ASCII);
-        _is("LF", "line one\nline two", OK, false, WORD_ASCII);
-        _is("CR LF", "line one\r\nline two", OK, false, WORD_ASCII);
-        _is("U+2028", bytes.concat("a", _utf8(0x2028), "b"), OK, true, WORD_REFUSED_SCALAR);
-        _is("U+2029", bytes.concat("a", _utf8(0x2029), "b"), OK, true, WORD_REFUSED_SCALAR);
+        _is("a tab alone", "\t", OK, false, WORD_ASCII);
+        _is("LF", "line one\nline two", TEXT_CONTROL, false, WORD_ASCII);
+        _is("CR", "line one\rline two", TEXT_CONTROL, false, WORD_ASCII);
+        _is("CR LF", "line one\r\nline two", TEXT_CONTROL, false, WORD_ASCII);
+        _is("LF last", "a\n", TEXT_CONTROL, false, WORD_ASCII);
+        _is(
+            "U+2028",
+            bytes.concat("a", _utf8(0x2028), "b"),
+            TEXT_REFUSED_SCALAR,
+            false,
+            WORD_REFUSED_SCALAR
+        );
+        _is(
+            "U+2029",
+            bytes.concat("a", _utf8(0x2029), "b"),
+            TEXT_REFUSED_SCALAR,
+            false,
+            WORD_REFUSED_SCALAR
+        );
+        _is("U+2028 alone", _utf8(0x2028), TEXT_REFUSED_SCALAR, false, WORD_REFUSED_SCALAR);
+        // the code points beside the two: U+2027 HYPHENATION POINT and U+202A, a bidi control
+        _is("U+2027", bytes.concat("a", _utf8(0x2027), "b"), OK, true, OK);
+        _is("U+202A", bytes.concat("a", _utf8(0x202a), "b"), OK, true, WORD_REFUSED_SCALAR);
         // a right-to-left override: how it is shown is the reader's job
         _is("U+202E", bytes.concat("a", _utf8(0x202e), "b"), OK, true, WORD_REFUSED_SCALAR);
         _is("U+FFFD", bytes.concat("a", _utf8(0xfffd)), OK, true, WORD_REFUSED_SCALAR);
@@ -222,7 +245,7 @@ contract EmojiVectorsTest is Test {
     /// Names: what the rule refuses has a technical reason. A space at either end and a trailing `.` are names
     /// (refused until 2026-12-10); the dot-segments `.` and `..` are not (a URL resolver removes them), nor is the
     /// reserved `~efs` prefix, nor any control (no URI holds one), nor the 12 characters of URI syntax and EFS
-    /// delimiters. A text admits every one of these strings.
+    /// delimiters. A text admits every one of these strings but the two with a line break.
     function test_names() public view {
         _is("inc.", "inc.", OK, true, WORD_TRAILING_DOT);
         _is("a..", "a..", OK, true, WORD_TRAILING_DOT);
@@ -234,19 +257,22 @@ contract EmojiVectorsTest is Test {
         _is("~efs-control", "~efs-control", OK, false, WORD_ASCII);
         _is("a slash", "AC/DC", OK, false, WORD_ASCII);
         _is("a tab in a name", "a\tb", OK, false, WORD_ASCII);
-        _is("LF in a name", "a\nb", OK, false, WORD_ASCII);
-        _is("CR in a name", "a\rb", OK, false, WORD_ASCII);
+        _is("LF in a name", "a\nb", TEXT_CONTROL, false, WORD_ASCII);
+        _is("CR in a name", "a\rb", TEXT_CONTROL, false, WORD_ASCII);
+        assertFalse(probe.name(bytes.concat("a", _utf8(0x2028), "b")), "U+2028 in a name");
+        assertFalse(probe.name(bytes.concat("a", _utf8(0x2029))), "U+2029 in a name");
     }
 
-    /// From U+0080 up a name and a text refuse the same scalars: the C1 controls and the noncharacters, which are
-    /// the rows of `TopicTables.REFUSED_TEXT`. Asked of the two grammars through calldata, alone and between two
-    /// letters: every scalar of every row (98), the scalar on each side of every row, and every 251st scalar from
+    /// From U+0080 up a name and a text refuse the same scalars: the C1 controls, U+2028, U+2029 and the
+    /// noncharacters, which are the rows of `TopicTables.REFUSED_TEXT`. Asked of the two grammars through calldata,
+    /// alone and between two letters: every scalar of every row (100), the scalar on each side of every row, and
+    /// every 251st scalar from
     /// U+0080 to U+10FFFF (4,431 more, some in every plane). `FilesNameRule.t.sol` compares the two rules on
     /// every scalar without calldata. Until 2026-12-10 the two lists were written apart and a name admitted 3,913
     /// code points a text refused.
     function test_a_name_and_a_text_refuse_the_same_scalars() public view {
         bytes memory t = TopicTables.REFUSED_TEXT;
-        assertEq(t.length, 19 * 6);
+        assertEq(t.length, 20 * 6);
         uint256 refused;
         for (uint256 r; r < t.length; r += 6) {
             uint256 lo =
@@ -260,11 +286,12 @@ contract EmojiVectorsTest is Test {
             if (lo > 0x80) _same(lo - 1, OK);
             if (hi < 0x10ffff) _same(hi + 1, OK);
         }
-        assertEq(refused, 32 + 66, "the C1 controls and the noncharacters");
+        assertEq(refused, 32 + 2 + 66, "the C1 controls, U+2028, U+2029 and the noncharacters");
         uint256 sampled;
         for (uint256 c = 0x80; c <= 0x10ffff; c += 251) {
             if (c >= 0xd800 && c <= 0xdfff) continue;
-            bool no = c <= 0x9f || (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) == 0xfffe;
+            bool no = c <= 0x9f || c == 0x2028 || c == 0x2029 || (c >= 0xfdd0 && c <= 0xfdef)
+                || (c & 0xfffe) == 0xfffe;
             _same(c, no ? (c <= 0x9f ? TEXT_CONTROL : TEXT_REFUSED_SCALAR) : OK);
             ++sampled;
         }

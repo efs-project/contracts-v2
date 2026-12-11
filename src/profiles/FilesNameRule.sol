@@ -17,6 +17,9 @@ import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 ///         - a control character: C0 (U+0000 to U+001F, so tab, LF and CR too), DEL (U+007F), C1 (U+0080 to
 ///           U+009F). RFC 3986 admits no control in a URI, the WHATWG URL parser removes a raw tab or newline from
 ///           its input, and POSIX.1-2024 encourages implementations to refuse a newline in a new file name;
+///         - U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, the two line breaks that are not controls. A
+///           name is one line, as a short text is (the owner's ruling, 2026-12-11, on `text/1`:
+///           `TopicProfile.textRefusal`), so every line break is refused in both;
 ///         - a noncharacter (U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of every plane). RFC 9839 (Unicode Character
 ///           Repertoire Subsets, section 4.3 "Unicode Assignables") excludes them, and the Unicode Standard
 ///           guarantees they will never be characters, so refusing them never refuses a language;
@@ -25,18 +28,18 @@ import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 ///         - a name that starts with `~efs` (reserved for the system's own synthetic entries).
 ///         Everything else is a name. Since 2026-12-10 that includes what `files-name/3` first refused without such
 ///         a reason: the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the
-///         invisible format characters (U+00AD, U+180E, U+200B, U+2060 to U+2064, U+206A to U+206F, U+FEFF), U+2028
-///         LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, U+FFF9 to U+FFFD, white space at the start or the end of
+///         invisible format characters (U+00AD, U+180E, U+200B, U+2060 to U+2064, U+206A to U+206F, U+FEFF),
+///         U+FFF9 to U+FFFD, white space at the start or the end of
 ///         a name (U+0020 included) and a trailing `.` on any name but `.` and `..`. None of them breaks a URL once
 ///         percent-encoded, which a link writer does for a space anyway, and no standard forbids storing one; how
 ///         a name is shown is the reader's job. So `Q&A 3.pdf`, `inc.`, `a..` and a name that ends with a space are
 ///         names, and `Q&A #3.pdf` and `a;b` are not. From U+0080 up a name refuses exactly the scalars a text
-///         refuses (`TopicProfile.textRefusal`): the C1 controls and the noncharacters. Below U+0080 a text also
-///         admits tab, LF, CR and the 12 characters, and a name does not.
+///         refuses (`TopicProfile.textRefusal`): the C1 controls, U+2028, U+2029 and the noncharacters. Below
+///         U+0080 a text also admits tab and the 12 characters, and a name does not.
 ///
 ///         The duty this leaves with whoever shows a name or writes a link to one. The chain stores a name as its
 ///         author wrote it and does not make it safe to show. A name may hold direction controls, invisible
-///         characters and spaces at its ends (never a line break or any other control). A link writer
+///         characters and spaces at its ends (never a line break or a control). A link writer
 ///         percent-encodes them, and whoever shows a name beside other text escapes it for that place and puts it
 ///         inside its own direction isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in.
 ///
@@ -115,12 +118,14 @@ library FilesName {
     }
 
     /// Is the scalar `s` refused in a name? Below U+0080, the controls, DEL and the 12 refused characters (the
-    /// bitmap); from U+0080, the C1 controls and the noncharacters, which is exactly the set of
+    /// bitmap); from U+0080, the C1 controls, U+2028, U+2029 and the noncharacters, which is exactly the set of
     /// `TopicTables.REFUSED_TEXT`. `valid` tests ASCII with `ASCII_OK` directly and calls this only for a multi-byte
     /// scalar.
     function excluded(uint32 s) internal pure returns (bool) {
         if (s < 0x80) return (ASCII_OK >> s) & 1 == 0;
         if (s <= 0x9f) return true; // C1 controls
+        if (s < 0x2028) return false;
+        if (s <= 0x2029) return true; // LINE SEPARATOR, PARAGRAPH SEPARATOR
         if (s < 0xfdd0) return false;
         if (s <= 0xfdef) return true; // noncharacters
         return (s & 0xfffe) == 0xfffe; // U+xFFFE and U+xFFFF of every plane

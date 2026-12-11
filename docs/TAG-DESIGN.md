@@ -498,10 +498,11 @@ Built, with the label Type:
 - **A new relation later (`related`, `part of`) needs no release.** A purpose is only a constant: the kernel accepts
   any purpose, the per-author lists and "what points at this" exist for every purpose, and the validator judges only
   the purposes it names.
-- A label's text is a `text/1` record: 1 to 255 bytes of well-formed UTF-8, kept as written. Only the legacy controls
-  (every control but tab, LF and CR) and the noncharacters are refused (RFC 9839 "Unicode Assignables"), so it can
-  hold "AC/DC", capitals, emoji, a tab or a line break. The chain does not make a text safe to show: a reader escapes
-  it for the place it shows it in and decides how to show a line break (design §12.5).
+- A label's text is a `text/1` record: 1 to 255 bytes of well-formed UTF-8 on one line, otherwise kept as written.
+  It is RFC 9839 "Unicode Assignables" less the four line breaks: every control but tab, the line breaks (LF, CR,
+  U+2028, U+2029; the owner's ruling that a short text is one line) and the noncharacters are refused, so it can
+  hold "AC/DC", capitals, emoji and a tab. The chain does not make a text safe to show: a reader escapes it for the
+  place it shows it in and isolates its direction (design §12.5).
 - A label's language is a BCP 47 tag, lowercased before its key is derived: `pt-BR` and `pt-br` are one key
   (`label:pt-br`), and so are `EN` and `en`. The chain cannot check this (the key is a hash), so `EfsTopics.labelKey`
   and its JS twin fold ASCII `A`–`Z` themselves; a writer that derives the key some other way must do the same.

@@ -2,11 +2,11 @@ Unicode 18.0.0: the generator's figures (tools/unicode-tables.mjs).
 chain-table.txt: 1183 ranges, 157267 scalars
 chain-table-without-fold.txt: 492 ranges, 151925 scalars
 option (ii), refuse unassigned (ruled out 2026-12-10, not emitted): 1440 ranges, 955155 scalars
-text-table.txt: 19 ranges, 98 scalars (a subset of chain-table.txt: checked)
+text-table.txt: 20 ranges, 100 scalars (a subset of chain-table.txt: checked)
 table-vectors.txt: 3477 vectors
-RefusedTable (option (i)): 1192 entries, 8344 bytes, at most 11 probes, keccak256 0x53147471a6172c541f2a3e4faf246ea611c8dfe6b4d005ef3bbc94bd28c74194
+RefusedTable (option (i)): 1193 entries, 8351 bytes, at most 11 probes, keccak256 0x914d752dfce809ef887e5fba6af0c1c172a5431ebdfefad3199664a21de230c6
 WordTable (option (i)): 674 rows (1183 ranges, step rows flagged), 4044 bytes, at most 10 probes, keccak256 0xb83fd3c653dc797185c7a4f8f73961330e44bfbe8bbba167713523c85186807b
-TextTable: 19 entries, 114 bytes, at most 5 probes, keccak256 0x3992636d6632df2e3942ebf56ca332d369e268b02998cbae608216634a6447e6
+TextTable: 20 entries, 120 bytes, at most 5 probes, keccak256 0x7c5323e4905147b2caaf2e5f4e23fe817203b9e6b3591eab6395b37c20ece1ec
 fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
 fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples
 scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):

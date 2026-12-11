@@ -95,8 +95,8 @@ test("the word table, its variants and the text set, on chosen code points", () 
   const rows = mini.gen.tableRefuseUnassigned; // option (ii), ruled out 2026-12-10: computed, not emitted
   const refusedII = (c) => rows.some(([a, b]) => a <= c && c <= b);
   const cases = [
-    // [code point, word, text, what]. The text set is the C1 controls and the noncharacters and nothing else; the
-    // rows marked "once" were in it until 2026-12-10 and are kept here as admitted
+    // [code point, word, text, what]. The text set is the C1 controls, the line breaks U+2028 and U+2029 and the
+    // noncharacters, and nothing else; the rows marked "once" were in it until 2026-12-10 and are kept here as admitted
     [0x85, true, true, "a C1 control"],
     [0x9f, true, true, "the last C1 control"],
     [0xa0, true, false, "no-break space: rule 5 (Zs) and the fold; a text admits it"],
@@ -114,7 +114,7 @@ test("the word table, its variants and the text set, on chosen code points", () 
     [0x200b, true, false, "zero width space: a text admits it (once refused)"],
     [0x200e, true, false, "a bidi control: a text admits it (once refused)"],
     [0x2010, true, false, "hyphen (Pd)"],
-    [0x2028, true, false, "line separator: a text admits it (once refused)"],
+    [0x2028, true, true, "line separator: a line break, and a text is one line"],
     [0x2065, true, false, "an unassigned default-ignorable: a text admits it (once refused)"],
     [0x2194, true, false, "Extended_Pictographic but Sm: refused"],
     [0x4e03, false, false, "inside a First/Last range"],
@@ -150,13 +150,14 @@ test("range merging and the flags split", () => {
   const at = (c) => entries.find(([lo, hi]) => lo <= c && c <= hi);
   // U+200B and the bidi marks were refused in a text too (flags 3) until 2026-12-10; a text admits them now, so they
   // are word only (flags 1), as the joiners are, and the split falls where the flags change: at the C1 block and at
-  // the noncharacters
+  // the line separators and the noncharacters
   assert.equal(at(0x200b)[2], 1, "U+200B: word only");
   assert.equal(at(0x200c)[2], 1, "the joiners: word only");
   assert.equal(at(0x200e)[2], 1, "the bidi marks: word only");
   assert.deepEqual(at(0x85), [0x80, 0x9f, 3], "the C1 controls: both");
   assert.equal(at(0xfdd0)[2], 3, "a noncharacter: both");
-  assert.ok(entries.every(([lo, hi, f]) => (f & 2) === 0 || hi <= 0x9f || ((lo >= 0xfdd0 && hi <= 0xfdef) || ((lo & 0xfffe) === 0xfffe && hi === (lo | 1)))), "text flags only on C1 and noncharacters");
+  assert.equal(at(0x2028)[2], 3, "the line separator: both");
+  assert.ok(entries.every(([lo, hi, f]) => (f & 2) === 0 || hi <= 0x9f || (lo >= 0x2028 && hi <= 0x2029) || ((lo >= 0xfdd0 && hi <= 0xfdef) || ((lo & 0xfffe) === 0xfffe && hi === (lo | 1)))), "text flags only on C1, the two line breaks and noncharacters");
   for (let i = 1; i < entries.length; i++) {
     assert.ok(entries[i][0] > entries[i - 1][1], "sorted and disjoint");
     if (entries[i][0] === entries[i - 1][1] + 1) assert.notEqual(entries[i][2], entries[i - 1][2], "split only where the flags change");

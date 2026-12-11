@@ -83,7 +83,7 @@ library TopicTypes {
     function textSpec() internal pure returns (FilesTypes.Spec memory s) {
         s.name = "text/1";
         s.description =
-            "a short display string: 1-255 bytes of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable: no control but tab, LF and CR, and no noncharacter; everything else is kept as written";
+            "a short display string, one line: 1-255 bytes of well-formed UTF-8, every code point an RFC 9839 Unicode Assignable, less the four line breaks LF, CR, U+2028 and U+2029: no control but tab, no line break, no noncharacter; everything else is kept as written";
         s.dependencyClass = 1;
         s.refHeaderWords = 1;
         s.flags = ClosureConstants.TYPE_FLAG_EMITS_BODY; // a fresh text record is logged in `Body`

@@ -53,11 +53,12 @@ export const ASCII_OK = new Set(Array.from("abcdefghijklmnopqrstuvwxyz0123456789
 export const CGJ = 0x034f;
 
 /** `FilesName.excluded(s)` of src/profiles/FilesNameRule.sol for a scalar at or above U+0080, transcribed: the C1
- *  controls and the noncharacters. A name and a text refuse the same scalars there (`generate` checks it over
- *  every scalar). */
+ *  controls, U+2028, U+2029 and the noncharacters. A name and a text refuse the same scalars there (`generate`
+ *  checks it over every scalar). */
 export function filesNameExcluded(s) {
   if (s < 0x80) throw new Error("ASCII is the byte rule's");
   if (s <= 0x9f) return true;
+  if (s === 0x2028 || s === 0x2029) return true;
   if (s >= 0xfdd0 && s <= 0xfdef) return true;
   return (s & 0xfffe) === 0xfffe;
 }
@@ -173,14 +174,19 @@ export function rulesOf(d, c) {
  *  admits every scalar outside its refused set. */
 export const isJoiner = (d, c) => d.joinControl[c] === 1 || d.variationSelector[c] === 1 || c === CGJ;
 
-/** The text rule's refused set for c >= U+0080 (`TopicProfile.textRefusal`): what RFC 9839 section 4.3 ("Unicode
- *  Assignables") leaves out there, stated as code points and never as a Unicode class, so a later Unicode version
- *  cannot move it. That is the C1 controls U+0080..U+009F and the 66 noncharacters U+FDD0..U+FDEF, U+xFFFE and
- *  U+xFFFF. Every other scalar is admitted: U+2028 and U+2029, bidi controls, format and default-ignorable code
- *  points, U+FFFC, U+FFFD, private use and unassigned code points. */
+/** The two line breaks from U+0080: LINE SEPARATOR and PARAGRAPH SEPARATOR. A text and a name are one line (the
+ *  owner's ruling; LF and CR, the other two, are the byte rule's). */
+export const isLineBreak = (c) => c === 0x2028 || c === 0x2029;
+
+/** The text rule's refused set for c >= U+0080 (`TopicProfile.textRefusal`), stated as code points and never as a
+ *  Unicode class, so a later Unicode version cannot move it: what RFC 9839 section 4.3 ("Unicode Assignables")
+ *  leaves out there, which is the C1 controls U+0080..U+009F and the 66 noncharacters U+FDD0..U+FDEF, U+xFFFE and
+ *  U+xFFFF; and the two line breaks U+2028 and U+2029 (a short text is one line, by the owner's ruling). Every other
+ *  scalar is admitted: bidi controls, format and default-ignorable code points, U+FFFC, U+FFFD, private use and
+ *  unassigned code points. */
 export function textRefuses(c) {
   if (c < 0x80) throw new Error("ASCII is the byte rule's");
-  return c <= 0x9f || isNoncharacter(c);
+  return c <= 0x9f || isLineBreak(c) || isNoncharacter(c);
 }
 
 /** Every check the definition relies on; throws on the first that fails. */
@@ -191,11 +197,11 @@ export function checkDefinition(d) {
     check(d.whiteSpace[c] === (WS.has(c) ? 1 : 0), `White_Space at ${U(c)} differs from analyze.py's whitespace step`);
     if (isNoncharacter(c)) check(d.gc[c] === GC.Cn, `noncharacter ${U(c)} is assigned`);
     // the text set is written as code points. Against the pin: it holds every control from U+0080, and nothing
-    // else that is assigned
+    // else that is assigned but the two line breaks
     if (c >= 0x80) {
       const g = d.gc[c];
       if (g === GC.Cc) check(textRefuses(c), `${U(c)} is a control and the text set admits it`);
-      if (textRefuses(c) && g !== GC.Cn) check(g === GC.Cc, `the text set refuses ${U(c)}, which is ${GC_NAMES[g]}`);
+      if (textRefuses(c) && g !== GC.Cn) check(g === GC.Cc || isLineBreak(c), `the text set refuses ${U(c)}, which is ${GC_NAMES[g]}`);
     }
   }
   for (const c of [...BIDI, ...INVISIBLE, ...TAGS, ...COSMETIC]) check(d.gc[c] !== GC.Cn, `${U(c)} of rules 3-4 is unassigned at the pin`);
@@ -534,9 +540,9 @@ export function topicTablesSol(d, word, text, wordJ, textJ) {
     "///         edit; regenerate, and `node tools/unicode-tables.mjs --check` compares this file with the generator's",
     "///         output. REFUSED_WORD is the word table: rules 1-6 of the word-characters design, unassigned code points",
     "///         admitted (ruled 2026-12-10). REFUSED_TEXT is the text rule's refused set, which is also what a name",
-    "///         refuses from U+0080: the C1 controls and the noncharacters. Each is sorted, disjoint rows of six",
-    "///         bytes lo (3) | hi (3), an inclusive range of scalars from U+0080, sorted by lo with bit 23 masked",
-    "///         off. In REFUSED_WORD only, bit 23 of lo (0x800000) marks a step row, commented `step 2`: it",
+    "///         refuses from U+0080: the C1 controls, U+2028, U+2029 and the noncharacters. Each is sorted, disjoint",
+    "///         rows of six bytes lo (3) | hi (3), an inclusive range of scalars from U+0080, sorted by lo with bit 23",
+    "///         masked off. In REFUSED_WORD only, bit 23 of lo (0x800000) marks a step row, commented `step 2`: it",
     "///         refuses every second scalar lo, lo+2, ..., hi. A scalar s is refused when the last row whose masked lo",
     "///         is <= s has s <= hi and either the flag clear or (s - lo) even. REFUSED_TEXT has no step rows.",
     `///         REFUSED_WORD: ${wordJ.count} rows (${wordJ.ranges} ranges), ${wordJ.bytes} bytes, at most ${wordJ.probes} probes, keccak256`,
@@ -601,7 +607,7 @@ export function generate(d, sources) {
     check(back.length === table.length && back.every(([a, b], i) => a === table[i][0] && b === table[i][1]), "the word table's step rows do not expand to its ranges");
   }
   const wordT = rangeTable(d, wordRows, "REFUSED_WORD", "the word table, rules 1-6, unassigned code points admitted (option (i), the working default)");
-  const textT = rangeTable(d, textTable, "REFUSED_TEXT", "the text rule's refused set: the C1 controls and the noncharacters");
+  const textT = rangeTable(d, textTable, "REFUSED_TEXT", "the text rule's refused set: the C1 controls, U+2028, U+2029 and the noncharacters");
   const left = [...d.leftToSdk.keys()].sort((a, b) => a - b);
   const vectors = tableVectors(table, word, left, d.curated);
 
@@ -627,7 +633,7 @@ export function generate(d, sources) {
       "(two-scalar canonical mappings minus Full_Composition_Exclusion). Hangul syllables U+AC00-D7A3 are algorithmic " +
       "(Unicode chapter 3.12): no rows for them in decomposition or composition. toNFKC_Casefold(X) = NFC(each scalar " +
       "of X, as typed, mapped through nfkcCasefold) (UAX #44; not NFD first). refusedWord: the chain's word table (rules 1-6, unassigned admitted); " +
-      "refusedText: the text rule's refused set (the C1 controls and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. " +
+      "refusedText: the text rule's refused set (the C1 controls, the line breaks U+2028 and U+2029, and the noncharacters; a files-name/3 name refuses the same scalars); both from U+0080. whiteSpace: White_Space, ASCII included. " +
       "unassigned: every code point whose General_Category is Cn at this pin, noncharacters INCLUDED (the chain's " +
       "option (ii) table is refusedWord plus these). never: rule 3's groups as the SDK README names them, assigned " +
       "code points only, from U+0000 (controls includes the C0 controls and DEL; from U+0080 the union equals rule 3).",

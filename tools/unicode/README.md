@@ -80,17 +80,20 @@ The generator checks the explicit lists against Unicode and stops when one disag
 ("admit"). Option (ii), refusing every code point Unicode 18.0 leaves unassigned, was ruled out, and its outputs are
 no longer emitted. `fold.json` keeps `unassigned` because the SDK uses it.
 
-**The text rule** is RFC 9839 "Unicode Assignables" (section 4.3). For a scalar from U+0080 it refuses:
+**The text rule** is RFC 9839 "Unicode Assignables" (section 4.3), less the four line breaks (LF, CR, U+2028,
+U+2029). For a scalar from U+0080 it refuses:
 - the C1 controls, U+0080 to U+009F;
+- U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR (the owner's ruling: a short text is one line);
 - the 66 noncharacters: U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of each of the 17 planes.
 
-Nothing else: 98 scalars, 19 rows. Below U+0080 the grammar itself refuses the C0 controls other than tab, LF and CR,
-and DEL (`TopicProfile.TEXT_ASCII_OK`). Until 2026-12-10 the set also held the bidi controls, `Cf`, `Zl`, `Zp`, the
-default ignorables, U+FFFC and U+FFFD; James ruled that visible text is kept as raw as it can be, so they are admitted.
+Nothing else: 100 scalars, 20 rows. Below U+0080 the grammar itself refuses the C0 controls other than tab (LF and
+CR among them) and DEL (`TopicProfile.TEXT_ASCII_OK`). Until 2026-12-10 the set also held the bidi controls, `Cf`,
+the default ignorables, U+FFFC and U+FFFD; James ruled that visible text is kept as raw as it can be, so they are
+admitted.
 
 The generator checks three things about the set: it is a subset of the word table; it holds every `Cc` from U+0080 and
-nothing assigned that is not a `Cc`; and it is exactly the set of scalars `FilesName.excluded` refuses from U+0080 (a
-name and a text refuse the same code points there).
+nothing assigned that is neither a `Cc` nor one of the two line breaks; and it is exactly the set of scalars
+`FilesName.excluded` refuses from U+0080 (a name and a text refuse the same code points there).
 
 ## Inputs
 

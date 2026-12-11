@@ -6,15 +6,15 @@ pragma solidity 0.8.37;
 ///         edit; regenerate, and `node tools/unicode-tables.mjs --check` compares this file with the generator's
 ///         output. REFUSED_WORD is the word table: rules 1-6 of the word-characters design, unassigned code points
 ///         admitted (ruled 2026-12-10). REFUSED_TEXT is the text rule's refused set, which is also what a name
-///         refuses from U+0080: the C1 controls and the noncharacters. Each is sorted, disjoint rows of six
-///         bytes lo (3) | hi (3), an inclusive range of scalars from U+0080, sorted by lo with bit 23 masked
-///         off. In REFUSED_WORD only, bit 23 of lo (0x800000) marks a step row, commented `step 2`: it
+///         refuses from U+0080: the C1 controls, U+2028, U+2029 and the noncharacters. Each is sorted, disjoint
+///         rows of six bytes lo (3) | hi (3), an inclusive range of scalars from U+0080, sorted by lo with bit 23
+///         masked off. In REFUSED_WORD only, bit 23 of lo (0x800000) marks a step row, commented `step 2`: it
 ///         refuses every second scalar lo, lo+2, ..., hi. A scalar s is refused when the last row whose masked lo
 ///         is <= s has s <= hi and either the flag clear or (s - lo) even. REFUSED_TEXT has no step rows.
 ///         REFUSED_WORD: 674 rows (1183 ranges), 4044 bytes, at most 10 probes, keccak256
 ///         0xb83fd3c653dc797185c7a4f8f73961330e44bfbe8bbba167713523c85186807b.
-///         REFUSED_TEXT: 19 entries, 114 bytes, at most 5 probes, keccak256
-///         0x3992636d6632df2e3942ebf56ca332d369e268b02998cbae608216634a6447e6.
+///         REFUSED_TEXT: 20 entries, 120 bytes, at most 5 probes, keccak256
+///         0x7c5323e4905147b2caaf2e5f4e23fe817203b9e6b3591eab6395b37c20ece1ec.
 library TopicTables {
     bytes internal constant REFUSED_WORD = hex"0000800000a8" // U+0080..U+00A8 Cc Po Sc Sk So Zs; <control> .. DIAERESIS
         hex"0000aa0000ad" // U+00AA..U+00AD Cf Lo Pi Sm; FEMININE ORDINAL INDICATOR .. SOFT HYPHEN
@@ -692,6 +692,7 @@ library TopicTables {
         hex"0efffe10ffff"; // U+EFFFE..U+10FFFF Cn Co; <noncharacter> .. <noncharacter>
 
     bytes internal constant REFUSED_TEXT = hex"00008000009f" // U+0080..U+009F Cc; <control> .. APPLICATION PROGRAM
+        hex"002028002029" // U+2028..U+2029 Zl Zp; LINE SEPARATOR .. PARAGRAPH SEPARATOR
         hex"00fdd000fdef" // U+FDD0..U+FDEF Cn; <noncharacter> .. <noncharacter>
         hex"00fffe00ffff" // U+FFFE..U+FFFF Cn; <noncharacter> .. <noncharacter>
         hex"01fffe01ffff" // U+1FFFE..U+1FFFF Cn; <noncharacter> .. <noncharacter>

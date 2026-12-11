@@ -116,9 +116,10 @@ export function wordRefusal(hex) {
   return 0;
 }
 
-/** The `text/1` grammar (`TopicProfile.textRefusal`, hex in): RFC 9839 "Unicode Assignables" in 1 to 255 bytes. 0
- *  admitted, else 20 length; scanning in order 21 malformed UTF-8, 22 a legacy control (C0 other than tab, LF and
- *  CR; DEL; C1), 23 a noncharacter (the rest of `REFUSED_TEXT`). */
+/** The `text/1` grammar (`TopicProfile.textRefusal`, hex in): 1 to 255 bytes of RFC 9839 "Unicode Assignables", less
+ *  the four line breaks (LF, CR, U+2028, U+2029). 0 admitted, else 20 length; scanning in order 21 malformed UTF-8,
+ *  22 a control other than tab (C0, LF and CR among them; DEL; C1), 23 U+2028, U+2029 or a noncharacter (the rest of
+ *  `REFUSED_TEXT`). */
 export function textRefusal(hex) {
   const b = bytesOf(hex);
   const n = b.length;
@@ -126,7 +127,7 @@ export function textRefusal(hex) {
   for (let i = 0; i < n;) {
     const c = b[i];
     if (c < 0x80) {
-      if ((c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) || c === 0x7f) return 22;
+      if ((c < 0x20 && c !== 0x09) || c === 0x7f) return 22;
       i++;
     } else {
       const [s, w] = scalar(b, i);
@@ -332,22 +333,29 @@ const TEXTS = [
   ["overlong", x("0xc0af"), "code 21"],
   ["a surrogate", x("0xeda080"), "code 21"],
   ["truncated", x("0x41e2"), "code 21"],
-  ["a newline", "a\nb", "admitted: LF is one of the three controls RFC 9839 keeps; a reader decides how to show it"],
-  ["CR LF", "a\r\nb", "admitted"],
-  ["a tab", "a\tb", "admitted: tab is one of the three controls RFC 9839 keeps"],
-  ["a tab, LF and CR alone", "\t\n\r", "admitted"],
+  ["a newline", "a\nb", "code 22: LF is a line break, and a short text is one line (the owner's ruling)"],
+  ["CR LF", "a\r\nb", "code 22"],
+  ["a carriage return", "a\rb", "code 22: CR is a line break"],
+  ["a tab", "a\tb", "admitted: the only control a text holds; it is not a line break and RFC 9839 keeps it"],
+  ["a tab alone", "\t", "admitted"],
+  ["tabs first and last", "\ta\t", "admitted"],
+  ["a tab, then LF", "\t\n", "code 22: the tab is admitted, LF is not"],
   ["NUL", x("0x00"), "code 22"],
-  ["VERTICAL TAB (U+000B)", x("0x610b62"), "code 22: a C0 control other than tab, LF and CR"],
+  ["VERTICAL TAB (U+000B)", x("0x610b62"), "code 22: a C0 control other than tab"],
   ["FORM FEED (U+000C)", x("0x610c62"), "code 22"],
   ["ESCAPE (U+001B)", x("0x611b62"), "code 22"],
   ["DEL", x("0x7f"), "code 22"],
   ["a C1 control", cat("a", cp(0x85)), "code 22"],
   ["NEXT LINE (U+0085)", cat("a", cp(0x85), "b"), "code 22: a C1 control, a line break or not"],
   ["a control before a malformed byte", x("0x0bc0"), "code 22: the scan stops at the first refusal"],
-  ["LF before a malformed byte", x("0x0ac0"), "code 21: LF is admitted, the next byte is malformed"],
+  ["a tab before a malformed byte", x("0x09c0"), "code 21: the tab is admitted, the next byte is malformed"],
+  ["LF before a malformed byte", x("0x0ac0"), "code 22: the scan stops at the first refusal"],
   ["a noncharacter before a control", cat(cp(0xfffe), x("0x00")), "code 23: the scan stops at the first refusal"],
-  ["LINE SEPARATOR", cat("a", cp(0x2028), "b"), "admitted (refused until 2026-12-10)"],
-  ["PARAGRAPH SEPARATOR", cat("a", cp(0x2029), "b"), "admitted (refused until 2026-12-10)"],
+  ["LINE SEPARATOR", cat("a", cp(0x2028), "b"), "code 23: a line break, and a short text is one line"],
+  ["PARAGRAPH SEPARATOR", cat("a", cp(0x2029), "b"), "code 23: a line break"],
+  ["LINE SEPARATOR alone", cp(0x2028), "code 23"],
+  ["PARAGRAPH SEPARATOR last", cat("a", cp(0x2029)), "code 23"],
+  ["LINE SEPARATOR before a control", cat(cp(0x2028), x("0x00")), "code 23: the scan stops at the first refusal"],
   ["RIGHT-TO-LEFT OVERRIDE", cat("a", cp(0x202e), "b"), "admitted (refused until 2026-12-10): a bidi control"],
   ["ARABIC LETTER MARK", cp(0x61c), "admitted (refused until 2026-12-10)"],
   ["LEFT-TO-RIGHT MARK", cat("a", cp(0x200e)), "admitted (refused until 2026-12-10)"],
@@ -376,10 +384,10 @@ const TEXTS = [
   ["a capital, a symbol and an emoji", cat("AC/DC ", cp(0xa9), " ", cp(0x1f697)), "admitted: a text keeps what a word refuses"],
   ["a joiner inside an emoji sequence", cat(cp(0x1f468), cp(0x200d), cp(0x1f469)), "admitted"],
 ];
-// every ASCII control alone and between two letters: tab, LF and CR admitted, the rest code 22
+// every ASCII control alone and between two letters: tab admitted, the rest code 22 (LF and CR among them)
 for (const c of [...Array(0x20).keys(), 0x7f]) {
   const h = c.toString(16).padStart(2, "0");
-  const note = c === 0x09 || c === 0x0a || c === 0x0d ? "admitted" : "code 22";
+  const note = c === 0x09 ? "admitted" : "code 22";
   TEXTS.push([`ASCII control 0x${h} alone`, x(`0x${h}`), note]);
   TEXTS.push([`ASCII control 0x${h} inside`, x(`0x61${h}62`), note]);
 }
@@ -541,10 +549,11 @@ export function topicVectors(plan) {
       wordRuleCodes: { 8: "refs present (checked before the grammar); so the leading '-' rule is 9" },
       wordLeadingDash: "code 9 refuses a word starting with '-': it keeps -word free to mean 'not' in EFS link syntax (the founder's test that words leave delimiters free); the tag design session's default applied by the integration owner, not the founder's words. A '-' elsewhere is admitted (a-b, a-, a--b)",
       pathRuleCodes: { 10: "not exactly two refs and headers", 11: "body not exactly 64 bytes", 12: "the parent is neither topic/1 nor topic-word/1", 13: "the second ref is not a topic-word/1 record (the kernel refuses it first: E_REF code 2)" },
-      text: "1..255 bytes of strict UTF-8 whose code points are all RFC 9839 section 4.3 'Unicode Assignables': every scalar but the legacy controls (C0 other than tab, LF and CR; DEL; C1) and the noncharacters. Everything else is admitted as written: tab, LF, CR, U+2028, U+2029, bidi controls, format and other invisible code points, U+FFFC, U+FFFD, private use, unassigned code points. A reader decides how to show a text",
-      textCodes: { 0: "admitted", 20: "empty or longer than 255 bytes", 21: "malformed UTF-8", 22: "a legacy control: C0 other than tab (U+0009), LF (U+000A) and CR (U+000D); DEL; C1 (U+0080..U+009F)", 23: "a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF): the rest of `refused.text`" },
-      textAsciiAdmittedControls: [9, 10, 13],
-      textAdmittedSince20261210: "tab, LF, CR; U+2028 and U+2029; bidi controls; every format (Cf) and default-ignorable code point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, tag characters, the Arabic number signs); U+FFF9..U+FFFD",
+      text: "a text is 1 to 255 bytes of RFC 9839 Unicode Assignables, less the four line breaks (LF, CR, U+2028, U+2029). The bytes are strict UTF-8. RFC 9839 section 4.3 'Unicode Assignables' is every scalar but the legacy controls (C0 other than tab, LF and CR; DEL; C1) and the noncharacters. Everything else is admitted as written: tab, bidi controls, format and other invisible code points, U+FFFC, U+FFFD, private use, unassigned code points. The chain does not make a text safe to show: a client escapes it for the place it shows it in and isolates its direction",
+      textLineBreaks: "LF U+000A and CR U+000D (code 22), U+2028 and U+2029 (code 23) are refused by the owner's ruling that a short text is one line (James, 2026-12-11: \"No line breaks in short texts seem good for this humanode demo. Line breaks and markdown and such in later dev is good when we have time to design it and the UI better.\"); line breaks come with the later, designed multi-line text Type",
+      textCodes: { 0: "admitted", 20: "empty or longer than 255 bytes", 21: "malformed UTF-8", 22: "a control other than tab (U+0009): C0 (LF U+000A and CR U+000D among them), DEL, C1 (U+0080..U+009F)", 23: "U+2028, U+2029 or a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF): the rest of `refused.text`" },
+      textAsciiAdmittedControls: [9],
+      textAdmittedSince20261210: "tab; bidi controls; every format (Cf) and default-ignorable code point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, tag characters, the Arabic number signs); U+FFF9..U+FFFD",
       textRuleCodes: { 24: "refs present (checked before the grammar)" },
       order: "the byte codes (2, 3, 7; 21, 22, 23) are the first found scanning from the start; the length code comes first; then the word's NFC (14); the whole-word shapes (4, then 9, then 6) last",
       error: "E_TOPIC_REFUSED(uint8 code) on a direct call; through the kernel E_REJECTED(leaf, typeId)",

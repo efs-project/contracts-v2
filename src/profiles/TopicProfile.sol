@@ -20,7 +20,10 @@ error E_TOPIC_REFUSED(uint8 code); // none
 ///         one (the paragraph below). A text is shown, never looked up by, so `textRefusal` refuses only what has a
 ///         technical reason or a standard behind it and keeps everything else as written (James, 2026-12-10: "I
 ///         don't want to police text or content unless there's a good technical reason for it like URI syntax or
-///         something", and "Visible text should definitely be as raw as we can keep it").
+///         something", and "Visible text should definitely be as raw as we can keep it"). One refusal is the
+///         owner's ruling and not a standard's: a short text is one line (James, 2026-12-11: "No line breaks in
+///         short texts", and "Line breaks and markdown and such in later dev is good when we have time to design it
+///         and the UI better"; the whole sentence is in design §12.5).
 ///
 ///         Nothing is normalized: the chain never changes a byte. Folding (lower case in every script, the
 ///         compatibility forms, NFC) is what a writer does before it sends a word. The chain refuses a word that is not
@@ -52,9 +55,9 @@ library TopicProfile {
     /// among them), DEL, `/`, `\`, `~` and every other punctuation character, so a word never needs escaping in a
     /// link and leaves every delimiter free (`c++` and `c#` are not words).
     uint256 internal constant WORD_ASCII_OK = 0x7fffffe8000000003ff600000000000;
-    /// Bit c set for an ASCII byte a text admits: 0x20..0x7e and the three controls RFC 9839 keeps, tab (0x09), LF
-    /// (0x0a) and CR (0x0d). Clear for the other C0 controls and DEL.
-    uint256 internal constant TEXT_ASCII_OK = 0x7fffffffffffffffffffffff00002600;
+    /// Bit c set for an ASCII byte a text admits: 0x20..0x7e and tab (0x09), the one control a text holds. Clear
+    /// for the other C0 controls (LF 0x0a and CR 0x0d among them: a text is one line) and DEL.
+    uint256 internal constant TEXT_ASCII_OK = 0x7fffffffffffffffffffffff00000200;
     /// Bit c set for `0-9a-f` (the address-shaped word of rule 6).
     uint256 internal constant HEX_LOWER = 0x7e0000000003ff000000000000;
 
@@ -127,32 +130,37 @@ library TopicProfile {
         return _shape(w, n);
     }
 
-    /// The `text/1` grammar: 1 to 255 bytes of well-formed UTF-8 whose code points are all in RFC 9839 (Unicode
-    /// Character Repertoire Subsets) section 4.3, "Unicode Assignables": every scalar but the legacy controls and
-    /// the noncharacters. Returns 0 when `x` is admitted, else the first refusal:
+    /// The `text/1` grammar: a text is 1 to 255 bytes of RFC 9839 Unicode Assignables, less the four line breaks
+    /// (LF, CR, U+2028, U+2029). The bytes are well-formed UTF-8. RFC 9839 (Unicode Character Repertoire Subsets)
+    /// section 4.3, "Unicode Assignables", is every scalar but the legacy controls and the noncharacters. Returns 0
+    /// when `x` is admitted, else the first refusal:
     /// - 20 empty or longer than 255 bytes (the Type's shape: a short string);
     /// - then, scanning in order, whichever comes first of
     ///   - 21 malformed UTF-8 (as `wordRefusal` code 2);
-    ///   - 22 a legacy control: C0 other than tab, LF and CR (U+0000..U+0008, U+000B, U+000C, U+000E..U+001F), DEL
-    ///     U+007F, or C1 U+0080..U+009F (NEL U+0085 among them);
-    ///   - 23 a noncharacter (U+FDD0..U+FDEF and U+xFFFE, U+xFFFF of every plane): the Unicode Standard reserves
-    ///     them for internal use and guarantees they will never be characters, so refusing them can never refuse a
-    ///     later language.
-    /// Everything else is admitted and stored as written: tab, LF and CR (the three controls RFC 9839 keeps), U+2028
-    /// and U+2029, `/`, spaces of every kind, capitals, punctuation, symbols, emoji sequences with their joiners,
-    /// variation selectors and tag characters, bidirectional controls, every other format or default-ignorable code
-    /// point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, the Arabic number signs),
-    /// U+FFFC, U+FFFD, private use and code points Unicode has not assigned. So a text may hold tabs and line
-    /// breaks, and a reader decides how to show them. The refused scalars from U+0080 are `TopicTables.REFUSED_TEXT`
-    /// (the C1 block is in it and answers 22), and they are exactly the scalars a name refuses there
-    /// (`FilesName.excluded`).
+    ///   - 22 a control other than tab: C0 U+0000..U+0008 and U+000A..U+001F, DEL U+007F, or C1 U+0080..U+009F (NEL
+    ///     U+0085 among them). RFC 9839 excludes them all but LF U+000A and CR U+000D, and those two are refused as
+    ///     line breaks (below);
+    ///   - 23 U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, the other two line breaks (below); or a
+    ///     noncharacter (U+FDD0..U+FDEF and U+xFFFE, U+xFFFF of every plane): the Unicode Standard reserves them for
+    ///     internal use and guarantees they will never be characters, so refusing them can never refuse a later
+    ///     language.
+    /// The four line breaks (LF, CR, U+2028, U+2029) are refused by the owner's ruling that a short text is one
+    /// line; line breaks come with the later, designed multi-line text Type.
+    /// Everything else is admitted and stored as written: tab U+0009 (the only control a text admits: it is not a
+    /// line break and RFC 9839 keeps it), `/`, spaces of every kind, capitals, punctuation, symbols, emoji sequences
+    /// with their joiners, variation selectors and tag characters, bidirectional controls, every other format or
+    /// default-ignorable code point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, the
+    /// Arabic number signs), U+FFFC, U+FFFD, private use and code points Unicode has not assigned. The refused
+    /// scalars from U+0080 are `TopicTables.REFUSED_TEXT` (the C1 block is in it and answers 22), and they are
+    /// exactly the scalars a name refuses there (`FilesName.excluded`).
     ///
     /// The duty this leaves with whoever shows a text. The chain stores a text as its author wrote it and does not
-    /// make it safe to show. A text may hold tabs, line breaks, direction controls and characters nobody can see.
-    /// Whoever puts a text somewhere else must escape it for that place: HTML, a JSON string, an HTTP header, a log
-    /// line, a terminal, or a prompt given to a model. A text shown beside other text goes inside its own direction
-    /// isolate (HTML `bdi` or `dir="auto"`), or it can reorder the line it sits in. A text is never placed raw in a
-    /// header or a log line: a line break there starts a new header or a new log entry.
+    /// make it safe to show. A text may hold a tab, direction controls and characters nobody can see, but no line
+    /// break. Whoever puts a text somewhere else must still escape it for that place: HTML, a JSON string, an HTTP
+    /// header, a log line, a terminal, or a prompt given to a model. A `text/1` cannot start a new header or a new
+    /// log entry, since it holds no line break, but a later text Type will hold line breaks, so a consumer escapes
+    /// now. A text shown beside other text goes inside its own direction isolate (HTML `bdi` or `dir="auto"`), or
+    /// it can reorder the line it sits in.
     function textRefusal(bytes calldata x) internal pure returns (uint256) {
         uint256 n = x.length;
         if (n == 0 || n > TEXT_MAX) return 20;

@@ -387,9 +387,9 @@ contract TopicRulesTest is Test {
     function test_table_shape_and_verdicts() public view {
         _shape(probe.wordTable(), true);
         _shape(probe.textTable(), false);
-        // the C1 block, U+FDD0..U+FDEF and the last two code points of each of the 17 planes (it was 42 rows while
-        // a text refused bidi controls, format characters, U+2028, U+2029, U+FFFC and U+FFFD)
-        assertEq(probe.textTable().length, 19 * 6);
+        // the C1 block, U+2028..U+2029, U+FDD0..U+FDEF and the last two code points of each of the 17 planes (it was
+        // 42 rows while a text refused bidi controls, format characters, U+FFFC and U+FFFD)
+        assertEq(probe.textTable().length, 20 * 6);
     }
 
     function _shape(bytes memory t, bool word) internal view {
@@ -500,38 +500,43 @@ contract TopicRulesTest is Test {
         _whitespaceWord(0x3000);
     }
 
-    /// The one White_Space member above ASCII a text refuses: U+0085 NEXT LINE, a C1 control (22). U+2028 LINE
-    /// SEPARATOR and U+2029 PARAGRAPH SEPARATOR were refused (23, "a label is one line") until 2026-12-10; a text
-    /// now holds what RFC 9839 "Unicode Assignables" holds, and how a line break is shown is the reader's job. A
-    /// word refuses all three (7).
-    function test_whitespace_a_text_refuses_and_admits() public view {
+    /// The three White_Space members above ASCII a text refuses: U+0085 NEXT LINE, a C1 control (22), and the two
+    /// line breaks U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR (23): a short text is one line, by the
+    /// owner's ruling. The code points beside the two are admitted. A word refuses all three (7).
+    function test_whitespace_a_text_refuses() public view {
         assertTrue(probe.refusedInText(0x85));
-        assertFalse(probe.refusedInText(0x2028));
-        assertFalse(probe.refusedInText(0x2029));
+        assertTrue(probe.refusedInText(0x2028));
+        assertTrue(probe.refusedInText(0x2029));
+        assertFalse(probe.refusedInText(0x2027) || probe.refusedInText(0x202a));
         assertEq(_code(bytes.concat("a", _utf8(0x85), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2028), "b")), 7);
         assertEq(_code(bytes.concat("a", _utf8(0x2029), "b")), 7);
         assertEq(_text(bytes.concat("a", _utf8(0x85), "b")), 22);
-        assertEq(_text(bytes.concat("a", _utf8(0x2028), "b")), 0);
-        assertEq(_text(bytes.concat("a", _utf8(0x2029), "b")), 0);
+        assertEq(_text(bytes.concat("a", _utf8(0x2028), "b")), 23);
+        assertEq(_text(bytes.concat("a", _utf8(0x2029), "b")), 23);
+        assertEq(_text(_utf8(0x2028)), 23, "alone");
+        assertEq(_text(bytes.concat(_utf8(0x2029), "a")), 23, "first");
+        assertEq(_text(bytes.concat("a", _utf8(0x2029))), 23, "last");
+        assertEq(_text(bytes.concat("a", _utf8(0x2027), "b")), 0, "U+2027");
+        assertEq(_text(bytes.concat("a", _utf8(0x202a), "b")), 0, "U+202A");
     }
 
     /// ASCII White_Space (U+0009-000D, U+0020) is the byte rule's: code 3 in a word. A text admits U+0020 and,
-    /// since 2026-12-10, tab, LF and CR (the three controls RFC 9839 keeps); it refuses VT and FF (22).
+    /// since 2026-12-10, a tab (the one control a text holds); it refuses LF, VT, FF and CR (22).
     function test_ascii_whitespace() public view {
         uint8[6] memory ws = [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20];
         for (uint256 i; i < ws.length; ++i) {
             bytes memory w = abi.encodePacked("a", bytes1(ws[i]), "b");
             assertEq(_code(w), 3, "word");
-            assertEq(_text(w), ws[i] == 0x0b || ws[i] == 0x0c ? 22 : 0, "text");
+            assertEq(_text(w), ws[i] == 0x09 || ws[i] == 0x20 ? 0 : 22, "text");
         }
     }
 
-    /// Every ASCII byte in a text, alone, first, inside and last: 0x20 to 0x7e and tab, LF and CR are admitted; the
-    /// other C0 controls and DEL are code 22.
+    /// Every ASCII byte in a text, alone, first, inside and last: 0x20 to 0x7e and a tab are admitted; the other C0
+    /// controls (LF and CR among them: a text is one line) and DEL are code 22.
     function test_text_every_ascii_byte() public view {
         for (uint256 c; c < 0x80; ++c) {
-            bool ok = (c >= 0x20 && c != 0x7f) || c == 0x09 || c == 0x0a || c == 0x0d;
+            bool ok = (c >= 0x20 && c != 0x7f) || c == 0x09;
             uint256 want = ok ? 0 : 22;
             bytes1 b = bytes1(uint8(c));
             assertEq(_text(abi.encodePacked(b)), want, "alone");
@@ -539,10 +544,12 @@ contract TopicRulesTest is Test {
             assertEq(_text(abi.encodePacked("a", b, "b")), want, "inside");
             assertEq(_text(abi.encodePacked("a", b)), want, "last");
         }
-        assertEq(_text("line one\nline two"), 0, "LF");
-        assertEq(_text("line one\r\nline two"), 0, "CR LF");
+        assertEq(_text("line one\nline two"), 22, "LF");
+        assertEq(_text("line one\rline two"), 22, "CR");
+        assertEq(_text("line one\r\nline two"), 22, "CR LF");
         assertEq(_text("a\tb"), 0, "tab");
-        assertEq(_text("\t\n\r"), 0, "nothing but tab, LF and CR");
+        assertEq(_text("\t"), 0, "nothing but a tab");
+        assertEq(_text("\t\n"), 22, "a tab, then LF");
     }
 
     /// Every Unicode `White_Space` code point is refused in a word (PropList.txt, 25 code points).
@@ -619,9 +626,9 @@ contract TopicRulesTest is Test {
     /// controls, the format and other default-ignorable code points (soft hyphen, the Arabic number signs, zero
     /// width space, word joiner, the invisible operators, the Hangul fillers, the Mongolian vowel separator, BOM,
     /// the interlinear annotation characters, the shorthand and musical format controls, the tag characters), and
-    /// U+2028, U+2029, U+FFFC and U+FFFD. A word still refuses each one (7).
+    /// U+FFFC and U+FFFD. A word still refuses each one (7). (U+2028 and U+2029 stay refused: they are line breaks.)
     function test_text_admits_what_it_once_refused() public view {
-        uint24[47] memory once = [
+        uint24[45] memory once = [
             uint24(0x061c),
             0x200e,
             0x200f,
@@ -652,8 +659,6 @@ contract TopicRulesTest is Test {
             0x2065,
             0x206a,
             0x206f,
-            0x2028,
-            0x2029,
             0x3164,
             0xfeff,
             0xffa0,
@@ -703,8 +708,9 @@ contract TopicRulesTest is Test {
         assertEq(_text(_repeat("x", 256)), 20);
         assertEq(_text(hex"c0af"), 21);
         assertEq(_text(hex"eda080"), 21);
-        // LF was code 22 until 2026-12-10: RFC 9839 keeps tab, LF and CR, and a reader decides how to show them
-        assertEq(_text("a\nb"), 0);
+        // a line break: a short text is one line (the owner's ruling). A tab is the one control a text holds
+        assertEq(_text("a\nb"), 22);
+        assertEq(_text("a\tb"), 0);
         assertEq(_text(hex"610b62"), 22, "U+000B");
         assertEq(_text(hex"7f"), 22);
         assertEq(_text(bytes.concat("a", _utf8(0x85))), 22);
@@ -713,7 +719,9 @@ contract TopicRulesTest is Test {
         assertEq(_text(_utf8(0x200b)), 0);
         assertEq(_text(_utf8(0xfffe)), 23);
         assertEq(_text(hex"0bc0"), 22, "the first refusal in scan order");
-        assertEq(_text(hex"0ac0"), 21, "LF is admitted, then a malformed byte");
+        assertEq(_text(hex"09c0"), 21, "a tab is admitted, then a malformed byte");
+        assertEq(_text(hex"0ac0"), 22, "LF, the first refusal in scan order");
+        assertEq(_text(bytes.concat(_utf8(0x2028), hex"00")), 23, "the first refusal in scan order");
         assertEq(_text(bytes.concat(_utf8(0xfffe), hex"00")), 23, "the first refusal in scan order");
     }
 
@@ -764,15 +772,15 @@ contract TopicRulesTest is Test {
             IAcceptor.accept.selector
         );
         // code 22 was a tab and code 23 a bidi isolate until 2026-12-10; both are admitted now, so each code has
-        // another witness: a vertical tab and a noncharacter
+        // another witness: a vertical tab and a noncharacter (and, below, the line breaks)
         bytes[4] memory bad =
             [bytes(""), bytes(hex"c080"), bytes(hex"610b62"), bytes.concat("a", _utf8(0xfdd0))];
         for (uint256 i; i < 4; ++i) {
             vm.expectRevert(abi.encodeWithSelector(E_TOPIC_REFUSED.selector, uint8(20 + i)));
             textRule.accept(_ctx(TEXT_TYPE), bad[i], new bytes32[](0), new RefHeader[](0));
         }
-        // what a label may hold: a no-break space, a tab, a line break, a line separator, a bidi isolate, the
-        // replacement character (the last five refused until 2026-12-10)
+        // what a label may hold: a no-break space, a tab, a bidi override, a bidi isolate, the replacement
+        // character (the last four refused until 2026-12-10)
         assertEq(
             textRule.accept(
                 _ctx(TEXT_TYPE),
@@ -782,10 +790,9 @@ contract TopicRulesTest is Test {
             ),
             IAcceptor.accept.selector
         );
-        bytes[5] memory kept = [
+        bytes[4] memory kept = [
             bytes("a\tb"),
-            bytes("a\r\nb"),
-            bytes.concat("a", _utf8(0x2028), "b"),
+            bytes.concat("a", _utf8(0x202e), "b"),
             bytes.concat("a", _utf8(0x2066)),
             _utf8(0xfffd)
         ];
@@ -794,6 +801,19 @@ contract TopicRulesTest is Test {
                 textRule.accept(_ctx(TEXT_TYPE), kept[i], new bytes32[](0), new RefHeader[](0)),
                 IAcceptor.accept.selector
             );
+        }
+        // what it may not: a line break, through the rule (LF, CR LF: 22; U+2028, U+2029: 23)
+        bytes[4] memory breaks = [
+            bytes("a\nb"),
+            bytes("a\r\nb"),
+            bytes.concat("a", _utf8(0x2028), "b"),
+            bytes.concat("a", _utf8(0x2029), "b")
+        ];
+        for (uint256 i; i < breaks.length; ++i) {
+            vm.expectRevert(
+                abi.encodeWithSelector(E_TOPIC_REFUSED.selector, uint8(i < 2 ? 22 : 23))
+            );
+            textRule.accept(_ctx(TEXT_TYPE), breaks[i], new bytes32[](0), new RefHeader[](0));
         }
         vm.expectRevert(abi.encodeWithSelector(E_TOPIC_REFUSED.selector, uint8(23)));
         textRule.accept(_ctx(TEXT_TYPE), _utf8(0xffff), new bytes32[](0), new RefHeader[](0));

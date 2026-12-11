@@ -94,7 +94,8 @@ the same in `pnpm test:tools`, and `test/readers/FolderMarks.t.sol` asserts ever
 
 File name vectors (`test/vectors/names.json`, `efs/vectors/names/1`): the `files-name/3` grammar's verdict on about
 900 names (every ASCII byte alone and at the start, middle and end of a name, the dot cases (`.` and `..` refused, a
-trailing `.` admitted), spaces at either end, every refused code point from U+0080 and its neighbours, the code points
+trailing `.` admitted), spaces at either end, the line breaks, every refused code point from U+0080 and its
+neighbours, the code points
 admitted since 2026-12-10, the examples of
 the 2026-11-26 rulings, Windows device names as ordinary names, the `~efs` prefix, the length boundaries, and the 50
 naming-experiment vectors of `test/profiles/FilesNameVectors.sol`, which it reads and refuses to contradict), with each
