@@ -493,6 +493,12 @@ contract OnchainPropertiesTest is TopicReadersBase {
         assertEq(all[1].principalId, Keys.principal(alice));
         assertEq(all[1].target, _word(payee2));
 
+        // a subject nobody gave a property: an empty page, not a revert
+        (Entry[] memory none, bool moreOfNone) =
+            board.properties(keccak256("a subject with no properties"), 16);
+        assertEq(none.length, 0);
+        assertFalse(moreOfNone);
+
         // (a) the keys a named author set at a subject, as the list decides each
         _fresh();
         g = gasleft();
@@ -533,26 +539,25 @@ contract OnchainPropertiesTest is TopicReadersBase {
     // ---- what the index keeps for properties (report questions a to d) --------------------------------------------
 
     /// (b) and (c): the public lists of a place (`place`, family 6) and of a position (`position-authors`, family 20)
-    /// are kept only for TAG, FOLDER and CHILD_MARK. For a property the readers that read them either refuse
-    /// (`everyone`) or answer from an empty list as if it were the truth (`byName`, `authorCount`, `placeCount`).
+    /// are kept only for TAG, FOLDER and CHILD_MARK. For a property every reader of them refuses (INVALID, as data):
+    /// none answers "nobody" or zero from a list the index does not keep.
     function test_finding_no_public_list_of_a_subjects_properties_or_of_a_keys_authors() public {
         keeper.setAddress(market, "payee", payee1);
         _aliceSets(alice, market, "Hers", payee2);
         bytes32 position = _pos(market, payeeKey);
 
-        // (c) everyone who set `payee` on /apps/market: two authors did, the reader says none, PRESENT
+        // (c) everyone who set `payee` on /apps/market: two authors did; no list of them is kept, so the read refuses
         (TopicPageInfo memory info, AuthorRow[] memory authors) =
             lookup.byName(position, _unbound(), "", 64);
-        assertEq(uint8(info.q.status), uint8(Status.PRESENT), "byName serves a PROPERTY position");
-        assertEq(authors.length, 0, "and lists nobody");
-        assertEq(info.scanStatus, SCAN_EXHAUSTED);
+        assertEq(uint8(info.q.status), uint8(Status.INVALID), "byName refuses a PROPERTY position");
+        assertEq(authors.length, 0);
         (Qualified memory q,, uint64 statements, uint64 yes) =
             lookup.authorCount(position, _unbound());
-        assertEq(uint8(q.status), uint8(Status.PRESENT));
+        assertEq(uint8(q.status), uint8(Status.INVALID), "authorCount refuses it too");
         assertEq(statements, 0);
         assertEq(yes, 0);
 
-        // (b) every key anyone set on /apps/market: `everyone` refuses the purpose, `placeCount` says 0
+        // (b) every key anyone set on /apps/market: `everyone` and `placeCount` both refuse the purpose
         (info,) = pager.everyone(
             ITopicEveryoneReader.PlaceQuery(Purpose.PROPERTY, market, false, false, 0),
             _by(keeperId),
@@ -565,8 +570,8 @@ contract OnchainPropertiesTest is TopicReadersBase {
         assertEq(uint8(info.q.status), uint8(Status.INVALID));
         uint64 positionsEver;
         (q,, positionsEver,) = lookup.placeCount(Purpose.PROPERTY, market, false, _unbound());
-        assertEq(uint8(q.status), uint8(Status.PRESENT), "placeCount serves PROPERTY");
-        assertEq(positionsEver, 0, "and counts nothing");
+        assertEq(uint8(q.status), uint8(Status.INVALID), "placeCount refuses PROPERTY");
+        assertEq(positionsEver, 0);
     }
 
     /// (a, by key) and (d): two lists the index does keep for every purpose, readable by a contract only through the
