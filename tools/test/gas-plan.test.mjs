@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, markListIsNew, markListsOf, opensHistoryWord, planVectors, plannedCaps, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
+import { DEPTH_CASES, DEPTH_SEARCH_LIMIT, GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, PURPOSE, deepestPaths, firstClass, firstUse, guardBytes, guardCost, historyWordAdds, isRebind, laterKey, laterProbes, markListIsNew, markListsOf, opensHistoryWord, planVectors, plannedCaps, planner, priceAsNew, purposeOf, shapes } from "../gas-plan.mjs";
 import { PURPOSE as PLAN_PURPOSE, WORK_MODEL } from "../deploy-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
@@ -21,6 +21,22 @@ const isSplit = (s) => s.split("/").pop() === "amsterdam";
 /** The planner of a pair at the cap the vectors use: the protocol's, else the first cap the model plans the pair at. */
 const plannerAt = (m, s, o = {}) => planner(m, s, { txGasCap: plannedCaps(m, s)?.[0], ...o });
 const PRAGUE = "prague/prague";
+
+test("the gas model's schema name is written in one place (GAS_MODEL_SCHEMA), and every file that must say the same does", () => {
+  const read = (f) => JSON.parse(readFileSync(join(root, f), "utf8"));
+  const file = `schemas/${GAS_MODEL_SCHEMA_FILE}`;
+  const schema = read(file);
+  assert.equal(schema.$id, GAS_MODEL_SCHEMA, `${file}: $id`);
+  assert.equal(schema.properties.schema.const, GAS_MODEL_SCHEMA, `${file}: properties.schema.const`);
+  assert.ok(schema.title.startsWith(GAS_MODEL_SCHEMA), `${file}: title`);
+  assert.equal(read("schemas/efs-contracts-release-2.schema.json").properties.gasModel.properties.schema.const, GAS_MODEL_SCHEMA, "schemas/efs-contracts-release-2.schema.json: gasModel.schema");
+  assert.equal(committed().schema, GAS_MODEL_SCHEMA, "gas/model.json: run `pnpm run gas:model`");
+  // no tool writes the name a second time: each imports the constant
+  for (const f of ["tools/gas-model.mjs", "tools/release.mjs"]) {
+    const code = readFileSync(join(root, f), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+    assert.doesNotMatch(code, /"efs-gas-model\/\d+"|efs-gas-model-\d+\.schema\.json/, `${f} writes the schema name itself`);
+  }
+});
 
 test("the planner imports nothing but node:assert, so it can use only the model it is given", () => {
   const src = readFileSync(join(root, "tools/gas-plan.mjs"), "utf8");

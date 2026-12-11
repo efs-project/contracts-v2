@@ -67,7 +67,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LIMITS, WORK_MODEL, floorPrices, parseArgs, root, toJSON, validate } from "./deploy-plan.mjs";
 import { allGasOverBoundPercent, median, overBound as overBoundOf, targetDeltaOf } from "./gas-fit.mjs";
-import { firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes } from "./gas-plan.mjs";
+import { GAS_MODEL_SCHEMA, GAS_MODEL_SCHEMA_FILE, firstClass, firstUse, historyWordAdds, laterKey, laterProbes, planner, shapes as planShapes } from "./gas-plan.mjs";
 import { ALARM, PAIRS, PAIR_KEYS, measuredPairs, parsePair, runEnv } from "./targets.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-amsterdam", "pairs", "target", "check"]);
@@ -842,7 +842,7 @@ const laterRows = laterRowsOf(profiles);
 for (const p of Object.values(profiles)) delete p._sameTarget;
 
 const model = {
-  schema: "efs-gas-model/3",
+  schema: GAS_MODEL_SCHEMA,
   note: "Planning only: predicts the gas of one native-lane ILedger.execute publication from its actions, so the SDK can split a large write into publications without an eth_estimateGas round trip per guess. eth_estimateGas stays the authority before sending. INCLUDED, in every measured publication (corrected at the guard release; earlier releases of this note said excluded): the 21,000 intrinsic cost and the call's calldata at 16 / 4 gas per non-zero / zero byte. The suites run under Foundry's isolate mode (forge 1.8.3 reports `isolate = true` in `forge config`; nothing in this repository sets it), where each state-changing call a test makes is a transaction of its own, so `vm.lastFrameGas().gasTotalUsed` is that transaction's gas. Shown by a probe: one call measures 26,410 gas with isolation and 406 without, the difference being 21,000 + 204 (its 36 bytes of calldata) + 4,800 (the cold accesses a new transaction pays); and a 32-byte calldata word with no zero byte costs 372 gas (31 × 12) more than one with 31. So `fixed` carries the 21,000 once, every constant carries its action's calldata, and floor.<schedule>.kernel carries both too: E estimates the transaction's gas used before refunds, and K and V are high by 21,000 plus the calldata's gas against the visible execution gas they are compared with (conservative). A planner that also adds the intrinsic cost or the calldata from the encoded transaction counts them twice (conservative). One visible effect: turning b0 on or changing a Realm limit changes the execution-set and acceptance-profile words the call sends, and each byte of them that turns zero or non-zero moves a row by 12 gas. Excluded: any EIP-7623 floor excess (it applies only when execution gas is small against calldata, never here), refunds (EIP-3529; not applied, so the model errs high on clears), the signed lane and STAGE/COMMIT. A guarded publication adds profiles.<schedule>.guard (kernel gas only; its terms include the guard's calldata, as the action constants include the actions'). The measured Realm is the fixture's live set (b0 NATIVE_GUARD on).",
   method: {
     suite: SUITE,
@@ -909,7 +909,7 @@ if (MEASURED.length < PAIR_KEYS.length) {
     reads: { ...measuredDoc.reads, schedules: { ...rest.reads?.schedules, ...measuredDoc.reads.schedules } },
   };
 }
-const errs = validate(schemaDoc, "efs-gas-model-3.schema.json");
+const errs = validate(schemaDoc, GAS_MODEL_SCHEMA_FILE);
 assert.deepEqual(errs, [], `gas/model.json does not match its schema:\n${errs.join("\n")}`);
 if (CHECK) {
   const committed = JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));

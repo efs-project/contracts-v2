@@ -8,13 +8,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { allGasOverBoundPercent, median, overBound, targetDeltaOf } from "../gas-fit.mjs";
+import { GAS_MODEL_SCHEMA } from "../gas-plan.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "../../..");
 const committed = () => JSON.parse(readFileSync(join(root, "gas/model.json"), "utf8"));
 
 test("fixed is the implied fixed cost of the pair fit.fixedFrom names (CREATE's), on every schedule", () => {
   const model = committed();
-  assert.equal(model.schema, "efs-gas-model/3");
+  assert.equal(model.schema, GAS_MODEL_SCHEMA);
   for (const [s, p] of Object.entries(model.profiles)) {
     assert.equal(p.fit.fixedFrom, "create", `${s}: fixed is CREATE's`);
     assert.equal(p.fit.fixedAnchors, undefined, `${s}: the anchor list of efs-gas-model/1 is gone`);

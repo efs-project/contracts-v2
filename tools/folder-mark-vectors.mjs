@@ -131,16 +131,16 @@ export function vectors() {
       { label: "pin the top-level folder /a/ at the root", action: action(KIND.BIND, ROOT, place(["a"]), PINNED) },
     ],
     pricing: {
-      note: "which gas-model row prices each mark statement on the current release: a mark costs what the same statement costs at PROPERTY (asserted by test/readers/FolderMarks.t.sol: the same kernel floor, the same gas within 100)",
+      note: "which gas-model rows price each mark statement (gas/model.json constants; tools/RELEASE.md, the folder-mark block): a mark has rows of its own, measured on marks. A first statement (the author's head at the position was never set) picks its row by two facts a planner reads: whether the parent is the root, and whether another author has stated the position (TopicLookupReader.authorCount(position) > 0); it then adds markLists.mineNew when markLists.mine.priceAsNew holds for the author's own count at the parent (entryCount) and markLists.sharedNew when markLists.shared.priceAsNew holds for the parent's shared count (placeCount.filings), each counted as the publication's earlier statements leave it. A later statement picks its row by the head it finds, with the list tiers of laterRows.rule like every later row.",
       rows: [
-        { statement: "a first yes (the walk, New folder)", headBefore: "never set", row: "bindPropertyFresh", first: true, honest: true },
-        { statement: "a change of number (pin, unpin)", headBefore: "yes", row: "bindPropertyRebind", first: false, honest: false, why: "the row is measured on a change of target; it over-prices a change of number by about 43k on prague" },
-        { statement: "not this on a yes", headBefore: "yes", row: "unbindProperty", first: false, honest: true },
-        { statement: "release of a yes (the cascade)", headBefore: "yes", row: "releaseProperty", first: false, honest: true },
-        { statement: "yes again after a release, or after a not-this that followed a yes", headBefore: "released or not-this, was yes once", row: "restoreProperty", first: false, honest: true },
-        { statement: "a first not-this", headBefore: "never set", row: "bindPropertyFresh", first: true, honest: false, why: "the model has no row for a first not-this at PROPERTY; this row's kernel floor is the same and its planned gas covers the measured cost" },
-        { statement: "yes after a first not-this", headBefore: "not-this, never yes", row: "bindPropertyAfterNo", first: false, honest: true },
-        { statement: "release of a first not-this", headBefore: "not-this, never yes", row: "releaseProperty", first: false, honest: true },
+        { statement: "a first yes (the walk, New folder)", headBefore: "never set", row: "bindMarkFreshTopic", atRoot: "bindMarkFreshRoot", secondAuthor: "bindMarkSecondAuthorTopic", secondAuthorAtRoot: "bindMarkSecondAuthorRoot", first: true, lists: true, honest: true },
+        { statement: "a change of number (pin, unpin)", headBefore: "yes", row: "bindMarkNumberChange", first: false, lists: false, honest: true },
+        { statement: "not this on a yes", headBefore: "yes", row: "unbindMark", first: false, lists: false, honest: true },
+        { statement: "release of a yes (the cascade)", headBefore: "yes", row: "releaseMark", first: false, lists: false, honest: true },
+        { statement: "yes again after a release, or after a not-this that followed a yes", headBefore: "released or not-this, was yes once", row: "restoreMark", first: false, lists: false, honest: true },
+        { statement: "a first not-this", headBefore: "never set", row: "unbindMarkLoneTopic", atRoot: "unbindMarkLoneRoot", secondAuthor: "unbindMarkLoneSecondAuthorTopic", secondAuthorAtRoot: "unbindMarkLoneSecondAuthorRoot", first: true, lists: true, honest: true },
+        { statement: "yes after a first not-this", headBefore: "not-this, never yes", row: "bindMarkAfterNo", first: false, lists: false, honest: true },
+        { statement: "release of a first not-this", headBefore: "not-this, never yes", row: "releaseMark", first: false, lists: false, honest: true },
       ],
     },
     childCheck: {
@@ -158,7 +158,9 @@ export function vectors() {
 
 const toJSON = (v) => JSON.stringify(v, null, 2) + "\n";
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const out = join(root, "test/vectors/folder-marks.json");
+  // `--out <path>` writes (or checks) another file: a dry run beside the committed vectors
+  const at = process.argv.indexOf("--out");
+  const out = at > 0 ? process.argv[at + 1] : join(root, "test/vectors/folder-marks.json");
   const text = toJSON(vectors());
   if (process.argv.includes("--check")) {
     if (readFileSync(out, "utf8") !== text) {

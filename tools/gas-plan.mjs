@@ -67,6 +67,14 @@
 // guard's calldata (guard.bytes), as the action constants carry the actions' (gas/model.json note).
 import assert from "node:assert/strict";
 
+// The name of the gas model's schema, written here and nowhere else in the tools: tools/gas-model.mjs writes it as the
+// document's `schema` and validates against schemas/<GAS_MODEL_SCHEMA_FILE>, tools/release.mjs and the tests compare
+// with it. Changing the version is this line, a rename of that schema file with its `$id`, title and `schema` const,
+// and the `gasModel.schema` const of schemas/efs-contracts-release-2.schema.json (tools/test/gas-plan.test.mjs names
+// each of them when one is left behind).
+export const GAS_MODEL_SCHEMA = "efs-gas-model/3";
+export const GAS_MODEL_SCHEMA_FILE = `${GAS_MODEL_SCHEMA.replace("/", "-")}.schema.json`;
+
 const ceilDiv = (a, b) => Math.floor((a + b - 1) / b);
 const words = (n) => Math.ceil(n / 32);
 const typeOf = (shape) => shape.split(" ")[0];
