@@ -206,49 +206,99 @@ abstract contract TopicReaderBase is IReader {
         return Status.PRESENT;
     }
 
-    /// Does the live generation file every author's first statement of `purpose` under `family` (of `kind`: place
-    /// 6, position-authors 20, head-authors 22)? Asked wherever the caller chooses the purpose, after `_gate` and
-    /// before the list's head is believed: a generation that never filed the purpose has an empty list for it, and
-    /// under the family's COMPLETE coverage that head would read as "nobody stated anything" (the first release
-    /// files no folder mark; its `place` and `position-authors` are COMPLETE all the same).
-    ///   - PRESENT: it does. UNSUPPORTED, as data: it does not. UNKNOWN: its recipe could not be read.
-    ///   - The generation's own word is the recipe its manifest records for the family (`FamilyRecipe`). A
-    ///     generation of this release answers it in one read (`IIndexReads.familyRecipe`).
-    ///   - Where that read does not answer, the reader takes NOTHING from the failure: the first release's reads
-    ///     contract has no such function, and a call that ran out of gas fails the same way. It reads the same
-    ///     word from `manifest()`, which every release has, and so the first release is known by the recipe it
-    ///     recorded (the kind alone), never by a revert. Where the manifest does not answer either, the answer is
-    ///     UNKNOWN, for every purpose.
-    ///   - A family the generation does not declare (recipe 0) passes: its coverage is UNKNOWN and the list's head
-    ///     says so.
-    ///   - A recipe this reader does not know is refused: it never answers from a list whose rule it cannot name.
-    /// The reads that fix the purpose at TAG (`about`, `children`, the lens views) are not gated: every recipe that
-    /// exists files TAG.
+    /// One question of `_keeps`: does the live generation file `purpose` under `family` (of `kind`)?
+    struct Kept {
+        bytes32 family;
+        uint8 kind;
+        bytes32 purpose;
+    }
+
+    /// `_keeps` for one list.
     function _keeps(Run memory r, bytes32 family, uint8 kind, bytes32 purpose)
         internal
         view
         returns (Status)
     {
-        (bool ok, bytes memory ret) = r.index
-        .staticcall(abi.encodeCall(IIndexReads.familyRecipe, (FamilyId.wrap(family))));
-        bytes32 recipe;
-        if (ok && ret.length == 32) {
-            recipe = bytes32(ret);
-        } else {
+        Kept[] memory asks = new Kept[](1);
+        asks[0] = Kept(family, kind, purpose);
+        return _keeps(r, asks);
+    }
+
+    /// Does the live generation file the first statements each of `asks` names: `purpose` under `family`, a list
+    /// of `kind` (place 6, place-below 7, scope-below 19, position-authors 20, role-places 21, head-authors 22)?
+    /// Asked once per call, for every purpose-dependent list the call reads, after `_gate` and before any of those
+    /// lists' heads is believed: a generation that never filed the purpose has an empty list for it, and under the
+    /// family's COMPLETE coverage that head would read as "nobody stated anything" (the first release files no
+    /// folder mark; its `place` and `position-authors` are COMPLETE all the same).
+    ///   - PRESENT: it files every one of them.
+    ///   - UNSUPPORTED, as data: it does not file at least one, and says so under a recipe this reader can name. A
+    ///     caller may act on it (a writer stops writing statements nothing would show).
+    ///   - UNKNOWN: a recipe could not be read, or one is a recipe this reader cannot name (a later release's: it
+    ///     may file more, or less). Nothing but the first release's own recipe reads as the first release, and
+    ///     nothing this reader cannot name reads as "not kept". UNKNOWN wins over UNSUPPORTED.
+    ///   - The generation's own word is the recipe its manifest records for the family (`FamilyRecipe`). A
+    ///     generation of this release answers it in one read per list (`IIndexReads.familyRecipe`).
+    ///   - Where that read does not answer, the reader takes NOTHING from the failure: the first release's reads
+    ///     contract has no such function, and a call that ran out of gas fails the same way. It reads the same
+    ///     words from `manifest()`, which every release has, once for all the lists asked, and so the first release
+    ///     is known by the recipes it recorded (the kind alone), never by a revert. Where the manifest does not
+    ///     answer either, or is shorter than its seven head words, the answer is UNKNOWN. A longer answer that is
+    ///     not a manifest is a fault of the index and reverts in the decoder: this reader does not repair one.
+    ///   - A family the generation does not declare (recipe 0) passes: its coverage is UNKNOWN and the list's head
+    ///     says so.
+    ///   - This release's recipe of the two roll-ups hashes the generation's topic Type ids, so those are read
+    ///     (`topicTypes`, in every release) when a roll-up's recipe is not the first release's. Not answered: UNKNOWN.
+    function _keeps(Run memory r, Kept[] memory asks) internal view returns (Status st) {
+        uint256 n = asks.length;
+        bytes32[] memory recipes = new bytes32[](n);
+        bool ok;
+        bytes memory ret;
+        uint256 got;
+        for (; got < n; ++got) {
+            (ok, ret) = r.index
+                .staticcall(
+                    abi.encodeCall(IIndexReads.familyRecipe, (FamilyId.wrap(asks[got].family)))
+                );
+            if (!ok || ret.length != 32) break;
+            recipes[got] = bytes32(ret);
+        }
+        if (got != n) {
             (ok, ret) = r.index.staticcall(abi.encodeCall(IIndexReads.manifest, ()));
             // seven head words at least: shorter is no manifest (an empty answer from an address with no code)
             if (!ok || ret.length < 7 * 32) return Status.UNKNOWN;
             (, FamilyEntry[] memory families) = abi.decode(ret, (bytes32, FamilyEntry[]));
-            for (uint256 i; i < families.length; ++i) {
-                if (families[i].familyId == family) {
-                    recipe = families[i].recipe;
-                    break;
+            for (uint256 i; i < n; ++i) {
+                recipes[i] = 0;
+                for (uint256 j; j < families.length; ++j) {
+                    if (families[j].familyId == asks[i].family) {
+                        recipes[i] = families[j].recipe;
+                        break;
+                    }
                 }
             }
         }
-        return recipe == 0 || FamilyRecipe.covers(recipe, kind, purpose)
-            ? Status.PRESENT
-            : Status.UNSUPPORTED;
+        st = Status.PRESENT;
+        bytes32 topicType;
+        bytes32 wordType;
+        bool typed;
+        for (uint256 i; i < n; ++i) {
+            Kept memory k = asks[i];
+            if (recipes[i] == 0) continue;
+            if (
+                !typed
+                    && (k.kind == FamilyRecipe.KIND_PLACE_BELOW
+                        || k.kind == FamilyRecipe.KIND_SCOPE_BELOW)
+                    && recipes[i] != FamilyRecipe.first(k.kind)
+            ) {
+                (ok, ret) = r.index.staticcall(abi.encodeCall(IIndexReads.topicTypes, ()));
+                if (!ok || ret.length != 64) return Status.UNKNOWN;
+                (topicType, wordType) = abi.decode(ret, (bytes32, bytes32));
+                typed = true;
+            }
+            uint8 answer = FamilyRecipe.files(recipes[i], k.kind, k.purpose, topicType, wordType);
+            if (answer == FamilyRecipe.NOT_KNOWN) return Status.UNKNOWN;
+            if (answer == FamilyRecipe.NOT_FILED) st = Status.UNSUPPORTED;
+        }
     }
 
     function _profile(address index, bytes4 selector) private view returns (bytes32 p) {

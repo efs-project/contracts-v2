@@ -151,6 +151,14 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         List memory l = List(F_ROLE_PLACES, Purpose.TAG, 0, thing, 0, 0, 0, 0);
         Status st = _openList(r, expected, continuation, l, info);
         info.positionsEver = l.live;
+        // the list of a thing's places and the list of each position's authors, as the live generation files them
+        // for TAG (`_keeps`): a generation whose recipe this reader cannot name answers nothing
+        if (st == Status.PRESENT) {
+            Kept[] memory asks = new Kept[](2);
+            asks[0] = Kept(F_ROLE_PLACES, FamilyRecipe.KIND_ROLE_PLACES, Purpose.TAG);
+            asks[1] = Kept(F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, Purpose.TAG);
+            st = _keeps(r, asks);
+        }
         if (st != Status.PRESENT) {
             _refuse(info, st);
             return (info, rows);
@@ -217,12 +225,15 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         bool kept = purpose == Purpose.TAG
             || (!below && (purpose == Purpose.FOLDER || purpose == Purpose.CHILD_MARK));
         if (q.status == Status.PRESENT) {
-            // a refusal carries coverage UNKNOWN. The exact list is also asked of the live generation: one of the
-            // first release keeps it for TAG and FOLDER and files no folder mark (`_keeps`)
+            // a refusal carries coverage UNKNOWN. The list is also asked of the live generation: one of the first
+            // release keeps the exact list for TAG and FOLDER and files no folder mark, and a generation whose
+            // recipe this reader cannot name answers nothing, for the exact list or the roll-up (`_keeps`)
             if (!kept) {
                 (q.status, c) = (Status.INVALID, Coverage.UNKNOWN);
-            } else if (!below) {
-                q.status = _keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, purpose);
+            } else {
+                q.status = below
+                    ? _keeps(r, F_PLACE_BELOW, FamilyRecipe.KIND_PLACE_BELOW, purpose)
+                    : _keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, purpose);
                 if (q.status != Status.PRESENT) c = Coverage.UNKNOWN;
             }
         }
@@ -306,6 +317,11 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
             (q, c) = _count(r, expected, l);
             if (purpose != Purpose.TAG && q.status == Status.PRESENT) {
                 (q.status, c) = (Status.INVALID, Coverage.UNKNOWN); // a refusal carries coverage UNKNOWN
+            }
+            // the roll-up as the live generation files it (`_keeps`)
+            if (q.status == Status.PRESENT) {
+                q.status = _keeps(r, F_SCOPE_BELOW, FamilyRecipe.KIND_SCOPE_BELOW, purpose);
+                if (q.status != Status.PRESENT) c = Coverage.UNKNOWN;
             }
             if (q.status == Status.PRESENT) count = l.count;
             return (q, c, count, 0);
@@ -392,6 +408,14 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
         Coverage cov = Coverage.COMPLETE; // the list's (`_openList` refuses any other)
         uint64 firstAdmission;
         if (st == Status.PRESENT) (st, firstAdmission) = _place(r, view_, id);
+        // every row carries a place's two counts at TAG (`_counts`): the exact list and the roll-up, as the live
+        // generation files them (`_keeps`)
+        if (st == Status.PRESENT) {
+            Kept[] memory asks = new Kept[](2);
+            asks[0] = Kept(F_PLACE, FamilyRecipe.KIND_PLACE, Purpose.TAG);
+            asks[1] = Kept(F_PLACE_BELOW, FamilyRecipe.KIND_PLACE_BELOW, Purpose.TAG);
+            st = _keeps(r, asks);
+        }
         if (st != Status.PRESENT) {
             _refuse(info, st);
             return (info, rows);

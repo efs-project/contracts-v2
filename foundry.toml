@@ -20,7 +20,13 @@ bytecode_hash = "none"
 cbor_metadata = true
 fuzz = { runs = 32 }
 # Golden vectors produced by independent tooling (tools/vectors.mjs) and read by the suites.
-fs_permissions = [{ access = "read", path = "./test/vectors" }, { access = "read", path = "./test/snapshots" }]
+# src/interfaces/Actions.sol: test/readers/MarkListsByRecipe.t.sol reads the purpose words from the source, so a new
+# word cannot be missed by the test that ties the index's recipes to its fold
+fs_permissions = [
+    { access = "read", path = "./test/vectors" },
+    { access = "read", path = "./test/snapshots" },
+    { access = "read", path = "./src/interfaces/Actions.sol" },
+]
 
 # The CI gate. Only test settings (fuzz runs) and extra compiler OUTPUTS (ASTs for tools/attrib.mjs, build info,
 # storage layouts) differ from the default; no setting that changes bytecode. CI builds once under this profile and

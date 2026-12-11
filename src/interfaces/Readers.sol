@@ -398,8 +398,8 @@ interface ITopicLookupReader is IReader {
     /// The authors of one position, newest first-stated first; at most 64 rows per page. Served and refused as
     /// `authorCount` is: a position of TAG, FOLDER or the folder mark from `position-authors`, a position of HEAD
     /// from `head-authors` (everyone's versions of a file), a stated position of any other purpose INVALID, a list
-    /// the live generation does not file for the purpose UNSUPPORTED, and a position nobody has stated anything at
-    /// PRESENT with no rows.
+    /// the live generation does not file for the purpose UNSUPPORTED, a list whose recipe this reader cannot name
+    /// UNKNOWN (see `placeCount`), and a position nobody has stated anything at PRESENT with no rows.
     function byName(
         bytes32 position,
         BasisCommit calldata expected,
@@ -423,7 +423,12 @@ interface ITopicLookupReader is IReader {
     /// and the folder mark at the place, and for TAG below it. The index keeps no such list for any other purpose:
     /// refused (INVALID, coverage UNKNOWN), never answered 0. A live generation that does not file the purpose in
     /// the list (the first release's files no folder mark; `FamilyRecipe`) is refused too: UNSUPPORTED, coverage
-    /// UNKNOWN.
+    /// UNKNOWN. That holds for every topic read, of this reader and the two others, and UNSUPPORTED is said only
+    /// under a recipe the reader can name: a caller may act on it (a writer stops writing statements nothing would
+    /// show). A list whose recipe the reader cannot name (a later release's generation behind an older reader), or
+    /// could not read, is UNKNOWN, coverage UNKNOWN: the reader knows nothing of what that list files, and says
+    /// neither "none" nor "not kept". This covers the exact list, the roll-ups below a place, a thing's places and
+    /// the authors of a position, for TAG as for the other purposes.
     function placeCount(bytes32 purpose, bytes32 place, bool below, BasisCommit calldata expected)
         external
         view
@@ -434,8 +439,9 @@ interface ITopicLookupReader is IReader {
     /// list: everyone's versions of a file). The index keeps no authors list for any other purpose: a position of
     /// another purpose that holds a statement is refused (INVALID, coverage UNKNOWN), never answered 0, and so is a
     /// stated position whose list the live generation does not file for its purpose (UNSUPPORTED: the first
-    /// release's generation and a folder mark; `FamilyRecipe`). A position nobody has stated anything at answers
-    /// PRESENT 0 and 0 for every purpose, which is then true.
+    /// release's generation and a folder mark; `FamilyRecipe`) or files under a recipe this reader cannot name
+    /// (UNKNOWN; see `placeCount`). A position nobody has stated anything at answers PRESENT 0 and 0 for every
+    /// purpose, which is then true.
     function authorCount(bytes32 position, BasisCommit calldata expected)
         external
         view
