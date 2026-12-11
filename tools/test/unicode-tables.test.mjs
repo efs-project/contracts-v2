@@ -5,6 +5,10 @@
 // "already NFC" check built only from nfc-check.json (tools/test/unicode-nfc-ref.mjs). When the real Unicode 18.0.0
 // files are pinned (tools/unicode/18.0.0/SOURCES.json), the real run must reproduce the SDK's three table files and
 // table-vectors.txt byte for byte, and the references must pass every NormalizationTest.txt row.
+//
+// The real-data tests need the pinned Unicode files (tools/unicode/18.0.0/). When they are absent the tests FAIL: a
+// checkout or a CI job without them has not checked the tables. Only EFS_UNICODE_REAL_DATA=skip skips them, for a
+// person working on the parsers with the mini fixture alone.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,8 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { run } from "../unicode-tables.mjs";
-import { ASCII_OK, BIDI, INVISIBLE, TAGS, whitespaceStep } from "../unicode/derive.mjs";
+import { LICENSE_FILE, LICENSE_URL, UCD_BASE, pin, readInputs, run } from "../unicode-tables.mjs";
+import { ASCII_OK, BIDI, INVISIBLE, TAGS, UCD_FILES, whitespaceStep } from "../unicode/derive.mjs";
 import { rangesOf, tableText, valueRuns } from "../unicode/ranges.mjs";
 import { binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
 import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
@@ -402,6 +406,116 @@ test("the generator refuses a changed, resized or missing input", () => {
   }
 });
 
+/** A copy of the mini fixture with `edit(dir)` applied and SOURCES.json's hashes brought up to date, so that only the
+ *  generator's own checks can refuse it. The caller removes it. */
+function miniCopy(edit) {
+  const dir = tmp();
+  cpSync(MINI, dir, { recursive: true });
+  edit(join(dir, "18.0.0"));
+  const pinPath = join(dir, "18.0.0", "SOURCES.json");
+  const j = JSON.parse(readFileSync(pinPath, "utf8"));
+  for (const f of j.files) {
+    const buf = readFileSync(join(dir, "18.0.0", f.name));
+    f.sha256 = sha(buf);
+    f.bytes = buf.length;
+  }
+  writeFileSync(pinPath, JSON.stringify(j, null, 2) + "\n");
+  return dir;
+}
+const replaceIn = (path, from, to) => {
+  const body = readFileSync(path, "utf8");
+  assert.ok(body.includes(from), `${path} has ${JSON.stringify(from)}`);
+  writeFileSync(path, body.replace(from, to));
+};
+
+test("the generator stops when NFC_Quick_Check is not what the data derives: No, Maybe", () => {
+  const stops = (edit, why) => {
+    const dir = miniCopy(edit);
+    try {
+      const r = cli("--root", dir, "--out", join(dir, "out"));
+      assert.equal(r.status, 1, r.stdout);
+      assert.match(r.stderr, why);
+      assert.equal(existsSync(join(dir, "out")), false, "nothing is written");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const norm = (d) => join(d, "DerivedNormalizationProps.txt");
+  // No without an exclusion; an exclusion without No (the exclusion itself is derived, so drop the No line)
+  stops((d) => replaceIn(norm(d), "0340 ; NFC_QC; N # x\n", "0340 ; NFC_QC; N # x\n0915 ; NFC_QC; N # x\n"), /NFC_Quick_Check=No at U\+0915 differs from Full_Composition_Exclusion/);
+  stops((d) => replaceIn(norm(d), "0958 ; NFC_QC; N # x\n", ""), /NFC_Quick_Check=No at U\+0958 differs from Full_Composition_Exclusion/);
+  // Maybe on a scalar that joins nothing (U+0300 is the second of no composite in the mini data)
+  stops((d) => replaceIn(norm(d), "0301 ; NFC_QC; M # x\n", "0300..0301 ; NFC_QC; M # x\n"), /NFC_Quick_Check=Maybe at U\+0300 differs from its derivation/);
+  // a second of a primary composite that is not Maybe; a trailing jamo that is not Maybe
+  stops((d) => replaceIn(norm(d), "0323 ; NFC_QC; M # x\n", ""), /NFC_Quick_Check=Maybe at U\+0323 differs/);
+  stops((d) => replaceIn(norm(d), "11A8..11C2 ; NFC_QC; M # x\n", "11A8..11C1 ; NFC_QC; M # x\n"), /NFC_Quick_Check=Maybe at U\+11C2 differs/);
+});
+
+test("--pin: addresses, dates and the version each file names; a second check of the same files; a changed file", () => {
+  const dir = tmp();
+  try {
+    cpSync(MINI, dir, { recursive: true });
+    const data = join(dir, "18.0.0");
+    const pinPath = join(data, "SOURCES.json");
+    const hashes = JSON.parse(readFileSync(pinPath, "utf8")).files.map((f) => [f.name, f.sha256, f.bytes]);
+    unlinkSync(pinPath);
+    assert.match(cli("--root", dir, "--pin").stderr, /--pin needs --date <YYYY-MM-DD>/);
+    assert.match(cli("--root", dir, "--pin", "--date", "last week").stderr, /--pin needs --date/);
+    assert.equal(existsSync(pinPath), false);
+    // the first pin: no licence notice beside the files yet
+    let j = JSON.parse(pin(dir, "2026-01-02"));
+    assert.deepEqual(Object.keys(j), ["unicode", "files"]);
+    assert.deepEqual(j.files.map((f) => [f.name, f.sha256, f.bytes]), hashes);
+    for (const f of j.files) {
+      assert.deepEqual(Object.keys(f), ["name", "url", "retrieved", "sha256", "bytes"]);
+      assert.equal(f.url, UCD_BASE + f.name);
+      assert.equal(f.retrieved, "2026-01-02");
+    }
+    assert.equal(UCD_BASE, "https://www.unicode.org/Public/18.0.0/ucd/");
+    readInputs(dir);
+    // a second download, the same bytes, with the licence notice: dates added, the first date kept
+    writeFileSync(join(data, LICENSE_FILE), "a licence notice\n");
+    j = JSON.parse(pin(dir, "2026-01-05"));
+    assert.deepEqual(Object.keys(j), ["unicode", "license", "files"]);
+    assert.deepEqual(j.license, { name: LICENSE_FILE, url: LICENSE_URL, retrieved: "2026-01-05", sha256: sha("a licence notice\n"), bytes: 17 });
+    for (const f of j.files) assert.deepEqual([f.retrieved, f.checkedAgain], ["2026-01-02", ["2026-01-05"]]);
+    j = JSON.parse(pin(dir, "2026-01-09"));
+    for (const f of [...j.files, j.license]) assert.deepEqual(f.checkedAgain.at(-1), "2026-01-09");
+    assert.deepEqual(j.files[0].checkedAgain, ["2026-01-05", "2026-01-09"]);
+    assert.equal(j.license.retrieved, "2026-01-05");
+    readInputs(dir);
+    // the generator wants the recorded licence notice beside the files, unchanged
+    writeFileSync(join(data, LICENSE_FILE), "another notice\n");
+    assert.throws(() => readInputs(dir), /LICENSE-UNICODE\.txt: differs from the copy SOURCES\.json records/);
+    assert.throws(() => pin(dir, "2026-01-10"), /LICENSE-UNICODE\.txt: sha-256 .* not the file that was pinned/);
+    unlinkSync(join(data, LICENSE_FILE));
+    assert.throws(() => readInputs(dir), /missing .*LICENSE-UNICODE\.txt: Unicode's licence notice must stay beside its data files/);
+    assert.throws(() => pin(dir, "2026-01-10"), /missing .*LICENSE-UNICODE\.txt, which SOURCES\.json records/);
+    writeFileSync(join(data, LICENSE_FILE), "a licence notice\n");
+    // a file that changed since the pin is refused, and the record stays as it was
+    const before = readFileSync(pinPath, "utf8");
+    replaceIn(join(data, "PropList.txt"), "White_Space # x", "White_Space # y");
+    assert.throws(() => pin(dir, "2026-01-10"), /PropList\.txt: sha-256 [0-9a-f]{64} \(\d+ bytes\), recorded [0-9a-f]{64} .* not the file that was pinned/);
+    assert.equal(readFileSync(pinPath, "utf8"), before);
+    replaceIn(join(data, "PropList.txt"), "White_Space # y", "White_Space # x");
+    // the version each file names: a first line, and emoji-data.txt's `# Version:` line; UnicodeData.txt names none
+    unlinkSync(pinPath);
+    replaceIn(join(data, "NormalizationTest.txt"), "# NormalizationTest-18.0.0.txt", "# NormalizationTest-17.0.0.txt");
+    assert.throws(() => pin(dir, "2026-01-10"), /NormalizationTest\.txt: first line is not "# NormalizationTest-18\.0\.0\.txt"/);
+    replaceIn(join(data, "NormalizationTest.txt"), "# NormalizationTest-17.0.0.txt", "# NormalizationTest-18.0.0.txt");
+    replaceIn(join(data, "emoji", "emoji-data.txt"), "# Version: 18.0.0", "# Version: 17.0.0");
+    assert.throws(() => pin(dir, "2026-01-10"), /emoji-data\.txt: its header has no line "# Version: 18\.0\.0"/);
+    replaceIn(join(data, "emoji", "emoji-data.txt"), "# Version: 17.0.0\n", "");
+    assert.throws(() => pin(dir, "2026-01-10"), /emoji-data\.txt: its header has no line/);
+    replaceIn(join(data, "emoji", "emoji-data.txt"), "# emoji-data.txt\n", "# emoji-data.txt\n# Version: 18.0.0\n");
+    unlinkSync(join(data, "CompositionExclusions.txt"));
+    assert.throws(() => pin(dir, "2026-01-10"), /missing .*CompositionExclusions\.txt: place every file before pinning/);
+    assert.equal(existsSync(pinPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("two runs are byte-identical; --check passes on them and fails on a change", () => {
   const dir = tmp();
   try {
@@ -428,7 +542,35 @@ const SDK = {
   "table-vectors.txt": "630ba266aad685998f230736aab9a313c5074fbb0404221a75a01f84debb0fbe",
 };
 const pinned = existsSync(join(REAL, "18.0.0", "SOURCES.json"));
-const skip = pinned ? false : "tools/unicode/18.0.0/SOURCES.json is absent: place the Unicode 18.0.0 UCD files and run --pin (tools/unicode/README.md)";
+const skip = !pinned && process.env.EFS_UNICODE_REAL_DATA === "skip"
+  ? "EFS_UNICODE_REAL_DATA=skip and tools/unicode/18.0.0/SOURCES.json is absent (tools/unicode/README.md)"
+  : false;
+
+test("the pinned Unicode files are present, or their absence is declared", () => {
+  assert.ok(pinned || process.env.EFS_UNICODE_REAL_DATA === "skip", "tools/unicode/18.0.0/SOURCES.json is absent, so the tables are unchecked here; set EFS_UNICODE_REAL_DATA=skip only to work without the Unicode files on purpose");
+});
+
+test("real data: SOURCES.json says where each file came from and when; Unicode's licence notice is beside the files", { skip }, () => {
+  const data = join(REAL, "18.0.0");
+  const j = JSON.parse(readFileSync(join(data, "SOURCES.json"), "utf8"));
+  assert.deepEqual(Object.keys(j), ["unicode", "license", "files"]);
+  assert.deepEqual(j.files.map((f) => f.name), UCD_FILES);
+  for (const f of j.files) {
+    assert.deepEqual(Object.keys(f), ["name", "url", "retrieved", "sha256", "bytes", "checkedAgain"]);
+    assert.equal(f.url, `https://www.unicode.org/Public/18.0.0/ucd/${f.name}`);
+    assert.match(f.retrieved, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(f.checkedAgain.length >= 1 && f.checkedAgain.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x) && x >= f.retrieved));
+    assert.equal(sha(readFileSync(join(data, f.name))), f.sha256, f.name);
+  }
+  assert.equal(j.license.name, "LICENSE-UNICODE.txt");
+  assert.equal(j.license.url, "https://www.unicode.org/license.txt");
+  assert.match(j.license.retrieved, /^\d{4}-\d{2}-\d{2}$/);
+  const notice = readFileSync(join(data, j.license.name));
+  assert.equal(sha(notice), j.license.sha256);
+  assert.equal(notice.length, j.license.bytes);
+  assert.ok(notice.toString("utf8").startsWith("UNICODE LICENSE V3\n"));
+  assert.match(notice.toString("utf8"), /Permission is hereby granted, free of charge, to any person obtaining a\ncopy of data files/);
+});
 
 test("real data: the SDK's three tables and table-vectors.txt, byte for byte; committed outputs are current", { skip }, () => {
   const real = run(REAL);

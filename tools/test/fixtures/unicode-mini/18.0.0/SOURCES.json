@@ -3,8 +3,8 @@
   "files": [
     {
       "name": "UnicodeData.txt",
-      "sha256": "86ba59c7f85eb17aa8f8ce1cc455ada8cf5295a36a0313e142ce05e5a5740666",
-      "bytes": 22785
+      "sha256": "4553356f19f5f54a1faced93f1b5d2e35a41dc93205b69ba45a5869aff1f6de4",
+      "bytes": 24928
     },
     {
       "name": "DerivedCoreProperties.txt",
@@ -18,8 +18,8 @@
     },
     {
       "name": "DerivedNormalizationProps.txt",
-      "sha256": "466b2bd711a23cea8db3839473c8155cf3fec87325a980853cc2b4c2a4e4eb19",
-      "bytes": 1428
+      "sha256": "2ff542900a60f9f8b7eea66d2c92451e23bddc9fd302455c7b2cb755d5a7f9ff",
+      "bytes": 1413
     },
     {
       "name": "CompositionExclusions.txt",
@@ -28,8 +28,8 @@
     },
     {
       "name": "emoji/emoji-data.txt",
-      "sha256": "7232e446a6e11dc301ca258e761e84b55464a88ec93ab9eae3aa2978bce4595e",
-      "bytes": 308
+      "sha256": "964557632ffe9d48dee2d765c6f25d8916dcf2298c29c6200462873f52a6c7e7",
+      "bytes": 326
     },
     {
       "name": "NormalizationTest.txt",
