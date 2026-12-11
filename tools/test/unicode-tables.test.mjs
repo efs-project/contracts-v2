@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../unicode-tables.mjs";
-import { ASCII_OK, whitespaceStep } from "../unicode/derive.mjs";
+import { ASCII_OK, BIDI, INVISIBLE, TAGS, whitespaceStep } from "../unicode/derive.mjs";
 import { rangesOf, valueRuns } from "../unicode/ranges.mjs";
 import { binaryProperty, enumProperty, mappingProperty, parseNormalizationTest, parsePropertyFile, parseUnicodeData } from "../unicode/ucd.mjs";
 import { makeFold, makeNfcCheck } from "./unicode-nfc-ref.mjs";
@@ -151,6 +151,20 @@ test("range merging and the flags split", () => {
   assert.match(sol, new RegExp(`Entries: ${entries.length}; bytes: ${entries.length * 7};`));
 });
 
+test("tables.json and the six-byte Solidity tables equal the text tables", () => {
+  const t = JSON.parse(mini.gen.files.get("tables.json"));
+  for (const [key, file, sol] of [["word", "chain-table.txt", "WordTable.sol.txt"], ["wordRefuseUnassigned", "chain-table-refuse-unassigned.txt", "WordTable-refuse-unassigned.sol.txt"], ["text", "text-table.txt", "TextTable.sol.txt"]]) {
+    const rows = mini.gen.files.get(file).trim().split("\n").map((l) => l.split(" ").map((h) => parseInt(h, 16)));
+    const p = Buffer.from(t[key].packed.slice(2), "hex");
+    assert.equal(p.length, rows.length * 6, key);
+    assert.equal(t[key].count, rows.length);
+    rows.forEach(([a, b], i) => assert.deepEqual([p.readUIntBE(i * 6, 3), p.readUIntBE(i * 6 + 3, 3)], [a, b], key));
+    const body = mini.gen.files.get(sol);
+    assert.ok(body.includes(t[key].keccak256), `${sol} carries the keccak256`);
+    assert.equal([...body.matchAll(/hex"([0-9a-f]{12})"/g)].map((m) => m[1]).join(""), t[key].packed.slice(2), sol);
+  }
+});
+
 // ---- the fold data and the references
 
 test("fold.json: a recursive decomposition, a composition exclusion, Hangul left algorithmic", () => {
@@ -235,6 +249,50 @@ test("nfc-check.json: the exact reference passes, the two-rule check misses a re
   assert.equal(r.C.isNfcExact([0x61, 0x301, 0x323]), false, "marks out of order");
 });
 
+/** fold.json's nfkcCasefold rows, expanded by the SDK's rule, equal the property file's map for every scalar; the
+ *  rows ascend and never overlap; `unassigned` is exactly Cn; `never` is rule 3. */
+function checkFoldShape(d, fold) {
+  let prevLo = -1;
+  const cf = new Map();
+  for (const r of fold.nfkcCasefold) {
+    assert.ok(r.length === 3 || r.length === 4, JSON.stringify(r));
+    const [lo, hi, m, step] = r;
+    assert.ok(lo > prevLo && hi >= lo, `ascending: ${JSON.stringify(r)}`);
+    prevLo = lo;
+    if (r.length === 4) {
+      assert.ok(Number.isInteger(step) && step >= 1 && m.length === 1 && (hi - lo) % step === 0, JSON.stringify(r));
+      for (let c = lo; c <= hi; c += step) {
+        assert.ok(!cf.has(c), `U+${c.toString(16)} twice`);
+        cf.set(c, [m[0] + (c - lo)]);
+      }
+    } else {
+      for (let c = lo; c <= hi; c++) {
+        assert.ok(!cf.has(c), `U+${c.toString(16)} twice`);
+        cf.set(c, m);
+      }
+    }
+  }
+  for (let c = 0; c <= 0x10ffff; c++) {
+    const want = d.nfkcCf.get(c);
+    const got = cf.get(c);
+    assert.ok(want === undefined ? got === undefined : got !== undefined && eq(got, want), `NFKC_CF U+${c.toString(16)}`);
+  }
+  const inR = (rs, c) => rs.some(([a, b]) => a <= c && c <= b);
+  const un = new Uint8Array(0x110000);
+  for (const [a, b] of fold.unassigned) for (let c = a; c <= b; c++) un[c] = 1;
+  for (let c = 0; c <= 0x10ffff; c++) assert.equal(un[c], d.gc[c] === 0 ? 1 : 0, `unassigned U+${c.toString(16)}`);
+  assert.deepEqual(Object.keys(fold.never), ["controls", "privateUse", "surrogates", "bidiControls", "invisibles", "tagCharacters"]);
+  for (const c of [...BIDI]) assert.ok(inR(fold.never.bidiControls, c));
+  for (const c of [...INVISIBLE]) assert.ok(inR(fold.never.invisibles, c));
+  for (const c of [...TAGS]) assert.ok(inR(fold.never.tagCharacters, c));
+  assert.deepEqual(fold.never.surrogates, [[0xd800, 0xdfff]]);
+  return fold.nfkcCasefold;
+}
+
+test("fold.json shape (mini): run rows expand to the property map, unassigned, never", () => {
+  checkFoldShape(mini.d, miniFold);
+});
+
 // ---- inputs, determinism, --check
 
 test("the generator refuses a changed, resized or missing input", () => {
@@ -297,6 +355,9 @@ test("real data: the SDK's three tables and table-vectors.txt, byte for byte; co
 test("real data: reference NFC passes every NormalizationTest row; Part 1 invariance; rule 6 and the curated folds agree", { skip }, () => {
   const real = run(REAL);
   const fold = JSON.parse(real.gen.files.get("fold.json"));
+  const rows = checkFoldShape(real.d, fold);
+  assert.ok(rows.some((r) => r.length === 4 && r[3] === 2), "step-2 runs are used");
+  assert.ok(rows.some((r) => r.length === 4 && r[3] === 1), "step-1 runs are used");
   const { F, bad } = checkNormalization(fold, real.d.normTest);
   assert.equal(bad, 0);
   const part1 = new Set(real.d.normTest.filter((r) => r.part === 1).map((r) => r.cols[0][0]));

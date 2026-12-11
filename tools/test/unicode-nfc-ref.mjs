@@ -77,7 +77,11 @@ function machinery(cccOf, pairs) {
 
 export function makeFold(fold) {
   const cf = new Map();
-  for (const [lo, hi, m] of fold.nfkcCasefold) for (let c = lo; c <= hi; c++) cf.set(c, m);
+  for (const r of fold.nfkcCasefold) {
+    const [lo, hi, m, step] = r;
+    if (r.length === 4) for (let c = lo; c <= hi; c += step) cf.set(c, [m[0] + (c - lo)]);
+    else for (let c = lo; c <= hi; c++) cf.set(c, m);
+  }
   const dec = new Map(fold.decomposition);
   const cccOf = classTable(fold.ccc);
   const { reorder, compose } = machinery(cccOf, fold.composition);

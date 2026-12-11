@@ -106,6 +106,9 @@ A new version is a new table, and so new Type ids.
 | `RefusedTable.sol.txt` | The combined table as a `bytes internal constant` (see below) | `TopicProfile` (the coordinator wires it in by hand) |
 | `RefusedTable.json` | The same table as JSON | Vectors |
 | `RefusedTable-refuse-unassigned.*` | The combined table under option (ii) | — |
+| `WordTable.sol.txt`, `WordTable-refuse-unassigned.sol.txt` | `REFUSED_WORD`: the word table alone, six-byte entries `lo (3) \| hi (3)`, options (i) and (ii) | `TopicProfile`'s word rule |
+| `TextTable.sol.txt` | `REFUSED_TEXT`: the text set alone, the same six-byte layout (the same under both options) | `TopicProfile`'s text rule |
+| `tables.json` | `{ word, wordRefuseUnassigned, text }`, each `{ count, bytes, probes, keccak256, packed }` | The Solidity test and the vector tool |
 | `fold.json` | The SDK's fold data (see below) | Rides the vendored bundle to the SDK |
 | `fold-vectors.json` | Every NormalizationTest row as source → NFC, plus per-code-point NFKC_CF samples | The SDK's NFC and fold tests |
 | `nfc-check.json` | What an exact on-chain "already NFC" check would need (see below) | Sizing only, no code |
@@ -116,11 +119,22 @@ refused in a word, bit 1 refused in a text. Entries split only where the flags c
 and the header gives the entry count, the byte size, the binary-search depth and the keccak256 of the table bytes.
 
 `fold.json` has these fields:
-- `nfkcCasefold`: `[lo, hi, [mapped]]` rows, ranged only over identical mappings. An empty list means removed.
+- `nfkcCasefold`: rows ascending by `lo`, whose code points never overlap; a code point in no row maps to itself.
+  There are two row forms:
+  - `[lo, hi, [mapped...]]` maps every code point `lo..hi` to the same list. An empty list means removed.
+  - `[lo, hi, [first], step]` (step >= 1) is a run covering `lo`, `lo+step`, ... up to `hi`, where code point `c` maps
+    to `first + (c - lo)`. With step 2, the code points in between are not in the row.
+
+  The generator picks, at each code point, the longest of the three (identical lists, step 1, step 2), and checks that
+  the rows expand back to the property file's map.
 - `decomposition`: canonical mappings, fully expanded.
 - `ccc`: non-zero classes only.
 - `composition`: primary composites.
 - `whiteSpace`, `refusedWord`, `refusedText`, `leftToSdk`.
+- `unassigned`: every `Cn` code point at the pin, noncharacters included. The SDK uses it only if the owner rules
+  "refuse".
+- `never`: rule 3's groups, assigned code points only, from U+0000: `controls`, `privateUse`, `surrogates`,
+  `bidiControls`, `invisibles` and `tagCharacters`. From U+0080, their union equals rule 3 (checked).
 
 Hangul syllables are algorithmic and have no rows.
 

@@ -6,8 +6,11 @@ text-table.txt: 42 ranges, 4045 scalars (a subset of chain-table.txt: checked)
 table-vectors.txt: 3477 vectors
 RefusedTable (option (i)): 1213 entries, 8491 bytes, at most 11 probes, keccak256 0xd6afdc88fb521b89354b35cd0bda6f1b7c31723875ae547e71213986bffa8afd
 RefusedTable (option (ii)): 1504 entries, 10528 bytes, at most 11 probes, keccak256 0x5582d5cdeb5805a96bbd338ec8bbe18f8b69614ddf4bd30244ee1314163d7b8d
-fold.json: 6261 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
-fold-vectors.json: 20171 NFC rows, 7284 NFKC_CF samples
+WordTable (option (i)): 1183 entries, 7098 bytes, at most 11 probes, keccak256 0x00b2a6af039f97677ed0170fcefb3b771a4478dc834282e38dfe0cd6d6b22481
+WordTable (option (ii)): 1440 entries, 8640 bytes, at most 11 probes, keccak256 0xae5b8298fe590ea6a7c4256ccafadda6f3daacc202c9ae1da7cf5c21e8ec0354
+TextTable: 42 entries, 252 bytes, at most 6 probes, keccak256 0x1abc31d900266f025aeaa2cfb2af9e065e75ac8d9caa00a8810607f925eedc1c
+fold.json: 3658 NFKC_CF rows, 2081 decompositions, 422 ccc rows, 961 composites
+fold-vectors.json: 20171 NFC rows, 4484 NFKC_CF samples
 scalars refused by each rule (U+0080..U+10FFFF; a scalar may be refused by several):
   rule 1 (nonchar): 66 scalars
   rule 2 (ignorable): 4174 scalars
