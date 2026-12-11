@@ -353,9 +353,27 @@ the generation for the Realm's own Types and decides store by store what happens
   old index meanwhile; the activation is sent once the generation has caught up.
 
 The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
-carries a store it may not carry never reports ready, and the activation is refused. The gas of the deployer's run
-and of the walks is estimated when each is sent, so the balance the run asks for at the start does not include
-them; a run that stops for funds goes on from where it stopped. `index` can be combined with the other units.
+carries a store it may not carry never reports ready, and the activation is refused. `index` can be combined with the
+other units.
+
+What an operator sees. The dry run (and the start of a real run) prints one line per store, `the posting store is
+FRESH, built from the whole history: the live index does not keep place, position-authors as this generation does (another recipe, or not from admission 1)`
+or `the bitmap store is carried (0x…)`, then one row per step. With a fresh store the steps are: `validator` (a new
+FilesFinalValidator, when the laws changed; the decoder likewise, only when its code changed), `deployer` (an
+IndexDeployer created for this one plan), `run` (its one `IndexDeployer.run`), `build` and `activate`. The dry run
+estimates only the creations: `run` and `build` show "(no estimate)", because neither can be estimated before the
+contracts it calls exist; until the generation is built the activation shows the figure of the gas reference
+for the deployment's target and schedule (its step G20b) when there is one, else "(no estimate)". Each of them is
+estimated when it is sent, so the balance the run asks for at the start does not include them; a run that stops for
+funds, or for any other reason, goes on from where it stopped when the same command is run again. A real run then
+logs every transaction (`build the generation (walk N, from admission A, at most F facts)` for each walk) and the
+summary's `index` field (`fresh`, `notCarried`, `deployer`, the new stores) and the journal's `transactions` (`id`,
+`gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule; `IndexDeployer.run` with a
+fresh posting store is the largest (14,760,113 gas on prague, measured by the rehearsal below, under the 15,978,300
+the tools allow), and a walk that would not fit is retried with half the facts.
+
+The deployer comes from the committed artifacts like every other contract (`IndexDeployer` is a release unit), so on a
+network the fresh-store case uses only this checkout's `artifacts/<target>/`.
 
 **What it never touches.** The two proxies, the Types, the readers and the `web3://` gateway keep their addresses,
 and so does the index unless `--swap index` is given. Everything already written stays readable. Readers that a new
@@ -363,8 +381,8 @@ release adds or changes are deployed and listed on their own; this command does 
 
 **How it works.** It reads the Realm's current manifest (`efs-deployment.json` from `efs-deploy.mjs`, or from the last
 upgrade) and checks the chain against it. It creates each new contract through the deployment's CREATE2 factory, from
-this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (46 checks,
-and one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
+this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (46 checks, 50 with
+`--swap index`, the last of them one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
 `--out`. Every activation changes the Realm's execution set, so the SDK and the client need that new manifest: a
 publication built for the old execution set is refused afterwards.
 
@@ -418,5 +436,17 @@ node tools/efs-upgrade.mjs --deployment deploy-out/sepolia/efs-deployment.json -
 ```
 
 Then give the new `deploy-out/sepolia-r3/efs-deployment.json` to the SDK and the client. Nothing in this repository
-authorizes an upgrade of a live Realm. `tools/test/efs-upgrade.test.mjs` covers the refusals, a swap of each kind, a
-run stopped before its activation and resumed, and a real publication under the new execution set.
+authorizes an upgrade of a live Realm.
+
+**The hold: local chains only.** The command is rehearsed on local anvil chains only. Nothing is run against a network
+(no dry run against Sepolia or any other public chain either) until the integration owner lifts the hold. The two
+network examples above say how it would be run then.
+
+**The tests.** `tools/test/efs-upgrade.test.mjs` covers the refusals, a swap of each kind, a run stopped before its
+activation and resumed, a real publication under the new execution set, and a new index generation both ways
+(carried stores; a fresh posting store, forced by the tests' switch). `tools/test/upgrade-rehearsal.test.mjs` moves a
+Realm of the earlier release (deployed by that release's own tools, from a `git archive` of the pinned commit) to this
+one with `--swap index`: data and folder marks by two authors, junk marks included, are written first; the posting
+store is rebuilt from history in walks; everything is read back; and the new laws refuse from the activation on. Both
+need the plan to build from the current artifacts: an `out/` build and the immutable names of its AST
+(`out/release-ast`, or `EFS_AST_DIR` pointing at a build made with ASTs, such as the `ci` profile's `out/`).
