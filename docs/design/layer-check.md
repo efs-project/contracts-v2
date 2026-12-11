@@ -57,6 +57,16 @@ reads it.
 | j | **The gateway serves files only** and answers 501 for topic paths and for any other record | **Leave; its own piece of work** | File System, outside the execution set. Serving shared paths is already listed as work the root makes possible |
 | k | **The root took no tag** (law 9) while every other place does | **Open with the integration owner** | No hazard found in the chain; the roll-up lists do not reach the root, so "at the root and below" must be refused by the readers or it would read as the whole Realm and return almost nothing |
 
+**Shortcuts (v1's redirects): the Type exists, nothing uses it yet.** `directory-alias/1` is a genesis Type
+(`abi.encode(target, kind)`), so a shortcut can be published today. It cannot be named: the law for a named entry
+admits a created subject or a folder record as its target and refuses any other record (code 5), and
+`FilesPageReader` documents its ALIAS row as "never produced in generation 1". Nothing follows one. Switching
+shortcuts on later takes, in order: (1) a law set that admits a `directory-alias/1` record as a named entry's
+target, in a new validator activated with a new index generation (it judges later statements only; no id moves);
+(2) a new `FilesPageReader` that returns the ALIAS row and a read that follows exactly one hop, with the loop and
+dangling cases as data (readers are replaceable deployments); (3) the gateway and `EfsRead` following the same one
+hop; (4) the SDK twin. No Type is added and no stored data changes. About 8 of my hours.
+
 **Row e, for the record: what a rename would have moved.** Six Type ids, not four: `files-root/1` and
 `files-child/1` each pin the ids of the content and external Types in their rule's constructor, and the rule's
 initcode hash is in the Type's descriptor (`FilesRootRule`, `FilesChildRule`). So the id of every chunk, descriptor
@@ -349,13 +359,32 @@ with the signed lane cannot be frozen with the canary the design names) and the 
 - Backlinks to an address or a file subject: **built** (`test/integration/AddressTargets.t.sol`,
   `test/integration/FilesRecipes.t.sol`). An address key is the plain address, which equals a key author's id and
   not a contract author's.
-- Hash to file: **half built, the other half to decide now.** From a sha-256 the `digest` list finds every content
-  descriptor that claims those bytes (`files-content/1` and `files-external/1`; bytes stored inline have no
-  entry). From the descriptor to the revision and the file there is no list: a revision names its descriptor in a
-  body word the kernel does not check. Two ways to close it. A later index generation can add a list and build it
-  from history (no id changes; costs a build). Or the revision Types declare that word as a checked reference, and
-  the existing `reference-position` list then answers it from admission 1 with no new list: that changes the two
-  revision Type ids, so it is free only before the regeneration. *I will price the second and bring it.*
+- Hash to file: **the lookup is half built; nothing about it must be decided at genesis.** What a revision names
+  is already checked: `FilesRootRule` and `FilesChildRule` refuse a revision whose descriptor is not an admitted
+  `files-content/1` or `files-external/1` record (code 7; one hot read), so a missing or wrong descriptor cannot
+  be saved. What is missing is discovery only: from a sha-256 the `digest` list finds every descriptor that claims
+  those bytes, and no list goes from a descriptor to the revisions that use it. Two shapes, priced, neither chosen:
+  - **(a) The descriptor as a typed leading reference.** The list `reference-position` (kind 11) then holds it
+    from admission 1 with no new index code. But a Type's number of references is fixed in its descriptor, and an
+    inline revision has no descriptor. So this needs two more revision Types (a root and a child "with content",
+    references `[descriptor]` and `[parent, descriptor]`, one slot typed ANY and the rule accepting either
+    descriptor Type from the reference header, which also saves today's hot read), the HEAD law and the child rule
+    accepting four revision Types with the file word at two offsets, four layouts in the page reader, the content
+    reader, the gateway and the SDK. About 12 of my hours and a like amount in the SDK, before the regeneration.
+    A content save pays one list entry more: 30,000 to 45,000 gas on prague, 1 to 2% of a save (an estimate
+    from G1's measured 55,000 to 67,000 for two list entries; this list was not measured); inline saves pay
+    nothing. The four layouts stay for good.
+  - **(b) A Files list of its own, in a later index generation.** A family keyed by descriptor, filed when a
+    content-form revision is first admitted (the fold reads the revision's form and descriptor words from the
+    ledger, as the tag fold already reads a topic's parent), a reader over it, and a build from history, which
+    covers every revision back to admission 1. No Type id changes and nothing in the SDK's write path. About 6 of
+    my hours, at any time after genesis; the same list entry per content save from the generation that turns it
+    on, nothing before.
+  - **Coverage, either way:** hash, to the descriptors that claim it, to the revisions that use each, to the file
+    each revision names: many to many at every step. Bytes stored inline have no descriptor and are not found. An
+    external file's declared hash is its author's claim and no proof of the bytes at the location.
+  - *My lean: (b), later. It loses nothing by waiting, because the index is rebuilt from history, and (a) adds two
+    permanent Types to save a build.*
 - Everything an author stated: **built** on the ledger itself, one read per publication (`nonceOf`, then
   `publication(author, n)`). No test pages a whole history that way yet; one is owed.
 
