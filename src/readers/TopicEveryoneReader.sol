@@ -17,7 +17,7 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 ///         The lens view is `TopicMineReader`; `about` is on `TopicLookupReader`.
 ///
 ///         `everyone(query, lens)`: the place list `Keys.placeList(purpose, place)` (family 6; TAG, FOLDER or
-///         SUBFOLDER, a place's folder marks: the place is then a topic or the root, `Place.ROOT`) and,
+///         CHILD_MARK, a place's folder marks: the place is then a topic or the root, `Place.ROOT`) and,
 ///         with `below` (TAG), the roll-up `Keys.placeBelowList(TAG, place)` (family 7), merged newest first. A
 ///         position can be listed more than once (the first statement at a fresh position and every later author's
 ///         first yes), and below one thing can be filed under two child topics: a page shows each thing once, through
@@ -136,7 +136,7 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
         info.dedupWithinPageOnly = true;
         if (
             st == Status.PRESENT && query.purpose != Purpose.TAG
-                && ((query.purpose != Purpose.FOLDER && query.purpose != Purpose.SUBFOLDER)
+                && ((query.purpose != Purpose.FOLDER && query.purpose != Purpose.CHILD_MARK)
                     || query.below)
         ) st = Status.INVALID;
         Coverage cov = Coverage.COMPLETE;

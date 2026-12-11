@@ -369,7 +369,7 @@ interface ITopicMineReader is IReader {
 
 /// @title ITopicEveryoneReader — the public views of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
 interface ITopicEveryoneReader is IReader {
-    /// `everyone` / `raw` query: the place list at `purpose` (TAG, FOLDER or SUBFOLDER), or with `below` (TAG only)
+    /// `everyone` / `raw` query: the place list at `purpose` (TAG, FOLDER or CHILD_MARK), or with `below` (TAG only)
     /// the roll-up; `raw` skips the lens; `sample` newest authors are sampled per row (0: none).
     struct PlaceQuery {
         bytes32 purpose;

@@ -32,7 +32,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { ACTION, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, familyId, familyRecipe, keys, root as REPO_ROOT, validate } from "../deploy-plan.mjs";
 import { upgrade } from "../efs-upgrade.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
-import { ROOT, SUBFOLDER } from "../folder-mark-vectors.mjs";
+import { ROOT, CHILD_MARK } from "../folder-mark-vectors.mjs";
 import { PURPOSES, topics } from "../topic-vectors.mjs";
 
 /** The release this one upgrades from: the commit main carried when the places release was written, and the sha256
@@ -70,7 +70,7 @@ const describe = (dep) => call(dep.readers.ledgerReads, "LedgerReads", "describe
 const act = (o) => ({ kind: 0, typeId: ZERO, bodyHashOrRecordId: ZERO, purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO, ...o });
 const word32 = (n) => pad(toHex(n), { size: 32 });
 /** A mark: `author` shows `child` in `parent` (BIND), or says "not this" (UNBIND). */
-const mark = (parent, child, { target = child, strength = 0, expected = 0n, kind = ACTION.BIND } = {}) => act({ kind, purpose: SUBFOLDER, subject: parent, role: child, target: kind === ACTION.BIND ? target : ZERO, expectedRevision: expected, saltOrStrength: word32(strength) });
+const mark = (parent, child, { target = child, strength = 0, expected = 0n, kind = ACTION.BIND } = {}) => act({ kind, purpose: CHILD_MARK, subject: parent, role: child, target: kind === ACTION.BIND ? target : ZERO, expectedRevision: expected, saltOrStrength: word32(strength) });
 
 /** The `execute` call of one publication by `who` for the Realm as `dep` describes it. */
 async function publication(dep, who, actions, bodies) {
@@ -107,11 +107,11 @@ async function refusedBy(dep, who, actions, bodies = actions.map(() => "0x")) {
 }
 /** A list of the index `dep` names: [count, live] of the family `name` under (purpose, value). */
 const list = async (dep, name, purpose, value) => (await call(dep.index.address, "RealmIndex", "postingHeadOf", [familyId(name), purpose, 0, value])).slice(1, 3).map(Number);
-const everyoneAt = (dep, parent) => list(dep, "place", SUBFOLDER, parent);
-const authorsOf = (dep, parent, child) => list(dep, "position-authors", ZERO, keys.position(SUBFOLDER, parent, child));
+const everyoneAt = (dep, parent) => list(dep, "place", CHILD_MARK, parent);
+const authorsOf = (dep, parent, child) => list(dep, "position-authors", ZERO, keys.position(CHILD_MARK, parent, child));
 /** An author's head at a mark: [state is set, target kind, target]. */
 const headOf = async (dep, who, parent, child) => {
-  const h = await call(dep.ledger, "LedgerCore", "head", [keys.binding(keys.principal(who), keys.position(SUBFOLDER, parent, child))]);
+  const h = await call(dep.ledger, "LedgerCore", "head", [keys.binding(keys.principal(who), keys.position(CHILD_MARK, parent, child))]);
   return { kind: Number(h[3]), target: h[6] };
 };
 
@@ -127,7 +127,7 @@ before(async () => {
   symlinkSync(join(REPO_ROOT, "node_modules"), join(old, "node_modules"));
   const home = join(tmp, "registry");
   for (let attempt = 0; attempt < 5 && !anvil; attempt++) {
-    const lease = await allocate({ kind: "chain", name: `efs-upgrade-rehearsal-${attempt}`, range: [8700, 8799], ttl: 900, home });
+    const lease = await allocate({ kind: "chain", name: `efs-upgrade-rehearsal-${attempt}`, range: [18900, 18999], ttl: 900, home });
     const fd = openSync(join(tmp, `anvil-${attempt}.log`), "w");
     // perl execs anvil, so the pid is anvil's own and it ends after 900 s whatever happens to this test
     const child = spawn("perl", ["-e", "alarm 900; exec @ARGV", "anvil", "--host", "127.0.0.1", "--port", String(lease.port), "--chain-id", String(CHAIN_ID), "--hardfork", "prague", "--gas-limit", "60000000", "--disable-default-create2-deployer"], { detached: true, stdio: ["ignore", fd, fd] });
@@ -143,7 +143,7 @@ before(async () => {
     release(lease.name, home);
     if (!anvil) { try { process.kill(child.pid, "SIGKILL"); } catch { /* it never started: the port was taken */ } }
   }
-  assert.ok(anvil, "anvil did not start on any port from 8700 to 8799");
+  assert.ok(anvil, "anvil did not start on any port from 18900 to 18999");
   await rpc("anvil_setCode", [FACTORIES.arachnid.address, FACTORY_RUNTIME()]);
   second = getAddress((await rpc("eth_accounts"))[1]);
   // deployed by the earlier release's own tool, from its own committed artifacts

@@ -79,7 +79,7 @@ before(async () => {
   try { await buildPlan(); } catch (e) { planError = e.message.split("\n")[0]; return; }
   const home = join(tmp, "registry");
   for (let attempt = 0; attempt < 5 && !anvil; attempt++) {
-    const lease = await allocate({ kind: "chain", name: `efs-upgrade-test-${attempt}`, range: [8700, 8799], ttl: 900, home });
+    const lease = await allocate({ kind: "chain", name: `efs-upgrade-test-${attempt}`, range: [18900, 18999], ttl: 900, home });
     const fd = openSync(join(tmp, `anvil-${attempt}.log`), "w");
     // perl execs anvil, so the pid is anvil's own and it ends after 900 s whatever happens to this test
     const child = spawn("perl", ["-e", "alarm 900; exec @ARGV", "anvil", "--host", "127.0.0.1", "--port", String(lease.port), "--chain-id", String(CHAIN_ID), "--hardfork", "prague", "--gas-limit", "60000000", "--disable-default-create2-deployer"], { detached: true, stdio: ["ignore", fd, fd] });
@@ -95,7 +95,7 @@ before(async () => {
     release(lease.name, home);
     if (!anvil) { try { process.kill(child.pid, "SIGKILL"); } catch { /* it never started: the port was taken */ } }
   }
-  assert.ok(anvil, "anvil did not start on any port from 8700 to 8799");
+  assert.ok(anvil, "anvil did not start on any port from 18900 to 18999");
   await rpc("anvil_setCode", [FACTORIES.arachnid.address, FACTORY_RUNTIME()]);
   const r = await deploy({ rpc: url, chainId: CHAIN_ID, owner: OWNER, realmSalt: DEFAULTS.realmSalt, env, out: join(tmp, "deploy") });
   assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));

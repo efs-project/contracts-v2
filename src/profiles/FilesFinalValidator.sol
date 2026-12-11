@@ -86,7 +86,7 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///           same); `same` between two path records joins those two places only; `same` between a word page and a
 ///           path record joins that root place and that one path and has no word-level effect. Cycles (in `same`
 ///           and in `broader`) cannot be prevented at admission and need not be: readers bound their hops.
-///         - SUBFOLDER (a folder mark, docs/design/folder-marks.md): position (parent place, role = child place) →
+///         - CHILD_MARK (a folder mark, docs/design/folder-marks.md): position (parent place, role = child place) →
 ///           the child place. On a first statement (either sign) the parent is the root or a topic registered
 ///           strictly before the statement (code 17), and the role is the parent's own child, registered strictly
 ///           before the statement: at the root a `topic-word/1` record, elsewhere a `topic/1` record whose body
@@ -127,10 +127,10 @@ import {FilesProfile, E_FILES_FINAL} from "./FilesProfile.sol";
 ///      15 TAG first mask: the role is zero, or neither a record first admitted nor a subject created strictly before
 ///         it, nor address-shaped.
 ///      16 HEAD first mask: the subject is not a subject created strictly before it.
-///      17 SUBFOLDER first statement: the parent is neither the root nor a topic registered strictly before it;
-///      18 SUBFOLDER first statement: the role is not the parent's child registered strictly before it (at the root
+///      17 CHILD_MARK first statement: the parent is neither the root nor a topic registered strictly before it;
+///      18 CHILD_MARK first statement: the role is not the parent's child registered strictly before it (at the root
 ///         a `topic-word/1` record; elsewhere a `topic/1` record whose parent word is the subject);
-///      19 SUBFOLDER BIND (first bind, re-bind or restore): the target is not the role, or is not a record.
+///      19 CHILD_MARK BIND (first bind, re-bind or restore): the target is not the role, or is not a record.
 ///      Codes 1 and 2 also apply to a FOLDER first mask.
 contract FilesFinalValidator is IIndexHook {
     /// The exact Type ids of the profile (constructor state, never rewritten).
@@ -234,7 +234,7 @@ contract FilesFinalValidator is IIndexHook {
                 } else if (e.transitionKind == T_FIRST_MASK && !_file(l, e.subject, e.admission)) {
                     revert E_FILES_FINAL(16, e.leaf);
                 }
-            } else if (purpose == Purpose.SUBFOLDER) {
+            } else if (purpose == Purpose.CHILD_MARK) {
                 _mark(l, e);
             }
         }
@@ -257,7 +257,7 @@ contract FilesFinalValidator is IIndexHook {
         if (e.kind == ActionKind.BIND && e.target != e.role) revert E_FILES_FINAL(13, e.leaf);
     }
 
-    /// SUBFOLDER: (parent place, role = child place) → the child place. The parent and the child are judged on a
+    /// CHILD_MARK: (parent place, role = child place) → the child place. The parent and the child are judged on a
     /// first statement of either sign, the target on every BIND; the number never.
     function _mark(Loaded memory l, Effect calldata e) private view {
         if (_first(e)) {

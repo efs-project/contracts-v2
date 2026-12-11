@@ -31,7 +31,7 @@ import {Head} from "../../src/interfaces/Views.sol";
 import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 
 /// @notice Folder marks (docs/design/folder-marks.md). A mark is a statement of a purpose of its own: position
-///         (SUBFOLDER, parent place, child place), target the child place. `FilesFinalValidator` admits only a child
+///         (CHILD_MARK, parent place, child place), target the child place. `FilesFinalValidator` admits only a child
 ///         in its own parent (codes 17, 18, 19), and the index keeps every author's own list for every purpose, so a
 ///         mark is written, listed through a lens and hidden like any statement. This suite puts on record:
 ///         - the vectors (`test/vectors/folder-marks.json`) against `Keys` and `EfsTopics`;
@@ -49,7 +49,7 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///         - cost: each mark statement against the same statement at PROPERTY, a purpose nothing judges.
 ///         The same laws over a history they never judged: `test/integration/MarkLawsFromHistory.t.sol`.
 contract FolderMarksTest is TopicReadersBase {
-    bytes32 internal constant SUBFOLDER = Purpose.SUBFOLDER;
+    bytes32 internal constant CHILD_MARK = Purpose.CHILD_MARK;
     bytes32 internal constant ROOT = Place.ROOT;
     uint16 internal constant PINNED = EfsTopics.PINNED;
     uint8 internal constant TARGET_RECORD = 1;
@@ -91,7 +91,7 @@ contract FolderMarksTest is TopicReadersBase {
         pure
         returns (Action memory)
     {
-        return EfsFiles.bindWithStrength(SUBFOLDER, parent, child, child, 0, strength);
+        return EfsFiles.bindWithStrength(CHILD_MARK, parent, child, child, 0, strength);
     }
 
     /// The walk on a first save at /a/b/c/d/: one mark per level, the deepest first, in one publication.
@@ -105,7 +105,7 @@ contract FolderMarksTest is TopicReadersBase {
 
     function _list(bytes32[] memory l, bytes32 parent) internal view returns (Page memory page) {
         Cursor memory c;
-        page = lens.list(l, SUBFOLDER, parent, c, 64, POLICY_MASK_HIDES, _unbound());
+        page = lens.list(l, CHILD_MARK, parent, c, 64, POLICY_MASK_HIDES, _unbound());
         assertEq(uint8(page.q.status), uint8(Status.PRESENT), "list status");
         assertTrue(page.completeFromOrigin, "the whole list in one page");
     }
@@ -116,7 +116,7 @@ contract FolderMarksTest is TopicReadersBase {
         returns (Selection memory)
     {
         Coordinate[] memory cs = new Coordinate[](1);
-        cs[0] = Coordinate(SUBFOLDER, parent, child);
+        cs[0] = Coordinate(CHILD_MARK, parent, child);
         (uint64 nowAt,,,) = r.hot.counts();
         (Qualified memory q, Selection[] memory s) = lens.resolveManyAt(l, cs, nowAt, _unbound());
         assertEq(uint8(q.status), uint8(Status.PRESENT), "resolve status");
@@ -154,7 +154,7 @@ contract FolderMarksTest is TopicReadersBase {
         EfsTopics.Types memory tt;
         tt.word = vm.parseJsonBytes32(json, '.typeIds["topic-word/1"]');
         tt.topic = vm.parseJsonBytes32(json, '.typeIds["topic/1"]');
-        assertEq(vm.parseJsonBytes32(json, ".purpose.id"), SUBFOLDER, "the purpose word");
+        assertEq(vm.parseJsonBytes32(json, ".purpose.id"), CHILD_MARK, "the purpose word");
         assertEq(vm.parseJsonBytes32(json, ".root.id"), ROOT, "the root");
         // the root is no home (an address-shaped word) and no zero subject
         assertTrue(uint256(ROOT) >> 160 != 0, "the root is not address-shaped");
@@ -178,16 +178,18 @@ contract FolderMarksTest is TopicReadersBase {
             bytes32 parent = up.length == 0 ? ROOT : EfsTopics.pathId(tt, up);
             assertEq(parents[i], parent, "a mark's parent place");
             assertEq(children[i], child, "a mark's child place");
-            bytes32 position = Keys.position(SUBFOLDER, parent, child);
+            bytes32 position = Keys.position(CHILD_MARK, parent, child);
             assertEq(positions[i], position, "a mark's position");
             assertEq(bindings[i], Keys.binding(author, position), "the author's head key");
-            assertEq(scopes[i], Keys.scope(author, SUBFOLDER, parent), "the author's list key");
+            assertEq(scopes[i], Keys.scope(author, CHILD_MARK, parent), "the author's list key");
         }
         // the walk for /a/b/c/d/: four BINDs, the deepest first, strength 0, target = role
         for (uint256 i; i < 4; ++i) {
             string memory at = string.concat(".walk.steps[", vm.toString(i), "].action");
             assertEq(vm.parseJsonUint(json, string.concat(at, ".kind")), ActionKind.BIND, "a BIND");
-            assertEq(vm.parseJsonBytes32(json, string.concat(at, ".purpose")), SUBFOLDER, "purpose");
+            assertEq(
+                vm.parseJsonBytes32(json, string.concat(at, ".purpose")), CHILD_MARK, "purpose"
+            );
             assertEq(
                 vm.parseJsonBytes32(json, string.concat(at, ".subject")), parents[5 - i], "subject"
             );
@@ -299,7 +301,7 @@ contract FolderMarksTest is TopicReadersBase {
     /// RELEASE shows the mark again.
     function test_an_earlier_lens_authors_not_this_hides_a_mark() public {
         _execAs(bob, _walk(), new bytes[](4));
-        _act(alice, EfsFiles.loneNegative(SUBFOLDER, abc, abcd, 0));
+        _act(alice, EfsFiles.loneNegative(CHILD_MARK, abc, abcd, 0));
 
         assertEq(_list(_lens2(alice, bob), abc).rows.length, 0, "hidden under Alice, then Bob");
         Selection memory s = _resolve(_lens2(alice, bob), abc, abcd);
@@ -311,7 +313,7 @@ contract FolderMarksTest is TopicReadersBase {
         // the other levels are untouched
         assertEq(_list(_lens2(alice, bob), ab).rows.length, 1, "the level above");
 
-        _act(alice, EfsFiles.release(SUBFOLDER, abc, abcd, _rev(alice, SUBFOLDER, abc, abcd)));
+        _act(alice, EfsFiles.release(CHILD_MARK, abc, abcd, _rev(alice, CHILD_MARK, abc, abcd)));
         _assertRow(_list(_lens2(alice, bob), abc), 0, abcd, bob, 0);
     }
 
@@ -321,13 +323,14 @@ contract FolderMarksTest is TopicReadersBase {
         _act(carol, _mark(a, ab, PINNED));
         _assertRow(_list(_lens1(carol), a), 0, ab, carol, PINNED);
         _act(
-            carol, EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, _rev(carol, SUBFOLDER, a, ab), 0)
+            carol,
+            EfsFiles.bindWithStrength(CHILD_MARK, a, ab, ab, _rev(carol, CHILD_MARK, a, ab), 0)
         );
         _assertRow(_list(_lens1(carol), a), 0, ab, carol, 0);
         // a strength with reserved bits set is admitted today; the row still shows and bit 0 is read alone
         _act(
             carol,
-            EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, _rev(carol, SUBFOLDER, a, ab), 0x8001)
+            EfsFiles.bindWithStrength(CHILD_MARK, a, ab, ab, _rev(carol, CHILD_MARK, a, ab), 0x8001)
         );
         Page memory page = _list(_lens1(carol), a);
         assertEq(page.rows[0].selection.strength & PINNED, PINNED, "bit 0 alone says pinned");
@@ -358,9 +361,9 @@ contract FolderMarksTest is TopicReadersBase {
         _refused(bob, _mark(a, a, 0), 18); // itself
         _refused(bob, _mark(nowhere, ab, 0), 17); // the parent is no place
         _refused(bob, _mark(_pid(bob), ab, 0), 17); // a home has no marks
-        _refused(bob, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19); // role is not the target
-        _refused(bob, EfsFiles.loneNegative(SUBFOLDER, a, zq, 0), 18);
-        _refused(bob, EfsFiles.loneNegative(SUBFOLDER, nowhere, keccak256("nothing"), 0), 17);
+        _refused(bob, EfsFiles.bind(CHILD_MARK, a, ab, zq, 0), 19); // role is not the target
+        _refused(bob, EfsFiles.loneNegative(CHILD_MARK, a, zq, 0), 18);
+        _refused(bob, EfsFiles.loneNegative(CHILD_MARK, nowhere, keccak256("nothing"), 0), 17);
         assertEq(_list(_lens1(bob), a).rows.length, 0, "nothing was admitted");
 
         // one bad leaf refuses the whole publication, and the code names the leaf
@@ -440,14 +443,14 @@ contract FolderMarksTest is TopicReadersBase {
         _act(bob, _mark(a, ab, 0));
         _act(
             bob,
-            EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, _rev(bob, SUBFOLDER, a, ab), 0x8001)
+            EfsFiles.bindWithStrength(CHILD_MARK, a, ab, ab, _rev(bob, CHILD_MARK, a, ab), 0x8001)
         );
-        _act(bob, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
-        _act(bob, EfsFiles.release(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
-        _act(bob, _markAt(a, ab, PINNED, _rev(bob, SUBFOLDER, a, ab)));
+        _act(bob, EfsFiles.unbind(CHILD_MARK, a, ab, _rev(bob, CHILD_MARK, a, ab)));
+        _act(bob, EfsFiles.release(CHILD_MARK, a, ab, _rev(bob, CHILD_MARK, a, ab)));
+        _act(bob, _markAt(a, ab, PINNED, _rev(bob, CHILD_MARK, a, ab)));
         _assertRow(_list(_lens1(bob), a), 0, ab, bob, PINNED);
         // a re-bind to another target is still refused: code 19 is on every BIND
-        _refused(bob, EfsFiles.bind(SUBFOLDER, a, ab, zq, _rev(bob, SUBFOLDER, a, ab)), 19);
+        _refused(bob, EfsFiles.bind(CHILD_MARK, a, ab, zq, _rev(bob, CHILD_MARK, a, ab)), 19);
     }
 
     function _markAt(bytes32 parent, bytes32 child, uint16 strength, uint64 expected)
@@ -479,16 +482,16 @@ contract FolderMarksTest is TopicReadersBase {
     function test_the_everyone_view_today_is_children_and_a_backlink_count() public {
         _act(bob, _mark(a, ab, 0));
         _act(carol, _mark(a, ab, PINNED));
-        (uint64 count, uint64 live) = _head(F_BACKLINK, SUBFOLDER, ab);
+        (uint64 count, uint64 live) = _head(F_BACKLINK, CHILD_MARK, ab);
         assertEq(count, 2, "two marks name /a/b");
         assertEq(live, 2, "both stand");
-        _act(carol, EfsFiles.release(SUBFOLDER, a, ab, _rev(carol, SUBFOLDER, a, ab)));
-        (count, live) = _head(F_BACKLINK, SUBFOLDER, ab);
+        _act(carol, EfsFiles.release(CHILD_MARK, a, ab, _rev(carol, CHILD_MARK, a, ab)));
+        (count, live) = _head(F_BACKLINK, CHILD_MARK, ab);
         assertEq(count, 2, "the list is append-only");
         assertEq(live, 1, "one stands now");
         // a mark from a place that is not the parent is refused, so nothing else can raise the count
         _refused(alice, _mark(zq, ab, 0), 18);
-        (count, live) = _head(F_BACKLINK, SUBFOLDER, ab);
+        (count, live) = _head(F_BACKLINK, CHILD_MARK, ab);
         assertEq(live, 1, "only the parent's marks count");
 
         (TopicPageInfo memory info, PlaceCount[] memory kids) =
@@ -498,50 +501,50 @@ contract FolderMarksTest is TopicReadersBase {
         assertEq(kids[0].place, ab, "/a/b");
     }
 
-    /// Everyone's marks at a place, kept as for named entries: `place` (key (SUBFOLDER, parent)) lists the marks at
+    /// Everyone's marks at a place, kept as for named entries: `place` (key (CHILD_MARK, parent)) lists the marks at
     /// the parent, every child once and again for each later author's first yes; `position-authors` lists everyone
     /// who marked or refused one child. Each author files once per child, whatever they say later. No roll-up above
     /// the parent and no `role-places` list.
     function test_everyones_marks_at_a_place() public {
         _act(bob, _mark(a, ab, 0)); // the child's first statement: a counted filing
         _act(carol, _mark(a, ab, PINNED)); // a later author's first yes: filed, not counted as a new child
-        _act(alice, EfsFiles.loneNegative(SUBFOLDER, a, ab, 0)); // a later author's first no: no filing
-        (uint64 count, uint64 live) = _head(F_PLACE, SUBFOLDER, a);
+        _act(alice, EfsFiles.loneNegative(CHILD_MARK, a, ab, 0)); // a later author's first no: no filing
+        (uint64 count, uint64 live) = _head(F_PLACE, CHILD_MARK, a);
         assertEq(count, 2, "two filings at /a");
         assertEq(live, 1, "one child");
-        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, a, ab));
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(CHILD_MARK, a, ab));
         assertEq(count, 3, "three authors said something about /a/b");
         assertEq(live, 2, "two say yes");
 
         // later statements move the yes-count and file nothing
-        _act(carol, EfsFiles.release(SUBFOLDER, a, ab, _rev(carol, SUBFOLDER, a, ab)));
-        _act(bob, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
-        _act(alice, _markAt(a, ab, 0, _rev(alice, SUBFOLDER, a, ab)));
-        (count, live) = _head(F_PLACE, SUBFOLDER, a);
+        _act(carol, EfsFiles.release(CHILD_MARK, a, ab, _rev(carol, CHILD_MARK, a, ab)));
+        _act(bob, EfsFiles.unbind(CHILD_MARK, a, ab, _rev(bob, CHILD_MARK, a, ab)));
+        _act(alice, _markAt(a, ab, 0, _rev(alice, CHILD_MARK, a, ab)));
+        (count, live) = _head(F_PLACE, CHILD_MARK, a);
         assertEq(count, 2, "no new filing");
-        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, a, ab));
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(CHILD_MARK, a, ab));
         assertEq(count, 3, "the same three authors");
         assertEq(live, 1, "alice alone says yes now");
 
         // a first "not this" about a child nobody marked is a filing: the child was stated at the place
-        _act(bob, EfsFiles.loneNegative(SUBFOLDER, ab, abc, 0));
-        (count, live) = _head(F_PLACE, SUBFOLDER, ab);
+        _act(bob, EfsFiles.loneNegative(CHILD_MARK, ab, abc, 0));
+        (count, live) = _head(F_PLACE, CHILD_MARK, ab);
         assertEq(count, 1, "filed");
         assertEq(live, 1, "one child stated at /a/b");
-        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(SUBFOLDER, ab, abc));
+        (count, live) = _head(F_POSITION_AUTHORS, 0, Keys.position(CHILD_MARK, ab, abc));
         assertEq(count, 1);
         assertEq(live, 0, "nobody says yes");
 
         // the root: everyone's top-level marks are one list, which no read gave before
         _act(bob, _mark(ROOT, a, 0));
         _act(carol, _mark(ROOT, EfsTopics.wordPageId(_topicTypes().word, "z"), PINNED));
-        (count, live) = _head(F_PLACE, SUBFOLDER, ROOT);
+        (count, live) = _head(F_PLACE, CHILD_MARK, ROOT);
         assertEq(count, 2, "two top-level places marked");
         assertEq(live, 2);
 
         // nothing above the parent, nothing by role
         assertEq(_placeBelow(a).length, 0, "no roll-up");
-        assertEq(_rolePlaces(SUBFOLDER, ab).length, 0, "no role-places list for marks");
+        assertEq(_rolePlaces(CHILD_MARK, ab).length, 0, "no role-places list for marks");
         // and the lists of other purposes at the same place are untouched
         assertEq(_place(Purpose.FOLDER, a).length, 0);
         assertEq(_place(Purpose.TAG, a).length, 0);
@@ -555,7 +558,7 @@ contract FolderMarksTest is TopicReadersBase {
     function test_the_everyone_view_of_a_places_sub_folders() public {
         _act(bob, _mark(a, ab, 0));
         _act(carol, _mark(a, ab, PINNED));
-        _act(alice, EfsFiles.loneNegative(SUBFOLDER, a, ab, 0));
+        _act(alice, EfsFiles.loneNegative(CHILD_MARK, a, ab, 0));
         _act(bob, _mark(ab, abc, 0));
         _act(bob, _mark(ROOT, a, 0));
         _act(carol, _mark(ROOT, EfsTopics.wordPageId(_topicTypes().word, "z"), 0));
@@ -564,7 +567,7 @@ contract FolderMarksTest is TopicReadersBase {
             _marksOfEveryone(a, false, new bytes32[](0));
         _ok(info);
         assertEq(rows.length, 1, "one child of /a is marked");
-        assertEq(rows[0].position, Keys.position(SUBFOLDER, a, ab));
+        assertEq(rows[0].position, Keys.position(CHILD_MARK, a, ab));
         assertEq(rows[0].thing, ab, "the child");
         assertEq(rows[0].statements, 3, "three authors said something");
         assertEq(rows[0].yes, 2, "two say yes");
@@ -586,17 +589,17 @@ contract FolderMarksTest is TopicReadersBase {
 
         // the counts without a page, and the authors of one child's marks
         (Qualified memory q,, uint64 positionsEver, uint64 filings) =
-            lookup.placeCount(SUBFOLDER, a, false, _unbound());
+            lookup.placeCount(CHILD_MARK, a, false, _unbound());
         assertEq(uint8(q.status), uint8(Status.PRESENT));
         assertEq(positionsEver, 1, "one child ever stated at /a");
         assertEq(filings, 2, "bob's first statement and carol's first yes");
         uint64 statements;
         uint64 yes;
-        (q,, statements, yes) = lookup.authorCount(Keys.position(SUBFOLDER, a, ab), _unbound());
+        (q,, statements, yes) = lookup.authorCount(Keys.position(CHILD_MARK, a, ab), _unbound());
         assertEq(statements, 3);
         assertEq(yes, 2);
         AuthorRow[] memory who;
-        (info, who) = lookup.byName(Keys.position(SUBFOLDER, a, ab), _unbound(), "", 0);
+        (info, who) = lookup.byName(Keys.position(CHILD_MARK, a, ab), _unbound(), "", 0);
         _ok(info);
         assertEq(who.length, 3, "everyone who marked or refused /a/b, newest first");
         assertEq(who[0].principalId, _pid(alice));
@@ -627,7 +630,7 @@ contract FolderMarksTest is TopicReadersBase {
         returns (TopicPageInfo memory, PlaceRow[] memory)
     {
         return pager.everyone(
-            ITopicEveryoneReader.PlaceQuery(SUBFOLDER, parent, below, false, 0),
+            ITopicEveryoneReader.PlaceQuery(CHILD_MARK, parent, below, false, 0),
             l,
             _unbound(),
             "",
@@ -647,12 +650,12 @@ contract FolderMarksTest is TopicReadersBase {
         _execAs(address(this), x, y);
         _act(bob, _mark(a, ax, 0));
         Cursor memory c;
-        Page memory p1 = lens.list(_lens1(bob), SUBFOLDER, a, c, 1, POLICY_MASK_HIDES, _unbound());
+        Page memory p1 = lens.list(_lens1(bob), CHILD_MARK, a, c, 1, POLICY_MASK_HIDES, _unbound());
         assertEq(p1.rows.length, 1);
         assertFalse(p1.completeFromOrigin, "stopped at its limit");
         assertTrue(p1.scopesComplete, "the index vouches for bob's list");
         Page memory p2 =
-            lens.list(_lens1(bob), SUBFOLDER, a, p1.next, 8, POLICY_MASK_HIDES, _unbound());
+            lens.list(_lens1(bob), CHILD_MARK, a, p1.next, 8, POLICY_MASK_HIDES, _unbound());
         assertEq(uint8(p2.q.status), uint8(Status.PRESENT));
         assertEq(p2.rows.length, 1);
         assertEq(p2.scanStatus, 1, "EXHAUSTED");
@@ -665,20 +668,20 @@ contract FolderMarksTest is TopicReadersBase {
     function test_an_authors_live_entries_at_a_place() public {
         _execAs(bob, _walk(), new bytes[](4));
         (Qualified memory q, Coverage c, uint64 count, uint64 live) =
-            lookup.entryCount(_pid(bob), SUBFOLDER, abc, false, _unbound());
+            lookup.entryCount(_pid(bob), CHILD_MARK, abc, false, _unbound());
         assertEq(uint8(q.status), uint8(Status.PRESENT), "count status");
         assertEq(uint8(c), uint8(Coverage.COMPLETE), "count coverage");
         assertEq(count, 1, "one mark at /a/b/c");
         assertEq(live, 1, "and it stands");
-        (,, count, live) = lookup.entryCount(_pid(bob), SUBFOLDER, abcd, false, _unbound());
+        (,, count, live) = lookup.entryCount(_pid(bob), CHILD_MARK, abcd, false, _unbound());
         assertEq(live, 0, "nothing marked inside /a/b/c/d");
         (,, count, live) = lookup.entryCount(_pid(bob), Purpose_FOLDER, abcd, false, _unbound());
         assertEq(live, 0, "no named entry there yet");
         _attach(bob, abcd, "notes.txt");
         (,, count, live) = lookup.entryCount(_pid(bob), Purpose_FOLDER, abcd, false, _unbound());
         assertEq(live, 1, "one named entry after a save");
-        _act(bob, EfsFiles.release(SUBFOLDER, abc, abcd, _rev(bob, SUBFOLDER, abc, abcd)));
-        (,, count, live) = lookup.entryCount(_pid(bob), SUBFOLDER, abc, false, _unbound());
+        _act(bob, EfsFiles.release(CHILD_MARK, abc, abcd, _rev(bob, CHILD_MARK, abc, abcd)));
+        (,, count, live) = lookup.entryCount(_pid(bob), CHILD_MARK, abc, false, _unbound());
         assertEq(count, 1, "the entry stays");
         assertEq(live, 0, "and no longer stands");
     }
@@ -692,7 +695,7 @@ contract FolderMarksTest is TopicReadersBase {
         bytes32[4] memory children = [abcd, abc, ab, a];
         bytes32[] memory keys = new bytes32[](4);
         for (uint256 i; i < 4; ++i) {
-            keys[i] = Keys.binding(_pid(who), Keys.position(SUBFOLDER, parents[i], children[i]));
+            keys[i] = Keys.binding(_pid(who), Keys.position(CHILD_MARK, parents[i], children[i]));
         }
         (hs,) = views.heads(address(r.ledger), keys);
     }
@@ -712,7 +715,7 @@ contract FolderMarksTest is TopicReadersBase {
         for (uint256 i; i < 4; ++i) {
             if (hs[i].state == 0 || hs[i].state == 3) {
                 w[k++] = EfsFiles.bindWithStrength(
-                    SUBFOLDER, parents[i], children[i], children[i], hs[i].revision, 0
+                    CHILD_MARK, parents[i], children[i], children[i], hs[i].revision, 0
                 );
             }
         }
@@ -724,7 +727,7 @@ contract FolderMarksTest is TopicReadersBase {
     /// left alone.
     function test_the_walk_re_marks_a_released_level_from_raw_heads() public {
         _execAs(bob, _walkFrom(_chainHeads(bob)), new bytes[](4));
-        _act(bob, EfsFiles.release(SUBFOLDER, a, ab, _rev(bob, SUBFOLDER, a, ab)));
+        _act(bob, EfsFiles.release(CHILD_MARK, a, ab, _rev(bob, CHILD_MARK, a, ab)));
         assertEq(_list(_lens1(bob), a).rows.length, 0, "released: /a/b no longer shows in /a");
 
         // through the lens the released head reads as nothing said, with no revision
@@ -743,7 +746,7 @@ contract FolderMarksTest is TopicReadersBase {
         vm.expectRevert(
             abi.encodeWithSelector(
                 E_CAS.selector,
-                Keys.binding(_pid(bob), Keys.position(SUBFOLDER, a, ab)),
+                Keys.binding(_pid(bob), Keys.position(CHILD_MARK, a, ab)),
                 uint64(0),
                 uint64(2)
             )
@@ -765,13 +768,13 @@ contract FolderMarksTest is TopicReadersBase {
     /// folder again is the author's BIND at the same position, expecting the head's revision.
     function test_showing_again_after_the_authors_own_not_this() public {
         _execAs(carol, _walkFrom(_chainHeads(carol)), new bytes[](4));
-        _act(carol, EfsFiles.unbind(SUBFOLDER, a, ab, _rev(carol, SUBFOLDER, a, ab)));
+        _act(carol, EfsFiles.unbind(CHILD_MARK, a, ab, _rev(carol, CHILD_MARK, a, ab)));
         assertEq(_list(_lens1(carol), a).rows.length, 0, "hidden for her own readers");
         Head[] memory hs = _chainHeads(carol);
         assertEq(hs[2].state, 2, "MASKED");
         assertEq(_walkFrom(hs).length, 0, "the walk leaves her not-this alone");
 
-        _act(carol, EfsFiles.bindWithStrength(SUBFOLDER, a, ab, ab, hs[2].revision, PINNED));
+        _act(carol, EfsFiles.bindWithStrength(CHILD_MARK, a, ab, ab, hs[2].revision, PINNED));
         _assertRow(_list(_lens1(carol), a), 0, ab, carol, PINNED);
     }
 
@@ -828,8 +831,8 @@ contract FolderMarksTest is TopicReadersBase {
         (count, live) = _live(bob, Purpose.TAG, abcd);
         assertEq(live, 0, "a not-this on his own tag: nothing stands");
 
-        _act(bob, EfsFiles.loneNegative(SUBFOLDER, abc, abcd, 0));
-        (count, live) = _live(bob, SUBFOLDER, abc);
+        _act(bob, EfsFiles.loneNegative(CHILD_MARK, abc, abcd, 0));
+        (count, live) = _live(bob, CHILD_MARK, abc);
         assertEq(count, 1, "a lone not-this mark is an entry");
         assertEq(live, 0, "and no data");
     }
@@ -899,7 +902,7 @@ contract FolderMarksTest is TopicReadersBase {
         uint256[9] memory gasOf;
         uint32[9] memory floorOf;
         for (uint8 i; i < 9; ++i) {
-            (gasOf[i], floorOf[i]) = _cost(SUBFOLDER, i);
+            (gasOf[i], floorOf[i]) = _cost(CHILD_MARK, i);
             (uint256 g, uint32 f) = _cost(Purpose.PROPERTY, i);
             emit log_named_uint(string.concat("mark ", names[i], " gas"), gasOf[i]);
             emit log_named_uint(string.concat("mark ", names[i], " floor"), floorOf[i]);

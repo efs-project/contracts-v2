@@ -8,8 +8,8 @@
     "topic/1": "0x275a99cc5a7334c2ffd88257784015ec18f18ec8ffcd6b3e12233e5e3f67bfde"
   },
   "purpose": {
-    "name": "efs/purpose/subfolder/1",
-    "id": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018"
+    "name": "efs/purpose/child-mark/1",
+    "id": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2"
   },
   "root": {
     "name": "efs/place/root/1",
@@ -17,10 +17,10 @@
     "note": "keccak256 of the name; `/`, the place of the path with no words; the parent of every top-level place (a one-word path). No record leads to it: a writer or reader that climbs a path adds it after the top-level place"
   },
   "ids": {
-    "mark": "position (SUBFOLDER, parent place, child place), target = the child place (target kind 1, a record)",
-    "position": "Keys.position(SUBFOLDER, parent, child) = keccak256(abi.encode(keccak256(\"efs/position/1\"), SUBFOLDER, parent, child))",
+    "mark": "position (CHILD_MARK, parent place, child place), target = the child place (target kind 1, a record)",
+    "position": "Keys.position(CHILD_MARK, parent, child) = keccak256(abi.encode(keccak256(\"efs/position/1\"), CHILD_MARK, parent, child))",
     "place": "no words: root.id; one word: Keys.record(topic-word/1, word); more: Keys.record(topic/1, abi.encode(place(first n-1 words), wordPage(last word)))",
-    "authorScope": "Keys.scope(author, SUBFOLDER, parent): the key of the author's own list of marks at the parent (LensReader.list reads it)",
+    "authorScope": "Keys.scope(author, CHILD_MARK, parent): the key of the author's own list of marks at the parent (LensReader.list reads it)",
     "authorBinding": "Keys.binding(author, position): the key of the author's head at the position"
   },
   "number": {
@@ -59,9 +59,9 @@
       "parent": "0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4",
       "child": "0x5310565b612bbbf89938f2a33bcf15cab829434dbe63c65fcec0220bdc8f12e9",
       "atRoot": true,
-      "position": "0xe5ea85a16cc1502fb12a017ec83ed7bbc8bf23bb635a84ab7449e3c3de4713c1",
-      "authorBinding": "0x780a2fd6b71b0aa101d3884bd9c6f7b5d8e59bfae7dd2c210eaa4fb3c7f6179c",
-      "authorScope": "0x438ff2644c4f1692d1e711857bde0220114cc54e949b2e8b1044f49264e50569"
+      "position": "0x64c0a5d166283a1bc113874243507fd2fd9ec3067e05ba0fd75d03570cc18ec5",
+      "authorBinding": "0x7c4647cd1f6bd9f5de009f54f0bf7bce9cf66b568346f4e9d4954ca4e0331ee4",
+      "authorScope": "0x240d75cb7ea721507a09a238fccd1a0d4d2e27c047f49f709123edb83e3ef60c"
     },
     {
       "path": "/humanode/projects/",
@@ -70,9 +70,9 @@
       "parent": "0x5310565b612bbbf89938f2a33bcf15cab829434dbe63c65fcec0220bdc8f12e9",
       "child": "0xc0ab73964658a4c864c928ef0b7cd60e9a3227ba3ecb728253c3487d2fb2314b",
       "atRoot": false,
-      "position": "0x6da306dab93558189e52f444e0e88acbc8928576e6bccb3c4c824ff794f68a70",
-      "authorBinding": "0xf70aeb7400e86342c92ca0cc207ac12cbb78ae1afec3c19cd8f6fac18adbcef9",
-      "authorScope": "0xb287013fe54f26b5119eeb9fac9230fd39bf1499e43afffac56f4e055e1ffdc6"
+      "position": "0xa773af42a6b72e8eb7589e9783a6d5170d7194cfec60da84faa5c284c40d45bb",
+      "authorBinding": "0xce0aae9acf230bad35d06b1106da902d122f73a345aab8e11b70a33604f30d77",
+      "authorScope": "0xb601b8bb11b6c36cfd4f549f1b56ef4f85cb6f99c1da7bc4c6b772773b4289e5"
     },
     {
       "path": "/a/",
@@ -81,9 +81,9 @@
       "parent": "0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4",
       "child": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
       "atRoot": true,
-      "position": "0xf18ced2f2de02ed5a5fa87e2f3f878d15f6025982de471556093bf0d215adca9",
-      "authorBinding": "0x80b7418760a257c5b4a593716f455e87c9ea54c18733cfc2eeced52460f59270",
-      "authorScope": "0x438ff2644c4f1692d1e711857bde0220114cc54e949b2e8b1044f49264e50569"
+      "position": "0x32b737fa4ccbad2782ccc95cd04fa641c5a116ade3aa995a8a4942ff4c2ed7d9",
+      "authorBinding": "0x8bb6bf8dc4577d518f531f7545c851f6e822fb764c560e848ee21129a97f2af9",
+      "authorScope": "0x240d75cb7ea721507a09a238fccd1a0d4d2e27c047f49f709123edb83e3ef60c"
     },
     {
       "path": "/a/b/",
@@ -92,9 +92,9 @@
       "parent": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
       "child": "0xe19ebefedd7323d1b7d7517aca797bc51c464a1ceaf9872c2db3b76d2ec658c5",
       "atRoot": false,
-      "position": "0xe0a1319fcfeef69a3efccc4db3d57f871ff9964707d8559405666d97ec61c7ef",
-      "authorBinding": "0x2eb2f8b7081e758c11ea4d4d2ac587838be3b7cef54b0f0a423bd0845d241b01",
-      "authorScope": "0xbd1bf60b9826e4c58a3d9ecc2d4fbbe09e391e2d2f3e42a7dfcdbef48e895fa8"
+      "position": "0x6d67432d899f945eea88cc8d9a45da6248ff68c1a2a29623ebe5656de69e51b9",
+      "authorBinding": "0x919db7a5b102a87c49c164fcd4a257ba839e10a58796bc59e3a1a347a304c234",
+      "authorScope": "0x70add493ac41bebda9b286508aa521cb5ca5de7046474e627ac882cae87fd714"
     },
     {
       "path": "/a/b/c/",
@@ -103,9 +103,9 @@
       "parent": "0xe19ebefedd7323d1b7d7517aca797bc51c464a1ceaf9872c2db3b76d2ec658c5",
       "child": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
       "atRoot": false,
-      "position": "0x0279320e9843b66de69c8916ddafa5cc04921a531cbf355e81e9f366071e13c5",
-      "authorBinding": "0xcea8ca536664fc6464e417b213f9bf0aa29df59104aee625f40b3019c1675e94",
-      "authorScope": "0x353b1f1577f66a210a0eaaaa02e00b4be20c989d12698bdc9edaf181efc70b1f"
+      "position": "0xb874132e18b5733018faf5bf768e612326d30d426b8d514a5666b8e1837a8660",
+      "authorBinding": "0x2f5c667e1e60658705057bd02bbb79eb887505beb1e79deb35e59b7c7b21afe0",
+      "authorScope": "0xe6c528bda37e54b537a19c961ffa891b748778d1970d82e77cf87a22b53d06f5"
     },
     {
       "path": "/a/b/c/d/",
@@ -114,9 +114,9 @@
       "parent": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
       "child": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
       "atRoot": false,
-      "position": "0x7f8b151ce3ffd67b9dfa218cdd0706a55081a6d862e86e14077d6330dad92ff5",
-      "authorBinding": "0x29a9371da5ef0c38b33612a93d9dbd8271f87dad437569d98d1d0a188fbb06e1",
-      "authorScope": "0x41a3fa230e08eea7c9ef6934ea061c309df999e3057abf7f7392880636028a02"
+      "position": "0xf6404975cc1504f25e5b0f95c822d9b0508e2654e49f321eb6f75241a2e25eef",
+      "authorBinding": "0x6118cf9a5200eaf00dae89a8fb1d551b3c55b4b96f96b3a6f9ae790eef07d196",
+      "authorScope": "0x5a1618ad92f4f8758f22f584fb26fc476e5e79ceeba948a74126728f123d0b4b"
     }
   ],
   "walk": {
@@ -130,7 +130,7 @@
           "kind": 3,
           "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-          "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+          "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
           "subject": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
           "role": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
           "target": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
@@ -145,7 +145,7 @@
           "kind": 3,
           "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-          "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+          "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
           "subject": "0xe19ebefedd7323d1b7d7517aca797bc51c464a1ceaf9872c2db3b76d2ec658c5",
           "role": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
           "target": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
@@ -160,7 +160,7 @@
           "kind": 3,
           "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-          "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+          "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
           "subject": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
           "role": "0xe19ebefedd7323d1b7d7517aca797bc51c464a1ceaf9872c2db3b76d2ec658c5",
           "target": "0xe19ebefedd7323d1b7d7517aca797bc51c464a1ceaf9872c2db3b76d2ec658c5",
@@ -175,7 +175,7 @@
           "kind": 3,
           "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
           "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-          "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+          "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
           "subject": "0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4",
           "role": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
           "target": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
@@ -192,7 +192,7 @@
         "kind": 3,
         "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+        "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
         "subject": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
         "role": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
         "target": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
@@ -206,7 +206,7 @@
         "kind": 3,
         "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+        "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
         "subject": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
         "role": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
         "target": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
@@ -220,7 +220,7 @@
         "kind": 7,
         "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+        "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
         "subject": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
         "role": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
         "target": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -234,7 +234,7 @@
         "kind": 4,
         "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+        "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
         "subject": "0x598d363e1d2b93c83d7b740ef82a01c67d0a9f50963ca9ef7564a8a925a3ad45",
         "role": "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a",
         "target": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -248,7 +248,7 @@
         "kind": 3,
         "typeId": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "bodyHashOrRecordId": "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "purpose": "0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018",
+        "purpose": "0x0c9529e9ba2f514b9c55e4fcd3b569a378863b403b03b5359c2f8bee7a4301f2",
         "subject": "0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4",
         "role": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
         "target": "0x1d01a23ea8c7d8cbbe4ffeb4d080ae39cb5f2b84db35fd30d8db8f742c87fe91",
@@ -405,28 +405,28 @@
         "0x385577b5fb0f410247002e40fb92a007bb61379783b9f392b289fec4e3d18b0a"
       ],
       "position": [
-        "0xe5ea85a16cc1502fb12a017ec83ed7bbc8bf23bb635a84ab7449e3c3de4713c1",
-        "0x6da306dab93558189e52f444e0e88acbc8928576e6bccb3c4c824ff794f68a70",
-        "0xf18ced2f2de02ed5a5fa87e2f3f878d15f6025982de471556093bf0d215adca9",
-        "0xe0a1319fcfeef69a3efccc4db3d57f871ff9964707d8559405666d97ec61c7ef",
-        "0x0279320e9843b66de69c8916ddafa5cc04921a531cbf355e81e9f366071e13c5",
-        "0x7f8b151ce3ffd67b9dfa218cdd0706a55081a6d862e86e14077d6330dad92ff5"
+        "0x64c0a5d166283a1bc113874243507fd2fd9ec3067e05ba0fd75d03570cc18ec5",
+        "0xa773af42a6b72e8eb7589e9783a6d5170d7194cfec60da84faa5c284c40d45bb",
+        "0x32b737fa4ccbad2782ccc95cd04fa641c5a116ade3aa995a8a4942ff4c2ed7d9",
+        "0x6d67432d899f945eea88cc8d9a45da6248ff68c1a2a29623ebe5656de69e51b9",
+        "0xb874132e18b5733018faf5bf768e612326d30d426b8d514a5666b8e1837a8660",
+        "0xf6404975cc1504f25e5b0f95c822d9b0508e2654e49f321eb6f75241a2e25eef"
       ],
       "authorBinding": [
-        "0x780a2fd6b71b0aa101d3884bd9c6f7b5d8e59bfae7dd2c210eaa4fb3c7f6179c",
-        "0xf70aeb7400e86342c92ca0cc207ac12cbb78ae1afec3c19cd8f6fac18adbcef9",
-        "0x80b7418760a257c5b4a593716f455e87c9ea54c18733cfc2eeced52460f59270",
-        "0x2eb2f8b7081e758c11ea4d4d2ac587838be3b7cef54b0f0a423bd0845d241b01",
-        "0xcea8ca536664fc6464e417b213f9bf0aa29df59104aee625f40b3019c1675e94",
-        "0x29a9371da5ef0c38b33612a93d9dbd8271f87dad437569d98d1d0a188fbb06e1"
+        "0x7c4647cd1f6bd9f5de009f54f0bf7bce9cf66b568346f4e9d4954ca4e0331ee4",
+        "0xce0aae9acf230bad35d06b1106da902d122f73a345aab8e11b70a33604f30d77",
+        "0x8bb6bf8dc4577d518f531f7545c851f6e822fb764c560e848ee21129a97f2af9",
+        "0x919db7a5b102a87c49c164fcd4a257ba839e10a58796bc59e3a1a347a304c234",
+        "0x2f5c667e1e60658705057bd02bbb79eb887505beb1e79deb35e59b7c7b21afe0",
+        "0x6118cf9a5200eaf00dae89a8fb1d551b3c55b4b96f96b3a6f9ae790eef07d196"
       ],
       "authorScope": [
-        "0x438ff2644c4f1692d1e711857bde0220114cc54e949b2e8b1044f49264e50569",
-        "0xb287013fe54f26b5119eeb9fac9230fd39bf1499e43afffac56f4e055e1ffdc6",
-        "0x438ff2644c4f1692d1e711857bde0220114cc54e949b2e8b1044f49264e50569",
-        "0xbd1bf60b9826e4c58a3d9ecc2d4fbbe09e391e2d2f3e42a7dfcdbef48e895fa8",
-        "0x353b1f1577f66a210a0eaaaa02e00b4be20c989d12698bdc9edaf181efc70b1f",
-        "0x41a3fa230e08eea7c9ef6934ea061c309df999e3057abf7f7392880636028a02"
+        "0x240d75cb7ea721507a09a238fccd1a0d4d2e27c047f49f709123edb83e3ef60c",
+        "0xb601b8bb11b6c36cfd4f549f1b56ef4f85cb6f99c1da7bc4c6b772773b4289e5",
+        "0x240d75cb7ea721507a09a238fccd1a0d4d2e27c047f49f709123edb83e3ef60c",
+        "0x70add493ac41bebda9b286508aa521cb5ca5de7046474e627ac882cae87fd714",
+        "0xe6c528bda37e54b537a19c961ffa891b748778d1970d82e77cf87a22b53d06f5",
+        "0x5a1618ad92f4f8758f22f584fb26fc476e5e79ceeba948a74126728f123d0b4b"
       ]
     },
     "words": [

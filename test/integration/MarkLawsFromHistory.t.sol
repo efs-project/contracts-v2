@@ -43,7 +43,7 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///         The all-authors lists of marks (`place`, `position-authors`) are built from the same history under the
 ///         same rule, and the live fold goes on in them after the activation.
 contract MarkLawsFromHistoryTest is TopicListsHistory {
-    bytes32 internal constant SUBFOLDER = Purpose.SUBFOLDER;
+    bytes32 internal constant CHILD_MARK = Purpose.CHILD_MARK;
     bytes32 internal constant ROOT = Place.ROOT;
 
     bytes32 internal a; // /m-0
@@ -67,7 +67,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         _say(bob, EfsTopics.mark(a, ab, 0, 0)); // real
         _say(bob, EfsTopics.mark(a, zq, 0, 0)); // 18: no child of /m-0
         _say(bob, EfsTopics.mark(nowhere, ab, 0, 0)); // 17: the parent is no place
-        _say(bob, EfsFiles.bind(SUBFOLDER, a, abc, zq, 0)); // 18 and 19: a grandchild, and the target is not the role
+        _say(bob, EfsFiles.bind(CHILD_MARK, a, abc, zq, 0)); // 18 and 19: a grandchild, and the target is not the role
         _say(bob, EfsTopics.denyMark(ROOT, ab, 0, 0)); // 18: a first "not this" about no top-level place
         _say(alice, EfsTopics.mark(ROOT, a, 0, EfsTopics.PINNED)); // real
     }
@@ -126,13 +126,13 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         view
         returns (uint64 count, uint64 live)
     {
-        (count, live,,,,) = bs.scopeHead(ScopeKey.wrap(Keys.scope(_pid(who), SUBFOLDER, parent)));
+        (count, live,,,,) = bs.scopeHead(ScopeKey.wrap(Keys.scope(_pid(who), CHILD_MARK, parent)));
     }
 
     /// Everyone's marks at `parent` (the `place` list): filings, and distinct children ever stated there.
     function _everyoneAt(bytes32 parent) internal view returns (uint64 filings, uint64 children) {
         (filings, children,,) =
-            built.postingHead(PostingKey.wrap(Keys.placeList(SUBFOLDER, parent)));
+            built.postingHead(PostingKey.wrap(Keys.placeList(CHILD_MARK, parent)));
     }
 
     /// Everyone who marked or refused `child` at `parent` (`position-authors`): authors, and those who say yes now.
@@ -142,7 +142,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         returns (uint64 authors, uint64 yes)
     {
         (authors, yes,,) = built.postingHead(
-            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(SUBFOLDER, parent, child)))
+            PostingKey.wrap(Keys.positionAuthorsList(Keys.position(CHILD_MARK, parent, child)))
         );
     }
 
@@ -197,7 +197,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         // a position bob holds from before is still a first statement for carol
         _refused(carol, EfsTopics.mark(a, zq, 0, 0), 18);
         _refused(carol, EfsTopics.mark(nowhere, ab, 0, 0), 17);
-        _refused(carol, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19);
+        _refused(carol, EfsFiles.bind(CHILD_MARK, a, ab, zq, 0), 19);
         _refused(carol, EfsTopics.denyMark(ROOT, ab, 0, 0), 18);
         _refused(carol, EfsTopics.denyMark(nowhere, ab, 0, 0), 17);
         // and for bob at a position he never held
@@ -207,8 +207,8 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         _act(carol, EfsTopics.mark(ab, abc, 0, 0));
         _act(carol, EfsTopics.denyMark(ROOT, a, 0, 0));
         _act(bob, EfsTopics.mark(ROOT, a, 0, 0));
-        assertEq(_rev(carol, SUBFOLDER, a, ab), 1, "carol's mark");
-        assertEq(_rev(bob, SUBFOLDER, ROOT, a), 1, "bob's root mark");
+        assertEq(_rev(carol, CHILD_MARK, a, ab), 1, "carol's mark");
+        assertEq(_rev(bob, CHILD_MARK, ROOT, a), 1, "bob's root mark");
         // the live fold goes on in the built lists
         (uint64 authors, uint64 yes) = _authorsOf(a, ab);
         assertEq(authors, 2, "bob from history, carol live");
@@ -226,18 +226,18 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
     function test_an_author_keeps_control_of_what_they_said_before_the_laws() public {
         IBitmapStore bs = _upgrade(false);
         // the mark that names no child: change its number, hide it, take it back, say it again
-        _act(bob, EfsTopics.mark(a, zq, _rev(bob, SUBFOLDER, a, zq), EfsTopics.PINNED));
-        _act(bob, EfsTopics.denyMark(a, zq, _rev(bob, SUBFOLDER, a, zq), 0));
-        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, SUBFOLDER, a, zq)));
-        _act(bob, EfsTopics.mark(a, zq, _rev(bob, SUBFOLDER, a, zq), 0));
+        _act(bob, EfsTopics.mark(a, zq, _rev(bob, CHILD_MARK, a, zq), EfsTopics.PINNED));
+        _act(bob, EfsTopics.denyMark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0));
+        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, CHILD_MARK, a, zq)));
+        _act(bob, EfsTopics.mark(a, zq, _rev(bob, CHILD_MARK, a, zq), 0));
         // the mark at no place, and the "not this" about no child: taken back
-        _act(bob, EfsTopics.releaseMark(nowhere, ab, _rev(bob, SUBFOLDER, nowhere, ab)));
-        _act(bob, EfsTopics.releaseMark(ROOT, ab, _rev(bob, SUBFOLDER, ROOT, ab)));
+        _act(bob, EfsTopics.releaseMark(nowhere, ab, _rev(bob, CHILD_MARK, nowhere, ab)));
+        _act(bob, EfsTopics.releaseMark(ROOT, ab, _rev(bob, CHILD_MARK, ROOT, ab)));
         // the mark whose target is not its role: law 19 is on every BIND, so it cannot be said again as it was
-        _refused(bob, EfsFiles.bind(SUBFOLDER, a, abc, zq, _rev(bob, SUBFOLDER, a, abc)), 19);
+        _refused(bob, EfsFiles.bind(CHILD_MARK, a, abc, zq, _rev(bob, CHILD_MARK, a, abc)), 19);
         // with the target put right it is a re-bind (not a first statement), so laws 17 and 18 do not judge it
-        _act(bob, EfsTopics.mark(a, abc, _rev(bob, SUBFOLDER, a, abc), 0));
-        _act(bob, EfsTopics.releaseMark(a, abc, _rev(bob, SUBFOLDER, a, abc)));
+        _act(bob, EfsTopics.mark(a, abc, _rev(bob, CHILD_MARK, a, abc), 0));
+        _act(bob, EfsTopics.releaseMark(a, abc, _rev(bob, CHILD_MARK, a, abc)));
         (uint64 count, uint64 live) = _marksAt(bs, bob, a);
         assertEq(count, 3, "the list is append-only");
         assertEq(live, 2, "the real mark, and the one bob said again");
@@ -256,30 +256,30 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         bytes32 salt = keccak256("mark-laws/a subject");
         bytes32 subject = Keys.subject(_pid(carol), salt);
         _act(carol, EfsFiles.create(salt));
-        _say(carol, EfsFiles.bind(SUBFOLDER, ab, home, home, 0));
-        _say(carol, EfsFiles.bind(SUBFOLDER, ab, subject, subject, 0));
+        _say(carol, EfsFiles.bind(CHILD_MARK, ab, home, home, 0));
+        _say(carol, EfsFiles.bind(CHILD_MARK, ab, subject, subject, 0));
         _upgrade(false);
         assertEq(_kind(carol, ab, home), 3, "inherited as admitted: an ADDRESS target");
         assertEq(_kind(carol, ab, subject), 2, "inherited as admitted: a SUBJECT target");
         // target == role, and still refused: neither is a record
         _refused(
-            carol, EfsFiles.bind(SUBFOLDER, ab, home, home, _rev(carol, SUBFOLDER, ab, home)), 19
+            carol, EfsFiles.bind(CHILD_MARK, ab, home, home, _rev(carol, CHILD_MARK, ab, home)), 19
         );
         _refused(
             carol,
-            EfsFiles.bind(SUBFOLDER, ab, subject, subject, _rev(carol, SUBFOLDER, ab, subject)),
+            EfsFiles.bind(CHILD_MARK, ab, subject, subject, _rev(carol, CHILD_MARK, ab, subject)),
             19
         );
         // hidden, then taken back; a restore is a BIND, refused the same way
-        _act(carol, EfsTopics.denyMark(ab, home, _rev(carol, SUBFOLDER, ab, home), 0));
+        _act(carol, EfsTopics.denyMark(ab, home, _rev(carol, CHILD_MARK, ab, home), 0));
         _refused(
-            carol, EfsFiles.bind(SUBFOLDER, ab, home, home, _rev(carol, SUBFOLDER, ab, home)), 19
+            carol, EfsFiles.bind(CHILD_MARK, ab, home, home, _rev(carol, CHILD_MARK, ab, home)), 19
         );
-        _act(carol, EfsTopics.releaseMark(ab, home, _rev(carol, SUBFOLDER, ab, home)));
-        _act(carol, EfsTopics.releaseMark(ab, subject, _rev(carol, SUBFOLDER, ab, subject)));
+        _act(carol, EfsTopics.releaseMark(ab, home, _rev(carol, CHILD_MARK, ab, home)));
+        _act(carol, EfsTopics.releaseMark(ab, subject, _rev(carol, CHILD_MARK, ab, subject)));
         _refused(
             carol,
-            EfsFiles.bind(SUBFOLDER, ab, subject, subject, _rev(carol, SUBFOLDER, ab, subject)),
+            EfsFiles.bind(CHILD_MARK, ab, subject, subject, _rev(carol, CHILD_MARK, ab, subject)),
             19
         );
         // a mark made under the laws names a record, whoever makes it
@@ -290,7 +290,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
 
     function _kind(address who, bytes32 parent, bytes32 child) internal view returns (uint8 kind) {
         (,,, kind,,,,) =
-            r.hot.head(Keys.binding(_pid(who), Keys.position(SUBFOLDER, parent, child)));
+            r.hot.head(Keys.binding(_pid(who), Keys.position(CHILD_MARK, parent, child)));
     }
 
     // ---- 4. replayed, not built -------------------------------------------------------------------------------------
@@ -302,8 +302,8 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         assertEq(live, 3);
         _refused(carol, EfsTopics.mark(a, zq, 0, 0), 18);
         _refused(carol, EfsTopics.mark(nowhere, ab, 0, 0), 17);
-        _refused(carol, EfsFiles.bind(SUBFOLDER, a, ab, zq, 0), 19);
+        _refused(carol, EfsFiles.bind(CHILD_MARK, a, ab, zq, 0), 19);
         _act(carol, EfsTopics.mark(a, ab, 0, 0));
-        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, SUBFOLDER, a, zq)));
+        _act(bob, EfsTopics.releaseMark(a, zq, _rev(bob, CHILD_MARK, a, zq)));
     }
 }

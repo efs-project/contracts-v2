@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Folder-mark vectors (docs/design/folder-marks.md; `efs/vectors/folder-marks/1`): the SUBFOLDER purpose word, the
+// Folder-mark vectors (docs/design/folder-marks.md; `efs/vectors/folder-marks/1`): the CHILD_MARK purpose word, the
 // root's id, the number values, the ids and keys of sample marks (a root child, /humanode/projects, every level of
 // /a/b/c/d), the walk on a first save at /a/b/c/d as planner actions, and the reader's child check on real children and
 // on a path that is not a child. Computed here in JS (viem's ABI encoder and keccak256, the formulas of `Keys` and
@@ -20,9 +20,9 @@ const h = (s) => keccak256(stringToHex(s));
 const enc = (...values) => encodeAbiParameters(values.map(() => ({ type: "bytes32" })), values);
 const ZERO = pad("0x", { size: 32 });
 
-export const PURPOSE_NAME = "efs/purpose/subfolder/1";
+export const PURPOSE_NAME = "efs/purpose/child-mark/1";
 export const ROOT_NAME = "efs/place/root/1";
-export const SUBFOLDER = h(PURPOSE_NAME);
+export const CHILD_MARK = h(PURPOSE_NAME);
 export const ROOT = h(ROOT_NAME);
 /** Bit 0 of a mark's strength: the author marked the folder on purpose (New folder, "show this folder here"). */
 export const PINNED = 1;
@@ -39,14 +39,14 @@ export function vectors() {
   const child = (parent, word) => record(topicType, enc(parent, wordPage(word)));
   /** The place of a path: the root for no words, the word page for one (a top-level place), else the `topic/1` record. */
   const place = (words) => words.reduce((id, w, i) => (i === 0 ? wordPage(w) : child(id, w)), ROOT);
-  const position = (subject, role) => keccak256(enc(DOM.position, SUBFOLDER, subject, role));
+  const position = (subject, role) => keccak256(enc(DOM.position, CHILD_MARK, subject, role));
   // the sample author: the fixture declaration key's principal (a key account's principal is its address, left-padded)
   const author = pad(topics.declarationKey.toLowerCase(), { size: 32 });
   const action = (kind, subject, role, strength) => ({
     kind,
     typeId: ZERO,
     bodyHashOrRecordId: ZERO,
-    purpose: SUBFOLDER,
+    purpose: CHILD_MARK,
     subject,
     role,
     target: kind === KIND.BIND ? role : ZERO,
@@ -68,7 +68,7 @@ export function vectors() {
       atRoot: words.length === 1,
       position: pos,
       authorBinding: keccak256(enc(DOM.binding, author, pos)),
-      authorScope: keccak256(enc(DOM.scope, author, SUBFOLDER, parent)),
+      authorScope: keccak256(enc(DOM.scope, author, CHILD_MARK, parent)),
     };
   };
 
@@ -102,13 +102,13 @@ export function vectors() {
     generator: "tools/folder-mark-vectors.mjs (viem encodeAbiParameters + keccak256; not written by tools/release.mjs)",
     spec: "docs/design/folder-marks.md",
     typeIds: { "topic-word/1": wordType, "topic/1": topicType },
-    purpose: { name: PURPOSE_NAME, id: SUBFOLDER },
+    purpose: { name: PURPOSE_NAME, id: CHILD_MARK },
     root: { name: ROOT_NAME, id: ROOT, note: "keccak256 of the name; `/`, the place of the path with no words; the parent of every top-level place (a one-word path). No record leads to it: a writer or reader that climbs a path adds it after the top-level place" },
     ids: {
-      mark: "position (SUBFOLDER, parent place, child place), target = the child place (target kind 1, a record)",
-      position: "Keys.position(SUBFOLDER, parent, child) = keccak256(abi.encode(keccak256(\"efs/position/1\"), SUBFOLDER, parent, child))",
+      mark: "position (CHILD_MARK, parent place, child place), target = the child place (target kind 1, a record)",
+      position: "Keys.position(CHILD_MARK, parent, child) = keccak256(abi.encode(keccak256(\"efs/position/1\"), CHILD_MARK, parent, child))",
       place: "no words: root.id; one word: Keys.record(topic-word/1, word); more: Keys.record(topic/1, abi.encode(place(first n-1 words), wordPage(last word)))",
-      authorScope: "Keys.scope(author, SUBFOLDER, parent): the key of the author's own list of marks at the parent (LensReader.list reads it)",
+      authorScope: "Keys.scope(author, CHILD_MARK, parent): the key of the author's own list of marks at the parent (LensReader.list reads it)",
       authorBinding: "Keys.binding(author, position): the key of the author's head at the position",
     },
     number: {

@@ -562,9 +562,9 @@ contract FilesFinalValidatorTest is Test {
         assertEq(Place.ROOT, keccak256("efs/place/root/1"));
         assertEq(Place.ROOT, 0x81e7cd723585d98f97fc0d866b6437b847896328a8301d77fac943899a0a96e4);
         assertTrue(uint256(Place.ROOT) >> 160 != 0, "not address-shaped");
-        assertEq(Purpose.SUBFOLDER, keccak256("efs/purpose/subfolder/1"));
+        assertEq(Purpose.CHILD_MARK, keccak256("efs/purpose/child-mark/1"));
         assertEq(
-            Purpose.SUBFOLDER, 0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018
+            Purpose.CHILD_MARK, 0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018
         );
     }
 
@@ -599,7 +599,7 @@ contract FilesFinalValidatorTest is Test {
         _ok(_list(e));
     }
 
-    // ---- SUBFOLDER, the folder mark: codes 17, 18 and 19 -----------------------------------------------------------
+    // ---- CHILD_MARK, the folder mark: codes 17, 18 and 19 -----------------------------------------------------------
 
     /// (the root, a top-level place), (a top-level place, its child), (a path, its child): admitted as a first yes
     /// and as a first "not this".
@@ -607,8 +607,8 @@ contract FilesFinalValidatorTest is Test {
         bytes32[3] memory parents = [Place.ROOT, WORD_A, PATH_AB];
         bytes32[3] memory children = [WORD_A, PATH_AB, PATH_ABC];
         for (uint256 i; i < 3; ++i) {
-            _ok(_list(_stmt(Purpose.SUBFOLDER, parents[i], children[i], ActionKind.BIND, 1)));
-            _ok(_list(_stmt(Purpose.SUBFOLDER, parents[i], children[i], ActionKind.UNBIND, 6)));
+            _ok(_list(_stmt(Purpose.CHILD_MARK, parents[i], children[i], ActionKind.BIND, 1)));
+            _ok(_list(_stmt(Purpose.CHILD_MARK, parents[i], children[i], ActionKind.UNBIND, 6)));
         }
     }
 
@@ -623,14 +623,14 @@ contract FilesFinalValidatorTest is Test {
             bytes32(uint256(uint160(address(0xBEEF))))
         ];
         for (uint256 i; i < 5; ++i) {
-            _bad(_list(_stmt(Purpose.SUBFOLDER, bad[i], PATH_AB, ActionKind.BIND, 1)), 17, 0);
-            _bad(_list(_stmt(Purpose.SUBFOLDER, bad[i], PATH_AB, ActionKind.UNBIND, 6)), 17, 0);
+            _bad(_list(_stmt(Purpose.CHILD_MARK, bad[i], PATH_AB, ActionKind.BIND, 1)), 17, 0);
+            _bad(_list(_stmt(Purpose.CHILD_MARK, bad[i], PATH_AB, ActionKind.UNBIND, 6)), 17, 0);
         }
         // registered strictly before: PATH_LATE is admitted at TERMINAL - 3 and leaf 0 is at TERMINAL - 5
         bytes32 lateChild = keccak256("/a/late/x");
         ledger.setRecord(lateChild, TOPIC_TYPE, 9, 64); // the stub lets a child exist before its parent
         ledger.setBodyWord(lateChild, 0, PATH_LATE);
-        Effect memory e = _stmt(Purpose.SUBFOLDER, PATH_LATE, lateChild, ActionKind.BIND, 1);
+        Effect memory e = _stmt(Purpose.CHILD_MARK, PATH_LATE, lateChild, ActionKind.BIND, 1);
         _bad(_list(e), 17, 0);
         e.admission = TERMINAL - 3; // the parent's own admission is not before it
         _bad(_list(e), 17, 0);
@@ -650,9 +650,9 @@ contract FilesFinalValidatorTest is Test {
             bytes32(uint256(uint160(address(0xBEEF))))
         ];
         for (uint256 i; i < 6; ++i) {
-            _bad(_list(_stmt(Purpose.SUBFOLDER, Place.ROOT, notTop[i], ActionKind.BIND, 1)), 18, 0);
+            _bad(_list(_stmt(Purpose.CHILD_MARK, Place.ROOT, notTop[i], ActionKind.BIND, 1)), 18, 0);
             _bad(
-                _list(_stmt(Purpose.SUBFOLDER, Place.ROOT, notTop[i], ActionKind.UNBIND, 6)), 18, 0
+                _list(_stmt(Purpose.CHILD_MARK, Place.ROOT, notTop[i], ActionKind.UNBIND, 6)), 18, 0
             );
         }
         // under /a: another top-level place, a child of another place, a grandchild, /a itself, the root, a
@@ -669,13 +669,13 @@ contract FilesFinalValidatorTest is Test {
             bytes32(0)
         ];
         for (uint256 i; i < 9; ++i) {
-            _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, notChild[i], ActionKind.BIND, 1)), 18, 0);
-            _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, notChild[i], ActionKind.UNBIND, 6)), 18, 0);
+            _bad(_list(_stmt(Purpose.CHILD_MARK, WORD_A, notChild[i], ActionKind.BIND, 1)), 18, 0);
+            _bad(_list(_stmt(Purpose.CHILD_MARK, WORD_A, notChild[i], ActionKind.UNBIND, 6)), 18, 0);
         }
         // a path is the parent of its own children only
-        _bad(_list(_stmt(Purpose.SUBFOLDER, PATH_AB, PATH_BA, ActionKind.BIND, 1)), 18, 0);
+        _bad(_list(_stmt(Purpose.CHILD_MARK, PATH_AB, PATH_BA, ActionKind.BIND, 1)), 18, 0);
         // registered strictly before: PATH_LATE (a child of /a) is admitted at TERMINAL - 3
-        Effect memory e = _stmt(Purpose.SUBFOLDER, WORD_A, PATH_LATE, ActionKind.BIND, 1);
+        Effect memory e = _stmt(Purpose.CHILD_MARK, WORD_A, PATH_LATE, ActionKind.BIND, 1);
         _bad(_list(e), 18, 0);
         e.admission = TERMINAL - 3;
         _bad(_list(e), 18, 0);
@@ -685,9 +685,9 @@ contract FilesFinalValidatorTest is Test {
         bytes32 fake = keccak256("a directory whose first word is /a");
         ledger.setRecord(fake, DIR_TYPE, 9, 64);
         ledger.setBodyWord(fake, 0, WORD_A);
-        _bad(_list(_stmt(Purpose.SUBFOLDER, WORD_A, fake, ActionKind.BIND, 1)), 18, 0);
+        _bad(_list(_stmt(Purpose.CHILD_MARK, WORD_A, fake, ActionKind.BIND, 1)), 18, 0);
         // the parent law runs first
-        _bad(_list(_stmt(Purpose.SUBFOLDER, FILE, FILE, ActionKind.BIND, 1)), 17, 0);
+        _bad(_list(_stmt(Purpose.CHILD_MARK, FILE, FILE, ActionKind.BIND, 1)), 17, 0);
     }
 
     /// Code 19: every BIND targets its own role (first bind 1, re-bind 2, restore 5).
@@ -695,7 +695,7 @@ contract FilesFinalValidatorTest is Test {
         uint8[3] memory transitions = [uint8(1), 2, 5];
         for (uint256 j; j < 3; ++j) {
             Effect memory e =
-                _stmt(Purpose.SUBFOLDER, WORD_A, PATH_AB, ActionKind.BIND, transitions[j]);
+                _stmt(Purpose.CHILD_MARK, WORD_A, PATH_AB, ActionKind.BIND, transitions[j]);
             _ok(_list(e));
             e.target = PATH_ABC;
             _bad(_list(e), 19, 0);
@@ -710,10 +710,10 @@ contract FilesFinalValidatorTest is Test {
             }
         }
         // the refusal names the offending leaf
-        Effect[] memory l = _list(_stmt(Purpose.SUBFOLDER, Place.ROOT, WORD_A, ActionKind.BIND, 1));
+        Effect[] memory l = _list(_stmt(Purpose.CHILD_MARK, Place.ROOT, WORD_A, ActionKind.BIND, 1));
         Effect[] memory two = new Effect[](3);
         two[0] = l[0];
-        two[1] = _stmt(Purpose.SUBFOLDER, WORD_A, PATH_AB, ActionKind.BIND, 1);
+        two[1] = _stmt(Purpose.CHILD_MARK, WORD_A, PATH_AB, ActionKind.BIND, 1);
         two[1].leaf = 1;
         two[1].admission = l[0].admission + 1;
         two[1].target = WORD_A;
@@ -725,10 +725,10 @@ contract FilesFinalValidatorTest is Test {
     /// laws: an author can always change, hide or take back what they said, whatever it names.
     function test_mark_later_transitions_are_never_judged() public {
         bytes32 nowhere = keccak256("never registered");
-        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.BIND, 2)));
-        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.UNBIND, 3)));
-        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.RELEASE, 4)));
-        _ok(_list(_stmt(Purpose.SUBFOLDER, nowhere, FILE, ActionKind.BIND, 5)));
+        _ok(_list(_stmt(Purpose.CHILD_MARK, nowhere, FILE, ActionKind.BIND, 2)));
+        _ok(_list(_stmt(Purpose.CHILD_MARK, nowhere, FILE, ActionKind.UNBIND, 3)));
+        _ok(_list(_stmt(Purpose.CHILD_MARK, nowhere, FILE, ActionKind.RELEASE, 4)));
+        _ok(_list(_stmt(Purpose.CHILD_MARK, nowhere, FILE, ActionKind.BIND, 5)));
     }
 
     function test_property_is_not_judged() public {

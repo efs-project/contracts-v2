@@ -138,7 +138,7 @@ library Purpose {
     /// one per author per child (docs/design/folder-marks.md). The parent is the root or a registered topic, and
     /// the child is the parent's own child (`FilesFinalValidator` codes 17 to 19). Bit 0 of the number says the mark
     /// was made on purpose (a pin); every other bit is reserved, written zero and judged by no law.
-    bytes32 internal constant SUBFOLDER = keccak256("efs/purpose/subfolder/1");
+    bytes32 internal constant CHILD_MARK = keccak256("efs/purpose/child-mark/1");
 }
 
 /// The places that are no record (docs/design/folder-marks.md §2).
@@ -146,7 +146,7 @@ library Place {
     /// The root, "/": the parent of every top-level place. A bare constant, the same on every chain and never
     /// registered: no record, no subject and no home has this id (its top 96 bits are not zero, so it is not
     /// address-shaped, and a record or subject id equal to it is a keccak-256 preimage). A place like any other
-    /// for named entries (`FOLDER`), settings (`PROPERTY`) and folder marks (`SUBFOLDER`); never a topic, so it
+    /// for named entries (`FOLDER`), settings (`PROPERTY`) and folder marks (`CHILD_MARK`); never a topic, so it
     /// takes no tag and no `SAME` or `BROADER`.
     bytes32 internal constant ROOT = keccak256("efs/place/root/1");
 }

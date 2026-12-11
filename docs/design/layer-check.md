@@ -29,7 +29,7 @@ reads it.
 | `files-bytes/1`, `files-span/1`, `files-content/1`, `files-external/1` | Data | Chunks, the span tree, a content descriptor, a location outside the chain. Any app can use them today. Their names say "files" (section 2, row e) |
 | Lists every purpose gets: an author's scope at a subject, history, `role-scope`, `backlink` by (purpose, target) | Graph | From genesis, for any purpose word, an app's included |
 | Lists every Type gets: `by-type`, `by-author`, `by-record`, `reference-position` | Data | From genesis, for a Type registered at any later time |
-| Purposes `tag`, `property`, `same`, `broader`, the mark (`subfolder`, word reopened) | Graph | |
+| Purposes `tag`, `property`, `same`, `broader`, the folder mark (`efs/purpose/child-mark/1`) | Graph | |
 | `Place.ROOT`, `topic-word/1`, `topic/1`, `text/1` (namespace `efs/topics/1`) | Graph | |
 | Laws 9 to 15 (tag, same, broader) and 17 to 19 (mark) | Graph | Need only the two topic Types |
 | Lists `place`, `place-below`, `scope-below`, `position-authors`, `role-places` | Graph | Kept for TAG; `place` and `position-authors` also for FOLDER and the mark |

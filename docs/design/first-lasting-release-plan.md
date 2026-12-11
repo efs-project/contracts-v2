@@ -86,7 +86,7 @@ The spec is [folder-marks.md](folder-marks.md) section 2: `ROOT = keccak256("efs
 
 ## 2. The mark laws (S)
 
-New codes in `FilesFinalValidator`, for purpose `SUBFOLDER`. Codes 1 to 16 are in use.
+New codes in `FilesFinalValidator`, for purpose `CHILD_MARK`. Codes 1 to 16 are in use.
 
 | Code | Law | Applies to |
 |---|---|---|
@@ -204,7 +204,7 @@ CI; the lock-at-rest checks in `efs-deploy` verify. No decision.
 5. Does the first lasting Realm wait for the two design notes?
 6. Is the Testnet 5 Realm kept? The integration owner has asked. If it is kept, items 1 to 3 must ship before it
    is created.
-7. The name of the mark's purpose word (working word: `efs/purpose/subfolder/1`).
+7. The name of the mark's purpose word (working word: `efs/purpose/child-mark/1`).
 8. Does tagging a thing at a path count as data inside it, so the path shows as a folder in the tagger's view?
    The spec says yes until he answers.
 

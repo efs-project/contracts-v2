@@ -40,9 +40,9 @@ import {E_TOPIC_INCONSISTENT, E_TOPIC_STATUS, TopicReaderBase} from "./TopicRead
 ///         page: one slice, one `bindingCells`, then one author-list head per row (and the sample's slice and
 ///         `authorHeads`).
 ///
-///         `byName(position)`: the authors of ONE position (TAG, FOLDER or SUBFOLDER: "anyone's `pet.jpg` at this
+///         `byName(position)`: the authors of ONE position (TAG, FOLDER or CHILD_MARK: "anyone's `pet.jpg` at this
 ///         address" is `byName(Keys.position(FOLDER, home, keccak256("pet.jpg")))`; everyone who marked or refused one
-///         sub-folder is `byName(Keys.position(SUBFOLDER, parent, child))`), newest first-stated first. One head read of
+///         sub-folder is `byName(Keys.position(CHILD_MARK, parent, child))`), newest first-stated first. One head read of
 ///         `Keys.positionAuthorsList(position)` (family 20), one slice from the end, one `LedgerViews.authorHeads`
 ///         (admission → author → head) for the page: three calls for up to 64 rows.
 ///

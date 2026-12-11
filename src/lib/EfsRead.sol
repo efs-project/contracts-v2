@@ -211,7 +211,7 @@ library EfsRead {
     ) internal view returns (bytes32[] memory out, Cursor memory next, bool more) {
         BasisCommit memory unpinned;
         Page memory page =
-            r.lens.list(authors, Purpose.SUBFOLDER, parent, cursor, budget, MASK_HIDES, unpinned);
+            r.lens.list(authors, Purpose.CHILD_MARK, parent, cursor, budget, MASK_HIDES, unpinned);
         if (page.q.status != Status.PRESENT) revert E_EFS_READ(WHAT_MARKS, page.q.status);
         if (!page.scopesComplete) revert E_EFS_NOT_WHOLE(parent);
         out = new bytes32[](page.rows.length);

@@ -25,7 +25,7 @@ import {Action, ActionKind, Place, Purpose} from "../interfaces/Actions.sol";
 ///           `propertyKey("label:en")`, `propertyKey("definition")`, `propertyKey("moved-to")`; `label` publishes a
 ///           `text/1` record and names it.
 ///         - `SAME` at (topic, other topic) → the other topic; `BROADER` at (topic, parent topic) → the parent.
-///         - a folder mark is `BIND(SUBFOLDER, parent, role = child → child)` (`mark`): "show this sub-folder here",
+///         - a folder mark is `BIND(CHILD_MARK, parent, role = child → child)` (`mark`): "show this sub-folder here",
 ///           where `parent` is `ROOT` ("/") or a registered topic and `child` is its own child, both registered
 ///           strictly before the statement (`FilesFinalValidator` codes 17 to 19; docs/design/folder-marks.md).
 ///           `ROOT` is also a place for named entries and settings, like any topic; it takes no tag.
@@ -217,7 +217,7 @@ library EfsTopics {
         a[1] = property(subject, labelKey(language), textRecord, expected);
     }
 
-    /// A folder mark: `BIND(SUBFOLDER, parent, role = child → child)`. `parent` is `ROOT` or a registered topic and
+    /// A folder mark: `BIND(CHILD_MARK, parent, role = child → child)`. `parent` is `ROOT` or a registered topic and
     /// `child` its own child: a top-level place (`wordPageId`) under `ROOT`, else `childId(.., parent, ..)`.
     /// `strength` is 0 for a mark a save adds on the way up and `PINNED` for one made on purpose; the other bits
     /// are reserved and written zero. `expected` is the head's revision (0 for a first statement; changing the
@@ -227,30 +227,30 @@ library EfsTopics {
         pure
         returns (Action memory a)
     {
-        a = _bind(Purpose.SUBFOLDER, parent, child, child, expected);
+        a = _bind(Purpose.CHILD_MARK, parent, child, child, expected);
         a.saltOrStrength = bytes32(uint256(strength));
     }
 
-    /// "Not this sub-folder": `UNBIND(SUBFOLDER, parent, role = child)`, stating the number `-1 - strength`. For a
+    /// "Not this sub-folder": `UNBIND(CHILD_MARK, parent, role = child)`, stating the number `-1 - strength`. For a
     /// lens it hides the child from every author after this one. With `expected` 0 it is a first statement.
     function denyMark(bytes32 parent, bytes32 child, uint64 expected, uint16 strength)
         internal
         pure
         returns (Action memory a)
     {
-        a = _bind(Purpose.SUBFOLDER, parent, child, 0, expected);
+        a = _bind(Purpose.CHILD_MARK, parent, child, 0, expected);
         a.kind = ActionKind.UNBIND;
         a.saltOrStrength = bytes32(uint256(strength));
     }
 
-    /// Takes the author's own mark or "not this" back: `RELEASE(SUBFOLDER, parent, role = child)`. The author then
+    /// Takes the author's own mark or "not this" back: `RELEASE(CHILD_MARK, parent, role = child)`. The author then
     /// says nothing about the child.
     function releaseMark(bytes32 parent, bytes32 child, uint64 expected)
         internal
         pure
         returns (Action memory a)
     {
-        a = _bind(Purpose.SUBFOLDER, parent, child, 0, expected);
+        a = _bind(Purpose.CHILD_MARK, parent, child, 0, expected);
         a.kind = ActionKind.RELEASE;
     }
 

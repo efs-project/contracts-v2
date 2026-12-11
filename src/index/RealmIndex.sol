@@ -484,10 +484,10 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     }
 
     /// The list of a position's authors that the purpose keeps, by family id and key kind (design §10.2):
-    /// `position-authors` (kind 20) for TAG, FOLDER and SUBFOLDER (a folder mark), `head-authors` (kind 22) for HEAD,
+    /// `position-authors` (kind 20) for TAG, FOLDER and CHILD_MARK (a folder mark), `head-authors` (kind 22) for HEAD,
     /// none (family 0) for every other purpose. Both lists have one entry per author's first statement at the position and the same yes-count.
     function _authorsList(bytes32 purpose) private view returns (bytes32 family, uint8 kind) {
-        if (purpose == Purpose.TAG || purpose == Purpose.FOLDER || purpose == Purpose.SUBFOLDER) {
+        if (purpose == Purpose.TAG || purpose == Purpose.FOLDER || purpose == Purpose.CHILD_MARK) {
             return (F_POSITION_AUTHORS, 20);
         }
         if (purpose == Purpose.HEAD) return (F_HEAD_AUTHORS, 22);
@@ -502,12 +502,12 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     ///     authors whose HEAD there is BOUND now, moved exactly as `position-authors`' (`_foldBind`). It is a family of
     ///     its own so that a later generation can stop keeping it (declare and fold it no more: its readers then answer
     ///     UNKNOWN). HEAD keeps none of the other five.
-    ///   - `position-authors` (TAG, FOLDER, SUBFOLDER): key = the position; entry = this admission ordinal, for either sign.
+    ///   - `position-authors` (TAG, FOLDER, CHILD_MARK): key = the position; entry = this admission ordinal, for either sign.
     ///     Its head, read before the append, says whether the position is fresh (no author has stated anything
     ///     there). `count` = the authors who ever made a statement there; `live` = the authors whose head there is
     ///     BOUND now: a first yes raises it, a first no is appended UNCOUNTED, and `_foldBind` lowers it when a BOUND
     ///     head is masked or released and raises it on a restore (a counter, never an entry).
-    ///   - `place` (TAG, FOLDER, SUBFOLDER): key = (purpose, subject); entry = this binding ordinal, when the position is fresh
+    ///   - `place` (TAG, FOLDER, CHILD_MARK): key = (purpose, subject); entry = this binding ordinal, when the position is fresh
     ///     (either sign) or the statement is a first yes. In order of filing, so a position may appear more than once
     ///     (readers remove duplicates by position); `count` = filings, `live` = distinct positions ever stated at the
     ///     place (an "about" count: raised only by the fresh append, so it includes positions nobody says yes to now).
@@ -518,8 +518,8 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     ///     subject (the subject itself is the exact scope list, family 10); entry = this binding ordinal.
     ///   - `place-below` (TAG, topic lists kept): key = (TAG, ancestor) per proper ancestor; entry = this binding
     ///     ordinal, under the rule of `place`, with the same `count` and `live`.
-    /// A folder mark (SUBFOLDER) keeps the two lists a named entry keeps, under the same rules: everyone's marks at a
-    /// place (`place`, key (SUBFOLDER, parent)) and everyone who marked or refused one child there
+    /// A folder mark (CHILD_MARK) keeps the two lists a named entry keeps, under the same rules: everyone's marks at a
+    /// place (`place`, key (CHILD_MARK, parent)) and everyone who marked or refused one child there
     /// (`position-authors`). It keeps no `role-places` list (the backlink list by target already lists the marks
     /// that name a child, and only its own parent can hold one) and no roll-up (a mark shows a child in its parent
     /// and nowhere above).
@@ -534,7 +534,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
             return;
         }
         bool tag = purpose == Purpose.TAG;
-        if (!tag && purpose != Purpose.FOLDER && purpose != Purpose.SUBFOLDER) return;
+        if (!tag && purpose != Purpose.FOLDER && purpose != Purpose.CHILD_MARK) return;
         PostingKey authors = _pk(0, 20, 0, e.position);
         (uint64 count,,,) = IPostingStore(POSTING).postingHead(authors);
         bool fresh = count == 0;

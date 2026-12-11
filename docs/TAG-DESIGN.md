@@ -155,7 +155,7 @@ A tag is a bind at position (TAG, topic, thing), targeting the thing.
 A nonzero number costs 12 gas more than zero.
 
 **The validator's laws, in plain words** (`FilesFinalValidator`, refusal codes 1 to 19). It judges only HEAD, FOLDER,
-TAG, SAME, BROADER and SUBFOLDER (a folder mark), and only a statement that asserts something or creates a new position for its author: an
+TAG, SAME, BROADER and CHILD_MARK (a folder mark), and only a statement that asserts something or creates a new position for its author: an
 author can always mask or release a binding of theirs that already exists, and no law refuses that.
 
 - **Folders.** 1: a folder entry needs a name record. 2: its parent is the root ("/", a
@@ -224,8 +224,8 @@ itself.
 |---|---|---|---|
 | Per author, exact | (author, purpose, place) | the author's first statement at a position | all |
 | Per author, this topic and below | (author, TAG, ancestor) | the author's first statement, once per proper ancestor | TAG |
-| All authors, a place's filings | (purpose, place) | the first statement by anyone at a (place, item), and every later author's first yes there | TAG, FOLDER, SUBFOLDER |
-| All authors, who said it | the (place, item) position | every author's first statement there | TAG, FOLDER, SUBFOLDER |
+| All authors, a place's filings | (purpose, place) | the first statement by anyone at a (place, item), and every later author's first yes there | TAG, FOLDER, CHILD_MARK |
+| All authors, who said it | the (place, item) position | every author's first statement there | TAG, FOLDER, CHILD_MARK |
 | All authors, this topic and below | (TAG, ancestor) | as the place's filings, once per proper ancestor | TAG |
 | All authors, where a thing is filed | (TAG, thing) | the first statement by anyone at that (place, thing) | TAG |
 

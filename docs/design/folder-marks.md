@@ -5,7 +5,7 @@ of its own. This document is the spec of that statement. Everything in it works 
 contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMarks.t.sol) runs it, and
 [`test/vectors/folder-marks.json`](../../test/vectors/folder-marks.json) holds the ids for the SDK.
 
-- The purpose word `efs/purpose/subfolder/1` is the working word. James confirms the name.
+- The purpose word `efs/purpose/child-mark/1` is the working word. James confirms the name.
 - The root's id is confirmed in form: a bare constant, the same on every chain, never registered.
 - The laws and lists that a lasting Realm needs are in
   [first-lasting-release-plan.md](first-lasting-release-plan.md).
@@ -13,10 +13,10 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
 **The next release (branch `fable/2026-12-10-places-release`), step by step.** Where this document says "today" or
 "the current release" it describes the release before that branch. What the branch has changed so far:
 
-- **Ruled (integration owner, 2026-12-10, reversibly by James):** the purpose word is `efs/purpose/subfolder/1`; the
+- **Ruled (integration owner, 2026-12-10, reversibly by James):** the purpose word is `efs/purpose/child-mark/1`; the
   root is one constant on every chain and the seeded root folder goes; the root holds files, marks and settings and
   no tags; no top-level name is reserved; a tag at a path counts as data inside it.
-- **Step 1, landed: the root and the laws.** `Purpose.SUBFOLDER` and `Place.ROOT` are constants of the source
+- **Step 1, landed: the root and the laws.** `Purpose.CHILD_MARK` and `Place.ROOT` are constants of the source
   (`src/interfaces/Actions.sol`); `EfsTopics.mark`, `denyMark` and `releaseMark` build the statements. The
   validator refuses a mark that is not "a child in its own parent" (codes 17, 18, 19:
   [TAG-DESIGN.md](../TAG-DESIGN.md) section 2) and admits a named entry at the root. So on a Realm of that release:
@@ -28,10 +28,10 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
   - a first yes and a first "not this" cost about 20,000 gas more than the same statement at `PROPERTY` (the laws'
     reads); the seven later statements cost the same within 500. Section 8's rows are remeasured in the gas step.
 - **Step 2, landed: everyone's marks.** The index keeps for marks the two all-authors lists it keeps for named
-  entries, from genesis: `place` at `(SUBFOLDER, parent)` (everyone's marks at a parent, each child once and again
-  for each later author's first yes) and `position-authors` at the `(SUBFOLDER, parent, child)` position (everyone
+  entries, from genesis: `place` at `(CHILD_MARK, parent)` (everyone's marks at a parent, each child once and again
+  for each later author's first yes) and `position-authors` at the `(CHILD_MARK, parent, child)` position (everyone
   who marked or refused that child, with the yes-count). No roll-up above the parent and no list by role. So:
-  - section 5's "at the root there is no good source" no longer holds: `place` at `(SUBFOLDER, ROOT)` lists every
+  - section 5's "at the root there is no good source" no longer holds: `place` at `(CHILD_MARK, ROOT)` lists every
     top-level place anyone marked;
   - a first mark costs about 72,000 gas more than the same statement at `PROPERTY` (20,000 for the laws, 52,000 for
     the two lists), and a later statement that changes who says yes about 14,500 more (one counter). The kernel
@@ -50,7 +50,7 @@ contract change: [`test/readers/FolderMarks.t.sol`](../../test/readers/FolderMar
     is what refuses a first "not this" (which has no target) about such a child, with code 18. A child registered
     earlier in the same publication is registered before the mark: registrations first (section 7.7) always
     works.
-  - `TopicEveryoneReader.everyone` serves a place's marks (`purpose = SUBFOLDER`, no `below`): one row a child, with
+  - `TopicEveryoneReader.everyone` serves a place's marks (`purpose = CHILD_MARK`, no `below`): one row a child, with
     who marked it and who says yes now, the lens deciding each row as for a named entry. At `ROOT` it lists every
     top-level place anyone marked. `TopicLookupReader.placeCount`, `authorCount` and `byName` answer for marks with
     no change.
@@ -88,14 +88,14 @@ reviews are with the integration owner.
 
 | Part | Value |
 |---|---|
-| Purpose | `SUBFOLDER = keccak256("efs/purpose/subfolder/1")` = `0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018` |
+| Purpose | `CHILD_MARK = keccak256("efs/purpose/child-mark/1")` = `0xd49ef1bedf006cf50b1c57805c61a000e9925e634e49c1c5aea1d0a902c84018` |
 | Subject | the parent place |
 | Role | the child place |
 | Target | the child place again (a record, target kind 1) |
 | Number | bit 0 says "pinned" (section 3) |
 
 - Ids are in `EfsTopics`: `wordPageId` (a top-level place), `childId` and `pathId` (a longer path).
-- **The position** is `Keys.position(SUBFOLDER, parent, child)`. Each author has one head there: never said, yes,
+- **The position** is `Keys.position(CHILD_MARK, parent, child)`. Each author has one head there: never said, yes,
   "not this", or "I say nothing".
 - **Homes and created folders have no marks.** An address's home has no parent path. A created folder
   (`files-directory/1`) is entered under a name.
@@ -104,7 +104,7 @@ reviews are with the integration owner.
 
 | Word | For | Against |
 |---|---|---|
-| `efs/purpose/subfolder/1` (the working word) | Says what a place's list of these holds: its sub-folders. Sits beside `folder`, the purpose of a place's named entries. | A place can be shown as something other than a folder (an album). `folder` already has that flaw. |
+| `efs/purpose/child-mark/1` (the working word) | Says what a place's list of these holds: its sub-folders. Sits beside `folder`, the purpose of a place's named entries. | A place can be shown as something other than a folder (an album). `folder` already has that flaw. |
 | `efs/purpose/shown/1` | Says what the author states. | Says nothing about what is shown, or where. |
 | `efs/purpose/child/1` | Short. | Child-ness is a fact of the ids, not what the author states. `files-child/1` already uses the word for something else. |
 
@@ -117,7 +117,7 @@ Not `pin`: this repository uses "pin" for code hashes and SDK versions, and v1 u
 
 - **It is derived from its name and nothing else**: no Type id, no Realm, no chain. A path's id does not depend on
   the chain, and neither does the place above every path.
-- **It is the parent of every top-level place.** `/humanode/` is marked at (`SUBFOLDER`, `ROOT`, page of
+- **It is the parent of every top-level place.** `/humanode/` is marked at (`CHILD_MARK`, `ROOT`, page of
   `humanode`).
 - **It needs no registration.** It is a constant, so it always exists.
 - **It cannot be mistaken for anything else.** Its top 96 bits are not zero, so it is not an address's home (the
@@ -177,7 +177,7 @@ A BIND carries a strength from 0 to 65,535, and the number is the strength. An U
 A mark is a sub-folder row only when all of these hold. A row that fails is not a sub-folder: skip it without an
 error and never show it as broken.
 
-1. **The lens decided yes.** Read with `LensReader.list(lens, SUBFOLDER, parent, cursor, budget, 1, basis)`. Policy 1
+1. **The lens decided yes.** Read with `LensReader.list(lens, CHILD_MARK, parent, cursor, budget, 1, basis)`. Policy 1
    makes an earlier author's "not this" hide the position.
 2. **The target is the role**, and the target kind is 1 (a record).
 3. **The role is the parent's child, by id.**
@@ -206,7 +206,7 @@ extra, because a reader reads the child's record anyway to show its name.
 
 - `TopicLookupReader.children(parent)` lists every registered child path. That is James's "every folder shows only
   in the everyone view". A stranger can register a thousand, and nothing there can be hidden.
-- The backlink list, keyed by (`SUBFOLDER`, child), counts the marks that name a child, and how many stand now. It
+- The backlink list, keyed by (`CHILD_MARK`, child), counts the marks that name a child, and how many stand now. It
   counts marks from any parent, junk included, so it is an upper bound. It cannot list the marks at one parent.
 - The all-authors lists of a place are not kept for marks.
 - **At the root there is no good source today.** The only public list is every word ever registered.
@@ -235,7 +235,7 @@ on another writer having followed them.
     kernel refuses the whole publication (`E_CAS`). Tested:
     `test_the_walk_re_marks_a_released_level_from_raw_heads`.
 - **The author has data at X** when at least one of the author's own lists at X has a live entry:
-  named entries (`FOLDER`), tags (`TAG`), marks (`SUBFOLDER`). Each is one count:
+  named entries (`FOLDER`), tags (`TAG`), marks (`CHILD_MARK`). Each is one count:
   `TopicLookupReader.entryCount(author, purpose, X, false, basis)`, field `live`.
   - `live` counts yes heads only. A "not this" and a released entry are entries and are not data (tested).
   - A folder deep inside counts through the mark of the level in between, so the test is local to X.
@@ -249,7 +249,10 @@ When a publication puts the author's data at a path P (a named entry at P, or a 
 
 1. Read the author's own head at every position of P's chain, the root's included, raw and in batches (7.1).
 2. Never set, or released: add a BIND of strength 0, expecting the head's revision.
-3. Yes already: add nothing, whatever its number.
+3. Yes already, and its target is the child: add nothing, whatever its number.
+   Yes already, but its target is not the child (a statement from before law 19, on a Realm upgraded from an
+   earlier release): it is NOT marked, because every reader hides that row (section 5). Bind the child again at
+   that head's revision.
 4. "Not this" by the author: add nothing, and tell the caller which level is hidden. Only the person may unhide.
 5. Put the marks in the save's own publication, after the path's registration.
 6. When the marks and the save do not fit one publication, the marks go first, from the top level down, and the
@@ -368,7 +371,7 @@ on Glamsterdam (a named entry's figures; to be measured).
 
 ## 9. Not decided
 
-- **The name of the purpose word**: James confirms. The working word is `efs/purpose/subfolder/1`.
+- **The name of the purpose word**: James confirms. The working word is `efs/purpose/child-mark/1`.
 - **Whether a tag at a place counts as data inside it** (tag a photo "cats" and `/cats/` shows as a folder in your
   view): with James. Here it does.
 - **Whether a setting at a place counts as data inside it.** Here it does not.

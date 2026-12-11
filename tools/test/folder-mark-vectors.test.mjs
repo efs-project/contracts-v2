@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { keccak256, stringToHex } from "viem";
-import { PINNED, PURPOSE_NAME, ROOT, ROOT_NAME, SUBFOLDER, vectors } from "../folder-mark-vectors.mjs";
+import { PINNED, PURPOSE_NAME, ROOT, ROOT_NAME, CHILD_MARK, vectors } from "../folder-mark-vectors.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const onDisk = readFileSync(join(root, "test/vectors/folder-marks.json"), "utf8");
@@ -18,7 +18,7 @@ test("the vectors file is what the generator writes", () => {
 });
 
 test("the purpose word and the root are the keccak256 of their names", () => {
-  assert.equal(SUBFOLDER, keccak256(stringToHex(PURPOSE_NAME)));
+  assert.equal(CHILD_MARK, keccak256(stringToHex(PURPOSE_NAME)));
   assert.equal(ROOT, keccak256(stringToHex(ROOT_NAME)));
   // the root is no home: an address-shaped word has its top 96 bits zero
   assert.notEqual(BigInt(ROOT) >> 160n, 0n);

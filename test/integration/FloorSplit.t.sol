@@ -400,7 +400,7 @@ contract FloorSplitTest is FloorBase {
         _row("folder later restore", LATER, a, new bytes[](N));
     }
 
-    // ---- SUBFOLDER (a folder mark): the two all-authors lists of a named entry, and no more -------------------------
+    // ---- CHILD_MARK (a folder mark): the two all-authors lists of a named entry, and no more -------------------------
 
     /// N children of `split-topic`, registered (each its word page and its path record).
     function _children(string memory pre) internal returns (bytes32[] memory kids) {

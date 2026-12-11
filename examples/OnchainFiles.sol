@@ -136,7 +136,7 @@ contract FilesKeeper {
         } else {
             (reg, regBodies, child) = EfsTopics.registerChild(_topics(), parent, word, true);
         }
-        (, uint64 revision,) = EfsRead.own(_realm(), principal(), Purpose.SUBFOLDER, parent, child);
+        (, uint64 revision,) = EfsRead.own(_realm(), principal(), Purpose.CHILD_MARK, parent, child);
         Action[] memory one = new Action[](1);
         one[0] = EfsTopics.mark(parent, child, revision, 0);
         (Action[] memory a, bytes[] memory b) = EfsFiles.concat(reg, regBodies, one, new bytes[](1));

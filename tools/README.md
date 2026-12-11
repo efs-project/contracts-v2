@@ -63,7 +63,7 @@ rules, `TopicProfile`, `EfsTopics` and `Keys`; `node tools/topic-vectors.mjs` wr
 ## folder-mark-vectors.mjs
 
 Folder-mark vectors (`test/vectors/folder-marks.json`, `efs/vectors/folder-marks/1`; the spec is
-[docs/design/folder-marks.md](../docs/design/folder-marks.md)): the working `SUBFOLDER` purpose word and the root's id,
+[docs/design/folder-marks.md](../docs/design/folder-marks.md)): the working `CHILD_MARK` purpose word and the root's id,
 the number values, the ids and keys of sample marks (a root child, `/humanode/projects/`, every level of `/a/b/c/d/`), the
 walk on a first save as planner actions, the reader's child check on children and non-children, and which gas-model row
 prices each mark statement. Computed in JS (viem)
