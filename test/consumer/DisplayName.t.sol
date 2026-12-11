@@ -388,6 +388,32 @@ contract DisplayNameTest is TopicReadersBase {
         _expect(market, _langs("und", "en"), _ab(), "Market", LABEL, 1, A);
     }
 
+    /// The number of lens reads, pinned (a second read of "und" would change no answer, only the cost): a word page
+    /// with "und" listed is one read.
+    function test_und_listed_by_the_caller_is_one_lens_read() public {
+        vm.expectCall(
+            address(lens), abi.encodeWithSelector(lens.resolveNoTiebreak.selector), uint64(1)
+        );
+        _name(apps, _langs("und"), _ab(), 255);
+    }
+
+    /// ... and a path with no label under one language is three: the language and "und" on the path, "und" on the
+    /// page of its last word.
+    function test_a_path_with_no_label_is_three_lens_reads() public {
+        vm.expectCall(
+            address(lens), abi.encodeWithSelector(lens.resolveNoTiebreak.selector), uint64(3)
+        );
+        _name(market, _langs("en"), _ab(), 255);
+    }
+
+    /// ... and a word page with no label under one language is two: its own "und" is not read again as its page's.
+    function test_a_word_page_with_no_label_is_two_lens_reads() public {
+        vm.expectCall(
+            address(lens), abi.encodeWithSelector(lens.resolveNoTiebreak.selector), uint64(2)
+        );
+        _name(apps, _langs("en"), _ab(), 255);
+    }
+
     /// (m) the language tag is folded: "EN" and "en" read the same key, and so do "pt-BR" and "pt-br".
     function test_m_language_case_reads_the_same_key() public {
         _label(alice, market, "en", "Market");
