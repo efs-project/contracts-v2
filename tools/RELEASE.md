@@ -66,7 +66,60 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
-**The emoji release (2026-12-11; items 107 to 112).** A full re-vendor point, on top of the raw-text release
+**The fold pin (2026-12-11; items 113 to 116).** A data, vectors, tools and docs pin on top of the emoji release
+below. **Nothing on chain changes**: no byte under `src/` moved, so every Type id, address, artifact, plan and
+target digest is the emoji release's. `release/release.json` changes only in the two vector hashes (and its
+provenance). A consumer takes `test/vectors/fold.json`, `test/vectors/emoji.json` and `release/release.json`. What
+changes:
+
+- **The fold removes where it refused** (item 113; [../docs/design/emoji-ids.md](../docs/design/emoji-ids.md) §3).
+  A typed word holding a bidi control (12 code points), an invisible character (9) or a tag character outside a
+  flag (97) used to be refused by the fold. The fold now drops the character and never refuses for it: Unicode's own
+  mapping removes every one of the 118 (`nfkcCasefold` maps each to nothing; the generator stops if that ever
+  fails). A tag character inside a flag typed whole is kept, as before. Controls, private use and surrogates are
+  still refused: no mapping removes them. The chain rule is the same, and it still refuses each of these scalars in
+  a stored word; only what a writer does with a typed word changed.
+- **`fold.json` says the action in the data** (item 113): a new key `neverAction`, beside `never`, with one entry
+  for each group of `never`: `"refuse"` for `controls`, `privateUse`, `surrogates` and `"remove"` for
+  `bidiControls`, `invisibles`, `tagCharacters`. `never` itself is unchanged. A writer reads the action and does
+  not hard-code it. A reader that ignores `neverAction` and refuses all six groups is stricter and never computes
+  a different id.
+- **The order of the fold's steps** (item 113), stated in `notes` (`wordContext`) and at the top of
+  `tools/unicode/word-fold.mjs`: (1) flags are found in the word as typed; (2) a scalar of a `never` group outside
+  a flag is refused or dropped by its group's action; (3) every other scalar is mapped (emoji and the two joiners
+  map to themselves), then NFC; (4) joiners are judged where they now stand, as before; (5) a word with nothing
+  left is refused, rule `empty`; (6) a result holding a scalar of the word table is refused, rule
+  `refused-character`. A character typed inside a flag takes the flag apart (it folds to the black flag): the fold
+  never makes a flag that was not typed as one. A removed character leaves no trace, so its two neighbours meet (a
+  letter and its accent compose; a joiner meets its emoji).
+- **Two new refusal rules of the reference fold** (item 113): `empty`, and a control or a private-use character is
+  now refused before anything is mapped (rule `control`, `private-use`) where it used to pass through to the
+  chain's code 3 or answer `refused-character`. The outcome is the same: no word. The rules `bidi-control`,
+  `invisible` and `tag-character` no longer occur.
+- **`test/vectors/emoji.json`** (item 114): `folds` 5,571 to 5,811 (every old pair kept; 240 new, 92 of them typed
+  words that `foldRefuses` held); `foldRefuses` 107 to 146 and it now means "the fold gives no word", whatever the
+  rule (each of the 118 removed code points alone among them: `empty`); `admitted` 4,539 to 4,639; the refused and
+  mixed groups are identical. An SDK whose fold leaves controls, private use and an empty result to its copy of the
+  chain rule holds `foldRefuses` as: the fold refuses, or the rule refuses its result.
+- **`fold.json` carries Emoji_Presentation** (item 115): a new key `emojiPresentation`, in the shape of
+  `extendedPictographic` (ascending merged ranges; 80 ranges, 1,228 code points), pinned at 18.0.0.
+- **The display rule** (item 115; emoji-ids.md §2.4): a reader that shows a word puts U+FE0F after an emoji with
+  text presentation by default (a scalar of `extendedPictographic` in neither `emojiPresentation` nor `unassigned`;
+  207 scalars) unless a skin tone follows, and between a digit and U+20E3; nowhere else. `fold(show(word)) = word`
+  always. Reference: `tools/unicode/word-show.mjs`. `emoji.json` has a new key `shown`: 236 `[word, shown]` pairs.
+  It gives back every fully-qualified sequence of the pinned `emoji-test.txt` that is a word (3,961).
+- **A typed form that differs from its word only by a variation selector is not kept as a label** (item 115,
+  ruled by the integration owner): the display rule does that work. A writer compares the typed form with the
+  word after removing U+FE0F and U+FE0E.
+- **What a typed form costs to write** (item 116; [../docs/design/display-name.md](../docs/design/display-name.md)
+  "What a write costs", `test/consumer/TypedNameWrite.t.sol`): a first typed form adds 585,059 gas on prague to
+  the save of a first tag (607,461 when the author has labelled before: plan with that row), a rewrite 453,458; on
+  amsterdam 459,927 to 472,329 execution and 1,664,640 to 1,762,560 state. Beside a first tag, 23 typed forms fit
+  one transaction on prague and shanghai; on amsterdam 31, where the 64-action limit stops it.
+- **efs-deploy** (item 116): the static bounds of a step with no measurement count the context table that
+  `TopicWordRule`'s constructor creates. No flag or output format changed.
+
+**The emoji release (2026-12-11; items 107 to 112; the re-vendor point under the fold pin).** A full re-vendor point, on top of the raw-text release
 below. Re-vendor `release/`, `artifacts/<t>/`, `deploy/<t>/plan.json`, `gas/`, `test/vectors/`, `chains/`, `compat/`
 and `schemas/` together. Digests are read from `release/release.json`. What changes:
 
