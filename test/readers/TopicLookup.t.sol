@@ -210,13 +210,21 @@ contract TopicLookupTest is TopicReadersBase {
     /// purpose (the kernel wrote no cell for it), and a file's HEAD position answers from `head-authors`.
     function test_counts_refuse_a_purpose_whose_list_is_not_kept() public {
         bytes32[] memory t = _regPath("nl", 1);
-        bytes32 key = keccak256("label:en");
+        bytes32 other = _regPath("nm", 1)[0];
         bytes32[4] memory purposes = [
             Purpose.PROPERTY, Purpose.SAME, Purpose.BROADER, keccak256("example/purpose/app-word/1")
         ];
         for (uint256 i; i < purposes.length; ++i) {
+            // a relation between two topics names the other topic as its role and its target (laws 10 to 13);
+            // a property and an app's own word take any role
+            bool relation = purposes[i] == Purpose.SAME || purposes[i] == Purpose.BROADER;
+            bytes32 key = relation ? other : keccak256("label:en");
             Action[] memory a = new Action[](1);
-            a[0] = EfsFiles.bind(purposes[i], t[0], key, things[0], 0);
+            a[0] = relation
+                ? (purposes[i] == Purpose.SAME
+                        ? EfsTopics.same(t[0], other, 0)
+                        : EfsTopics.broader(t[0], other, 0))
+                : EfsFiles.bind(purposes[i], t[0], key, things[0], 0);
             _execAs(alice, a, new bytes[](1));
             (Qualified memory q, Coverage c, uint64 x, uint64 y) =
                 lookup.placeCount(purposes[i], t[0], false, _unbound());

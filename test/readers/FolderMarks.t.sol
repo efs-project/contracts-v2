@@ -637,7 +637,7 @@ contract FolderMarksTest is TopicReadersBase {
                 if (x == 2 && (s == 0 || s == 3)) {
                     vm.expectRevert(
                         abi.encodeWithSelector(
-                            E_NOT_LIVE.selector, uint8(1), key, uint8(s == 0 ? 0 : 3)
+                            E_NOT_LIVE.selector, uint8(0), key, uint8(s == 0 ? 0 : 3)
                         )
                     );
                     this.execFor(bob, acts);

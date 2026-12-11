@@ -688,7 +688,8 @@ export async function upgrade(opts) {
     eq("index", after.index, ix.generation);
     eq("indexCodehash", after.indexCodehash, ix.codehash);
     eq("indexManifestHash", after.indexManifestHash, ix.manifestHash);
-    eq("indexGeneration", Number(after.indexGeneration), Number(dep.index.generation) + 1);
+    // the kernel's indexGeneration is the revision that activated the index (LedgerControl: indexGeneration = set.revision)
+    eq("indexGeneration", Number(after.indexGeneration), newRevision);
     eq("the generation's frontier", (await read(ix.generation, "RealmIndex", "progress"))[0], after.admissions);
     eq("the generation's reads contract", (await read(ix.generation, "RealmIndex", "readsContract"))[0], ix.reads.address);
     eq("the generation's posting store", await read(ix.generation, "RealmIndex", "postingStore"), ix.posting.address);

@@ -85,7 +85,16 @@ contract EveryoneMarksPagedTest is TopicReadersBase {
                 0
             );
             _ok(info);
-            assertEq(uint8(info.listingCoverage), uint8(Coverage.COMPLETE));
+            // about paging alone: COMPLETE only on a page that starts at the origin and finishes the list
+            assertEq(
+                uint8(info.listingCoverage),
+                uint8(
+                    info.startsAtOrigin && info.next.length == 0
+                        ? Coverage.COMPLETE
+                        : Coverage.PARTIAL
+                ),
+                "listing coverage"
+            );
             assertEq(info.rawTotal, 27, "filings at /p, on every page");
             assertEq(info.positionsEver, 21, "children ever stated at /p, on every page");
             assertEq(info.startsAtOrigin, z.pages == 0);

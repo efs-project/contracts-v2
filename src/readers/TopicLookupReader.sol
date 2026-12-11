@@ -221,8 +221,9 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
             // first release keeps it for TAG and FOLDER and files no folder mark (`_keeps`)
             if (!kept) {
                 (q.status, c) = (Status.INVALID, Coverage.UNKNOWN);
-            } else if (!below && !_keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, purpose)) {
-                (q.status, c) = (Status.UNSUPPORTED, Coverage.UNKNOWN);
+            } else if (!below) {
+                q.status = _keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, purpose);
+                if (q.status != Status.PRESENT) c = Coverage.UNKNOWN;
             }
         }
         if (q.status == Status.PRESENT) (positionsEver, filings) = (l.live, l.count);
@@ -273,7 +274,7 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
     ///     whatever the purpose and whatever the generation files;
     ///   - a purpose with no authors list: INVALID, never an empty answer beside statements that exist;
     ///   - a list the live generation does not file for the purpose (`_keeps`): UNSUPPORTED;
-    ///   - a cell that could not be read: UNKNOWN.
+    ///   - a cell, or the generation's recipe, that could not be read: UNKNOWN.
     function _authorsKept(Run memory r, Status cell, bytes32 purpose, List memory l)
         private
         view
@@ -287,7 +288,7 @@ contract TopicLookupReader is TopicReaderBase, ITopicLookupReader {
                 && purpose != Purpose.CHILD_MARK
         ) return Status.INVALID;
         uint8 kind = head ? FamilyRecipe.KIND_HEAD_AUTHORS : FamilyRecipe.KIND_POSITION_AUTHORS;
-        return _keeps(r, l.family, kind, purpose) ? Status.PRESENT : Status.UNSUPPORTED;
+        return _keeps(r, l.family, kind, purpose);
     }
 
     /// @inheritdoc ITopicLookupReader

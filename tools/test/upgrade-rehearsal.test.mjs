@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
-import { concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, getAddress, keccak256, pad, stringToHex, toHex } from "viem";
+import { concat, decodeAbiParameters, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, getAddress, keccak256, pad, stringToHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ACTION, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, familyId, familyRecipe, keys, root as REPO_ROOT, validate } from "../deploy-plan.mjs";
 import { upgrade } from "../efs-upgrade.mjs";
@@ -45,6 +45,8 @@ const ZERO = pad("0x", { size: 32 });
 const HEAD_PURPOSE = keccak256(stringToHex("efs/purpose/head/1"));
 const FOLDER_PURPOSE = keccak256(stringToHex("efs/purpose/folder/1"));
 const E_FILES_FINAL = keccak256(stringToHex("E_FILES_FINAL(uint8,uint8)")).slice(0, 10);
+/** The kernel's wrapper of a revert raised in an index call (LedgerIngress), carrying the index's own revert data. */
+const E_INDEX_CALL = keccak256(stringToHex("E_INDEX_CALL(bytes)")).slice(0, 10);
 const tmp = mkdtempSync(join(tmpdir(), "efs-upgrade-rehearsal-"));
 const env = { EFS_DEPLOY_KEY: FIXTURE_KEY };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -100,13 +102,15 @@ async function publish(dep, who, actions, bodies = actions.map(() => "0x")) {
 async function refusedBy(dep, who, actions, bodies = actions.map(() => "0x")) {
   const data = await publication(dep, who, actions, bodies);
   try { await rpc("eth_call", [{ from: who, to: dep.ledger, data }, "latest"]); return null; } catch (e) {
-    const d = typeof e.rpc?.data === "string" ? e.rpc.data : e.rpc?.data?.data;
+    let d = typeof e.rpc?.data === "string" ? e.rpc.data : e.rpc?.data?.data;
+    // a law refuses inside the index's final hook, and the kernel reports it as E_INDEX_CALL(the validator's revert)
+    if (d && d.startsWith(E_INDEX_CALL)) [d] = decodeAbiParameters([{ type: "bytes" }], `0x${d.slice(10)}`);
     assert.ok(d && d.startsWith(E_FILES_FINAL), `refused, but not by a law of the validator: ${e.message} ${d ?? ""}`);
     return Number(BigInt(`0x${d.slice(10, 74)}`));
   }
 }
 /** A list of the index `dep` names: [count, live] of the family `name` under (purpose, value). */
-const list = async (dep, name, purpose, value) => (await call(dep.index.address, "RealmIndex", "postingHeadOf", [familyId(name), purpose, 0, value])).slice(1, 3).map(Number);
+const list = async (dep, name, purpose, value) => (await call(dep.index.address, "IndexReads", "postingHeadOf", [familyId(name), purpose, 0, value])).slice(1, 3).map(Number);
 const everyoneAt = (dep, parent) => list(dep, "place", CHILD_MARK, parent);
 const authorsOf = (dep, parent, child) => list(dep, "position-authors", ZERO, keys.position(CHILD_MARK, parent, child));
 /** An author's head at a mark: [state is set, target kind, target]. */
@@ -119,10 +123,15 @@ before(async () => {
   try { await buildPlan(); } catch (e) { skip = `the plan cannot be built from the current artifacts: ${e.message.split("\n")[0]}`; return; }
   const git = (...args) => execFileSync("git", ["-C", REPO_ROOT, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 30 });
   try { git("cat-file", "-e", `${EARLIER.commit}^{commit}`); } catch { skip = `the earlier release's commit ${EARLIER.commit} is not in this git store (a shallow clone: git fetch --depth 1 origin ${EARLIER.commit})`; return; }
-  // the earlier release, as its commit has it: its tools, its committed artifacts, its vectors and schemas
+  // the earlier release, as its commit has it: its tools, its committed artifacts, its vectors and schemas, and the
+  // repository files its tools read besides them (the build targets and the id code in compat/, the chain profiles,
+  // the harness factory, the test vectors)
   const old = join(tmp, "earlier");
   mkdirSync(old);
-  execFileSync("tar", ["-x", "-C", old], { input: git("archive", EARLIER.commit, "tools", "artifacts", "schemas", "vectors", "release", "deploy", "gas", "package.json") });
+  // through a file: bsdtar stops reading at the end-of-archive marker, so a pipe can end in EPIPE on git's padding
+  const tarball = join(tmp, "earlier.tar");
+  git("archive", "-o", tarball, EARLIER.commit, "tools", "artifacts", "schemas", "vectors", "release", "deploy", "gas", "package.json", "compat", "chains", "test/harness/doubles", "test/vectors");
+  execFileSync("tar", ["-x", "-f", tarball, "-C", old]);
   assert.equal(createHash("sha256").update(readFileSync(join(old, "release/release.json"))).digest("hex"), EARLIER.releaseDigest, "the earlier release is not the pinned one");
   symlinkSync(join(REPO_ROOT, "node_modules"), join(old, "node_modules"));
   const home = join(tmp, "registry");
@@ -196,7 +205,7 @@ test("the earlier release: its index keeps the two lists under the first recipe,
   await publish(was, OWNER, [mark(ROOT, library, { strength: 1 }), mark(library, books)]);
   await publish(was, second, [mark(ROOT, library), mark(ROOT, shelfId, { kind: ACTION.UNBIND })]);
   // three marks no law judged then: not a child of the place; a target that is not the role; an address as the target
-  const address = pad(second, { size: 32 });
+  const address = pad(second.toLowerCase(), { size: 32 }); // as the chain returns a word: lower case
   await publish(was, second, [mark(library, shelfId), mark(ROOT, books, { target: library }), mark(library, address)]);
   Object.assign(made, { t5, library, books, shelfId, file, head, address, admissions: Number((await describe(was)).admissions) });
   assert.deepEqual(await headOf(was, second, library, address), { kind: 3, target: address }, "the earlier release admitted a mark whose target is an address");
@@ -208,19 +217,30 @@ test("the earlier release: its index keeps the two lists under the first recipe,
 test("the upgrade: a fresh posting store built from history, the bitmap store carried; the kernel does not move", { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
   const opts = { rpc: url, chainId: CHAIN_ID, env, deployment: join(tmp, "deploy", "efs-deployment.json"), pollMs: 20, swap: "index", buildFacts: 32 };
+  const chainNow = async () => [Number(await rpc("eth_getTransactionCount", [OWNER, "latest"])), Number(await rpc("eth_blockNumber"))];
+  const untouched = await chainNow();
   const dry = await upgrade({ ...opts, dryRun: true });
   assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["place", "position-authors"], bitmap: [] }, []]);
+  assert.deepEqual(await chainNow(), untouched, "the dry run sent nothing");
   const r = await upgrade({ ...opts, out: join(tmp, "upgrade") });
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   const ids = r.transactions.map((x) => x.id);
   assert.deepEqual([ids.slice(0, 3), ids.at(-1), r.transactions.every((x) => x.status === "success")], [["validator", "deployer", "run"], "activate", true]);
-  const run = r.transactions.find((x) => x.id === "run");
+  // the single-transaction rule: every transaction, the deployer's run and each walk included, fits one transaction
+  // with the tools' headroom (an estimate × 21 at most 2^24 × 20)
+  for (const x of r.transactions) assert.ok(x.gasUsed < 15_978_300 && Number(x.gasLimit) <= 2 ** 24, `${x.id} used ${x.gasUsed} gas (limit ${x.gasLimit})`);
+  // the build is split: a walk of at most 32 facts cannot fold this history in one transaction
   const walks = r.transactions.filter((x) => x.id.startsWith("build-"));
-  assert.ok(run.gasUsed < 15_978_300, `IndexDeployer.run used ${run.gasUsed} gas`);
-  t.diagnostic(`the upgrade: ${r.gasUsed} gas in ${r.transactions.length} transactions; IndexDeployer.run ${run.gasUsed}; ${walks.length} walk(s) over ${made.admissions} admissions: ${walks.map((x) => x.gasUsed).join(", ")}; the activation ${r.transactions.at(-1).gasUsed}`);
+  assert.ok(walks.length >= 2, `${walks.length} walk(s)`);
+  // each walk's admissions: from its starting frontier to the next walk's, the last one to the end of history
+  const from = walks.map((x) => Number(x.what.match(/from admission (\d+)/)[1]));
+  const walked = walks.map((x, i) => ({ gas: x.gasUsed, admissions: (from[i + 1] ?? made.admissions) - from[i] }));
+  assert.equal(walked.reduce((a, w) => a + w.admissions, 0), made.admissions, "the walks fold every admission once");
+  t.diagnostic(`the upgrade: ${r.gasUsed} gas in ${r.transactions.length} transactions: ${r.transactions.map((x) => `${x.id} ${x.gasUsed}`).join(", ")}`);
+  t.diagnostic(`the build: ${walks.length} walks over ${made.admissions} admissions: ${walked.map((w) => `${w.admissions} admissions, ${w.gas} gas (${Math.round(w.gas / w.admissions)} per admission)`).join("; ")}`);
   now = JSON.parse(readFileSync(r.manifest, "utf8"));
   assert.deepEqual(validate(now, `efs-deployment-${now.schema.split("/")[1]}.schema.json`), []);
-  assert.deepEqual([now.index.generation, now.index.freshStores, now.index.stores.bitmap, now.index.replaces], [was.index.generation + 1, ["posting"], was.index.stores.bitmap, was.index.address]);
+  assert.deepEqual([now.index.generation, now.index.freshStores, now.index.stores.bitmap, now.index.replaces], [was.activation.revision + 1, ["posting"], was.index.stores.bitmap, was.index.address]);
   assert.notEqual(now.index.stores.posting, was.index.stores.posting);
   assert.notEqual(now.contracts.FilesFinalValidator.address, was.contracts.FilesFinalValidator.address, "the laws are new code");
   assert.deepEqual([now.ledger, now.registry, now.proxies, now.contracts.LedgerCore, now.typeIds], [was.ledger, was.registry, was.proxies, was.contracts.LedgerCore, was.typeIds]);
@@ -251,7 +271,7 @@ test("read back: what was written is there, and the lists built from history hol
   // every list of the fresh store says it is complete from the first admission
   const through = Number((await describe(now)).admissions);
   for (const family of ["place", "position-authors", "by-type", "backlink", "scope"]) {
-    assert.deepEqual((await call(now.index.address, "RealmIndex", "coverage", [familyId(family), ZERO])).slice(0, 3).map(Number), [3, 1, through], family);
+    assert.deepEqual((await call(now.index.address, "IndexReads", "coverage", [familyId(family), ZERO])).slice(0, 3).map(Number), [3, 1, through], family);
   }
 });
 

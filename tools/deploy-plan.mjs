@@ -348,6 +348,9 @@ export const UNITS = {
   TransparentUpgradeableProxy: "TransparentUpgradeableProxy", ProxyAdmin: "ProxyAdmin", LensReader: "LensReader", FilesPageReader: "FilesPageReader", TopicMineReader: "TopicMineReader", TopicEveryoneReader: "TopicEveryoneReader", TopicLookupReader: "TopicLookupReader",
   FilesSpanRule: "FilesSpanRule", KeysView: "KeysView", EfsWeb3Content: "EfsWeb3Content", EfsWeb3Gateway: "EfsWeb3Gateway",
   TopicWordRule: "TopicWordRule", TopicRule: "TopicRule", TextRule: "TextRule",
+  // not created at genesis: the one-shot deployer of a later index generation with a fresh store (efs-upgrade --swap
+  // index), so a network upgrade can take its code from the committed artifacts like every other contract
+  IndexDeployer: "IndexDeployer",
 };
 
 // ---- immutables: names → offsets ------------------------------------------------------------------------------------

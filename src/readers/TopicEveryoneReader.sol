@@ -145,13 +145,10 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
         ) st = Status.INVALID;
         // the place's list and the list of each position's authors, as the live generation files them: one of the
         // first release keeps both for TAG and FOLDER and files no folder mark (`_keeps`)
-        if (
-            st == Status.PRESENT
-                && (!_keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, query.purpose)
-                    || !_keeps(
-                        r, F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, query.purpose
-                    ))
-        ) st = Status.UNSUPPORTED;
+        if (st == Status.PRESENT) st = _keeps(r, F_PLACE, FamilyRecipe.KIND_PLACE, query.purpose);
+        if (st == Status.PRESENT) {
+            st = _keeps(r, F_POSITION_AUTHORS, FamilyRecipe.KIND_POSITION_AUTHORS, query.purpose);
+        }
         Coverage cov = Coverage.COMPLETE;
         uint256 left;
         for (uint256 i; i < ls.length && st == Status.PRESENT; ++i) {
