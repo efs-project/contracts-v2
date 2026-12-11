@@ -33,12 +33,24 @@ function displayName(
 - **The typed form.** A word is stored folded (`café` for "Café"). When what a person typed differs from the stored
   word, the writer also stores the typed form as the label of the language `und` ("undetermined", BCP 47) **on the
   word's own page**, once per word and author. It is never stored on the paths that use the word.
-- **When the typed form is kept** (the integration owner's working rulings of 2026-12-11). One rule, with no table
-  of characters: the typed form is kept as the label whenever it is an admitted `text/1` and still differs from the
-  word after U+FE0F and U+FE0E are taken out of it.
-  - A typed form that differs only by a variation selector (a heart typed with U+FE0F) is **not** stored: the
-    reader's display rule puts the selector back (`docs/design/emoji-ids.md` §2.4), and a first typed form would add
-    585,059 gas on prague to the save of an emoji tag (row (a) below).
+- **When the typed form is kept** (a working ruling of the integration owner, 2026-12-11; the founder may strike
+  it). One rule, with no table of characters and no exception: the typed form is kept as the label whenever it is
+  an admitted `text/1` and its NFC differs from `show(word)`, which is what a reader shows for the word when it has
+  no label (the display rule, `docs/design/emoji-ids.md` §2.4). An earlier form of the rule the same day compared
+  the typed form with the word after U+FE0F and U+FE0E were taken out; this one replaces it.
+  - A fully-qualified emoji (what an emoji keyboard is meant to send; a heart typed with U+FE0F) is **not**
+    stored, because it is exactly `show` of its own fold: all 3,961 fully-qualified sequences of Unicode 18.0's
+    `emoji-test.txt` that are words store nothing. A first typed form would add 585,059 gas on prague to the save
+    of an emoji tag (row (a) below).
+  - A symbol typed **bare** that the display rule shows in emoji style is **kept**: the copyright sign or the
+    trade mark sign in a word of letters, a heart typed with no selector. So is a form with U+FE0E, which asks for
+    text style. Each would otherwise be shown differently from what was typed, with no way back. In ordinary text
+    these symbols are always typed bare, so a name that holds one carries a typed form unless the writer declines.
+  - Known cost: `emoji-test.txt` lists 1,270 forms that are not fully qualified (every way a recommended emoji can
+    miss a selector), and each is kept under this rule: 207 single symbols typed bare (the case above), 1,053 joined
+    sequences with a selector missing inside, where the missing selector changes nothing a person sees, and 10
+    digit keycaps. Whether an SDK declines the second and third kinds by default is open with the integration
+    owner; the rule itself does not tell them apart.
   - A typed form that differs by a character the fold removed is **kept**: a capital letter, and also a direction
     mark, a joiner out of context, the Mongolian vowel separator, a zero width space. Some of these change what is
     drawn and some do not, and the rule does not try to tell them apart: visible text is kept as raw as it can be,

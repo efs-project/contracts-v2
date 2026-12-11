@@ -158,14 +158,23 @@ this section said nothing:
   so the trade mark sign in a word of letters is shown with U+FE0F too. A person who types an emoji into a tag
   meant an emoji, and a rule that looked at the neighbours would need a rule for every script.
 
-**The typed form is not kept for a variation selector** (ruled 2026-12-11). When a typed form differs from its word
-only by variation selectors, the writer stores no label for it (the `und` label of `docs/design/display-name.md`);
-the display rule does that work. The reason is cost: almost every emoji a keyboard sends with U+FE0F would
-otherwise carry a typed form, and a first typed form adds 585,059 gas on prague to a save in which a tag costs
-393,075 to 705,204 (`docs/design/display-name.md`, "What a write costs"). A typed form that differs from its word in
-any other way is kept: a capital letter, and also a character the fold removed (a direction mark, a joiner out of
-context, U+180E). One rule and no table of characters: kept whenever the typed form still differs from the word
-after the variation selectors are taken out (`docs/design/display-name.md`, "When the typed form is kept").
+**When the typed form is kept** (a working ruling of the integration owner, 2026-12-11; the founder may strike
+it). The typed form is kept as a label (the `und` label of `docs/design/display-name.md`) whenever its NFC differs
+from `show(word)`: from what this display rule gives a reader for the word alone. One rule, no table of characters
+and no exception. What it means here:
+
+- A fully-qualified emoji stores no label: it is exactly `show` of its own fold (the generator proves it for the
+  3,961 fully-qualified sequences that are words). So what an emoji keyboard is meant to send costs nothing more:
+  a first typed form adds 585,059 gas on prague to a save in which a tag costs 393,075 to 705,204
+  (`docs/design/display-name.md`, "What a write costs").
+- A symbol typed bare that the rule shows in emoji style (the trade mark sign in a word of letters, a bare
+  heart), and a form with U+FE0E, are kept like a capital letter: the typed form is the only way back to what the
+  person typed.
+- A character the fold removed (a direction mark, a joiner out of context, U+180E) is a difference too, and the
+  typed form is kept.
+
+An earlier form of the rule the same day ("not kept when it differs only by variation selectors") is replaced by
+this one; `docs/design/display-name.md`, "When the typed form is kept", has the counts.
 
 ### 2.5 No other new rule
 

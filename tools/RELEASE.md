@@ -105,15 +105,19 @@ changes:
   mixed groups are identical. A new key `namedFolds`: 134 `[what, typed, folded]` triples, the generator's named
   typed words in its order, each also a pair of `folds`: the cases a port should be able to name when it differs
   (a character typed inside a flag takes the flag apart; a zero width space between an emoji and a joiner leaves
-  no trace and the family joins; a joiner out of context is removed, and one pass is not enough).
+  no trace and the family joins; a joiner out of context is removed, and one pass is not enough). An SDK whose
+  fold leaves controls, private use and an empty result to its copy of the chain rule holds `foldRefuses` as: the
+  fold refuses, or the rule refuses its result.
 - **A joiner out of context is removed by the fold, never refused** (item 114). This is not new (the emoji
   release's fold did it), but it is now stated and named: a Persian word typed with a trailing U+200C folds to
   the word without it. Code 15 is the chain's refusal of a STORED word. A fold that refuses a typed word for a
   joiner disagrees with `folds`.
-- **When a typed form is kept** (item 115, ruled by the integration owner): whenever it is an admitted `text/1`
-  and still differs from the word after U+FE0F and U+FE0E are taken out. So a form that differs by a removed
-  character (a direction mark, a joiner out of context, U+180E) is kept; the cost is the writer's to decline. An SDK whose fold leaves controls, private use and an empty result to its copy of the
-  chain rule holds `foldRefuses` as: the fold refuses, or the rule refuses its result.
+- **When a typed form is kept** (item 115; the integration owner's working ruling, re-ruled the same day after
+  the pin was read): whenever it is an admitted `text/1` and its NFC differs from `show(word)`, what a reader
+  would show for the word with no label. It replaces "differs after U+FE0F and U+FE0E are taken out", which this
+  note and the two design notes said at the pin. So a form that differs by a removed character (a direction mark,
+  a joiner out of context, U+180E) is kept, and so is a symbol typed bare that the display rule would show in
+  emoji style, and a form with U+FE0E; a fully-qualified emoji stores nothing. The cost is the writer's to decline.
 - **`fold.json` carries Emoji_Presentation** (item 115): a new key `emojiPresentation`, in the shape of
   `extendedPictographic` (ascending merged ranges; 80 ranges, 1,228 code points), pinned at 18.0.0.
 - **The display rule** (item 115; emoji-ids.md §2.4): a reader that shows a word puts U+FE0F after an emoji with
@@ -121,9 +125,9 @@ changes:
   207 scalars) unless a skin tone follows, and between a digit and U+20E3; nowhere else. `fold(show(word)) = word`
   always. Reference: `tools/unicode/word-show.mjs`. `emoji.json` has a new key `shown`: 236 `[word, shown]` pairs.
   It gives back every fully-qualified sequence of the pinned `emoji-test.txt` that is a word (3,961).
-- **A typed form that differs from its word only by a variation selector is not kept as a label** (item 115,
-  ruled by the integration owner): the display rule does that work. A writer compares the typed form with the
-  word after removing U+FE0F and U+FE0E.
+- **A fully-qualified emoji stores no typed form** (item 115): it is exactly `show(fold(form))`, so the display
+  rule does that work. A writer compares NFC of the typed form with `show(word)` (the bullet above; the pin said
+  "with the word after removing U+FE0F and U+FE0E").
 - **What a typed form costs to write** (item 116; [../docs/design/display-name.md](../docs/design/display-name.md)
   "What a write costs", `test/consumer/TypedNameWrite.t.sol`): a first typed form adds 585,059 gas on prague to
   the save of a first tag (607,461 when the author has labelled before: plan with that row), a rewrite 453,458; on
