@@ -21,32 +21,39 @@ contract EmojiProbe {
     }
 }
 
-/// @notice What the chain does with emoji, as vectors: each string against `text/1` (a label, a comment),
-///         `files-name/3` (a file or folder name) and `topic-word/1` (a word of a path, which is an id). James,
-///         2026-12-10: "Emojis are important and we should ensure they work correctly. Maybe no in IDs but
-///         definitely in display names and elsewhere." The same strings are run by the SDK and the client.
+/// @notice What the chain does with emoji and with raw text, as vectors: each string against `text/1` (a label, a
+///         comment), `files-name/3` (a file or folder name) and `topic-word/1` (a word of a path, which is an id).
+///         James, 2026-12-10: "Emojis are important and we should ensure they work correctly. Maybe no in IDs but
+///         definitely in display names and elsewhere.", "I don't want to police text or content unless there's a
+///         good technical reason for it like URI syntax or something" and "Visible text should definitely be as raw
+///         as we can keep it." The same strings are run by the SDK and the client.
 ///
 ///         The picture these vectors hold:
-///         - A text and a name admit every emoji sequence here except one: a text refuses the tag characters, so
-///           the flags of England, Scotland and Wales (a black flag, tag letters, a cancel tag) are refused in a
-///           label or a comment. A name admits them.
+///         - A text and a name admit every emoji sequence here: joined families with skin tones, flags of two
+///           regional indicators, keycaps, and the flags of England, Scotland and Wales, which are spelled with
+///           tag characters. (A text refused the tag characters until 2026-12-10.)
+///         - A text is 1 to 255 bytes whose code points are all RFC 9839 "Unicode Assignables": it refuses the
+///           legacy controls (C0 other than tab, LF and CR; DEL; C1) with code 22 and the 66 noncharacters with
+///           code 23, and nothing else. So it may hold tabs, line breaks, U+2028, bidi controls, invisible format
+///           characters and U+FFFD; a reader decides how to show them.
+///         - A name refuses the same code points from U+0080 up (the C1 controls and the noncharacters). Below
+///           that it also refuses every control, tab, LF and CR included, and the 12 characters of URI syntax and
+///           EFS delimiters; and it refuses the whole names `.` and `..` and the `~efs` prefix. A space at either
+///           end and a trailing `.` are admitted.
 ///         - A word admits a single emoji, a skin tone, a flag made of two regional indicators and a keycap
 ///           without its style mark. It refuses the zero-width joiner, the variation selectors and the tag
 ///           characters (code 7): a writer folds first, and the fold removes them, so a joined emoji becomes its
-///           parts as a word. That is the ruling ("maybe not in IDs").
+///           parts as a word. That is the ruling ("maybe not in IDs"); the word rule is not changed here.
 ///         - Neither a text nor a name checks that a sequence is well formed: a joiner between two letters, a
-///           style mark after a letter and (in a name) a lone tag letter are all admitted.
-///         - A name admits 3,913 code points that a text refuses, the invisible tag characters and the Hangul
-///           fillers among them (`test_a_name_admits_invisible_characters_a_text_refuses`). Neither side has a
-///           technical reason for the difference: the two lists were written at different times. James,
-///           2026-12-10: "I don't want to police text or content unless there's a good technical reason for it
-///           like URI syntax". Every refusal of the three grammars is under review on that test, and these
-///           vectors are expected to change with it (the flag of Scotland admitted in a text).
+///           style mark after a letter and a lone tag letter are all admitted.
 contract EmojiVectorsTest is Test {
     uint256 internal constant OK = 0;
     uint256 internal constant WORD_REFUSED_SCALAR = 7; // a scalar of the refused table
     uint256 internal constant WORD_LENGTH = 1; // empty or longer than 255 bytes
-    uint256 internal constant TEXT_REFUSED_SCALAR = 23; // a scalar of the refused table
+    uint256 internal constant WORD_ASCII = 3; // an ASCII byte outside a-z 0-9 - _ .
+    uint256 internal constant WORD_TRAILING_DOT = 4; // ends with '.'
+    uint256 internal constant TEXT_CONTROL = 22; // a legacy control
+    uint256 internal constant TEXT_REFUSED_SCALAR = 23; // a noncharacter
     uint256 internal constant TEXT_LENGTH = 20; // empty or longer than 255 bytes
 
     EmojiProbe internal probe;
@@ -130,14 +137,26 @@ contract EmojiVectorsTest is Test {
         _is("keycap", _s([uint24(0x31), 0xfe0f, 0x20e3, 0, 0, 0, 0]), OK, true, WORD_REFUSED_SCALAR);
     }
 
-    /// The one sequence a text refuses: a flag spelled with tag characters. A name admits it.
-    function test_a_text_refuses_the_flag_of_scotland_and_a_name_admits_it() public view {
+    /// A flag spelled with tag characters is admitted in a text and in a name. A text refused it (code 23) until
+    /// 2026-12-10, because it refused every tag character; nothing technical is wrong with one.
+    function test_a_text_and_a_name_admit_the_flag_of_scotland() public view {
         bytes memory scotland =
             _s([uint24(0x1f3f4), 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f]);
         assertEq(scotland.length, 28);
-        _is("flag of Scotland", scotland, TEXT_REFUSED_SCALAR, true, WORD_REFUSED_SCALAR);
-        // the black flag alone is admitted everywhere: the tag characters are what is refused
+        _is("flag of Scotland", scotland, OK, true, WORD_REFUSED_SCALAR);
+        // the black flag alone is admitted everywhere: a word refuses the tag characters, not the flag
         _is("black flag", _utf8(0x1f3f4), OK, true, OK);
+    }
+
+    /// A family with skin tones: man, light skin, joiner, woman, medium skin, joiner, girl, dark skin (8 scalars,
+    /// 30 bytes). A text and a name keep it whole; a word refuses the joiner.
+    function test_a_family_with_skin_tones() public view {
+        bytes memory family = bytes.concat(
+            _s([uint24(0x1f468), 0x1f3fb, 0x200d, 0x1f469, 0x1f3fd, 0x200d, 0x1f467]),
+            _utf8(0x1f3ff)
+        );
+        assertEq(family.length, 30);
+        _is("family with skin tones", family, OK, true, WORD_REFUSED_SCALAR);
     }
 
     /// New emoji and code points not yet assigned: an emoji of Unicode 16 (U+1FAE9, face with bags under eyes), one
@@ -175,37 +194,131 @@ contract EmojiVectorsTest is Test {
         _is("keycap without its style mark", bytes.concat("1", _utf8(0x20e3)), OK, true, OK);
         _is("a joiner between letters", bytes.concat("a", _utf8(0x200d), "b"), OK, true, 7);
         _is("a style mark after a letter", bytes.concat("a", _utf8(0xfe0f)), OK, true, 7);
-        _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), 23, true, 7);
+        // a text refused a tag letter (23) until 2026-12-10
+        _is("a tag letter after a letter", bytes.concat("a", _utf8(0xe0067)), OK, true, 7);
     }
 
-    /// A difference, held here so that a change of either rule changes this test: `files-name/3` refuses a
-    /// hand-written list of invisible characters (ported from the 2026-09 naming experiment, which kept the tag
-    /// characters so that a flag could be a name), while `text/1` refuses a class derived from Unicode's
-    /// properties. So a name admits 3,913 code points a text refuses, and among them are characters nobody can
-    /// see: the tag block (U+E0000 to U+E007F, whose letters can spell hidden ASCII), the Hangul fillers (U+115F,
-    /// U+1160, U+3164, U+FFA0), two invisible Khmer vowels, the shorthand and musical format controls, and the
-    /// reserved default-ignorable code points.
-    function test_a_name_admits_invisible_characters_a_text_refuses() public view {
+    /// Raw text: what a text keeps and the little it refuses. Tab, LF and CR are the three controls RFC 9839
+    /// keeps; a text may hold line breaks and a reader decides how to show them. Every other legacy control is
+    /// code 22 and a noncharacter is code 23.
+    function test_a_text_is_kept_raw() public view {
+        _is("a tab", "a\tb", OK, false, WORD_ASCII);
+        _is("LF", "line one\nline two", OK, false, WORD_ASCII);
+        _is("CR LF", "line one\r\nline two", OK, false, WORD_ASCII);
+        _is("U+2028", bytes.concat("a", _utf8(0x2028), "b"), OK, true, WORD_REFUSED_SCALAR);
+        _is("U+2029", bytes.concat("a", _utf8(0x2029), "b"), OK, true, WORD_REFUSED_SCALAR);
+        // a right-to-left override: how it is shown is the reader's job
+        _is("U+202E", bytes.concat("a", _utf8(0x202e), "b"), OK, true, WORD_REFUSED_SCALAR);
+        _is("U+FFFD", bytes.concat("a", _utf8(0xfffd)), OK, true, WORD_REFUSED_SCALAR);
+        _is("U+000B", hex"610b62", TEXT_CONTROL, false, WORD_ASCII);
+        _is("U+0000", hex"00", TEXT_CONTROL, false, WORD_ASCII);
+        _is("U+007F", hex"617f", TEXT_CONTROL, false, WORD_ASCII);
+        _is("U+0085", bytes.concat("a", _utf8(0x85), "b"), TEXT_CONTROL, false, WORD_REFUSED_SCALAR);
+        _is("U+FFFE", _utf8(0xfffe), TEXT_REFUSED_SCALAR, false, WORD_REFUSED_SCALAR);
+        _is("U+FDD0", _utf8(0xfdd0), TEXT_REFUSED_SCALAR, false, WORD_REFUSED_SCALAR);
+        _is("U+10FFFF", _utf8(0x10ffff), TEXT_REFUSED_SCALAR, false, WORD_REFUSED_SCALAR);
+    }
+
+    /// Names: what the rule refuses has a technical reason. A space at either end and a trailing `.` are names
+    /// (refused until 2026-12-10); the dot-segments `.` and `..` are not (a URL resolver removes them), nor is the
+    /// reserved `~efs` prefix, nor any control (no URI holds one), nor the 12 characters of URI syntax and EFS
+    /// delimiters. A text admits every one of these strings.
+    function test_names() public view {
+        _is("inc.", "inc.", OK, true, WORD_TRAILING_DOT);
+        _is("a..", "a..", OK, true, WORD_TRAILING_DOT);
+        _is("a leading space", " a", OK, true, WORD_ASCII);
+        _is("a trailing space", "a ", OK, true, WORD_ASCII);
+        _is(".", ".", OK, false, WORD_TRAILING_DOT);
+        _is("..", "..", OK, false, WORD_TRAILING_DOT);
+        _is("~efs", "~efs", OK, false, WORD_ASCII);
+        _is("~efs-control", "~efs-control", OK, false, WORD_ASCII);
+        _is("a slash", "AC/DC", OK, false, WORD_ASCII);
+        _is("a tab in a name", "a\tb", OK, false, WORD_ASCII);
+        _is("LF in a name", "a\nb", OK, false, WORD_ASCII);
+        _is("CR in a name", "a\rb", OK, false, WORD_ASCII);
+    }
+
+    /// From U+0080 up a name and a text refuse the same scalars: the C1 controls and the noncharacters, which are
+    /// the rows of `TopicTables.REFUSED_TEXT`. Asked of the two grammars through calldata, alone and between two
+    /// letters: every scalar of every row (98), the scalar on each side of every row, and every 251st scalar from
+    /// U+0080 to U+10FFFF (4,431 more, some in every plane). `FilesNameRule.t.sol` compares the two rules on
+    /// every scalar without calldata. Until 2026-12-10 the two lists were written apart and a name admitted 3,913
+    /// code points a text refused.
+    function test_a_name_and_a_text_refuse_the_same_scalars() public view {
         bytes memory t = TopicTables.REFUSED_TEXT;
-        uint256 total;
+        assertEq(t.length, 19 * 6);
+        uint256 refused;
         for (uint256 r; r < t.length; r += 6) {
             uint256 lo =
                 (uint256(uint8(t[r])) << 16) | (uint256(uint8(t[r + 1])) << 8) | uint8(t[r + 2]);
             uint256 hi = (uint256(uint8(t[r + 3])) << 16) | (uint256(uint8(t[r + 4])) << 8)
                 | uint8(t[r + 5]);
             for (uint256 c = lo; c <= hi; ++c) {
-                if (c >= 0xd800 && c <= 0xdfff) continue;
-                if (probe.name(bytes.concat("a", _utf8(c), "b"))) ++total;
+                _same(c, c <= 0x9f ? TEXT_CONTROL : TEXT_REFUSED_SCALAR);
+                ++refused;
             }
+            if (lo > 0x80) _same(lo - 1, OK);
+            if (hi < 0x10ffff) _same(hi + 1, OK);
         }
-        assertEq(total, 3913);
-        // hidden ASCII: "report" followed by the tag letters of "x" is a name, and it looks like "report"
-        assertTrue(probe.name(bytes.concat("report", _utf8(0xe0078))));
-        // the four Hangul fillers, each invisible
+        assertEq(refused, 32 + 66, "the C1 controls and the noncharacters");
+        uint256 sampled;
+        for (uint256 c = 0x80; c <= 0x10ffff; c += 251) {
+            if (c >= 0xd800 && c <= 0xdfff) continue;
+            bool no = c <= 0x9f || (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) == 0xfffe;
+            _same(c, no ? (c <= 0x9f ? TEXT_CONTROL : TEXT_REFUSED_SCALAR) : OK);
+            ++sampled;
+        }
+        assertEq(sampled, 4431);
+    }
+
+    /// The scalar `c`, alone and between two letters, has the text code `code` and is a name exactly when that code
+    /// is zero.
+    function _same(uint256 c, uint256 code) internal view {
+        bytes memory alone = _utf8(c);
+        bytes memory inside = bytes.concat("a", alone, "b");
+        string memory at = vm.toString(c);
+        assertEq(probe.text(alone), code, string.concat("text, alone ", at));
+        assertEq(probe.text(inside), code, string.concat("text, inside ", at));
+        assertEq(probe.name(alone), code == 0, string.concat("name, alone ", at));
+        assertEq(probe.name(inside), code == 0, string.concat("name, inside ", at));
+    }
+
+    /// What both now admit and nobody can see: the tag block (U+E0000 to U+E007F, whose letters can spell hidden
+    /// ASCII), the four Hangul fillers, the bidi controls and U+FFFD. No standard forbids storing any of them, and
+    /// refusing a class of Unicode today would refuse whatever a later Unicode puts in it; a reader that shows a
+    /// name or a text decides how to show these.
+    function test_a_name_and_a_text_admit_invisible_characters() public view {
+        for (uint256 c = 0xe0000; c <= 0xe007f; ++c) {
+            _same(c, OK);
+        }
+        // hidden ASCII: "report" followed by the tag letter of "x" looks like "report"
+        bytes memory hidden = bytes.concat("report", _utf8(0xe0078));
+        assertTrue(probe.name(hidden));
+        assertEq(probe.text(hidden), OK);
         uint24[4] memory fillers = [uint24(0x115f), 0x1160, 0x3164, 0xffa0];
         for (uint256 i; i < fillers.length; ++i) {
-            assertTrue(probe.name(bytes.concat("a", _utf8(fillers[i]), "b")));
-            assertEq(probe.text(bytes.concat("a", _utf8(fillers[i]), "b")), TEXT_REFUSED_SCALAR);
+            _same(fillers[i], OK);
         }
+        uint24[12] memory bidi = [
+            uint24(0x061c),
+            0x200e,
+            0x200f,
+            0x202a,
+            0x202b,
+            0x202c,
+            0x202d,
+            0x202e,
+            0x2066,
+            0x2067,
+            0x2068,
+            0x2069
+        ];
+        for (uint256 i; i < bidi.length; ++i) {
+            _same(bidi[i], OK);
+        }
+        _same(0xfffd, OK);
+        _same(0xfffc, OK);
+        _same(0x200b, OK);
+        _same(0xfeff, OK);
     }
 }

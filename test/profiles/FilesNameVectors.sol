@@ -5,9 +5,13 @@ pragma solidity 0.8.37;
 ///         experiment/test/Vectors.sol`, generated there by `vectors.mjs`, an independent JavaScript oracle), reduced to
 ///         a verdict and the keccak role. Copied, not regenerated: the oracle and its Node ICU tables stay in the review.
 ///         The verdict was the `files-name/2` one (the oracle's `v2` column; `NameV2F` agrees with it on every vector);
-///         it is now `files-name/3`'s, and the six vectors `/3` refuses and `/2` admitted say so in their comment
-///         (5, 6, 12, 45, 46, 47). `tools/name-vectors.mjs` reads this file into `test/vectors/names.json` and refuses to
-///         generate when its own grammar disagrees with a verdict here.
+///         it is now `files-name/3`'s, and each vector whose verdict differs from the oracle's says so in its comment.
+///         `/3` refuses four the oracle admitted (5, 6, 46, 47: `#`, `%` and `?`). It admits six the oracle refused
+///         (20, 21, 38, 39, 40, 41: a space at either end, a zero-width space, a bidi override, a soft hyphen, a
+///         BOM): the rule of 2026-12-10 refuses only what has a technical reason or a standard behind it, and none
+///         of these breaks a URL once percent-encoded. Vectors 12 and 45 (a trailing `.`) were refused by `/3` for a
+///         time and are admitted again, as the oracle had them. `tools/name-vectors.mjs` reads this file into
+///         `test/vectors/names.json` and refuses to generate when its own grammar disagrees with a verdict here.
 library FilesNameVectors {
     struct V {
         bytes data;
@@ -89,9 +93,9 @@ library FilesNameVectors {
             true,
             0xa8ae42f1d0f5d3fc036bafb30ed3fcc9bd6e9ade46f5121c1945b13ed277b466
         );
-        // three dots (refused since files-name/3: a trailing '.'; files-name/2 admitted it)
+        // three dots (admitted: only the whole names '.' and '..' are refused; a trailing '.' was refused for a time)
         v[12] = V(
-            hex"2e2e2e", false, 0xabb51256c1324a1350598653f46aa3ad693ac3cf5d05f36eba3f495a1f51590f
+            hex"2e2e2e", true, 0xabb51256c1324a1350598653f46aa3ad693ac3cf5d05f36eba3f495a1f51590f
         );
         // dot
         v[13] =
@@ -121,16 +125,16 @@ library FilesNameVectors {
             false,
             0xfc5a8b1b00fc4c36467f1e4da7897650708b7bb46d338420a6cf2cff6cab87d6
         );
-        // trailing space
+        // trailing space (admitted since 2026-12-10: a link writer percent-encodes a space; the oracle refused it)
         v[20] = V(
             hex"747261696c696e6720",
-            false,
+            true,
             0x63aa094540cb7fb213d31fd063b80b2945df1c8716b617984d8a198273cf676f
         );
-        // leading space
+        // leading space (admitted since 2026-12-10; the oracle refused it)
         v[21] = V(
             hex"206c656164696e67",
-            false,
+            true,
             0x42bacad515c5cbc51f2762c79239c51d535a54f271dcc9059566c8414a3e0eb2
         );
         // inner space
@@ -229,28 +233,28 @@ library FilesNameVectors {
             true,
             0x107282559ad424aae000bf839876067e26ace530083cc11e55c6c977b13572da
         );
-        // zero-width space (rejected)
+        // zero-width space (admitted since 2026-12-10: no standard forbids storing it; the oracle refused it)
         v[38] = V(
             hex"74657374e2808b6e616d652e747874",
-            false,
+            true,
             0xb9e12d78de7c5b3d3b154dd564db32f2c6f16d7d18e436b8534237b234049d3c
         );
-        // RLO bidi override (rejected)
+        // RLO bidi override (admitted since 2026-12-10: how a name is shown is the reader's job; the oracle refused it)
         v[39] = V(
             hex"e280ae6576696c2e747874",
-            false,
+            true,
             0xfe9dd2f29ddb7bc555f192dc05e1f3b729b0e8b08ee5b40e7897399212a70c9f
         );
-        // soft hyphen (rejected)
+        // soft hyphen (admitted since 2026-12-10; the oracle refused it)
         v[40] = V(
             hex"61c2ad622e747874",
-            false,
+            true,
             0xb72b95161e39f7749537d97c4be0842a8257c03142dbf97579ceeaa80124f962
         );
-        // BOM (rejected)
+        // BOM (admitted since 2026-12-10; the oracle refused it)
         v[41] = V(
             hex"efbbbf626f6d2e747874",
-            false,
+            true,
             0x1803586688b095f33061fcb704b87446825356441332e8253059712c417774b7
         );
         // fi ligature (NFC yes, NFKC no)
@@ -269,10 +273,10 @@ library FilesNameVectors {
             true,
             0xc29802868d3be34f3f4d5aae69462bbe4c794b881de3ede038deefd0c51a6ac7
         );
-        // trailing dot (refused since files-name/3; files-name/2 admitted it)
+        // trailing dot (admitted: only the whole names '.' and '..' are refused; refused for a time)
         v[45] = V(
             hex"656e64732e",
-            false,
+            true,
             0x8bdc1857f8dc623682b824a19a2a500321252865f61fda7f907b8bfca812d1b6
         );
         // literal percent sequence as a name (refused since files-name/3: '%'; files-name/2 admitted it)

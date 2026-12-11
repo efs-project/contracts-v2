@@ -3,14 +3,18 @@ pragma solidity 0.8.37;
 
 import {IAcceptor} from "../../src/interfaces/IAcceptor.sol";
 import {FilesName, FilesNameRule} from "../../src/profiles/FilesNameRule.sol";
+import {TopicProfile} from "../../src/profiles/TopicProfile.sol";
+import {TopicTables} from "../../src/profiles/TopicTables.sol";
 import {FilesUnitBase} from "./FilesUnitBase.sol";
 import {FilesNameVectors} from "./FilesNameVectors.sol";
 
 /// @notice `files-name/3`: agreement with the naming experiment's 50 oracle vectors (verdicts now `/3`'s), the
 ///         prototype's exhaustive byte and 255-boundary canary (rewritten for the UTF-8 grammar and for `/3`'s refused
-///         ASCII), malformed UTF-8 classes, the reserved prefix, the trailing `.`, device names as ordinary names, a
-///         differential fuzz against the experiment's naive arm (`NameV2`, extended to `/3`), measured gas and code
-///         shape. `NameVectors.t.sol` checks every vector of `test/vectors/names.json`.
+///         ASCII), malformed UTF-8 classes, the reserved prefix, the dot-segments, what the rule once refused and now
+///         admits (bidi controls, invisible characters, white space at the ends, a trailing `.`), every scalar from
+///         U+0080 against the text table, device names as ordinary names, a differential fuzz against the
+///         experiment's naive arm (`NameV2`, rewritten for `/3`), measured gas and code shape. `NameVectors.t.sol`
+///         checks every vector of `test/vectors/names.json`.
 contract FilesNameRuleTest is FilesUnitBase {
     FilesNameRule internal rule;
 
@@ -21,6 +25,26 @@ contract FilesNameRuleTest is FilesUnitBase {
 
     function valid(bytes calldata d) external pure returns (bool) {
         return FilesName.valid(d);
+    }
+
+    function textRefusal(bytes calldata x) external pure returns (uint256) {
+        return TopicProfile.textRefusal(x);
+    }
+
+    function _utf8(uint256 s) internal pure returns (bytes memory) {
+        if (s < 0x80) return abi.encodePacked(uint8(s));
+        if (s < 0x800) return abi.encodePacked(uint8(0xc0 | (s >> 6)), uint8(0x80 | (s & 0x3f)));
+        if (s < 0x10000) {
+            return abi.encodePacked(
+                uint8(0xe0 | (s >> 12)), uint8(0x80 | ((s >> 6) & 0x3f)), uint8(0x80 | (s & 0x3f))
+            );
+        }
+        return abi.encodePacked(
+            uint8(0xf0 | (s >> 18)),
+            uint8(0x80 | ((s >> 12) & 0x3f)),
+            uint8(0x80 | ((s >> 6) & 0x3f)),
+            uint8(0x80 | (s & 0x3f))
+        );
     }
 
     function _accept(bytes memory name) internal returns (bool ok) {
@@ -60,20 +84,24 @@ contract FilesNameRuleTest is FilesUnitBase {
             bool printable = _printable(c);
             bytes memory one = new bytes(1);
             one[0] = bytes1(uint8(c));
-            // one byte: admitted printable ASCII except the dot name and a lone space (whitespace at the ends)
-            assertEq(this.valid(one), printable && c != 0x2e && c != 0x20, "single-byte grammar");
+            // one byte: admitted printable ASCII except the dot name. A lone space is a name (it was refused while
+            // white space at the ends was: no standard forbids it, and a link writer percent-encodes a space)
+            assertEq(this.valid(one), printable && c != 0x2e, "single-byte grammar");
             bytes memory two = new bytes(2);
             two[0] = bytes1(uint8(c));
             two[1] = "a";
-            // a leading byte: '.' is fine before 'a'; a leading space is not; no lone byte >= 0x80 is UTF-8
-            assertEq(this.valid(two), printable && c != 0x20, "leading-byte grammar");
+            // a leading byte: '.' is fine before 'a', and so is a space (once refused); no lone byte >= 0x80 is
+            // UTF-8
+            assertEq(this.valid(two), printable, "leading-byte grammar");
             two[0] = "a";
             two[1] = bytes1(uint8(c));
-            // a trailing byte: neither a space nor '.'
-            assertEq(this.valid(two), printable && c != 0x20 && c != 0x2e, "trailing-byte grammar");
+            // a trailing byte: a space and '.' are admitted (both once refused: only the whole names '.' and '..'
+            // are dot-segments)
+            assertEq(this.valid(two), printable, "trailing-byte grammar");
         }
         assertFalse(this.valid(".") || this.valid(".."), "the dot names");
-        assertFalse(this.valid("...") || this.valid("ends."), "a trailing dot");
+        // once refused (a trailing dot); admitted since 2026-12-10: a URL resolver removes only '.' and '..'
+        assertTrue(this.valid("...") && this.valid("ends."), "a trailing dot");
         assertTrue(this.valid(".hidden") && this.valid("a..b") && this.valid("..a"), "other dots");
         bytes memory edge = new bytes(255);
         for (uint256 i; i < 255; ++i) {
@@ -139,18 +167,161 @@ contract FilesNameRuleTest is FilesUnitBase {
         assertTrue(this.valid("~Efs"), "case-sensitive prefix");
         assertTrue(this.valid("a~efs"), "not a prefix");
         assertTrue(this.valid("~backup.txt"), "leading tilde");
-        // whitespace at the ends: U+00A0, U+3000; inside is fine
-        assertFalse(this.valid(hex"c2a061"), "leading NBSP");
-        assertFalse(this.valid(hex"61e38080"), "trailing ideographic space");
+        // white space at the ends, U+00A0 and U+3000: once refused, admitted since 2026-12-10 (none breaks a URL
+        // once percent-encoded)
+        assertTrue(this.valid(hex"c2a061"), "leading NBSP");
+        assertTrue(this.valid(hex"61e38080"), "trailing ideographic space");
         assertTrue(this.valid(hex"61e3808061"), "inner ideographic space");
-        // exclusion sets: line separator, bidi isolate, noncharacter, U+1FFFE, replacement character
-        assertFalse(this.valid(hex"61e280a8"), "U+2028");
-        assertFalse(this.valid(hex"61e281a6"), "U+2066");
+        // what is still refused from U+0080: a C1 control and the noncharacters
+        assertFalse(this.valid(hex"61c285"), "U+0085");
         assertFalse(this.valid(hex"61efb790"), "U+FDD0");
         assertFalse(this.valid(hex"61f09fbfbe"), "U+1FFFE");
-        assertFalse(this.valid(hex"61efbfbd"), "U+FFFD");
+        // once refused, admitted since 2026-12-10: the line separator, a bidi isolate, the replacement character
+        // (no standard forbids storing one; how a name is shown is the reader's job)
+        assertTrue(this.valid(hex"61e280a8"), "U+2028");
+        assertTrue(this.valid(hex"61e281a6"), "U+2066");
+        assertTrue(this.valid(hex"61efbfbd"), "U+FFFD");
         assertTrue(this.valid(hex"61e2808d62"), "ZWJ is allowed");
         assertTrue(this.valid(hex"61efb88f"), "variation selector 16 is allowed");
+    }
+
+    /// Every code point the rule refused until 2026-12-10 for no technical reason, now a name wherever it stands:
+    /// first, inside, last and alone. The bidi controls, the invisible format characters, U+2028 and U+2029,
+    /// U+FFF9 to U+FFFD, and every Unicode White_Space above the controls.
+    function test_name_admits_what_it_once_refused() public view {
+        uint24[51] memory once = [
+            // bidi controls
+            uint24(0x061c),
+            0x200e,
+            0x200f,
+            0x202a,
+            0x202b,
+            0x202c,
+            0x202d,
+            0x202e,
+            0x2066,
+            0x2067,
+            0x2068,
+            0x2069,
+            // the "pure invisibles"
+            0x00ad,
+            0x180e,
+            0x200b,
+            0x2060,
+            0x2061,
+            0x2062,
+            0x2063,
+            0x2064,
+            0x206a,
+            0x206b,
+            0x206c,
+            0x206d,
+            0x206e,
+            0x206f,
+            0xfeff,
+            // line and paragraph separator
+            0x2028,
+            0x2029,
+            // interlinear annotation, object replacement, replacement
+            0xfff9,
+            0xfffa,
+            0xfffb,
+            0xfffc,
+            0xfffd,
+            // White_Space from U+0020 (refused at the ends only)
+            0x0020,
+            0x00a0,
+            0x1680,
+            0x2000,
+            0x2001,
+            0x2002,
+            0x2003,
+            0x2004,
+            0x2005,
+            0x2006,
+            0x2007,
+            0x2008,
+            0x2009,
+            0x200a,
+            0x202f,
+            0x205f,
+            0x3000
+        ];
+        for (uint256 i; i < once.length; ++i) {
+            bytes memory c = _utf8(once[i]);
+            string memory at = vm.toString(uint256(once[i]));
+            assertTrue(this.valid(c), string.concat("alone ", at));
+            assertTrue(this.valid(bytes.concat(c, "a")), string.concat("first ", at));
+            assertTrue(this.valid(bytes.concat("a", c, "b")), string.concat("inside ", at));
+            assertTrue(this.valid(bytes.concat("a", c)), string.concat("last ", at));
+        }
+        assertTrue(this.valid(" a") && this.valid("a ") && this.valid(" "), "spaces at the ends");
+        // the tag characters and the Hangul fillers were always names
+        assertTrue(this.valid(bytes.concat("a", _utf8(0xe0067))), "a tag letter");
+        assertTrue(this.valid(bytes.concat("a", _utf8(0x3164), "b")), "a Hangul filler");
+    }
+
+    /// Every control is refused wherever it stands, tab, LF and CR included: RFC 3986 admits no control in a URI,
+    /// the WHATWG URL parser removes a raw tab or newline, and POSIX.1-2024 encourages implementations to refuse a
+    /// newline in a new file name. (A text admits tab, LF and CR.)
+    function test_name_refuses_every_control() public view {
+        for (uint256 c; c < 0xa0; ++c) {
+            if (c >= 0x20 && c != 0x7f && c < 0x80) continue;
+            bytes memory k = _utf8(c);
+            string memory at = vm.toString(c);
+            assertFalse(this.valid(k), string.concat("alone ", at));
+            assertFalse(this.valid(bytes.concat(k, "a")), string.concat("first ", at));
+            assertFalse(this.valid(bytes.concat("a", k, "b")), string.concat("inside ", at));
+            assertFalse(this.valid(bytes.concat("a", k)), string.concat("last ", at));
+        }
+        assertFalse(this.valid("a\tb") || this.valid("a\nb") || this.valid("a\rb"), "tab, LF, CR");
+        assertEq(this.textRefusal("a\tb"), 0, "a text admits a tab");
+    }
+
+    /// Is `c` in the text table? The rows are sorted, so `row` only moves forward as `c` rises.
+    function _inTextTable(bytes memory t, uint256 row, uint256 c)
+        internal
+        pure
+        returns (bool refused, uint256 next)
+    {
+        next = row;
+        while (next < t.length) {
+            uint256 hi = (uint256(uint8(t[next + 3])) << 16) | (uint256(uint8(t[next + 4])) << 8)
+                | uint8(t[next + 5]);
+            if (c <= hi) {
+                uint256 lo = (uint256(uint8(t[next])) << 16) | (uint256(uint8(t[next + 1])) << 8)
+                    | uint8(t[next + 2]);
+                return (c >= lo, next);
+            }
+            next += 6;
+        }
+    }
+
+    function _sweep(uint256 from, uint256 to) internal pure returns (uint256 refused) {
+        bytes memory t = TopicTables.REFUSED_TEXT;
+        uint256 row;
+        for (uint256 c = from; c <= to; ++c) {
+            bool inTable;
+            (inTable, row) = _inTextTable(t, row, c);
+            bool c1OrNonchar = c <= 0x9f || (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) == 0xfffe;
+            if (FilesName.excluded(uint32(c)) != inTable || inTable != c1OrNonchar) {
+                revert(string.concat("a name and a text differ at ", vm.toString(c)));
+            }
+            if (inTable) ++refused;
+        }
+    }
+
+    /// From U+0080 up a name and a text refuse the same scalars: every scalar from U+0080 to U+10FFFF (the surrogate
+    /// values too, which no UTF-8 holds), `FilesName.excluded` against the rows of `TopicTables.REFUSED_TEXT` and
+    /// against the rule written out: the 32 C1 controls and the 66 noncharacters. In two halves, for the test gas
+    /// limit. `EmojiVectors.t.sol` asks the two grammars themselves, through calldata, on every refused scalar, its
+    /// neighbours and a sample of every plane.
+    function test_name_and_text_refuse_the_same_scalars_planes_0_to_7() public pure {
+        assertEq(_sweep(0x80, 0x7ffff), 32 + 32 + 2 * 8);
+    }
+
+    function test_name_and_text_refuse_the_same_scalars_planes_8_to_16() public pure {
+        assertEq(_sweep(0x80000, 0x10ffff), 2 * 9);
     }
 
     /// The experiment's naive arm (`NameV2`), as the reference for the fast decoder.
@@ -159,8 +330,6 @@ contract FilesNameRuleTest is FilesUnitBase {
         if (n == 0 || n > 255) return false;
         if (d[0] == 0x2e && (n == 1 || (n == 2 && d[1] == 0x2e))) return false;
         if (n >= 4 && d[0] == 0x7e && d[1] == 0x65 && d[2] == 0x66 && d[3] == 0x73) return false;
-        uint32 first;
-        uint32 last;
         for (uint256 i; i < n;) {
             uint8 f = uint8(d[i]);
             uint256 w;
@@ -186,24 +355,52 @@ contract FilesNameRuleTest is FilesUnitBase {
                 (w == 2 && s < 0x80) || (w == 3 && s < 0x800)
                     || (w == 4 && (s < 0x10000 || s > 0x10ffff)) || (s >= 0xd800 && s <= 0xdfff)
             ) return false;
-            if (w == 1 ? !_printable(s) : FilesName.excluded(s)) return false;
-            if (i == 0) first = s;
-            last = s;
+            if (w == 1 ? !_printable(s) : _refusedScalar(s)) return false;
             i += w;
         }
-        if (last == 0x2e) return false;
-        return !FilesName.whitespace(first) && !FilesName.whitespace(last);
+        return true;
     }
 
-    function test_name_trailing_dot() public view {
-        string[5] memory refused = ["inc.", "ends.", "...", "a.", "docs/inc."];
-        for (uint256 i; i < refused.length; ++i) {
-            assertFalse(this.valid(bytes(refused[i])), refused[i]);
-        }
-        string[5] memory admitted = [".env", "a.b", "a..b", "..a", "v1.0.tar.gz"];
+    /// The scalars a name refuses from U+0080, written out apart from `FilesName.excluded`: the C1 controls and the
+    /// noncharacters.
+    function _refusedScalar(uint32 s) internal pure returns (bool) {
+        return s <= 0x9f || (s >= 0xfdd0 && s <= 0xfdef) || (s & 0xffff) >= 0xfffe;
+    }
+
+    /// Dots: only the whole names `.` and `..` are refused (RFC 3986 section 5.2.4: a URL resolver removes
+    /// dot-segments, so such a name could never be addressed). A trailing `.` was refused until 2026-12-10 (an
+    /// auto-linker may drop it from a pasted link); nothing technical forbids it, so `inc.` is a name.
+    function test_name_dots() public view {
+        assertFalse(this.valid("."), ".");
+        assertFalse(this.valid(".."), "..");
+        string[14] memory admitted = [
+            "inc.",
+            "ends.",
+            "...",
+            "....",
+            "a.",
+            "a..",
+            ". ",
+            " .",
+            ".. ",
+            ".env",
+            "a.b",
+            "a..b",
+            "..a",
+            "v1.0.tar.gz"
+        ];
         for (uint256 i; i < admitted.length; ++i) {
             assertTrue(this.valid(bytes(admitted[i])), admitted[i]);
         }
+        // a dot-segment with a separator is refused for the separator
+        assertFalse(this.valid("docs/inc.") || this.valid("./") || this.valid("../"), "a slash");
+        // 255 bytes that end in a dot
+        bytes memory long = new bytes(255);
+        for (uint256 i; i < 254; ++i) {
+            long[i] = "a";
+        }
+        long[254] = ".";
+        assertTrue(this.valid(long), "255 bytes ending in a dot");
     }
 
     /// Windows' reserved device names are ordinary names (James, 2026-11-26: "Don't refuse windows reserved names.").

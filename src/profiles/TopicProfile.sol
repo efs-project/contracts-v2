@@ -13,8 +13,14 @@ error E_TOPIC_REFUSED(uint8 code); // none
 /// @notice Three NATIVE Types beside the Files profile, registered at genesis with it: `topic-word/1` (a word's page,
 ///         which is also the root-level topic `/<word>`), `topic/1` (a path of two or more words) and `text/1` (a
 ///         short display string, the value of a label). This library holds the two byte grammars; the two tables
-///         of refused code points are generated (`TopicTables`, from the Unicode Character Database by
-///         `tools/unicode-tables.mjs`); the rules (`TopicWordRule`, `TextRule`) call the grammars.
+///         of refused code points are generated (`TopicTables`, by `tools/unicode-tables.mjs`; the word table from
+///         the Unicode Character Database); the rules (`TopicWordRule`, `TextRule`) call the grammars.
+///
+///         The two grammars answer to different tests. A word is an id, so the chain refuses every spelling but
+///         one (the paragraph below). A text is shown, never looked up by, so `textRefusal` refuses only what has a
+///         technical reason or a standard behind it and keeps everything else as written (James, 2026-12-10: "I
+///         don't want to police text or content unless there's a good technical reason for it like URI syntax or
+///         something", and "Visible text should definitely be as raw as we can keep it").
 ///
 ///         Nothing is normalized: the chain never changes a byte. Folding (lower case in every script, the
 ///         compatibility forms, NFC) is what a writer does before it sends a word. The chain refuses a word that is not
@@ -32,7 +38,7 @@ error E_TOPIC_REFUSED(uint8 code); // none
 ///      calldata: one byte at a time on the ASCII path (one bitmap test), one calldata word per multi-byte scalar
 ///      (`FilesName.scalar`, the strict decoder `files-name/3` ships, unchanged since `files-name/2`: no overlong
 ///      form, no surrogate, nothing above U+10FFFF, no stray continuation byte, no truncated sequence), and for each
-///      such scalar a binary search of its table (sorted, disjoint ranges: at most 11 probes of `REFUSED_WORD`, 6
+///      such scalar a binary search of its table (sorted, disjoint ranges: at most 11 probes of `REFUSED_WORD`, 5
 ///      of `REFUSED_TEXT`). A table is copied into memory at the first non-ASCII scalar, so an ASCII word or text
 ///      never pays for it.
 library TopicProfile {
@@ -46,6 +52,9 @@ library TopicProfile {
     /// among them), DEL, `/`, `\`, `~` and every other punctuation character, so a word never needs escaping in a
     /// link and leaves every delimiter free (`c++` and `c#` are not words).
     uint256 internal constant WORD_ASCII_OK = 0x7fffffe8000000003ff600000000000;
+    /// Bit c set for an ASCII byte a text admits: 0x20..0x7e and the three controls RFC 9839 keeps, tab (0x09), LF
+    /// (0x0a) and CR (0x0d). Clear for the other C0 controls and DEL.
+    uint256 internal constant TEXT_ASCII_OK = 0x7fffffffffffffffffffffff00002600;
     /// Bit c set for `0-9a-f` (the address-shaped word of rule 6).
     uint256 internal constant HEX_LOWER = 0x7e0000000003ff000000000000;
 
@@ -118,16 +127,25 @@ library TopicProfile {
         return _shape(w, n);
     }
 
-    /// The `text/1` grammar. Returns 0 when `x` is admitted, else the first refusal: 20 empty or longer than 255
-    /// bytes; then, scanning in order, whichever comes first of 21 malformed UTF-8 (as `wordRefusal` code 2), 22 a
-    /// control character (C0 0x00..0x1f, DEL 0x7f, a C1 control U+0080..U+009F) and 23 any other scalar of
-    /// `TopicTables.REFUSED_TEXT`: a bidirectional control, a format or other invisible code point, a line or
-    /// paragraph separator, a noncharacter, and U+FFFC OBJECT REPLACEMENT CHARACTER and U+FFFD REPLACEMENT
-    /// CHARACTER, which never belong in text meant for display. `/`, spaces, uppercase, punctuation, symbols,
-    /// joiners and variation selectors are admitted: a label may read "AC/DC" or carry an emoji sequence.
-    /// Whitespace, per code point: U+0020 and the no-break and typographic spaces (U+00A0, U+1680, U+2000-200A,
-    /// U+202F, U+205F, U+3000) are admitted; U+0009-000D are C0 controls (22), U+0085 a C1 control (22), and U+2028
-    /// LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are refused (23): a label is one line.
+    /// The `text/1` grammar: 1 to 255 bytes of well-formed UTF-8 whose code points are all in RFC 9839 (Unicode
+    /// Character Repertoire Subsets) section 4.3, "Unicode Assignables": every scalar but the legacy controls and
+    /// the noncharacters. Returns 0 when `x` is admitted, else the first refusal:
+    /// - 20 empty or longer than 255 bytes (the Type's shape: a short string);
+    /// - then, scanning in order, whichever comes first of
+    ///   - 21 malformed UTF-8 (as `wordRefusal` code 2);
+    ///   - 22 a legacy control: C0 other than tab, LF and CR (U+0000..U+0008, U+000B, U+000C, U+000E..U+001F), DEL
+    ///     U+007F, or C1 U+0080..U+009F (NEL U+0085 among them);
+    ///   - 23 a noncharacter (U+FDD0..U+FDEF and U+xFFFE, U+xFFFF of every plane): the Unicode Standard reserves
+    ///     them for internal use and guarantees they will never be characters, so refusing them can never refuse a
+    ///     later language.
+    /// Everything else is admitted and stored as written: tab, LF and CR (the three controls RFC 9839 keeps), U+2028
+    /// and U+2029, `/`, spaces of every kind, capitals, punctuation, symbols, emoji sequences with their joiners,
+    /// variation selectors and tag characters, bidirectional controls, every other format or default-ignorable code
+    /// point (soft hyphen, zero-width space, word joiner, U+FEFF, the Hangul fillers, the Arabic number signs),
+    /// U+FFFC, U+FFFD, private use and code points Unicode has not assigned. So a text may hold tabs and line
+    /// breaks, and a reader decides how to show them. The refused scalars from U+0080 are `TopicTables.REFUSED_TEXT`
+    /// (the C1 block is in it and answers 22), and they are exactly the scalars a name refuses there
+    /// (`FilesName.excluded`).
     function textRefusal(bytes calldata x) internal pure returns (uint256) {
         uint256 n = x.length;
         if (n == 0 || n > TEXT_MAX) return 20;
@@ -139,7 +157,7 @@ library TopicProfile {
                 b := byte(0, calldataload(add(x.offset, i)))
             }
             if (b < 0x80) {
-                if (b < 0x20 || b == 0x7f) return 22;
+                if ((TEXT_ASCII_OK >> b) & 1 == 0) return 22;
                 unchecked {
                     ++i;
                 }

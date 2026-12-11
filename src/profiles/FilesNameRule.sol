@@ -4,31 +4,40 @@ pragma solidity 0.8.37;
 import {IAcceptor, AcceptContext, RefHeader} from "../interfaces/IAcceptor.sol";
 import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 
-/// @title FilesName — the `files-name/3` grammar (design §12.1, §12.1.1; naming reconciliation §4.1)
-/// @notice `files-name/3` is `files-name/2` less the ASCII characters that change what a link means or that EFS keeps
-///         free as delimiters for its own URL syntax, and less a trailing `.`. James ruled on 2026-11-26: "? # etc
-///         shouldn't be allowed as they are literally urlencode protected params. Nothing that breaks URLs.", and,
-///         later the same day, withdrew the operating-system test: "I only care about URI safety and us having some
-///         delimiters we can use for URL syntax". `files-name/2` was ported from the measured experiment arm
-///         `NameV2F` (`planning/Reviews/2026-09-26-efs-v2-naming-reconciliation/experiment/src/NameFast.sol`
-///         `FastName.valid(d, false)` with `NameRules.sol` `Utf8.excluded`/`whitespace`); `/3` keeps its ASCII fast
-///         path and single-word scalar decoder unchanged. A name is raw UTF-8, 1–255 bytes, byte-exact and
-///         case-sensitive (nothing is normalized; NFC is an SDK obligation, never a contract claim): strict UTF-8
-///         scalars (no overlong forms, surrogates or values above U+10FFFF); no C0/C1 controls or DEL; no `/`, `\`,
-///         and since `/3` no `#`, `?`, `%` (each changes what a link means); since `/3` no `<`, `>`, `"`, `|`, `:`,
-///         `*`, `;` (delimiters kept free for EFS URL syntax); no U+2028/2029; no bidi controls (U+061C, U+200E/F,
-///         U+202A–E, U+2066–9); no pure invisibles (U+00AD, U+180E, U+200B, U+2060–2064, U+206A–206F, U+FEFF); no
-///         U+FFF9–FFFD; no noncharacters (U+FDD0–FDEF, U+xFFFE/xFFFF); no leading or trailing Unicode whitespace; no
-///         `~efs` prefix (reserved for host and control synthetic entries); and since `/3` never a trailing `.`
-///         (chat apps and auto-linkers trim a full stop after a pasted link; this is the integration owner's
-///         application, not James's ruling, and is its own check). The trailing `.` rule also refuses `.` and `..`,
-///         as `/2` did. ZWJ/ZWNJ, variation selectors and tag characters are allowed, and so are inner spaces,
-///         `&()',+=!$[]{}^~`, the at sign, the backtick, `-`, `_`, leading dots and a leading `-`. So `Q&A 3.pdf`
-///         and `logo` + at sign + `2x.png` are names, and `Q&A #3.pdf`, `a;b` and `inc.` are not.
+/// @title FilesName — the `files-name/3` grammar (design §12.1, §12.1.1)
+/// @notice A name is 1 to 255 bytes of well-formed UTF-8 (no overlong form, no surrogate, nothing above U+10FFFF),
+///         stored byte for byte and case-sensitive. Nothing is normalized (NFC is an SDK obligation, never a
+///         contract claim). The rule refuses only what has a technical reason or a standard behind it (James,
+///         2026-12-10: "I don't want to police text or content unless there's a good technical reason for it like
+///         URI syntax or something"). Refused, each with its reason:
+///         - the 12 ASCII characters `/ \ # ? %` and `< > " | : * ;`. James, 2026-11-26: "? # etc shouldn't be
+///           allowed as they are literally urlencode protected params. Nothing that breaks URLs.", and "I only care
+///           about URI safety and us having some delimiters we can use for URL syntax". The first five carry URI
+///           syntax; the other seven are kept free as delimiters for EFS URL syntax;
+///         - a control character: C0 (U+0000 to U+001F, so tab, LF and CR too), DEL (U+007F), C1 (U+0080 to
+///           U+009F). RFC 3986 admits no control in a URI, the WHATWG URL parser removes a raw tab or newline from
+///           its input, and POSIX.1-2024 encourages implementations to refuse a newline in a new file name;
+///         - a noncharacter (U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF of every plane). RFC 9839 (Unicode Character
+///           Repertoire Subsets, section 4.3 "Unicode Assignables") excludes them, and the Unicode Standard
+///           guarantees they will never be characters, so refusing them never refuses a language;
+///         - the whole names `.` and `..`. RFC 3986 section 5.2.4: a URL resolver removes dot-segments, and the
+///           WHATWG parser does so even when they are percent-encoded, so such a name could never be addressed;
+///         - a name that starts with `~efs` (reserved for the system's own synthetic entries).
+///         Everything else is a name. Since 2026-12-10 that includes what `files-name/3` first refused without such
+///         a reason: the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), the
+///         invisible format characters (U+00AD, U+180E, U+200B, U+2060 to U+2064, U+206A to U+206F, U+FEFF), U+2028
+///         LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, U+FFF9 to U+FFFD, white space at the start or the end of
+///         a name (U+0020 included) and a trailing `.` on any name but `.` and `..`. None of them breaks a URL once
+///         percent-encoded, which a link writer does for a space anyway, and no standard forbids storing one; how
+///         a name is shown is the reader's job. So `Q&A 3.pdf`, `inc.`, `a..` and a name that ends with a space are
+///         names, and `Q&A #3.pdf` and `a;b` are not. From U+0080 up a name refuses exactly the scalars a text
+///         refuses (`TopicProfile.textRefusal`): the C1 controls and the noncharacters. Below U+0080 a text also
+///         admits tab, LF, CR and the 12 characters, and a name does not. The ASCII fast path and the one-word
+///         scalar decoder are those of the measured experiment arm `NameV2F`
+///         (`planning/Reviews/2026-09-26-efs-v2-naming-reconciliation/experiment/src/NameFast.sol`).
 library FilesName {
     /// 0x20..0x7e minus `/` (0x2f), `\` (0x5c), `#` (0x23), `?` (0x3f), `%` (0x25), `<` (0x3c), `>` (0x3e), `"`
-    /// (0x22), `|` (0x7c), `:` (0x3a), `*` (0x2a) and `;` (0x3b): 83 bytes. Whitespace at the ends and a trailing
-    /// `.` are checked after the loop.
+    /// (0x22), `|` (0x7c), `:` (0x3a), `*` (0x2a) and `;` (0x3b): 83 bytes.
     uint256 internal constant ASCII_OK = 0x6fffffffefffffff23ff7bd300000000;
 
     function valid(bytes calldata d) internal pure returns (bool) {
@@ -39,33 +48,29 @@ library FilesName {
             head := calldataload(d.offset)
         }
         if (n >= 4 && (head >> 224) == 0x7e656673) return false; // "~efs"
-        uint32 first;
-        uint32 last;
+        // the dot-segments `.` and `..`, as whole names only
+        if (n == 1 && (head >> 248) == 0x2e) return false;
+        if (n == 2 && (head >> 240) == 0x2e2e) return false;
         uint256 i;
         while (i < n) {
             uint256 b;
             assembly ("memory-safe") {
                 b := byte(0, calldataload(add(d.offset, i)))
             }
-            uint32 s;
-            uint256 w;
             if (b < 0x80) {
                 if ((ASCII_OK >> b) & 1 == 0) return false;
-                s = uint32(b);
-                w = 1;
+                unchecked {
+                    ++i;
+                }
             } else {
-                (s, w) = scalar(d, i, n);
+                (uint32 s, uint256 w) = scalar(d, i, n);
                 if (w == 0 || excluded(s)) return false;
-            }
-            if (i == 0) first = s;
-            last = s;
-            unchecked {
-                i += w;
+                unchecked {
+                    i += w;
+                }
             }
         }
-        // link trimming: never a trailing `.` (so also never `.` or `..`)
-        if (last == 0x2e) return false;
-        return !whitespace(first) && !whitespace(last);
+        return true;
     }
 
     /// One calldata word per scalar; bytes past the end read as zero and are refused by the length checks.
@@ -101,44 +106,26 @@ library FilesName {
         return (uint32(u), 4);
     }
 
-    /// Per-scalar exclusions: controls, the refused ASCII characters, line/paragraph separators, bidi controls,
-    /// pure invisibles, BOM, object/replacement characters, noncharacters. `valid` tests ASCII with `ASCII_OK`
-    /// directly and calls this only for a multi-byte scalar.
+    /// Is the scalar `s` refused in a name? Below U+0080, the controls, DEL and the 12 refused characters (the
+    /// bitmap); from U+0080, the C1 controls and the noncharacters, which is exactly the set of
+    /// `TopicTables.REFUSED_TEXT`. `valid` tests ASCII with `ASCII_OK` directly and calls this only for a multi-byte
+    /// scalar.
     function excluded(uint32 s) internal pure returns (bool) {
-        if (s < 0x80) return (ASCII_OK >> s) & 1 == 0; // the ASCII path's bitmap: controls, DEL and the 12 above
-        if (s <= 0x9f) return true; // C1
-        if (s == 0xad) return true; // soft hyphen
-        if (s == 0x061c) return true; // Arabic letter mark (bidi control)
-        if (s < 0x180e) return false;
-        if (s == 0x180e) return true; // Mongolian vowel separator
-        if (s < 0x200b) return false;
-        if (s == 0x200b || s == 0x200e || s == 0x200f) return true; // ZWSP, LRM, RLM
-        if (s >= 0x202a && s <= 0x202e) return true; // bidi embeddings/overrides
-        if (s == 0x2028 || s == 0x2029) return true; // line / paragraph separator
-        if (s >= 0x2060 && s <= 0x2064) return true; // WJ and invisible operators
-        if (s >= 0x2066 && s <= 0x206f) return true; // bidi isolates, deprecated format chars
+        if (s < 0x80) return (ASCII_OK >> s) & 1 == 0;
+        if (s <= 0x9f) return true; // C1 controls
         if (s < 0xfdd0) return false;
-        if (s <= 0xfdef) return true; // noncharacters block
-        if (s == 0xfeff) return true; // BOM / ZWNBSP
-        if (s >= 0xfff9 && s <= 0xfffd) return true; // interlinear annotations, OBJ, REPLACEMENT
-        if ((s & 0xfffe) == 0xfffe) return true; // U+xFFFE, U+xFFFF in every plane
-        return false;
-    }
-
-    /// Unicode White_Space minus the code points already excluded above.
-    function whitespace(uint32 s) internal pure returns (bool) {
-        return s == 0x20 || s == 0xa0 || s == 0x1680 || (s >= 0x2000 && s <= 0x200a) || s == 0x202f
-            || s == 0x205f || s == 0x3000;
+        if (s <= 0xfdef) return true; // noncharacters
+        return (s & 0xfffe) == 0xfffe; // U+xFFFE and U+xFFFF of every plane
     }
 }
 
 /// @title FilesNameRule — the mandatory rule of `files-name/3` (design §12.1)
-/// @notice §12.1 row: "`files-name/3` | NATIVE | raw UTF-8, 1–255 B, well-formed, byte-exact, case-sensitive, `~efs`
-///         reserved, no `#?%<>"|:*;`, no trailing `.` | none". `files-name/3` replaces
-///         `files-name/2` (the measured 1,477-byte validator of the naming reconciliation, experiment `NameV2F`) by
-///         James's ruling of 2026-11-26 (`FilesName`); N1/N2 and the case and normalization collisions of Q7 stay
-///         open. The body is the name itself; a FOLDER bind's role is `keccak256(name)` and `FilesFinalValidator`
-///         requires the record `recordFromHash(nameType, role)`.
+/// @notice The body is the name itself, with no refs. `FilesName.valid` is the grammar: 1 to 255 bytes of well-formed
+///         UTF-8, byte-exact and case-sensitive, refusing only the 12 ASCII characters of URI syntax and EFS
+///         delimiters, control characters, noncharacters, the names `.` and `..` and the `~efs` prefix (each reason
+///         is on `FilesName`). A FOLDER bind's role is `keccak256(name)` and
+///         `FilesFinalValidator` requires the record `recordFromHash(nameType, role)`. N1/N2 and the case and
+///         normalization collisions of Q7 stay open.
 /// @dev Pure over calldata. Refusal codes (`E_FILES_REFUSED`): 1 refs present, 2 not a `files-name/3` name.
 contract FilesNameRule is IAcceptor {
     function accept(
