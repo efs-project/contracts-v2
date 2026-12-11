@@ -302,8 +302,10 @@ plain-runtime scan stays whole, `LedgerControl.sol:288`). For case (b) it holds:
 - one fresh `PostingStore` per new family set, `INITIAL_WRITER` = the generation;
 - its reads contract, which now routes each posting read to the family's own store, not to one `POSTING`.
 
-`IndexDeployer` (`src/control/IndexDeployer.sol:16-119`) already creates fresh stores with `INITIAL_WRITER` = the
-nonce-predicted generation, then the reads contract, then the generation, and asserts every prediction. But its
+`IndexDeployer` (`src/control/IndexDeployer.sol`) already creates fresh stores with `INITIAL_WRITER` = the
+nonce-predicted generation, then the reads contract, then the generation, and asserts every prediction. (Since
+2026-12-10 it creates one contract per call, `step(plan, initcode)`, in that order, and its plan names each
+creation code by hash: in one call the creations used 92.4% of what one transaction may use.) But its
 `Plan` has one posting slot and one bitmap slot, each either fresh or carried, so it cannot express "carry the
 genesis posting store and also create a fresh one". The proposal is an `IndexDeployer` whose plan carries a list
 of carried stores and a list of fresh stores (initcode, family set). A deployer is not lasting Realm state: it can

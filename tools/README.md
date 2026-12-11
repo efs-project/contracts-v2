@@ -349,8 +349,8 @@ the generation for the Realm's own Types and decides store by store what happens
 - **Fresh, built from history.** Some list is kept another way (the places release files marks in `place` and
   `position-authors`). The store cannot be carried: old entries of the new kind would be missing from lists that
   say they are complete. An `IndexDeployer` creates the fresh store, the reads contract and the generation, one per
-  transaction (`IndexDeployer.step`), and `build` then folds every publication since the first into the fresh store, one transaction per walk of at most
-  `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
+  transaction (`IndexDeployer.step`), and `build` then folds every publication since the first into the fresh
+  store, one transaction per walk of at most `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
   old index meanwhile; the activation is sent once the generation has caught up.
 
 The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
