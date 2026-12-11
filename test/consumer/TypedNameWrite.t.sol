@@ -362,6 +362,53 @@ contract TypedNameWriteTest is TopicReadersBase {
         _shows(pg, A, typedA);
         vm.revertToState(snap);
 
+        // (a2) the same first typed form by an author who has labelled before: alice's und label on another
+        // word's page (a text/1 and a PROPERTY bind of hers exist), the baseline measured again from that state
+        _say(alice, warmPage, "Warm");
+        uint256 snapA2 = vm.snapshotState();
+        G memory base2 = _measure(alice, _one(EfsTopics.tag(pg, files[7], 0, 0)), new bytes[](1));
+        _log(string.concat(pre, "a2 baseline first tag after a label elsewhere"), base2);
+        vm.revertToState(snapA2);
+        (a, b) = _pub(true, pg, typedA, true);
+        _logAdded(
+            string.concat(pre, "a2 first typed form with tag after a label elsewhere"),
+            _measure(alice, a, b),
+            base2
+        );
+        _shows(pg, A, typedA);
+        vm.revertToState(snap);
+
+        // (a3) the word is new in the same save (a first tag at a new topic typed with a capital): the baseline is
+        // the word's registration and the tag, so the typed form's text is not the save's first PUBLISH
+        {
+            (Action[] memory ra, bytes[] memory rb, bytes32 np) =
+                EfsTopics.registerWord(tt, "newword");
+            Action[] memory x = new Action[](2);
+            bytes[] memory xb = new bytes[](2);
+            (x[0], xb[0]) = (ra[0], rb[0]);
+            x[1] = EfsTopics.tag(np, files[7], 0, 0);
+            G memory base3 = _measure(alice, x, xb);
+            _log(string.concat(pre, "a3 baseline new word and first tag"), base3);
+            vm.revertToState(snap);
+            bytes memory typed = "Newword";
+            x = new Action[](4);
+            xb = new bytes[](4);
+            (x[0], xb[0]) = (ra[0], rb[0]);
+            x[1] = EfsTopics.tag(np, files[7], 0, 0);
+            xb[2] = typed;
+            x[2].kind = ActionKind.PUBLISH;
+            x[2].typeId = tt.text;
+            x[2].bodyHashOrRecordId = keccak256(typed);
+            x[3] = EfsTopics.property(np, undKey, _text(typed), 0);
+            _logAdded(
+                string.concat(pre, "a3 first typed form with a new word and tag"),
+                _measure(alice, x, xb),
+                base3
+            );
+            _shows(np, A, typed);
+            vm.revertToState(snap);
+        }
+
         // (b) the text is on chain (bob stored the same typed form), alice's bind is fresh
         _say(bob, pg, typedA);
         uint256 snapB = vm.snapshotState();

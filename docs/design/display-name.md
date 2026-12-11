@@ -105,6 +105,8 @@ The typed form is "Café" (5 bytes) on that page. Rewrites are to "CAFÉ" (5 byt
 | Typed form in the save of a first tag, gas added | prague | shanghai | amsterdam execution | amsterdam state |
 |---|---:|---:|---:|---:|
 | (a) first: new `text/1` and a fresh `und` bind | 585,059 | 598,621 | 459,927 | 1,664,640 |
+| (a2) the same, by an author who has labelled another word before | 607,461 | 621,023 | 472,329 | 1,762,560 |
+| (a3) the same, the word new in the same save (added over the word and the tag) | 590,936 | 604,498 | 441,456 | 1,762,560 |
 | (b) the text is on chain (another author wrote it), fresh bind only | 288,687 | 295,415 | 206,589 | 881,280 |
 | (b') the same, the text published again | 497,650 | 511,212 | 412,218 | 1,272,960 |
 | (c) rewrite to a new text | 453,458 | 467,020 | 426,714 | 979,200 |
@@ -151,13 +153,17 @@ reported and not held to it. The kernel refuses more than 64 actions (`E_BATCH_S
 These figures are execution gas with 21,000 and the calldata. D = 32 and more is refused by the action limit on every
 schedule, so D = 64 cannot be one save in any shape.
 
-**Against the SDK's receipts** (prague fixture: 553,193 for a first typed form, 458,194 for a rewrite). With 21,000
-and calldata counted as a receipt does, the added transaction gas here is 590,391 for (a) and 458,814 for (c). The
-rewrite agrees to 620 gas. The first typed form is 37,198 gas (6.3%) above the receipt, and this test does not account
-for it. A save that already holds a PUBLISH does not pay the first PUBLISH's 15,562 again, and a receipt has refunds
-taken off; either would lower the receipt. A text Type whose lists open a new word would raise it (34,158 here when
-the measured text was the second of its Type). The gas model's constants predict 587,486 for (a), 2,427 above this
-measure, so the measure and the model agree and the receipt's state differs.
+**Against the SDK's receipts** (prague fixture, sdk-v2 `packages/sdk/test/integration/typed-names.test.ts`: 553,193
+for a first typed form, 458,194 for a rewrite). With 21,000 and calldata counted as a receipt does, the added
+transaction gas here is 590,391 for (a), 612,793 for (a2), 596,340 for (a3) and 458,814 for (c). The rewrite agrees
+to 620 gas. The first typed form does not: the receipt figure is 37,198 to 59,600 gas below these rows, and this test
+does not account for it. Two things are measured and ruled out. An author who has labelled before does not pay less:
+(a2) writes one more fresh slot than (a) (22,402 gas on prague; exactly 97,920 state gas on amsterdam), and so does
+(a3). And a save that already holds a PUBLISH (a3) is not cheaper either. What differs is the method: the receipt
+figure is the difference of two saves at two different new words, the typed one sent first, so it also holds
+whatever the two words' registrations and first tags cost differently in that fixture's state, where one list word
+opened or not is 22,100 gas. The gas model's constants predict 587,486 for (a), 2,427 above this measure. Plan with
+the dearest row here, (a2).
 
 ## Vectors
 
