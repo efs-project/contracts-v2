@@ -1569,32 +1569,28 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
      the chain's tables are) that first passes every row of that file, and the generator stops, writing
      nothing, when the twin disagrees on one word (`tools/unicode/README.md`, "The NFC check"). A word of ASCII
      alone skips checks 2 and 3 and costs what it cost before them.
-- **93 punctuation marks and symbols the chain admits and leaves to a writer's SDK.** The word table leaves out 93
-  code points that are punctuation or symbols (`tools/unicode/left-to-sdk.json`: 22 of class Po, 68 So, 2 Sc and
-  1 Sm), so the chain admits each of them anywhere in a word. They are:
-  - five characters some language writes inside its words, each only in a context, which is a rule about the
-    characters on either side: the middle dot U+00B7 (Catalan `col·lecció`, between two `l`), the katakana middle
-    dot U+30FB, the Hebrew geresh and gershayim U+05F3 and U+05F4, and the Tibetan tsheg U+0F0B;
+- **93 punctuation marks and symbols the chain admits.** The word table leaves out 93 code points that are
+  punctuation or symbols (`tools/unicode/left-to-sdk.json`, a name kept from an earlier plan: 22 of class Po, 68
+  So, 2 Sc and 1 Sm), so the chain admits each of them anywhere in a word. They are:
+  - five characters some language writes inside its words: the middle dot U+00B7 (Catalan `col·lecció`, between
+    two `l`), the katakana middle dot U+30FB, the Hebrew geresh and gershayim U+05F3 and U+05F4, and the Tibetan
+    tsheg U+0F0B;
   - two dots other languages use inside words, U+22C5 and U+2027;
   - 86 that Unicode's language data (CLDR) lists among some language's letters, though their class is punctuation
     or symbol: Syriac and Shan marks, the Bengali currency numerators, Ethiopic tonal marks, Yi radicals and others.
 
-  Why the chain leaves them alone. A refusal on chain is part of the word Type's code: taking one back later would
-  be another Type, and every word would get another id. A rule kept in a writer's SDK can be widened in any
-  release and moves no id. So the context rules are not on chain. They are written in the SDK's repository
-  (sdk-v2, `docs/design/word-characters/README.md`, "Contextual exceptions"), and an SDK writer applies them
-  after the fold: by that rule it admits each of the five contextual characters only in its context and refuses
-  the other 88 everywhere.
+  What holds for them, in one line: **the chain admits them, the SDK writes them, and every reader shows the word
+  as written** (ruled 2026-12-11). No rule about the characters around them is built anywhere: not on chain, not
+  in the SDK (a context rule was drafted in sdk-v2 `docs/design/word-characters/README.md`; it is not in use and
+  is not a commitment), not in a reader. So `col·lecció` is a word, and so are `l·l`, `s·c` and a word that is
+  nothing but middle dots.
 
-  What that means, plainly: **the chain admits them; an SDK writer refuses them; a reader shows a word the chain
-  admitted.** The only protection is the writer's SDK, by its written rule. As built on 2026-12-11 that rule is
-  written and not switched on: the SDK (sdk-v2 main, b3f9792) admits all 93 anywhere, so today no writer is held
-  on them. Whether the SDK should refuse any of them is open. A writer that sends its own transaction can register
-  `l·l`, `s·c` (a context the SDK's written rule does not admit), or a word that is nothing but middle dots, and every reader
-  decodes it with the chain's grammar and shows it as written. A middle dot can pass for a full stop or a hyphen
-  to the eye, so these are look-alike words the chain does not stop. `test/profiles/TopicRules.t.sol`
-  (`test_word_admits_the_punctuation_left_to_the_sdk`) holds this behaviour. Whether the chain should instead
-  hold the context rules, or refuse the 93 and close the door on those languages, is question 59 of
+  Why no rule. A refusal on chain is part of the word Type's code: taking one back later would be another Type,
+  and every word would get another id, so a context rule on chain could never be widened for a language it left
+  out. And nobody has named a harm from these characters beyond look-alike words (a middle dot can pass for a full
+  stop or a hyphen to the eye), which is a matter of how a reader displays a word, not of which words may exist.
+  `test/profiles/TopicRules.t.sol` (`test_word_admits_the_93_punctuation_marks_and_symbols`) holds the chain's
+  behaviour. Whether this is what is wanted, or the chain or the app should refuse them, is question 59 of
   `docs/QUESTIONS-FOR-JAMES.md`.
 - **The tables are generated and are part of the Type.** `tools/unicode-tables.mjs` derives the word table, the text
   table and the three NFC tables from the Unicode Character Database, version 18.0.0, whose files are pinned by hash

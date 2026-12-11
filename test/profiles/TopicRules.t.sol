@@ -321,16 +321,15 @@ contract TopicRulesTest is Test {
     }
 
     /// Not all of it: 93 punctuation marks and symbols are left out of the table (`tools/unicode/left-to-sdk.json`),
-    /// because some language writes words with them and which words is a rule about the characters around them
-    /// that the chain does not hold. The SDK's written rule refuses them, each outside its context (not switched on
-    /// when this was written: the SDK admitted all 93); the
-    /// chain admits them anywhere, so a writer that does not use an SDK can register these (docs/DESIGN.md §12.5).
-    function test_word_admits_the_punctuation_left_to_the_sdk() public view {
+    /// because some language writes words with them. The chain admits them anywhere in a word, the SDK writes
+    /// them, a reader shows the word; no rule about the characters around them is built anywhere
+    /// (docs/DESIGN.md §12.5).
+    function test_word_admits_the_93_punctuation_marks_and_symbols() public view {
         assertEq(_code(hex"6cc2b76c"), 0, "l, middle dot, l: the Catalan context");
         assertEq(
             _code(hex"73c2b763"),
             0,
-            "s, middle dot, c: a context the SDK's written rule does not admit"
+            "s, middle dot, c: no language's context, and a word all the same"
         );
         assertEq(_code(hex"c2b7c2b7c2b7"), 0, "three middle dots and nothing else");
         assertEq(_code(hex"c2b7"), 0, "a middle dot alone");

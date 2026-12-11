@@ -42,10 +42,14 @@ The word table refuses a scalar `c` in U+0080–U+10FFFF when any of these rules
 4. **Cosmetic letters and delimiter overlays.** These apply to assigned code points:
    - U+0640, U+07FA, U+3031–U+3035 and U+303B;
    - U+0337, U+0338, U+20D2, U+20D3, U+20E5, U+20E6 and U+20EB.
-5. **The classes.** Assigned, general category none of `L*`, `M*`, `N*`, not an emoji, and not left to the SDK.
+5. **The classes.** Assigned, general category none of `L*`, `M*`, `N*`, not an emoji, and not one of the 93
+   admitted punctuation marks and symbols.
    - An **emoji** is any of: `Extended_Pictographic` with a category outside `P*`, `Sm`, `Sc` and `Z*`;
      `Regional_Indicator`; or `Emoji_Modifier`.
-   - **Left to the SDK** is `left-to-sdk.json`, 93 code points.
+   - **The 93 admitted** are `left-to-sdk.json`. The file's name, and the key `leftToSdk` of `fold.json`, are kept
+     from an earlier plan in which the SDK would hold a context rule for them. No such rule is in use: the chain
+     admits them, the SDK writes them, a reader shows the word (docs/DESIGN.md §12.5). The name stays because the
+     file is a byte-for-byte copy and the key is read by the SDK's loader.
 6. **The fold:** assigned, and `NFKC_CF(c)` is not `c`.
 
 "Assigned" means general category other than `Cn`. Some properties also list unassigned code points:
@@ -62,7 +66,7 @@ The generator checks the explicit lists against Unicode and stops when one disag
 - rule 1 must equal `Noncharacter_Code_Point`;
 - `analyze.py`'s whitespace step must equal `White_Space`;
 - every code point of rules 3 and 4 must be assigned;
-- every code point left to the SDK must be admitted, and its category must equal `left-to-sdk.json`'s;
+- every code point of `left-to-sdk.json` must be admitted, and its category must equal the file's;
 - `Full_Composition_Exclusion` must equal `CompositionExclusions.txt` plus singletons plus non-starter decompositions;
 - `NFC_Quick_Check=No` must equal `Full_Composition_Exclusion`, code point for code point (the word table refuses
   every No scalar only because each is excluded from composition, so the fold changes it);

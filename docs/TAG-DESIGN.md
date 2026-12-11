@@ -93,18 +93,15 @@ refuses a word that is not in Unicode's composed normal form, NFC, so `café` ha
 rewrites: a writer folds first, and the SDK does. The tables come from Unicode 18.0.0 through one generator
 (`tools/unicode-tables.mjs`) and are part of the three Topics Types' identity.
 
-"Punctuation and symbols" has 93 exceptions (`tools/unicode/left-to-sdk.json`), and for them the chain is not the
-guard. Some languages write words with a punctuation mark inside: Catalan `col·lecció` has a middle dot (U+00B7)
-between two `l`; Hebrew, Tibetan and Japanese have marks of their own; and Unicode's language data lists 86 more
-signs among some language's letters. Which of these make a real word depends on the characters around them, and a
-rule on chain could never be widened without making another word Type and moving every word's id. So the chain's
-table leaves all 93 alone, and the rule lives in the writer's SDK (sdk-v2,
-`docs/design/word-characters/README.md`). In one line: **the chain admits them; an SDK writer refuses them; a
-reader shows a word the chain admitted.** By the SDK's rule a writer admits five of them, each only in its context,
-and refuses the rest. As built on 2026-12-11 that rule is written and not switched on: the SDK admits all 93
-anywhere, and whether it should refuse any is open. Someone who writes to the chain without an SDK can register `l·l`, or a word made only of
-middle dots, and every reader will show it. docs/DESIGN.md §12.5 lists the characters; question 59 of
-`docs/QUESTIONS-FOR-JAMES.md` asks whether that is acceptable.
+"Punctuation and symbols" has 93 exceptions (`tools/unicode/left-to-sdk.json`). Some languages write words with a
+punctuation mark inside: Catalan `col·lecció` has a middle dot (U+00B7) between two `l`; Hebrew, Tibetan and
+Japanese have marks of their own; and Unicode's language data lists 86 more signs among some language's letters.
+The chain's table leaves all 93 alone. In one line: **the chain admits them, the SDK writes them, and every reader
+shows the word as written.** No rule about the characters around them is built anywhere (one was drafted for the
+SDK; it is not in use and is not a commitment), so `l·l` and a word made only of middle dots are words too. A rule
+on chain could never be widened without making another word Type and moving every word's id, and the only harm
+named is look-alike words, which is a display matter. docs/DESIGN.md §12.5 lists the characters; question 59 of
+`docs/QUESTIONS-FOR-JAMES.md` asks whether that is what is wanted.
 
 What the check costs, measured on a whole registration (one publication of one word, a transaction of its own,
 `test/consumer/WordPrices.t.sol`; prague, and shanghai is the same difference within 12 gas): a word of ASCII alone

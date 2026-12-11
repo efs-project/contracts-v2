@@ -438,11 +438,11 @@ file that a word can contain (30,763 strings), and on 58 named cases and 3,000 r
 words, 0 wrong, the contract and its JS twin both). The expected answers are Unicode's, never the contract's or the
 twin's: the generator stops when the twin differs on one word.
 
-One part of the word rule is not on chain. The table leaves out 93 punctuation marks and symbols that some language
-writes inside words (the Catalan middle dot is one). The chain admits them anywhere; an SDK writer refuses them, or
-admits them only in their context; a reader shows a word the chain admitted. (That is the SDK's written rule. As
-built on 2026-12-11 the SDK admits all 93 anywhere.) So for these 93 the client is the only guard, and a writer without an SDK can register a word of middle dots (docs/DESIGN.md §12.5; question 59 of
-docs/QUESTIONS-FOR-JAMES.md).
+One class of characters has no rule beyond being admitted. The table leaves out 93 punctuation marks and symbols
+that some language writes inside words (the Catalan middle dot is one). The chain admits them anywhere, the SDK
+writes them, and every reader shows the word as written; no rule about their neighbours is built anywhere. So a
+word of middle dots is a word, and look-alikes are left to how a reader displays them (docs/DESIGN.md §12.5;
+question 59 of docs/QUESTIONS-FOR-JAMES.md).
 
 What it costs. The rule's contract is 22,747 bytes of the 24,576 allowed, the same on both targets (the tables are
 constants in its code, so they are part of the Type's identity and cannot be changed under it). A word is checked
