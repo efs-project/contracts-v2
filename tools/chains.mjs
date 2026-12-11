@@ -8,7 +8,8 @@
 // `deployable` is the reviewed gate: tools/efs-deploy.mjs sends to a network only on a profile of this directory that
 // says true (and whose factory is present), and refuses every other before anything is fetched. `realNetwork` is a
 // label for people and never unlocks anything; one tool narrows by it (integrations/poll/deploy.mjs lists only real
-// networks). `samplePack` is a name only, read by no contracts tool (the PM's ruling of 2026-12-09).
+// networks). `samplePack` is a name only, read by no contracts tool (the PM's ruling of 2026-12-09). `finality` is the
+// rule for when a mined step is done; every profile states one and a profile without one is refused here.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -19,6 +20,11 @@ export const CHAINS_DIR = join(root, "chains");
 export const CHAIN_SCHEMA = "chains/efs-chain-1.schema.json";
 /** The fee models the tools implement (a new kind is code, not a file: docs/design/compat-targets.md section 2). */
 export const FEE_MODELS = ["eip1559", "fixedBaseFee"];
+/** The rules for when a mined deployment step is done (`finality.rule`; docs/design/node-guard.md). `final`: the
+ *  node's `finalized` block is at or past the receipt's block. `depth`: the head is `blocks` past it (0: the chain
+ *  does not reorganise). `undecided`: no rule yet, and tools/efs-deploy.mjs refuses every run there that would send.
+ *  Under each rule the receipt, read again, must name the same block hash. */
+export const FINALITY_RULES = ["final", "depth", "undecided"];
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
 
@@ -44,6 +50,8 @@ export function chainProblems(doc, file = null) {
     }
   };
   closed(doc, schema, "");
+  // the rule for when a mined step is done is written in every profile, never taken from a missing field
+  if (doc !== null && typeof doc === "object" && !("finality" in doc)) errs.push(`finality: the profile states no rule for when a mined step is done. Every profile states one (${FINALITY_RULES.join(", ")}), with its reason in notes.finality`);
   if (errs.length) return errs;
   const out = [];
   if (file !== null && basename(file) !== `${doc.shortName}.json`) out.push(`${file}: shortName ${doc.shortName} is not the file's name`);
@@ -72,6 +80,20 @@ export function chainProblems(doc, file = null) {
   const f = FACTORIES[doc.factory.name];
   if (!f) out.push(`factory.name ${doc.factory.name}: one of ${Object.keys(FACTORIES).join(", ")}`);
   else if (!ADDRESS.test(doc.factory.address) || doc.factory.address.toLowerCase() !== f.address.toLowerCase()) out.push(`factory.address ${doc.factory.address}: ${doc.factory.name} is at ${f.address}`);
+  // when a mined step is done: one rule, exactly the fields that rule has, and the reason beside it
+  const fin = doc.finality;
+  const count = (v, min) => Number.isSafeInteger(v) && v >= min;
+  const only = (...keys) => { for (const k of Object.keys(fin)) if (k !== "rule" && !keys.includes(k)) out.push(`finality.${k}: the ${fin.rule} rule has no such field`); };
+  if (fin.rule === "final") {
+    only("waitSeconds");
+    if (!count(fin.waitSeconds, 1)) out.push(`finality.waitSeconds ${fin.waitSeconds}: the final rule names how long one wait may last, in whole seconds, at least 1`);
+  } else if (fin.rule === "depth") {
+    only("blocks", "waitSeconds");
+    if (!count(fin.blocks, 0)) out.push(`finality.blocks ${fin.blocks}: the depth rule names its depth in blocks, 0 or more`);
+    else if (fin.blocks === 0 && "waitSeconds" in fin) out.push("finality.waitSeconds: depth 0 waits for nothing");
+    else if (fin.blocks > 0 && !count(fin.waitSeconds, 1)) out.push(`finality.waitSeconds ${fin.waitSeconds}: a depth above 0 names how long one wait may last, in whole seconds, at least 1`);
+  } else only();
+  if (typeof doc.notes.finality !== "string" || !doc.notes.finality.trim()) out.push("finality with no reason (notes.finality: why this rule, and where its figures come from)");
   // the deploy gate: a profile that may not be deployed to says why
   if (doc.deployable === false && !doc.notes.deployable) out.push("deployable false with no note (notes.deployable: why)");
   // modules

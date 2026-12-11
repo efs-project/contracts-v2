@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chainById, chainNames, chainProblems, isCommittedChain, loadChain, loadChains } from "../chains.mjs";
+import { FINALITY_RULES, chainById, chainNames, chainProblems, isCommittedChain, loadChain, loadChains } from "../chains.mjs";
 import { FACTORIES, GAS_SCHEDULES } from "../deploy-plan.mjs";
 import { DEFAULT_TARGET, PAIRS, PAIR_KEYS, TARGETS, artifactTargetOf, measuredPairs, outOf, pairKey, parsePair, root, runEnv, targetOfSettings } from "../targets.mjs";
 
@@ -54,6 +54,32 @@ test("a profile with a guess, a contradiction or a value the tools do not implem
   bad((d) => { d.shortName = "testnet5"; }, /is not the file's name/);
   bad((d) => { d.notes["no.such.field"] = "x"; }, /names no field/);
   bad((d) => { d.rpcEstimateCap = 50_000_000; }, /rpcEstimateCap/);
+  // when a mined step is done: every profile states its rule and the reason, and nothing falls out of a missing field
+  bad((d) => { delete d.finality; }, /finality: the profile states no rule for when a mined step is done/);
+  bad((d) => { delete d.notes.finality; }, /finality with no reason \(notes\.finality/);
+  bad((d) => { d.finality = { rule: "instant" }; }, /finality\.rule: not in \["final","depth","undecided"\]/);
+  bad((d) => { d.finality = { rule: "final" }; }, /finality\.waitSeconds undefined: the final rule names how long one wait may last/);
+  bad((d) => { d.finality = { rule: "final", waitSeconds: 600, blocks: 2 }; }, /finality\.blocks: the final rule has no such field/);
+  bad((d) => { d.finality = { rule: "final", waitSeconds: 600, tag: "safe" }; }, /finality\.tag: not a field of/);
+  bad((d) => { d.finality = { rule: "depth" }; }, /finality\.blocks undefined: the depth rule names its depth in blocks/);
+  bad((d) => { d.finality = { rule: "depth", blocks: -1 }; }, /finality\.blocks -1/);
+  bad((d) => { d.finality = { rule: "depth", blocks: 0, waitSeconds: 60 }; }, /depth 0 waits for nothing/);
+  bad((d) => { d.finality = { rule: "depth", blocks: 12 }; }, /a depth above 0 names how long one wait may last/);
+  bad((d) => { d.finality = { rule: "undecided", blocks: 3 }; }, /finality\.blocks: the undecided rule has no such field/);
+  for (const ok of [{ rule: "depth", blocks: 0 }, { rule: "depth", blocks: 12, waitSeconds: 900 }, { rule: "undecided" }]) {
+    const d = structuredClone(good);
+    d.finality = ok;
+    assert.deepEqual(chainProblems(d, "humanode-testnet5.json"), [], JSON.stringify(ok));
+  }
+  // the rules as the four profiles state them: the two Humanode chains wait for the finalized block, a local chain
+  // waits for nothing, and Sepolia's depth is not decided
+  assert.deepEqual(Object.fromEntries(loadChains().map((c) => [c.shortName, c.finality])), {
+    humanode: { rule: "final", waitSeconds: 600 },
+    "humanode-testnet5": { rule: "final", waitSeconds: 600 },
+    local: { rule: "depth", blocks: 0 },
+    sepolia: { rule: "undecided" },
+  });
+  assert.deepEqual(FINALITY_RULES, ["final", "depth", "undecided"]);
   const sepolia = read("chains/sepolia.json");
   sepolia.txGasCap.cap = 30_000_000;
   assert.ok(chainProblems(sepolia).some((x) => /protocol cap is 16777216/.test(x)));
