@@ -233,10 +233,10 @@ abstract contract AllAuthorsPricesBase is PricesBase {
             uint256(uint8(info.listingCoverage))
         );
         _log(k, "read everyone page of 20 at the place", g);
-        assertEq(uint8(info.q.status), uint8(Status.PRESENT), "everyone answers PRESENT");
-        // 20 entries read, newest first: D's later yes and A's filing name one position (shown once), then 18 of
-        // the twenty earlier positions
-        assertEq(rows.length, added ? N - 1 : 0, "everyone rows");
+        // the reader takes TAG, FOLDER and CHILD_MARK only (TopicEveryoneReader `_page`): any other purpose is
+        // refused, whether or not the index keeps its list, so a wider list needs a reader change to be read here
+        assertEq(uint8(info.q.status), uint8(Status.INVALID), "everyone refuses the purpose");
+        assertEq(rows.length, 0, "no rows");
     }
 
     function test_property() public {

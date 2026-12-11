@@ -23,6 +23,7 @@ import {E_FILES_FINAL} from "../../src/profiles/FilesProfile.sol";
 ///         measured tag is a first tag at a fresh position, from a cold Realm (`PricesBase._gas`).
 contract TagAtRootTest is PricesBase {
     bytes32 internal word;
+    bytes32 internal warm; // a word page for the unmeasured first tags
     bytes32 internal child;
     bytes32[] internal xs;
     TopicsOnlyHook internal hook;
@@ -56,6 +57,8 @@ contract TagAtRootTest is PricesBase {
             EfsTopics.registerWord(_topicTypes(), "rootcheck");
         _execAs(address(this), a, b);
         word = id;
+        (a, b, warm) = EfsTopics.registerWord(_topicTypes(), "warmup");
+        _execAs(address(this), a, b);
         child = _child(word, "child", true);
         xs = _things(6);
         (a, b,) = EfsTopics.registerWord(_topicTypes(), "hello-alice");
@@ -65,6 +68,10 @@ contract TagAtRootTest is PricesBase {
     }
 
     function test_tag_at_the_root_price_and_lists() public {
+        // not measured: each author's first TAG statement (the Realm's first among them), so no measured tag pays a
+        // first-use cost
+        _execAs(alice, _one(EfsTopics.tag(warm, xs[5], 0, 0)), new bytes[](1));
+        _execAs(bob, _one(EfsTopics.tag(warm, xs[4], 0, 0)), new bytes[](1));
         uint256 atRoot = _gas1(alice, EfsTopics.tag(Place.ROOT, xs[0], 0, 0));
         uint256 atWord = _gas1(alice, EfsTopics.tag(word, xs[1], 0, 0));
         uint256 atChild = _gas1(alice, EfsTopics.tag(child, xs[2], 0, 0));
@@ -143,6 +150,7 @@ contract TagAtRootTest is PricesBase {
 /// one-word topic is the reference figure with the validator's own reads in it.
 contract TagAtRootRefusedTest is PricesBase {
     bytes32 internal word;
+    bytes32 internal warm; // a word page for the unmeasured first tags
     bytes32[] internal xs;
 
     function setUp() public override {
@@ -151,12 +159,16 @@ contract TagAtRootRefusedTest is PricesBase {
             EfsTopics.registerWord(_topicTypes(), "rootcheck");
         _execAs(address(this), a, b);
         word = id;
+        (a, b, warm) = EfsTopics.registerWord(_topicTypes(), "warmup");
+        _execAs(address(this), a, b);
         xs = _things(2);
         (a, b,) = EfsTopics.registerWord(_topicTypes(), "hello-alice");
         _execAs(alice, a, b);
     }
 
     function test_the_validator_refuses_a_tag_at_the_root() public {
+        // not measured: the Realm's and Alice's first TAG statement, as in `TagAtRootTest`
+        _execAs(alice, _one(EfsTopics.tag(warm, xs[0], 0, 0)), new bytes[](1));
         vm.expectRevert(
             abi.encodeWithSelector(
                 E_INDEX_CALL.selector,
