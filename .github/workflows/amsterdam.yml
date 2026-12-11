@@ -50,7 +50,13 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
         with:
           version: v1.8.3
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
       - run: forge soldeer install
-      # Built once; `forge test` below reuses the build (same profile, output and cache directories).
+      # Built once; the two test steps below reuse the build (same profile, output and cache directories).
       - run: forge build
       - run: forge test
+      # The three gas suites a plain `forge test` leaves out (foundry.toml `no_match_contract`): this job is the whole
+      # suite on this schedule, so it runs them too. Node built-ins only, so no install step.
+      - run: node tools/gas-suites.mjs

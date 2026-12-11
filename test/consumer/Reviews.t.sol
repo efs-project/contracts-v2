@@ -4,9 +4,11 @@ pragma solidity 0.8.37;
 import {console2} from "forge-std/Test.sol";
 import {TopicReadersBase} from "../readers/TopicReadersBase.sol";
 import {Factory} from "../harness/doubles/Factory.sol";
+import {FaultyReads} from "../harness/doubles/FaultyReads.sol";
 import {ContractReviewer, ReviewGate, ReviewRule, Reviews} from "../../examples/Reviews.sol";
 import {LensReader} from "../../src/readers/LensReader.sol";
-import {Action} from "../../src/interfaces/Actions.sol";
+import {Action, Coordinate} from "../../src/interfaces/Actions.sol";
+import {E_REF, E_REJECTED} from "../../src/interfaces/Errors.sol";
 import {ILedgerReads} from "../../src/interfaces/ILedgerReads.sol";
 import {IFilesPageReader} from "../../src/interfaces/Readers.sol";
 import {Status} from "../../src/interfaces/Results.sol";
@@ -119,7 +121,8 @@ contract ReviewsTest is TopicReadersBase {
     }
 
     function _revision(address who, bytes32 thing) internal view returns (uint64 revision) {
-        (, revision,) = EfsRead.own(_realm(), _pid(who), Reviews.CURRENT, thing, Reviews.ROLE);
+        (, revision,) =
+            EfsRead.own(_realm(), _pid(who), Coordinate(Reviews.CURRENT, thing, Reviews.ROLE));
     }
 
     function _review(address who, bytes32 thing, uint256 rating) internal returns (bytes32 record) {
@@ -145,11 +148,14 @@ contract ReviewsTest is TopicReadersBase {
         _execAs(who, a, b);
     }
 
-    function _refused(address who, Action[] memory a, bytes[] memory b) internal returns (bool) {
+    /// The publication is refused with exactly `err` (selector and arguments): any other revert fails the test.
+    function _refusedWith(address who, Action[] memory a, bytes[] memory b, bytes memory err)
+        internal
+    {
         try this.send(who, a, b) {
-            return false;
-        } catch {
-            return true;
+            fail("the publication landed");
+        } catch (bytes memory got) {
+            assertEq(got, err, "refused with this error and no other");
         }
     }
 
@@ -274,7 +280,7 @@ contract ReviewsTest is TopicReadersBase {
             "alice took hers back; the record is still there and carol still states it"
         );
         (uint8 state,, bytes32 target) =
-            EfsRead.own(_realm(), _pid(carol), Reviews.CURRENT, chess, Reviews.ROLE);
+            EfsRead.own(_realm(), _pid(carol), Coordinate(Reviews.CURRENT, chess, Reviews.ROLE));
         assertEq(state, 1);
         assertEq(target, mine);
 
@@ -294,20 +300,84 @@ contract ReviewsTest is TopicReadersBase {
     function test_the_rule_refuses_a_bad_rating_and_only_a_record_can_be_reviewed() public {
         Action[] memory a;
         bytes[] memory b;
+        // the rule's refusal, for the review record (leaf 0)
+        bytes memory rejected = abi.encodeWithSelector(E_REJECTED.selector, uint8(0), reviewType);
         (a, b,) = Reviews.review(reviewType, chess, 6, 0);
-        assertTrue(_refused(alice, a, b), "a rating of 6");
+        _refusedWith(alice, a, b, rejected);
         (a, b,) = Reviews.review(reviewType, chess, 0, 0);
-        assertTrue(_refused(alice, a, b), "a rating of 0");
+        _refusedWith(alice, a, b, rejected);
         (a, b,) = Reviews.review(reviewType, chess, 5, 0);
-        assertFalse(_refused(alice, a, b), "a rating of 5");
+        this.send(alice, a, b); // a rating of 5 lands
 
-        // a typed reference is to a record: a created subject (a file is one) cannot be the thing of a review/1
+        // a typed reference is to a record: a created subject (a file is one) cannot be the thing of a review/1;
+        // the kernel refuses its reference 0 of leaf 0 as missing (code 1: no record of that id)
+        bytes memory missing = abi.encodeWithSelector(E_REF.selector, uint8(0), uint8(0), uint8(1));
         bytes32[] memory xs = _things(1);
         (a, b,) = Reviews.review(reviewType, xs[0], 5, 0);
-        assertTrue(_refused(alice, a, b), "a review whose thing is a created subject");
-        // nor can a home (an address) or the root
+        _refusedWith(alice, a, b, missing);
+        // nor can a home (an address)
         (a, b,) = Reviews.review(reviewType, bytes32(uint256(uint160(alice))), 5, 0);
-        assertTrue(_refused(alice, a, b), "a review whose thing is a home");
+        _refusedWith(alice, a, b, missing);
+    }
+
+    // ---- what a gate does when it cannot tell ---------------------------------------------------------------------
+
+    function test_a_statement_that_is_not_a_review_does_not_pass_min_0() public {
+        // alice states, under the app's word, a topic (a record of another Type) as her review of chess
+        Action[] memory a = new Action[](1);
+        a[0] = EfsFiles.bind(Reviews.CURRENT, chess, Reviews.ROLE, go, 0);
+        _execAs(alice, a, new bytes[](1));
+        assertFalse(gate.anyAtLeast(chess, 0), "a topic is no review, whatever the minimum");
+        assertFalse(gate.firstAtLeast(chess, 0));
+        // a created subject (no record of that id: ABSENT_PROVEN) is none either
+        bytes32[] memory xs = _things(1);
+        a[0] = EfsFiles.bind(Reviews.CURRENT, chess, Reviews.ROLE, xs[0], _revision(alice, chess));
+        _execAs(alice, a, new bytes[](1));
+        assertFalse(gate.anyAtLeast(chess, 0));
+        assertFalse(gate.firstAtLeast(chess, 0));
+        // and a review of another thing
+        bytes32 other = _review(bob, go, 5);
+        a[0] = EfsFiles.bind(Reviews.CURRENT, chess, Reviews.ROLE, other, _revision(alice, chess));
+        _execAs(alice, a, new bytes[](1));
+        assertFalse(gate.anyAtLeast(chess, 0));
+        assertFalse(gate.firstAtLeast(chess, 0));
+        // a real review passes min 0
+        _review(bob, chess, 1);
+        assertTrue(gate.anyAtLeast(chess, 0), "bob's review of 1");
+        assertFalse(gate.firstAtLeast(chess, 0), "alice, first, states no review");
+    }
+
+    function test_a_read_the_facet_cannot_answer_reverts() public {
+        bytes32 record = _review(alice, chess, 5);
+        // the read facet, made to answer UNKNOWN for the record's header (word 0 of the reply is the status)
+        FaultyReads faulty = new FaultyReads(address(reads));
+        faulty.setFault(
+            ILedgerReads.recordHeader.selector,
+            FaultyReads.Fault(faulty.SET_WORD(), 0, false, bytes32(0), uint256(Status.UNKNOWN))
+        );
+        EfsRead.Realm memory rm = _realm();
+        rm.reads = ILedgerReads(address(faulty));
+        ReviewGate blind = new ReviewGate(rm, reviewType, _lens2(alice, bob));
+        vm.expectRevert(
+            abi.encodeWithSelector(ReviewGate.ReviewUnreadable.selector, record, Status.UNKNOWN)
+        );
+        blind.anyAtLeast(chess, 4);
+        vm.expectRevert(
+            abi.encodeWithSelector(ReviewGate.ReviewUnreadable.selector, record, Status.UNKNOWN)
+        );
+        blind.firstAtLeast(chess, 0);
+        // the rating word refused: the same
+        faulty.clear(ILedgerReads.recordHeader.selector);
+        faulty.setFault(
+            ILedgerReads.bodyWords.selector,
+            FaultyReads.Fault(faulty.SET_WORD(), 0, false, bytes32(0), uint256(Status.UNSUPPORTED))
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(ReviewGate.ReviewUnreadable.selector, record, Status.UNSUPPORTED)
+        );
+        blind.anyAtLeast(chess, 4);
+        faulty.clear(ILedgerReads.bodyWords.selector);
+        assertTrue(blind.anyAtLeast(chess, 4), "faithful again");
     }
 
     // ---- a contract as a reviewer --------------------------------------------------------------------------------

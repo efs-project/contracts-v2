@@ -87,7 +87,12 @@ async function parent() {
     for (const t of built) {
       const out = join(tmp, `${t}.json`);
       const args = ["tools/release.mjs", "--part", t, "--part-out", out, ...(o["skip-script"] ? ["--skip-script", "1"] : [])];
-      const env = { ...process.env, ...buildEnvOf(t), EFS_ARTIFACTS_DIR: outOf(t), EFS_AST_DIR: astOutOf(t) };
+      // The AST build the immutable names are read from: <out>/release-ast, a second compile whose bytes are
+      // compared with the identity build's (`machine.reproducibility`). A CHECK of one target may name another
+      // build that carries ASTs ($EFS_AST_DIR), so a job that built once with ASTs need not compile again; a
+      // release is never written that way.
+      const astDir = CHECK && built.length === 1 && process.env.EFS_AST_DIR ? process.env.EFS_AST_DIR : astOutOf(t);
+      const env = { ...process.env, ...buildEnvOf(t), EFS_ARTIFACTS_DIR: outOf(t), EFS_AST_DIR: astDir };
       const r = spawnSync(process.execPath, args, { cwd: root, env, stdio: ["ignore", "inherit", "inherit"], timeout: 1_800_000 });
       if (r.status !== 0) { console.error(`release: the ${t} part failed (exit ${r.status ?? r.signal})`); process.exit(1); }
       parts.push(JSON.parse(readFileSync(out, "utf8")));
@@ -402,7 +407,7 @@ const constants = {
   },
   topics: { wordMax: topicProfile.WORD_MAX, textMax: topicProfile.TEXT_MAX, refused: topicTables.refused, nfc: topicTables.nfc, unicodeSources: topicTables.unicodeSources, spec: "docs/DESIGN.md §12.5", vectors: "test/vectors/topics.json" },
 };
-for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 6]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
+for (const [k, n] of [["actionKinds", 9], ["capabilities", 10], ["purposes", 7]]) assert.equal(Object.keys(constants[k]).length, n, `constants.${k}: expected ${n} entries`);
 assert.equal(constants.status.codes["12"], "LIMIT_EXCEEDED");
 assert.deepEqual(constants.files.form, { INLINE: 0, CONTENT: 1 });
 assert.deepEqual(constants.files.contentCarrier, { INLINE: 0, REMOTE: 1, SPAN: 2 });

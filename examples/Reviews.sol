@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.27;
 
-import {Action} from "../src/interfaces/Actions.sol";
+import {Action, Coordinate} from "../src/interfaces/Actions.sol";
 import {AcceptContext, IAcceptor, RefHeader} from "../src/interfaces/IAcceptor.sol";
 import {ILedger} from "../src/interfaces/ILedger.sol";
 import {ILedgerReads} from "../src/interfaces/ILedgerReads.sol";
@@ -78,8 +78,15 @@ contract ReviewRule is IAcceptor {
 ///         `firstAtLeast`: does the FIRST listed reviewer who has spoken state one? The list is an order of trust:
 ///         the first voice decides, and a later one is not asked.
 ///         A review counts only while its reviewer states it. A record somebody else published, or tagged, or
-///         states under their own name, is nobody's review here unless that somebody is in the list.
+///         states under their own name, is nobody's review here unless that somebody is in the list. A statement
+///         that points at something that is not a review of the thing (another Type, a review of something else, a
+///         subject, an address, a record that does not exist) is no review, whatever `min` is (0 included).
+///         A read the facet cannot answer (any status but PRESENT and ABSENT_PROVEN) reverts `ReviewUnreadable`:
+///         "could not tell" is never "no".
 contract ReviewGate {
+    /// The read facet did not answer for `record` (`status` is its own): nothing is decided from it.
+    error ReviewUnreadable(bytes32 record, Status status);
+
     address internal immutable LEDGER;
     ILedgerReads internal immutable READS;
     ILensReader internal immutable LENS;
@@ -96,29 +103,43 @@ contract ReviewGate {
 
     function anyAtLeast(bytes32 thing, uint256 min) external view returns (bool) {
         EfsRead.Realm memory r = _realm();
+        Coordinate memory at = Coordinate(Reviews.CURRENT, thing, Reviews.ROLE);
         uint256 n = reviewers.length;
         for (uint256 i; i < n; ++i) {
-            (uint8 state,, bytes32 record) =
-                EfsRead.own(r, reviewers[i], Reviews.CURRENT, thing, Reviews.ROLE);
-            if (state == 1 && _rating(thing, record) >= min) return true;
+            // the reviewer's own head, read at the ledger: 1 is a statement that stands
+            (uint8 state,, bytes32 record) = EfsRead.own(r, reviewers[i], at);
+            if (state != 1) continue;
+            (bool found, uint256 rating) = _rating(thing, record);
+            if (found && rating >= min) return true;
         }
         return false;
     }
 
     function firstAtLeast(bytes32 thing, uint256 min) external view returns (bool) {
-        (bool found,, bytes32 record, uint8 kind) =
+        // `EfsRead.first` reverts on any status it cannot turn into an answer
+        (bool stated,, bytes32 record, uint8 kind) =
             EfsRead.first(_realm(), Reviews.CURRENT, thing, Reviews.ROLE, reviewers);
-        return found && kind == 1 && _rating(thing, record) >= min;
+        if (!stated || kind != 1) return false;
+        (bool found, uint256 rating) = _rating(thing, record);
+        return found && rating >= min;
     }
 
-    /// The rating of `record` as a review of `thing`; 0 when it is not one (another Type, or a review of something
-    /// else). The Type's rule already refused every rating outside 1 to 5.
-    function _rating(bytes32 thing, bytes32 record) private view returns (uint256) {
+    /// Is `record` a review of `thing`, and its rating. `found` is false when it is not one: no such record
+    /// (ABSENT_PROVEN, as for a subject or an address), a record of another Type, or a review of something else.
+    /// Any other status of a read reverts `ReviewUnreadable`. The Type's rule already refused every rating outside 1
+    /// to 5, so a found rating is one of them.
+    function _rating(bytes32 thing, bytes32 record)
+        private
+        view
+        returns (bool found, uint256 rating)
+    {
         (Status s, RecordHeader memory h) = READS.recordHeader(LEDGER, record);
-        if (s != Status.PRESENT || h.typeId != REVIEW_TYPE || h.word0 != thing) return 0;
+        if (s == Status.ABSENT_PROVEN) return (false, 0);
+        if (s != Status.PRESENT) revert ReviewUnreadable(record, s);
+        if (h.typeId != REVIEW_TYPE || h.word0 != thing) return (false, 0);
         (Status w, bytes32[] memory words) = READS.bodyWords(LEDGER, record, 1, 1);
-        if (w != Status.PRESENT || words.length != 1) return 0;
-        return uint256(words[0]);
+        if (w != Status.PRESENT || words.length != 1) revert ReviewUnreadable(record, w);
+        return (true, uint256(words[0]));
     }
 
     function _realm() private view returns (EfsRead.Realm memory r) {
@@ -144,7 +165,7 @@ contract ContractReviewer {
         EfsRead.Realm memory r;
         r.ledger = address(LEDGER);
         (, uint64 revision,) =
-            EfsRead.own(r, LEDGER.myPrincipal(), Reviews.CURRENT, thing, Reviews.ROLE);
+            EfsRead.own(r, LEDGER.myPrincipal(), Coordinate(Reviews.CURRENT, thing, Reviews.ROLE));
         (Action[] memory a, bytes[] memory b,) =
             Reviews.review(REVIEW_TYPE, thing, rating, revision);
         LEDGER.execute(a, b, LEDGER.currentContext(a));
