@@ -144,6 +144,10 @@ test("the rule is the profile's: undecided refuses a run that would send and let
     assert.ok(!e.message.includes(someKey.slice(2)) && !e.message.includes("SECRET"));
     assert.equal(fetched, 0, "refused before anything is fetched");
     assert.ok(!existsSync(join(tmp, "live", "journal.json")));
+    // the refusal needs no key, so it is decided before any key is read: with no key at all, and with a key file
+    // that does not exist, the answer is the same and never BAD_KEY
+    await refused(deploy({ ...live, env: {} }), "FINALITY_UNDECIDED");
+    await refused(deploy({ ...live, env: {}, keyFile: join(tmp, "no-such-key-file") }), "FINALITY_UNDECIDED");
     // --resume and --stop-after are runs that would send, too
     await refused(deploy({ ...live, resume: true }), "FINALITY_UNDECIDED");
     await refused(deploy({ ...live, stopAfter: "G1" }), "FINALITY_UNDECIDED");

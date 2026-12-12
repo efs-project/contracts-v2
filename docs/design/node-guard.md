@@ -114,10 +114,17 @@ Its stops (`FUNDS`, `PENDING`, `REFUSED`, `NOT_MINED`, `NOT_FINAL`, `NO_FINALITY
   not caught by it. The signer's nonce and the node's refusal of a used nonce still stand in the way of a second send.
 - A gateway that splits a batch between backends can pair one backend's witness with another's empty answer. The
   creation block's single-request proof and log close this; the verifier and the head guard do not: use an endpoint
-  that is one node. Most verifier reads decode a contract's reply, so a backend without state fails them.
+  that is one node. Most verifier reads decode a contract's reply, so a backend without state fails them. The ones
+  exposed are the verifier's checks that expect something ABSENT (a zero steward, a zero root, a sample that must
+  not be there, the gateway's empty answers and its 404s): for those an empty answer is the passing answer. The
+  single-request probe is how they would be closed: one request that answers only from a state that holds the
+  witness, as the creation block's does.
 - The single-request proof needs `NUMBER` to be the block's own number. Where it is not (Arbitrum reports the L1
   block), a lost journal ends in `MANIFEST`; keep the journal there.
 - "Final" is the node's word (`finalized`), or the profile's (a depth): a node on a fork of its own is believed.
+- After a reorganisation that leaves the node's head below the dropped block, the stop is `NODE_BEHIND`, not
+  `DROPPED_BY_REORG`: a head below a block the run holds a receipt from looks the same whether the node is behind
+  or the chain went back. Run again once the head has passed that block; the transaction is then judged by name.
 
 ## What a named failure means, and what to do
 

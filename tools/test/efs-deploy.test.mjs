@@ -167,7 +167,9 @@ test("a public anvil/hardhat account is refused as signer or owner off loopback,
     assert.ok(isPublicDevAccount(OWNER), "the fixture key is anvil's account 0");
     assert.ok(isPublicDevAccount("0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199"), "account 19");
     assert.ok(!isPublicDevAccount("0x000000000000000000000000000000000000dEaD"));
-    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 11155111, realmSalt: SALT, out: join(tmp, "live-dev"), live: true };
+    // a chain whose finality rule is decided: on one whose rule is undecided (Sepolia today) a run that would send is
+    // refused for that first, before any key is read (tools/test/efs-deploy-final.test.mjs)
+    const live = { rpc: "https://rpc.example.org/v2/SECRET", chainId: 14853, realmSalt: SALT, out: join(tmp, "live-dev"), live: true };
     // the signer
     const signer = await refused(deploy({ ...live, env }), "PUBLIC_KEY");
     assert.match(signer.message, /anyone holds this key, so anyone could take over the Realm/);

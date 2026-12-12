@@ -984,6 +984,10 @@ async function diagnose(rpc, call) {
 export async function deploy(options = {}) {
   const log = options.log ?? (() => {});
   let o = checkOptions(options);
+  // a refusal that needs no key is decided before any key is read: a chain whose finality rule is undecided takes no
+  // run that would send, whoever would sign it
+  const finalityRule = (untouched) => finalityRefusal(o, untouched);
+  finalityRule("Nothing was fetched or sent.");
   // a dry run needs no key when it is told the owner: it then computes every address that follows from the owner
   const key = readKey({ keyFile: o.keyFile, env: o.env, optional: o.dryRun && o.owner !== null });
   const account = key === null ? null : privateKeyToAccount(key);
@@ -994,8 +998,6 @@ export async function deploy(options = {}) {
   // a key everyone holds: whoever signs with it next owns the Realm
   const publicKeyRule = () => publicKeyRefusal(o, owner, account ? "the signing key" : "--owner", "so anyone could take over the Realm");
   publicKeyRule();
-  const finalityRule = (untouched) => finalityRefusal(o, untouched);
-  finalityRule("Nothing was fetched or sent.");
   // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
   // endpoints are; the tool then never sends either method
   const allowed = (o.dryRun ? READ_METHODS : SEND_METHODS).filter((m) => !(o.testNoDebug && m.startsWith("debug_trace")));
@@ -2139,6 +2141,8 @@ export async function smokeSend(options = {}) {
   const say = (line) => log(`efs-deploy smoke-send: ${line}`);
   const asked = { ...options, smoke: true };
   let o = checkOptions(asked);
+  // decided before the key is read, as in a deployment: it needs no key
+  finalityRefusal(o, "Nothing was fetched or sent.");
   const file = options.smokeOut !== undefined && options.smokeOut !== null && options.smokeOut !== "" ? resolve(String(options.smokeOut)) : join(o.out ?? process.cwd(), `smoke-send-${o.chainId}.json`);
   if (existsSync(file)) {
     let held = null;
@@ -2150,7 +2154,6 @@ export async function smokeSend(options = {}) {
   const sender = account.address;
   const anyone = "so what it holds on a network is anyone's to spend, and a transfer from it says nothing of a key of your own";
   publicKeyRefusal(o, sender, "the signing key", anyone);
-  finalityRefusal(o, "Nothing was fetched or sent.");
   const { rpc, pub } = clients(o.rpc, o.chainId, { allow: new Set(o.dryRun ? SMOKE_READS : [...SMOKE_READS, "eth_sendRawTransaction"]), timeoutMs: o.rehearsal ? 60_000 : 30_000, key, pollingInterval: o.pollMs });
   // the node guard, as in a deployment: a read at the head travels behind eth_blockNumber, and once this run holds
   // the transfer's receipt a head below its block is not believed (NODE_BEHIND)

@@ -319,6 +319,10 @@ test("a node that is a network: the figures first, then the confirmation flag is
     await refused(smokeSend({ ...live, chain: "humanode-testnet5", env }), "PUBLIC_KEY");
     const u = await refused(smokeSend({ ...live, chain: "sepolia", priorityFee: "1000000000", env: { EFS_DEPLOY_KEY: OTHER_KEY } }), "FINALITY_UNDECIDED");
     assert.match(u.message, /chains\/sepolia\.json states no rule yet for when a mined step is done/);
+    // that refusal needs no key, so it is decided before any key is read: with no key at all, and with a key file
+    // that does not exist, the answer is the same and never BAD_KEY
+    await refused(smokeSend({ ...live, chain: "sepolia", priorityFee: "1000000000", env: {} }), "FINALITY_UNDECIDED");
+    await refused(smokeSend({ ...live, chain: "sepolia", priorityFee: "1000000000", env: {}, keyFile: join(tmpdir(), "efs-smoke-test-no-such-key-file") }), "FINALITY_UNDECIDED");
     assert.match((await refused(smokeSend({ ...live, env: { EFS_DEPLOY_KEY: OTHER_KEY } }), "USAGE")).message, /--chain NAME or --chain-id N is required/);
     assert.match((await refused(smokeSend({ ...live, chainId: 1, env: { EFS_DEPLOY_KEY: OTHER_KEY } }), "BAD_OPTION")).message, /no profile names chain 1 /);
     assert.match((await refused(smokeSend({ live: true, chain: "humanode-testnet5", env: { EFS_DEPLOY_KEY: OTHER_KEY } }), "USAGE")).message, /--rpc \(or the EFS_DEPLOY_RPC variable\) is required/);
