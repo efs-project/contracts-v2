@@ -85,11 +85,26 @@
 //     before each send the code at its target is read at the head and its hash compared with the plan's, and for
 //     the two proxies also the implementation the proxy names and that implementation's code. A call to an address
 //     with no code is mined and does nothing, so a creation dropped by a reorganisation must not be followed by one.
+//
+// The smoke send (same note): one transfer, so that this tool's send path meets a real node before a deployment does.
+//
+//   node tools/efs-deploy.mjs smoke-send --key-file ~/.config/efs/deploy.key --rpc URL --chain NAME [--smoke-out FILE]
+//
+// ONE transfer of 0 from the signer to itself, 21,000 gas, through the code a deployment sends with: the options
+// check and the chain profile, the key rules, the chain id, the fee reader, the nonce read, local signing, the send,
+// the receipt wait, the node guard, and the wait for final by the profile's rule. No chain is built in and there is
+// no default network. It prints the chain id, the sender, its balance, the gas, the fee a gas as the chain reports it
+// and the cost before it asks for anything, refuses when the balance is below the cost (FUNDS), and off a rehearsal
+// sends only with the same long flag a deployment needs. It writes one small record (--smoke-out FILE, else
+// smoke-send-<chain id>.json in --out DIR, else in the current directory), no journal, and never writes over a file
+// that is not an earlier record of its own. Every stop says whether a transaction went out. It deploys nothing, so
+// what a profile says of deploying (deployable, the factory, the cap, the artifact set) is not asked; the profile
+// itself, a reviewed file of chains/, still is, and so is a finality rule that is decided.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatEther, getAddress, getContractAddress, keccak256, size, toHex } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
@@ -273,9 +288,12 @@ export function keyFileCommittable(path, repoRoot = REPO_ROOT) {
  *  Until the node has been asked, a loopback host is taken for a rehearsal; a host that is not loopback never is. */
 function checkOptions(o, node = null) {
   const need = (k, flag) => { if (o[k] === undefined || o[k] === null || o[k] === "") usage("USAGE", `${flag} is required`); };
+  // `smoke`: the smoke send (smokeSend). It deploys nothing, so it has no Realm salt, no --out it must have, no
+  // artifact set and no factory, and what the profile says of deploying is not asked; every other rule is this one
+  const smoke = o.smoke === true;
   need("rpc", "--rpc (or the EFS_DEPLOY_RPC variable)");
-  need("realmSalt", "--realm-salt");
-  if (!o.dryRun) need("out", "--out");
+  if (!smoke) need("realmSalt", "--realm-salt");
+  if (!o.dryRun && !smoke) need("out", "--out");
   let url;
   try { url = new URL(o.rpc); } catch { usage("BAD_OPTION", "--rpc is not a URL"); }
   if (!["http:", "https:"].includes(url.protocol)) usage("BAD_OPTION", `--rpc must be http or https (got ${url.protocol})`);
@@ -288,8 +306,9 @@ function checkOptions(o, node = null) {
   const whyNetwork = rehearsal ? null : !loopbackHost ? "is not a loopback address"
     : `is a loopback address, but its node ${node.client ? `answers web3_clientVersion with ${JSON.stringify(String(node.client).slice(0, 80))}` : "does not answer web3_clientVersion"}, not as anvil or Hardhat, so it is treated as a network (a loopback port can lead to one: a local node, a tunnel, a wallet's RPC)`;
   const untouched = node === null ? "Nothing was fetched or sent." : "Nothing was sent.";
-  // the one rule that keeps a rehearsal a rehearsal: no transaction leaves this machine without the long flag
-  if (!loopback && !o.dryRun && !o.live) {
+  // the one rule that keeps a rehearsal a rehearsal: no transaction leaves this machine without the long flag. (The
+  // smoke send applies it itself, after it has printed what the transfer would cost: smokeSend.)
+  if (!loopback && !o.dryRun && !o.live && !smoke) {
     fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${whyNetwork}: this would send transactions to a network. Nothing was sent. Rehearse on a local anvil first; to send for real, pass --${LIVE_FLAG}. --dry-run reads the chain and sends nothing.`, EXIT.USAGE);
   }
   if (o.replace && !o.resume) usage("BAD_OPTION", "--replace is used with --resume: it sends again, at the same nonce and a higher fee, a transaction an earlier run left pending");
@@ -327,7 +346,7 @@ function checkOptions(o, node = null) {
   // factory rule holds until the registry takes its factory as a constructor value (docs/design/compat-targets.md
   // section 9), whatever --factory or --stop-after say: a run that cannot finish must not start
   if (!loopback && !isCommittedChain(profile.file)) usage("BAD_OPTION", `--chain ${o.chain} is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: ${profile.file} is not a file of this checkout's chains/ directory, and a deployment to a network uses only a reviewed profile there (${knownChains()}). A path to a profile elsewhere is for a rehearsal. ${untouched}`);
-  if (!loopback) {
+  if (!loopback && !smoke) {
     const why = networkRefusal(profile, { factory: o.factory, stopAfter: o.stopAfter });
     if (why) usage("BAD_OPTION", `chain ${chainId} (${profile.name}) is refused on ${shownRpc(o.rpc)}${loopbackHost ? `, which ${whyNetwork}` : ""}: ${why}. ${untouched}`);
   }
@@ -345,7 +364,7 @@ function checkOptions(o, node = null) {
   }
   if (given(o.stopAfter) && !/^[A-Za-z0-9.]+$/.test(String(o.stopAfter))) usage("BAD_OPTION", `--stop-after takes a step id such as R4 (got ${JSON.stringify(o.stopAfter)})`);
   if (given(o.owner) && !/^0x[0-9a-fA-F]{40}$/.test(o.owner)) usage("BAD_OPTION", `--owner must be an address (got ${/[0-9a-fA-F]{64}/.test(o.owner) ? "64 hex digits, not shown: a key is never given on the command line" : JSON.stringify(o.owner)})`);
-  if (!/^0x[0-9a-fA-F]{64}$/.test(o.realmSalt)) usage("BAD_OPTION", `--realm-salt must be 0x + 64 hex digits (got ${JSON.stringify(o.realmSalt)})`);
+  if (!smoke && !/^0x[0-9a-fA-F]{64}$/.test(o.realmSalt)) usage("BAD_OPTION", `--realm-salt must be 0x + 64 hex digits (got ${JSON.stringify(o.realmSalt)})`);
   const factory = o.factory && o.factory !== "auto" ? o.factory : profile ? profile.factory.name : DEFAULTS.factory;
   if (factory !== "auto" && !FACTORIES[factory] && !/^0x[0-9a-fA-F]{40}$/.test(factory)) usage("BAD_OPTION", `--factory must be auto, ${Object.keys(FACTORIES).join(", ")} or an address (got ${JSON.stringify(factory)})`);
   const feeSchedule = o.feeSchedule ?? profile?.schedule ?? DEFAULTS.feeSchedule;
@@ -373,22 +392,23 @@ function checkOptions(o, node = null) {
   if (txGasCeiling !== null && txGasCap !== null && txGasCap > txGasCeiling) {
     usage("BAD_OPTION", `--tx-gas-cap ${n(txGasCap)} is above the ceiling ${n(txGasCeiling)} (${given(o.txGasCeiling) ? "--tx-gas-ceiling" : `this tool's ceiling on ${profile.name} (chains/${profile.shortName}.json txGasCap.toolCeiling)${chainCap.chainLimit ? `: the chain refuses above ${n(chainCap.chainLimit)}` : ""}, and nothing above ${n(txGasCeiling)} is planned until a real transaction has proved inclusion; --tx-gas-ceiling raises it`}). Nothing was sent.`);
   }
-  if (txGasCap === null) usage("BAD_OPTION", `${profile ? `${profile.name}: ` : ""}--tx-gas-cap is required: the ${feeSchedule} schedule has no protocol cap${profile ? ` and chains/${profile.shortName}.json names none${chainCap.toolCeiling ? ` (at most ${n(chainCap.toolCeiling)})` : ""}` : ""}, and the node is not trusted to refuse an over-size estimate, so the tool must hold the limit itself`);
+  if (txGasCap === null && !smoke) usage("BAD_OPTION", `${profile ? `${profile.name}: ` : ""}--tx-gas-cap is required: the ${feeSchedule} schedule has no protocol cap${profile ? ` and chains/${profile.shortName}.json names none${chainCap.toolCeiling ? ` (at most ${n(chainCap.toolCeiling)})` : ""}` : ""}, and the node is not trusted to refuse an over-size estimate, so the tool must hold the limit itself`);
   // the artifact set: off a rehearsal, the committed release artifacts of the profile's target (artifacts/<target>/),
   // each unit checked against release/release.json, so that the manifest's release digest is true of what was
   // deployed; a rehearsal keeps --artifacts, $EFS_ARTIFACTS_DIR, else the build of the profile's target (out/ when
   // there is no profile). Either way a set built for another target than the profile's is refused
   let artifacts = o.artifacts;
-  if (!loopback) {
+  if (smoke) artifacts = null; // one transfer creates no contract: no artifact set is read
+  else if (!loopback) {
     const committed = committedArtifacts(profile.target);
     const chosen = o.artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? committed;
     if (resolve(REPO_ROOT, chosen) !== committed) usage("BAD_OPTION", `${o.artifacts ? `--artifacts ${o.artifacts}` : `$EFS_ARTIFACTS_DIR (${chosen})`} is refused on ${shownRpc(o.rpc)}: it ${whyNetwork}, and a deployment to a network is made only from this checkout's committed ${artifactsDirOf(profile.target)}/ directory (the ${profile.target} target of chains/${profile.shortName}.json), each unit checked against release/release.json, so that the release digest in the manifest is true of what was deployed. Nothing was sent. Leave --artifacts out${o.artifacts ? "" : " and unset EFS_ARTIFACTS_DIR"}.`);
     artifacts = committed;
   } else if (!given(artifacts) && !process.env.EFS_ARTIFACTS_DIR && profile) artifacts = join(REPO_ROOT, outOf(profile.target));
   let artifactTarget = null;
-  const artifactDir = artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? null;
+  const artifactDir = smoke ? null : artifacts ?? process.env.EFS_ARTIFACTS_DIR ?? null;
   if (artifactDir !== null && existsSync(resolve(REPO_ROOT, artifactDir))) artifactTarget = artifactTargetOf(artifactDir);
-  if (profile && artifactTarget !== profile.target && (!loopback || artifactTarget !== null)) {
+  if (!smoke && profile && artifactTarget !== profile.target && (!loopback || artifactTarget !== null)) {
     usage("ARTIFACT_TARGET", `${artifactDir ?? "the artifact set"} ${artifactTarget === null ? "does not say which target it was built for" : `was built for the ${artifactTarget} target`}, and chains/${profile.shortName}.json runs the ${profile.target} target: its bytes ${artifactTarget === "prague" && profile.target === "shanghai" ? "use opcodes the chain does not have" : "are not the ones this chain is deployed with"}. ${untouched} ${loopback ? `Build the ${profile.target} target (${outOf(profile.target)}/) or pass its --artifacts.` : `Regenerate ${artifactsDirOf(profile.target)}/ (tools/README.md).`}`);
   }
   // the gas-model pair: a combination that is not one of the measured pairs (tools/targets.mjs PAIRS) is a local
@@ -416,10 +436,10 @@ function checkOptions(o, node = null) {
     finality = { ...stated, source: `chains/${profile.shortName}.json`, reason: profile.notes.finality };
   }
   finality.waitMs = Math.round(1000 * (waitAsked ?? finality.waitSeconds ?? DEFAULTS.finalityWait));
-  if (!loopback && !PAIRS[pairKey(target ?? "?", feeSchedule)]) usage("UNMEASURED_PAIR", `target ${target ?? "(unknown)"} on the ${feeSchedule} schedule is not a measured pair (${Object.keys(PAIRS).join(", ")}); a network deployment runs only a measured pair (chains/<name>.json names one)`);
+  if (!smoke && !loopback && !PAIRS[pairKey(target ?? "?", feeSchedule)]) usage("UNMEASURED_PAIR", `target ${target ?? "(unknown)"} on the ${feeSchedule} schedule is not a measured pair (${Object.keys(PAIRS).join(", ")}); a network deployment runs only a measured pair (chains/<name>.json names one)`);
   return {
     ...o, artifacts, chainId, loopbackHost, rehearsal, whyNetwork, finality, factory, feeSchedule, hardfork: o.hardfork ?? (ownSchedule ? profile.hardfork : feeSchedule), profile,
-    target, owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
+    target, owner: given(o.owner) ? getAddress(o.owner) : null, realmSalt: smoke ? null : o.realmSalt.toLowerCase(), seed: o.seed !== false, stopAfter: given(o.stopAfter) ? String(o.stopAfter) : null,
     fixedBaseFee: fixed, statedBaseFee, txGasCap, txGasCeiling, txGasCapSource,
     gasMargin: o.gasMargin === undefined ? DEFAULTS.gasMargin : num(o.gasMargin, "--gas-margin", { min: 1 }),
     feeMultiplier: o.feeMultiplier === undefined ? DEFAULTS.feeMultiplier : num(o.feeMultiplier, "--fee-multiplier", { min: 1 }),
@@ -430,6 +450,29 @@ function checkOptions(o, node = null) {
     testEstimateCap: given(o.testEstimateCap) ? int(o.testEstimateCap, "EFS_DEPLOY_TEST_ESTIMATE_CAP", { min: 21000 }) : null,
   };
 }
+
+// ---- rules a deployment and the smoke send share -------------------------------------------------------------------
+
+/** A key everyone holds is fine on a local chain and never signs on a network: checked before anything is fetched, on
+ *  a dry run too, and again once a loopback node has said it is not anvil or Hardhat. `who` names the key ("the
+ *  signing key", "--owner"); `so` says what anyone could then do. */
+function publicKeyRefusal(o, address, who, so) {
+  if (!o.rehearsal && isPublicDevAccount(address)) usage("PUBLIC_KEY", `${who} ${address} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, ${so}. ${shownRpc(o.rpc)} ${o.whyNetwork}; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
+}
+/** A chain whose rule for "done" is not decided takes no run that would send; a dry run only reads. */
+function finalityRefusal(o, untouched) {
+  if (o.finality.rule === "undecided" && !o.dryRun) usage("FINALITY_UNDECIDED", `chain ${o.chainId} is refused on ${shownRpc(o.rpc)}: ${o.finality.source} states no rule yet for when a mined step is done (finality.rule undecided), and a run that would send needs one. The confirmation depth must be decided and written there, reviewed like code, before anyone deploys to this chain. ${untouched} --dry-run reads the chain and sends nothing, and a rehearsal on a local anvil runs by chains/local.json's rule. The profile's note: ${o.finality.reason}`);
+}
+/** The chain is the one named (eth_chainId), and what the node calls itself (web3_clientVersion; null when it does
+ *  not say). The first two requests of every run. */
+async function nodeIdentity(rpc, o) {
+  let chainHex;
+  try { chainHex = await rpc.call("eth_chainId"); } catch (e) { fail(e.transport ? "NODE_UNREACHABLE" : "RPC", `eth_chainId at ${shownRpc(o.rpc)}: ${e.cause?.code ?? e.message}`); }
+  if (Number(chainHex) !== o.chainId) fail("CHAIN_ID", `--chain-id is ${o.chainId}, but ${shownRpc(o.rpc)} answers chain ${Number(chainHex)}. Nothing was sent.`, EXIT.MISMATCH, { expected: o.chainId, got: Number(chainHex) });
+  return rpc.call("web3_clientVersion").then((v) => (typeof v === "string" ? v : null), (e) => { if (e.transport) throw e; return null; });
+}
+/** How long one wait for final may last, and who said so. */
+const waitWordsOf = (fin, asked) => `${Math.round(fin.waitMs / 100) / 10} s (${asked !== undefined && asked !== null ? "--finality-wait" : fin.waitSeconds !== undefined ? fin.source : "the tool's default"})`;
 
 // ---- the factory ---------------------------------------------------------------------------------------------------
 
@@ -948,16 +991,10 @@ export async function deploy(options = {}) {
     usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and the declaration key and publishes the seed, so the owner is the signer: activation, the thirteen declarations and the seed all need its key. Leave --owner out to use the signer.`);
   }
   const owner = account?.address ?? o.owner;
-  // a key everyone holds: whoever signs with it next owns the Realm. Fine on a local chain, never on a network; checked
-  // before anything is fetched, on a dry run too
-  const publicKeyRule = () => {
-    if (!o.rehearsal && isPublicDevAccount(owner)) usage("PUBLIC_KEY", `${account ? "the signing key" : "--owner"} ${owner} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, so anyone could take over the Realm. ${shownRpc(o.rpc)} ${o.whyNetwork}; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
-  };
+  // a key everyone holds: whoever signs with it next owns the Realm
+  const publicKeyRule = () => publicKeyRefusal(o, owner, account ? "the signing key" : "--owner", "so anyone could take over the Realm");
   publicKeyRule();
-  // a chain whose rule for "done" is not decided takes no run that would send; a dry run only reads
-  const finalityRule = (untouched) => {
-    if (o.finality.rule === "undecided" && !o.dryRun) usage("FINALITY_UNDECIDED", `chain ${o.chainId} is refused on ${shownRpc(o.rpc)}: ${o.finality.source} states no rule yet for when a mined step is done (finality.rule undecided), and a run that would send needs one. The confirmation depth must be decided and written there, reviewed like code, before anyone deploys to this chain. ${untouched} --dry-run reads the chain and sends nothing, and a rehearsal on a local anvil runs by chains/local.json's rule. The profile's note: ${o.finality.reason}`);
-  };
+  const finalityRule = (untouched) => finalityRefusal(o, untouched);
   finalityRule("Nothing was fetched or sent.");
   // testNoDebug: the tests' switch for a node without debug_traceCall and debug_traceTransaction, as most public
   // endpoints are; the tool then never sends either method
@@ -997,10 +1034,7 @@ export async function deploy(options = {}) {
   const started = Date.now();
 
   // 1. the chain is the one named
-  let chainHex;
-  try { chainHex = await rpc.call("eth_chainId"); } catch (e) { fail(e.transport ? "NODE_UNREACHABLE" : "RPC", `eth_chainId at ${shownRpc(o.rpc)}: ${e.cause?.code ?? e.message}`); }
-  if (Number(chainHex) !== o.chainId) fail("CHAIN_ID", `--chain-id is ${o.chainId}, but ${shownRpc(o.rpc)} answers chain ${Number(chainHex)}. Nothing was sent.`, EXIT.MISMATCH, { expected: o.chainId, got: Number(chainHex) });
-  const client = await rpc.call("web3_clientVersion").then((v) => (typeof v === "string" ? v : null), (e) => { if (e.transport) throw e; return null; });
+  const client = await nodeIdentity(rpc, o);
   // a loopback host was taken for a rehearsal so far. It is one only when the node says it is anvil or Hardhat: any
   // other answer, or none, and every rule for a network is applied now, before anything else is read
   if (o.loopbackHost && !isDevNode(client)) {
@@ -1226,7 +1260,7 @@ export async function deploy(options = {}) {
   // when a mined step is done: the rule, the tag it reads and how long one wait may last
   const fin = o.finality;
   const stepTag = fin.rule === "final" ? "finalized" : "latest";
-  const waitWords = `${Math.round(fin.waitMs / 100) / 10} s (${options.finalityWait !== undefined && options.finalityWait !== null ? "--finality-wait" : fin.waitSeconds !== undefined ? fin.source : "the tool's default"})`;
+  const waitWords = waitWordsOf(fin, options.finalityWait);
   log(`efs-deploy: a step is done by the rule ${ruleWords(fin)}, from ${fin.source}${waits(fin) ? `; one wait lasts at most ${waitWords}` : ""}`);
   /** Ends the run unless `out` (untilFinal, untilBlockFinal) says final. `what` names the step or "the last
    *  transaction"; `sentence` says what was and was not sent. A dropped transaction goes back to pending first. */
@@ -2076,13 +2110,175 @@ function writeGasTable({ o, journal: j, plan, summary, runSteps = plan.steps }) 
   return { totals, wallMs, runs: j.runs.length, paths };
 }
 
+// ---- the smoke send (the header; docs/design/node-guard.md) ---------------------------------------------------------
+
+/** The gas of a transfer to an account without code: all a smoke send carries. */
+const SMOKE_GAS = 21_000n;
+export const SMOKE_SCHEMA = "efs-smoke-send/1";
+/** Every method a smoke send asks a node; the client refuses any other. */
+const SMOKE_READS = ["eth_chainId", "web3_clientVersion", "eth_blockNumber", "eth_getBlockByNumber", "eth_getBalance", "eth_getTransactionCount", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "eth_getTransactionByHash"];
+
+/**
+ * ONE transfer of 0 from the signer to itself, 21,000 gas, through the code a deployment sends with: checkOptions and
+ * the chain profile, readKey, the public-key rule, the finality rule, the chain id, feeReader, the nonce read, local
+ * signing, eth_sendRawTransaction, waitReceipt, the head guard, and untilFinal by the profile's rule. Options as
+ * `deploy` takes them (rpc, chain, chainId, keyFile, env, feeSchedule, feeMultiplier, priorityFee, fixedBaseFee,
+ * receiptTimeout, pollMs, finality, finalityWait, dryRun, live, log), and where the record goes: `smokeOut` (a file),
+ * else smoke-send-<chain id>.json in `out` (a directory), else in the current directory.
+ *
+ * Before anything is sent it logs the chain id, the sender, its balance, the gas, the fee a gas as the chain reports
+ * it and the cost. Off a rehearsal it then sends only with `live` (the deployment's long flag). It writes no journal
+ * and reads none, and never writes over a file that is not an earlier record of its own.
+ *
+ * Returns {ok, command, sent, file, record}; a dry run {ok, command, sent: false, dryRun: true, wouldStop, …}.
+ * Throws FixtureError; `details.sent` is false (nothing went out), true (the transaction went out, with its hash),
+ * or null (the node did not answer the send, so it may have).
+ */
+export async function smokeSend(options = {}) {
+  const log = options.log ?? (() => {});
+  const say = (line) => log(`efs-deploy smoke-send: ${line}`);
+  const asked = { ...options, smoke: true };
+  let o = checkOptions(asked);
+  const file = options.smokeOut !== undefined && options.smokeOut !== null && options.smokeOut !== "" ? resolve(String(options.smokeOut)) : join(o.out ?? process.cwd(), `smoke-send-${o.chainId}.json`);
+  if (existsSync(file)) {
+    let held = null;
+    try { held = JSON.parse(readFileSync(file, "utf8")); } catch { /* not JSON: not a record of this command */ }
+    if (held?.schema !== SMOKE_SCHEMA) usage("BAD_OPTION", `${file} exists and is not the record of an earlier smoke send (no schema ${SMOKE_SCHEMA}): this command writes over nothing else. Nothing was fetched or sent. Name another file with --smoke-out.`);
+  }
+  const key = readKey({ keyFile: o.keyFile, env: o.env });
+  const account = privateKeyToAccount(key);
+  const sender = account.address;
+  const anyone = "so what it holds on a network is anyone's to spend, and a transfer from it says nothing of a key of your own";
+  publicKeyRefusal(o, sender, "the signing key", anyone);
+  finalityRefusal(o, "Nothing was fetched or sent.");
+  const { rpc, pub } = clients(o.rpc, o.chainId, { allow: new Set(o.dryRun ? SMOKE_READS : [...SMOKE_READS, "eth_sendRawTransaction"]), timeoutMs: o.rehearsal ? 60_000 : 30_000, key, pollingInterval: o.pollMs });
+  // the node guard, as in a deployment: a read at the head travels behind eth_blockNumber, and once this run holds
+  // the transfer's receipt a head below its block is not believed (NODE_BEHIND)
+  const guard = rpc.setGuard(headGuard({ mark: 0, retries: GUARD_RETRIES, pauseMs: o.rehearsal ? 50 : 2000 }));
+  const went = { hash: null };
+  const unwritten = "No record was written.";
+  guard.context = () => (went.hash === null ? { text: "Nothing was sent.", details: { sent: false } }
+    : { text: `The transaction ${went.hash} had been sent, and nothing was sent after it. ${unwritten} Nothing needs sending again: look the transaction up on another node of chain ${o.chainId}.`, details: { sent: true, hash: went.hash } });
+
+  // 1. the chain is the one named; a loopback node that is not anvil or Hardhat gets every rule for a network
+  const client = await nodeIdentity(rpc, o);
+  if (o.loopbackHost && !isDevNode(client)) {
+    o = checkOptions(asked, { client });
+    guard.pauseMs = o.rehearsal ? 50 : 2000;
+    publicKeyRefusal(o, sender, "the signing key", anyone);
+    finalityRefusal(o, "Nothing was sent.");
+    say(`NOTE: ${shownRpc(o.rpc)} ${o.whyNetwork}`);
+  }
+  const fin = o.finality;
+  const rule = { rule: fin.rule, ...(fin.blocks !== undefined ? { blocks: fin.blocks } : {}), source: fin.source };
+  const tag = fin.rule === "final" ? "finalized" : "latest";
+  const waitWords = waitWordsOf(fin, options.finalityWait);
+
+  // 2. the fee as the chain reports it, the balance and the nonces: one batch at the head
+  const fees = await feeReader(rpc, o);
+  const fee = fees.start;
+  const [balance, nonceMined, noncePending] = (await rpc.batch([["eth_getBalance", [sender, "latest"]], ["eth_getTransactionCount", [sender, "latest"]], ["eth_getTransactionCount", [sender, "pending"]]])).map(BigInt);
+  const nonce = Number(nonceMined);
+  const cost = SMOKE_GAS * fee.expected;
+  const most = SMOKE_GAS * fee.ceiling;
+  say(`chain ${o.chainId}${o.profile ? ` (${o.profile.name}, chains/${o.profile.shortName}.json)` : ""} at ${shownRpc(o.rpc)} (${client ?? "the node does not answer web3_clientVersion"})`);
+  say(`sender ${sender}, balance ${eth(balance)} (${balance} wei), nonce ${nonce}`);
+  say(`one transfer of 0 from the sender to itself: gas ${n(SMOKE_GAS)}; fee a gas as the chain reports it: ${fee.expected} wei (${gwei(fee.expected)}): ${feeLine(fee)}; cost ${cost} wei (${eth(cost)}), at most ${most} wei at the fee offered`);
+  say(`the transfer is done by the rule ${ruleWords(fin)}, from ${fin.source}; one wait lasts at most ${waitWords}`);
+  say("This spends real funds when the chain is a main network: the fee is paid from the sender's balance and does not come back.");
+
+  // 3. the refusals, each before anything is signed
+  const would = [];
+  const stop = (code, message, exitCode, details) => {
+    if (!o.dryRun) fail(code, `${message} Nothing was sent.`, exitCode, { sent: false, ...details });
+    would.push(code);
+    say(`WOULD STOP: ${code}: ${message}`);
+  };
+  if (noncePending > nonceMined) stop("PENDING", `the sender ${sender} has ${noncePending - nonceMined} transaction(s) pending on this node (nonce ${nonceMined} mined, ${noncePending} pending): a transfer now would queue behind them, and its times would be theirs. Wait for them.`, EXIT.CONFLICT, { nonceMined: nonce, noncePending: Number(noncePending) });
+  if (balance < most) stop("FUNDS", `the sender ${sender} holds ${balance} wei, and one transfer of ${n(SMOKE_GAS)} gas at the fee offered (${fee.ceiling} wei a gas) needs ${most} wei: short by ${most - balance} wei.`, EXIT.FAILURE, { balanceWei: balance.toString(), needWei: most.toString(), shortfallWei: (most - balance).toString() });
+  if (o.dryRun) {
+    say("dry run: nothing was sent, and no record was written");
+    return { ok: true, command: "smoke-send", sent: false, dryRun: true, wouldStop: would, chainId: o.chainId, sender, balanceWei: balance.toString(), nonce, gas: Number(SMOKE_GAS), feePerGasWei: fee.expected.toString(), maxFeePerGasWei: fee.ceiling.toString(), costWei: cost.toString(), maxCostWei: most.toString(), finality: rule };
+  }
+  // the confirmation a deployment needs, asked for once the figures above are on the screen
+  if (!o.rehearsal && !o.live) fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${o.whyNetwork}: this would send one transaction to chain ${o.chainId} and spend up to ${most} wei of the sender's funds. Nothing was sent. To send it, run the same command with --${LIVE_FLAG}.`, EXIT.USAGE, { sent: false });
+
+  // 4. sign here, send, wait for the receipt
+  const raw = await account.signTransaction({ chainId: o.chainId, to: sender, value: 0n, gas: SMOKE_GAS, nonce, ...fee.tx });
+  const hash = keccak256(raw);
+  const taken = `it is from ${sender} at nonce ${nonce}, and until it is mined or replaced that nonce is taken`;
+  const sentAt = Date.now();
+  try { await rpc.call("eth_sendRawTransaction", [raw]); } catch (e) {
+    if (e.transport) fail("NODE_UNREACHABLE", `the node did not answer eth_sendRawTransaction (${e.cause?.code ?? e.message}): the transaction ${hash} may or may not have reached it. If it did, ${taken}. ${unwritten} Look it up before sending anything else from this account.`, EXIT.FAILURE, { sent: null, hash, nonce });
+    if (!/already known|already imported|known transaction/i.test(e.message)) fail("REFUSED", `the node refused the transaction (${e.rpc?.message ?? e.message}). Nothing was sent.`, EXIT.FAILURE, { sent: false, hash, error: e.rpc?.message ?? e.message });
+  }
+  went.hash = hash;
+  say(`sent ${hash} (nonce ${nonce}); waiting for its receipt, at most ${Math.round(o.receiptTimeoutMs / 1000)} s`);
+  let r;
+  try { r = await waitReceipt({ rpc, pub, hash, step: "smoke-send", sender, timeoutMs: o.receiptTimeoutMs, pollMs: o.pollMs, pool: false }); } catch (e) {
+    if (e.code === "NOT_MINED") fail("NOT_MINED", `the transaction ${hash} was sent, and the node shows no receipt for it after ${Math.round(o.receiptTimeoutMs / 1000)} s. It may still be mined: ${taken}. ${unwritten} Nothing needs sending again; --receipt-timeout SECONDS waits longer another time. What the chain knew:\n${JSON.stringify(e.details?.found ?? null, null, 2)}`, EXIT.FAILURE, { sent: true, hash, nonce, found: e.details?.found ?? null });
+    if (e.code === "NODE_UNREACHABLE") fail("NODE_UNREACHABLE", `the transaction ${hash} was sent, and the node then stopped answering (${e.details?.lastError ?? "no answer"}) before it showed a receipt. It may or may not be mined: ${taken}. ${unwritten}`, EXIT.FAILURE, { sent: true, hash, nonce });
+    throw e;
+  }
+  const receiptAt = Date.now();
+  const tx = { hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash };
+  const at = { sent: true, hash, nonce, blockNumber: tx.blockNumber, blockHash: tx.blockHash, finality: rule };
+  if (Number(r.status) !== 1) fail("REVERTED", `the transaction ${hash} was sent and is mined in block ${tx.blockNumber}, and it failed (status ${r.status}). A transfer of 0 to an account without code cannot fail, so ${sender} holds code (a delegation, or a contract) that 21,000 gas does not run. Its fee was paid. ${unwritten}`, EXIT.FAILURE, at);
+
+  // 5. final by the chain's rule: the finalized block (or the head, less the depth) has reached the receipt's block,
+  // and the receipt, read again in the same batch beside the chain's block of that number, names the same block. At
+  // depth 0 this is one read, as before a deployment's manifest
+  const end = await untilFinal({ rpc, txs: [tx], tag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs: o.pollMs });
+  const finalAt = Date.now();
+  const minedIn = `the transaction ${hash} was sent and is mined in block ${tx.blockNumber}`;
+  if (end.state === "reorganised") {
+    const now = end.verdict.now;
+    fail("DROPPED_BY_REORG", `the transaction ${hash} was sent and was mined in block ${tx.blockNumber} (${tx.blockHash}), and that block is no longer part of the chain: ${end.verdict.state === "moved"
+      ? `the node now shows the transaction in block ${now.blockNumber} (${now.blockHash}). A reorganisation moved it; it is mined, and its fee was paid`
+      : `block ${tx.blockNumber} now has the hash ${now.blockHash}, and the node shows no receipt for the transaction. It was dropped by a reorganisation, and may be mined again by itself: it is still signed and valid at nonce ${nonce}`}. Nothing more was sent. ${unwritten} Run the command again for a record once nonce ${nonce} of ${sender} is used: that sends a new transfer.`, EXIT.FAILURE, { ...at, now, seen: end.seen ?? null });
+  }
+  if (end.state === "no tag") fail("NO_FINALITY_TAG", `${minedIn}, but the node does not answer eth_getBlockByNumber("${tag}") (asked ${end.tries} times, ${end.error}). ${fin.source} says a transaction on this chain is done only when its block is final, and that tag is how it is read, so the block is not taken as final. Nothing more was sent, and nothing needs sending again. ${unwritten} Use a node of chain ${o.chainId} that answers the tag.`, EXIT.FAILURE, { ...at, error: end.error });
+  if (end.state !== "final") fail("NOT_FINAL", `${minedIn}, but that block was not final after ${Math.round(end.waitedMs / 100) / 10} s (the bound: ${waitWords}): the node's ${tag === "latest" ? "head" : "finalized block"} must be at or past block ${end.need}, and ${end.last}. Nothing more was sent, and nothing needs sending again. ${unwritten} Look at the chain's finality; --finality-wait SECONDS waits longer another time.`, EXIT.FAILURE, { ...at, seen: end.seen ?? null, need: end.need, last: end.last, waitedMs: end.waitedMs });
+
+  // 6. the record: what is on the chain, and the two times. No key, no endpoint, no path
+  const gasUsed = BigInt(r.gasUsed);
+  const price = r.effectiveGasPrice === undefined || r.effectiveGasPrice === null ? null : BigInt(r.effectiveGasPrice);
+  const paid = price === null ? null : gasUsed * price;
+  const record = {
+    schema: SMOKE_SCHEMA, chainId: o.chainId, sender, transactionHash: hash, blockNumber: tx.blockNumber, blockHash: tx.blockHash, transactionType: fee.tx.type, status: "success",
+    gasUsed: Number(gasUsed), effectiveGasPriceWei: price === null ? null : price.toString(), feePaidWei: paid === null ? null : paid.toString(),
+    finality: rule, finalizedBlockSeen: tag === "finalized" ? end.seen : null, headBlockSeen: tag === "latest" ? end.seen : null,
+    secondsFromSendToReceipt: (receiptAt - sentAt) / 1000, secondsFromReceiptToFinal: (finalAt - receiptAt) / 1000,
+  };
+  mkdirSync(dirname(file), { recursive: true });
+  writeAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
+  say(`transaction ${hash} in block ${tx.blockNumber} (${tx.blockHash}): gas used ${n(gasUsed)}, fee paid ${paid === null ? "not known (the receipt names no effectiveGasPrice)" : `${paid} wei (${eth(paid)}) at ${price} wei a gas`}`);
+  say(`${tag === "finalized" ? `final: the node's finalized block was ${end.seen}` : `read again at the head, block ${end.seen}`}; ${record.secondsFromSendToReceipt} s from the send to the receipt, ${record.secondsFromReceiptToFinal} s from the receipt to final`);
+  say(`record: ${file}`);
+  return { ok: true, command: "smoke-send", sent: true, file, record };
+}
+
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after", "finality", "finality-wait"];
+const SMOKE = "smoke-send";
+/** The options `smoke-send` takes: a deployment's chain, RPC, key, fee and finality options, and where its record goes. */
+const SMOKE_OPTIONS = ["rpc", "chain", "chain-id", "key-file", "fee-schedule", "fee-multiplier", "priority-fee", "fixed-base-fee", "receipt-timeout", "poll-ms", "finality", "finality-wait", "out", "smoke-out", "dry-run", "json", LIVE_FLAG];
+
+const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after", "finality", "finality-wait", "smoke-out"];
 const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
 const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain NAME --realm-salt 0x… --out DIR [options]
+       node tools/efs-deploy.mjs smoke-send --key-file ~/.config/efs/deploy.key --rpc URL --chain NAME [--smoke-out FILE]
+  smoke-send                 as the first word: ONE transfer of 0 from the signer to itself (21,000 gas) through this
+                             tool's send path, and nothing else: no deployment, no journal. It prints the chain id,
+                             the sender, its balance, the gas, the fee a gas as the chain reports it and the cost,
+                             then sends: off loopback only with --${LIVE_FLAG}. This spends
+                             real funds when the chain is a main network. It takes --rpc, --chain, --chain-id,
+                             --key-file, --fee-schedule, --fee-multiplier, --priority-fee, --fixed-base-fee,
+                             --receipt-timeout, --poll-ms, --finality, --finality-wait, --dry-run and --json as below,
+                             and writes one record: --smoke-out FILE, else smoke-send-<chain id>.json in --out DIR,
+                             else in the current directory. A chain whose finality rule is undecided is refused
   --rpc URL                  the JSON-RPC endpoint; else the EFS_DEPLOY_RPC variable (a provider URL carries an API
                              key: keep it out of shell history). Not loopback: only a chain with a profile in chains/,
                              checked before anything is fetched
@@ -2157,7 +2353,7 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
   --${LIVE_FLAG}   required to send to an RPC that is not loopback
   exit: 0 ok, 1 a verify check failed or a mismatch, 2 usage, 3 conflict, 5 any other failure`;
 
-function parseCli(argv) {
+function parseCli(argv, smoke = false) {
   if (!argv.length || argv.includes("--help") || argv.includes("-h")) throw new FixtureError("USAGE", USAGE, EXIT.USAGE);
   const o = {};
   for (let i = 0; i < argv.length; i++) {
@@ -2173,6 +2369,8 @@ function parseCli(argv) {
     if (argv[i + 1] === undefined || argv[i + 1].startsWith("--")) throw new FixtureError("USAGE", `${a} needs a value`, EXIT.USAGE);
     o[k] = argv[++i];
   }
+  const other = Object.keys(o).find((k) => (smoke ? !SMOKE_OPTIONS.includes(k) : k === "smoke-out"));
+  if (other) throw new FixtureError("USAGE", smoke ? `--${other} is not an option of ${SMOKE}: it sends one transfer and deploys nothing (its options: ${SMOKE_OPTIONS.map((k) => `--${k}`).join(", ")})` : `--smoke-out is an option of ${SMOKE} (node tools/efs-deploy.mjs ${SMOKE} …)`, EXIT.USAGE);
   return o;
 }
 
@@ -2180,8 +2378,9 @@ async function main() {
   const json = process.argv.includes("--json");
   const log = json ? (...a) => console.error(...a) : (...a) => console.log(...a);
   const print = (obj) => process.stdout.write(`${JSON.stringify(obj, (_, v) => (typeof v === "bigint" ? v.toString() : v))}\n`);
+  const smoke = process.argv[2] === SMOKE;
   try {
-    const o = parseCli(process.argv.slice(2));
+    const o = parseCli(process.argv.slice(smoke ? 3 : 2), smoke);
     if (o.seed && o["no-seed"]) throw new FixtureError("USAGE", "--seed and --no-seed: give one", EXIT.USAGE);
     // the tests' hooks: EFS_DEPLOY_TEST_KILL=<step id>:<before-send|after-send|after-step> ends this process with SIGKILL
     // there; EFS_DEPLOY_TEST_NO_DEBUG=1 never sends debug_traceCall or debug_traceTransaction, like a public endpoint
@@ -2191,7 +2390,10 @@ async function main() {
     const rpc = o.rpc ?? process.env.EFS_DEPLOY_RPC;
     delete process.env.EFS_DEPLOY_KEY;
     delete process.env.EFS_DEPLOY_RPC;
-    const result = await deploy({
+    const result = smoke ? await smokeSend({
+      env, rpc, chain: o.chain, chainId: o["chain-id"], keyFile: o["key-file"], feeSchedule: o["fee-schedule"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], finality: o.finality, finalityWait: o["finality-wait"], out: o.out, smokeOut: o["smoke-out"], dryRun: o["dry-run"], live: o[LIVE_FLAG], log,
+    }) : await deploy({
       env, rpc, chain: o.chain, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
       receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], finality: o.finality, finalityWait: o["finality-wait"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
@@ -2201,7 +2403,7 @@ async function main() {
     process.exitCode = EXIT.OK;
   } catch (e) {
     const fe = e instanceof FixtureError ? e : new FixtureError("FAILURE", e.stack ?? e.message, EXIT.FAILURE);
-    if (json) print({ ok: false, command: "deploy", error: { code: fe.code, message: fe.message, exitCode: fe.exitCode, details: fe.details } });
+    if (json) print({ ok: false, command: smoke ? SMOKE : "deploy", error: { code: fe.code, message: fe.message, exitCode: fe.exitCode, details: fe.details } });
     else console.error(fe.code === "USAGE" ? fe.message : `efs-deploy: ${fe.code}: ${fe.message}`);
     process.exitCode = fe.exitCode;
   }
