@@ -1,10 +1,10 @@
 # The node guard
 
 How `tools/efs-deploy.mjs` and `tools/efs-fixture.mjs` keep a node's silent empty answer from being taken for
-"nothing is there", and how a deployment step comes to be called done. The code is in `rpcClient`, `pinGuard`,
-`headGuard` and `verifyChain` (`tools/efs-fixture.mjs`) and in `creationBlock`, `readAgain`, `untilFinal`,
-`targetFault` and `deploy` (`tools/efs-deploy.mjs`). The tests are `tools/test/node-guard.test.mjs` (a fake node),
-`efs-deploy.test.mjs` and `efs-deploy-final.test.mjs` (a real EVM behind a fetch that can lie).
+"nothing is there", and how a deployment step comes to be called done. Code: `rpcClient`, `pinGuard`, `headGuard`,
+`verifyChain` (`tools/efs-fixture.mjs`); `creationBlock`, `readAgain`, `untilFinal`, `targetFault`, `deploy`,
+`smokeSend` (`tools/efs-deploy.mjs`). Tests: `tools/test/node-guard.test.mjs` (a fake node), `efs-deploy.test.mjs`,
+`efs-deploy-final.test.mjs` (a real EVM behind a fetch that can lie) and `efs-deploy-smoke.test.mjs`.
 
 ## The fault
 
@@ -13,8 +13,7 @@ Some nodes answer a question about a block they do not hold as if the block were
 discarded (seen on Humanode's Frontier nodes); `eth_call` there may be answered from the pending state; `eth_getLogs`
 skips such a block without saying so. And a public endpoint may stand in front of several nodes, one behind the
 others, so two requests in a row can be answered from two heads. A tool that reads "no code here" from such a node
-may send a step that is already on the chain, date a deployment from the wrong block, or pass a check that expects
-something to be absent.
+may send a step twice, date a deployment from the wrong block, or pass a check that expects something to be absent.
 
 ## The rule
 
@@ -94,6 +93,20 @@ its head less 64 blocks), then every receipt of the journal is read again, forty
 waits the block the checks read must be final as well. And just before a transaction is signed, the code at the
 address it calls is read at the head and must have the plan's hash (for the two proxies also the implementation
 they name and its code): a call to an address with no code is mined and does nothing (`TARGET_CODE`).
+
+## The smoke send
+
+`node tools/efs-deploy.mjs smoke-send --key-file … --rpc URL --chain NAME` sends ONE transfer of 0 from the signer
+to itself (21,000 gas) through the code a deployment sends with, so that this path meets a real node before a
+deployment does: the options check and the profile, the key rules, the chain id, the fee reader, the nonce read,
+signing, the send, the receipt wait, the head guard, and the wait for final by the profile's rule (at depth 0 the
+receipt is read again once). It prints the chain id, the sender, its balance, the gas, the fee a gas and the cost
+before it sends, and off a rehearsal it sends only with the deployment's long flag: on a main network it spends
+real funds. It writes one record (`efs-smoke-send/1`: the hashes, the block, the gas used, the fee paid, the rule,
+the block seen, the seconds from send to receipt and from receipt to final) and no journal. It deploys nothing, so
+what a profile says of deploying (`deployable`, the factory, the cap) is not asked; an `undecided` rule refuses it.
+Its stops (`FUNDS`, `PENDING`, `REFUSED`, `NOT_MINED`, `NOT_FINAL`, `NO_FINALITY_TAG`, `DROPPED_BY_REORG`,
+`NODE_BEHIND`, `REVERTED`) each say whether the transaction went out; after none of them is anything sent again.
 
 ## What the guard does not prove
 

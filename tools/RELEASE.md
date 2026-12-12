@@ -4249,6 +4249,13 @@ node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.key --rpc URL --chain-
   name the block the journal holds (`RECEIPTS_UNREAD` when the node cannot confirm it), after one wait for the last
   of them to be final. And no transaction is sent to an address that does not hold the planned code
   (`TARGET_CODE`): a call to an address with no code is mined and does nothing.
+- **The smoke send** (the same note): `node tools/efs-deploy.mjs smoke-send --key-file … --rpc URL --chain NAME`
+  sends one transfer of 0 from the signer to itself (21,000 gas) through this tool's own send path, so that the
+  key, the endpoint, the fee and the chain's finality are met once before a deployment meets them. It prints the
+  chain id, the sender, its balance, the gas, the fee and the cost first; off a rehearsal it sends only with
+  `--i-understand-this-is-a-live-network`, and on a main network it spends real funds. It writes one record
+  (`--smoke-out FILE`, else `smoke-send-<chain id>.json` in `--out DIR`, else in the current directory) and no
+  journal. Every stop says whether the transaction went out.
 - **The gas table** (`gas-table.json`, `gas-table.md`): per step, the transactions mined, the gas limit and gas
   used, the cost at the fee read when the first run started (the fee is stated in the table) and what the receipts
   say was paid, with totals, the largest transaction, every limit above 2^24 and the wall time. On amsterdam each
