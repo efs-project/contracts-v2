@@ -20,6 +20,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
+import { inspect } from "node:util";
 import { getContractAddress, keccak256, toHex } from "viem";
 import { FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH } from "../deploy-plan.mjs";
 import { UPGRADED_TOPIC, absenceProbe, creationBlock } from "../efs-deploy.mjs";
@@ -112,6 +113,10 @@ before(async () => {
       const parsed = JSON.parse(body);
       const envelope = Array.isArray(parsed) ? parsed : [parsed];
       received.push(envelope.map((c) => ({ method: c.method, params: c.params })));
+      if (req.url === "/rpc/path-secret") {
+        res.writeHead(307, { location: "/target/path-secret" });
+        return res.end();
+      }
       const replies = envelope.map((c) => ({ jsonrpc: "2.0", id: c.id, ...answer(c, envelope) }));
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(Array.isArray(parsed) ? replies : replies[0]));
@@ -136,6 +141,15 @@ const refused = async (promise, code) => {
   assert.equal(e.code, code, e.message);
   return e;
 };
+
+test("rpcClient refuses a 307 without replaying the POST or exposing the provider URL", async () => {
+  const rpc = rpcClient(`${url}/rpc/path-secret`);
+  const err = await rpc.call("eth_sendRawTransaction", ["0x02f8"]).catch((e) => e);
+  assert.deepEqual(received.map(methodsOf), [["eth_sendRawTransaction"]]);
+  assert.deepEqual(node.sent, [], "the redirect target never received the transaction");
+  assert.equal(err.transport, true);
+  assert.doesNotMatch(inspect(err), /127\.0\.0\.1|path-secret/);
+});
 
 // ---- creationBlock ---------------------------------------------------------------------------------------------------
 

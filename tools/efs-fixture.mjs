@@ -145,7 +145,7 @@ function rpcClient(url, { forbid = new Set(), allow = null, timeoutMs = 60_000 }
   let guard = null;
   const post = async (body) => {
     try {
-      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(url, { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
       return await res.json();
     } catch (e) {
       e.transport = true;
