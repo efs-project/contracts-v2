@@ -20,7 +20,8 @@ import {IReader} from "./Readers.sol";
 //   6. A folder step picks among folder entries only, by the newest entry. A file never takes a folder step.
 //   7. Only a well-formed statement counts under everyone: a save is a BOUND head whose target is a `files-root/1`
 //      or `files-child/1` record that names the file; a file entry names a created subject; a folder entry names a
-//      `files-directory/1` record. Anything else gives no rank, is never shown, and is never a fault.
+//      `files-directory/1` record. An entry must not name its own parent. Anything else gives no rank,
+//      is never shown, and is never a fault.
 
 /// How a statement was chosen (`WinnerPick.by`).
 library WinnerBy {
@@ -42,7 +43,7 @@ library WinnerBy {
 ///   - NOT_APPLICABLE: a folder step whose answer is a file ("not a folder"); the other fields are the file entry;
 ///   - MASKED: a listed author (`principalId`) hides the name; no target;
 ///   - ABSENT_PROVEN: nothing at the name for this Lens;
-///   - INVALID: a listed author's BOUND entry names neither a file subject nor a directory; fields are evidence;
+///   - INVALID: a listed author's BOUND entry is a self-link or has an invalid target; fields are evidence;
 ///   - UNKNOWN: the call did not finish (see `WinnerInfo.scanStatus`) or was refused; no other field is set.
 /// As a VERSION (`winnerAt`, `versionAt`), `status` is:
 ///   - PRESENT: `target` is the revision record, saved by `principalId` at `admission`;
@@ -108,9 +109,6 @@ struct WinnerBounds {
     uint256 gasReserve;
 }
 
-/// A single-call read was refused (status) or unfinished (scanStatus). It proved no absence.
-error E_WINNER_INCOMPLETE(Status status, uint8 scanStatus);
-
 /// @title IWinnerReader — the winner at a position: a name's entry and a file's version under a Lens that may end
 ///        with everyone
 /// @notice Immutable and stateless. The paged reads take the listed authors in order (`lens`, at most 64; empty only
@@ -124,6 +122,9 @@ error E_WINNER_INCOMPLETE(Status status, uint8 scanStatus);
 ///      returned to them in the same transaction. Never accept them from a user or storage. Prefer the Once
 ///      methods when a contract must decide in one bounded call.
 interface IWinnerReader is IReader {
+    /// A single-call read was refused (status) or unfinished (scanStatus). It proved no absence.
+    error E_WINNER_INCOMPLETE(Status status, uint8 scanStatus);
+
     /// A path step: the entry the name shows and, for a file, its version.
     function winnerAt(
         WinnerQuery calldata query,

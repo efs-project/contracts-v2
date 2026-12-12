@@ -24,7 +24,8 @@ import {Keys} from "../../src/lib/Keys.sol";
 ///           4. a name entry whose target is no created subject (an address: the kernel itself refuses a target
 ///              that is neither a record, a created subject nor address-shaped, so this is the only such row a
 ///              chain can hold);
-///           5. a folder-step candidate whose record is no directory Type (a revision record, a name record).
+///           5. a folder-step candidate whose record is no directory Type (a revision record, a name record);
+///           6. a direct self-link: an entry naming its own parent.
 ///
 ///         Each is written as the NEWEST statement, where it would win if it counted, and the answer must be the
 ///         answer without it: no rank, never shown, never a fault (the call is served and finished), under every
@@ -299,6 +300,44 @@ contract WinnerMalformedTest is WinnerBase {
     }
 
     // ---- a listed author's own malformed statement -----------------------------------------------------------
+
+    function test_everyone_excludes_self_link_no_rank_even_if_it_is_the_newest() public {
+        bytes32 other = _directory("other");
+        _enter(bob, dir, other);
+        _enter(dave, dir, dir);
+        for (uint256 step; step < 2; ++step) {
+            Paged memory got = _answer(dir, step == 1, _none(), true);
+            assertEq(got.entry.target, other, "self-link must not outrank a directory");
+            assertEq(got.entry.principalId, _pid(bob));
+            assertEq(uint8(got.entry.status), uint8(Status.PRESENT));
+        }
+    }
+
+    function test_listed_self_link_invalid_with_evidence_and_no_fallback() public {
+        _enter(bob, dir, _directory("other"));
+        _enter(dave, dir, dir);
+        for (uint256 step; step < 2; ++step) {
+            Paged memory got = _answer(dir, step == 1, _lens2(dave, bob), true);
+            assertEq(
+                uint8(got.entry.status), uint8(Status.INVALID), "self-link cannot be a usable pick"
+            );
+            assertEq(got.entry.target, dir);
+            assertEq(got.entry.targetKind, 1);
+            assertEq(got.entry.principalId, _pid(dave));
+            assertEq(got.entry.by, WinnerBy.LENS);
+            assertEq(got.entry.admission, _admission(dave, Purpose.FOLDER, dir, ROLE));
+            assertFalse(got.entry.fromEveryone);
+            assertEq(uint8(got.version.status), uint8(Status.NOT_APPLICABLE));
+        }
+    }
+
+    function test_self_link_sole_directory_is_absent_under_everyone() public {
+        _enter(dave, dir, dir);
+        for (uint256 step; step < 2; ++step) {
+            Paged memory got = _answer(dir, step == 1, _none(), true);
+            assertEq(uint8(got.entry.status), uint8(Status.ABSENT_PROVEN));
+        }
+    }
 
     function test_listed_record_must_be_a_directory_and_invalid_stops_fallback() public {
         _enter(bob, place, dir);

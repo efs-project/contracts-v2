@@ -8,7 +8,6 @@ import {FaultyReads} from "../harness/doubles/FaultyReads.sol";
 import {WinnerReader} from "../../src/readers/WinnerReader.sol";
 import {E_TOPIC_INCONSISTENT} from "../../src/readers/TopicReaderBase.sol";
 import {
-    E_WINNER_INCOMPLETE,
     IWinnerReader,
     WinnerBounds,
     WinnerBy,
@@ -206,7 +205,9 @@ contract WinnerReaderTest is WinnerBase {
                 ? _bounds(1, 0)
                 : i == 1 ? _bounds(0, 1) : WinnerBounds(0, 0, type(uint256).max);
             bytes memory reason = abi.encodeWithSelector(
-                E_WINNER_INCOMPLETE.selector, Status.PRESENT, i == 2 ? SCAN_GAS : SCAN_LIMIT
+                IWinnerReader.E_WINNER_INCOMPLETE.selector,
+                Status.PRESENT,
+                i == 2 ? SCAN_GAS : SCAN_LIMIT
             );
             vm.expectRevert(reason);
             winner.winnerAtOnce(q, lens, _unbound(), b);
@@ -214,8 +215,9 @@ contract WinnerReaderTest is WinnerBase {
             winner.versionAtOnce(f1, true, lens, _unbound(), b);
         }
         q.everyone = false;
-        bytes memory refused =
-            abi.encodeWithSelector(E_WINNER_INCOMPLETE.selector, Status.INVALID, uint8(0));
+        bytes memory refused = abi.encodeWithSelector(
+            IWinnerReader.E_WINNER_INCOMPLETE.selector, Status.INVALID, uint8(0)
+        );
         vm.expectRevert(refused);
         winner.winnerAtOnce(q, lens, _unbound(), _bounds(0, 0));
         vm.expectRevert(refused);

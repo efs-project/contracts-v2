@@ -210,6 +210,7 @@ contract WinnerPropertyTest is WinnerBase {
             Hd memory h = _hd(lens[i], position);
             if (h.state == 2) return (_pick(WinnerBy.LENS, lens[i], h, Status.MASKED), v);
             if (h.state != 1) continue;
+            if (h.target == w.place) return (_pick(WinnerBy.LENS, lens[i], h, Status.INVALID), v);
             if (h.kind == 2 && !folderStep) {
                 return (
                     _pick(WinnerBy.LENS, lens[i], h, Status.PRESENT),
@@ -233,7 +234,7 @@ contract WinnerPropertyTest is WinnerBase {
         uint64 newest; // the newest save of any named file
         for (uint256 i; i < AUTHORS; ++i) {
             Hd memory h = _hd(_pid(who[i]), position);
-            if (h.state != 1) continue;
+            if (h.state != 1 || h.target == w.place) continue;
             if (isFolder[h.target]) {
                 if (h.admission > folder.admission) (folderBy, folder) = (_pid(who[i]), h);
             } else if (isFile[h.target]) {

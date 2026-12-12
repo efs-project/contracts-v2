@@ -5,7 +5,6 @@ import {Purpose} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerViews} from "../interfaces/ILedgerViews.sol";
 import {
-    E_WINNER_INCOMPLETE,
     IWinnerReader,
     WinnerBounds,
     WinnerBy,
@@ -205,6 +204,7 @@ contract WinnerReader is TopicReaderBase, IWinnerReader {
         Run memory r;
         State memory s;
         Work memory w;
+        r.place = query.place;
         w.folderStep = query.folderStep;
         w.everyone = query.everyone;
         r.queryHash = keccak256(
@@ -446,7 +446,7 @@ contract WinnerReader is TopicReaderBase, IWinnerReader {
             }
             return;
         }
-        bool file = h.targetKind == TARGET_SUBJECT;
+        bool file = h.targetKind == TARGET_SUBJECT && h.target != r.place;
         if (st == Status.PRESENT && file && !w.folderStep) {
             s.entryBy = WinnerBy.LENS;
             s.entry = Slot(lens[i], h.target, h.admission, h.revision);
@@ -455,7 +455,7 @@ contract WinnerReader is TopicReaderBase, IWinnerReader {
         // hidden by a listed author; or a listed author's folder, a file at a folder step, or an address
         entry.status = st == Status.MASKED
             ? Status.MASKED
-            : h.targetKind == TARGET_RECORD && _isDirectory(h.target)
+            : h.targetKind == TARGET_RECORD && h.target != r.place && _isDirectory(h.target)
                 ? Status.PRESENT
                 : file ? Status.NOT_APPLICABLE : Status.INVALID;
         entry.by = WinnerBy.LENS;
@@ -605,6 +605,7 @@ contract WinnerReader is TopicReaderBase, IWinnerReader {
         view
         returns (bool)
     {
+        if (e.target == r.place) return true; // FilesFinalValidator code 3: never name the parent itself
         // rule 5 and rule 6 need the newest entry only while no save is known (a folder step: always)
         bool placing = w.folderStep || s.save.admission == 0;
         if (kind == TARGET_RECORD) {

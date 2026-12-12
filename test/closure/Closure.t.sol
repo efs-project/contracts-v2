@@ -35,12 +35,13 @@ import {
     ITopicMineReader
 } from "../../src/interfaces/Readers.sol";
 import {ITopicMineReaderV2, ITopicEveryoneReaderV2} from "../../src/interfaces/ITopicCounted.sol";
+import {IWinnerReader} from "../../src/interfaces/IWinnerReader.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 
 /// @notice Trivial by design: it exists so the closure profile has a test root that pulls in every closure file.
 contract ClosureTest {
     function testClosureCompilesAtPragmaFloor() public pure {
-        bytes4[24] memory ids = [
+        bytes4[25] memory ids = [
             type(ILedger).interfaceId,
             type(ILedgerHot).interfaceId,
             type(ILedgerControl).interfaceId,
@@ -64,6 +65,7 @@ contract ClosureTest {
             type(ITopicMineReaderV2).interfaceId,
             type(ITopicEveryoneReaderV2).interfaceId,
             type(ITopicLookupReader).interfaceId,
+            type(IWinnerReader).interfaceId,
             E_RESERVED.selector
         ];
         for (uint256 i; i < ids.length; ++i) {

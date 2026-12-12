@@ -48,7 +48,8 @@ it:
 
 - a save is a BOUND head whose target is a `files-root/1` or `files-child/1` record that names this file;
 - a file entry names a created subject;
-- a folder entry names a `files-directory/1` record.
+- a folder entry names a `files-directory/1` record;
+- no entry names its own parent (a direct self-link).
 
 Anything else gives no rank, is never shown, and is never a fault: the read goes on as if it were not there. The
 kernel itself already refuses a target that is neither a record, a created subject nor shaped like an address, so the
@@ -56,7 +57,7 @@ only entry "on no created subject" a chain can hold is one on an address.
 
 A listed author's own malformed statement is different: the caller chose to listen to that author. The reader
 reports it with status INVALID and its fields, never as content, and does not fall through to everyone. Apply the same directory Type
-check to a listed record as to everyone's. A revision, name record or address is INVALID, even on a last step;
+check to a listed record as to everyone's. A self-link, revision, name record or address is INVALID, even on a last step;
 a created file subject on a folder step remains NOT_APPLICABLE. Neither condition consults another author.
 
 ## 2. The interface
@@ -236,7 +237,10 @@ refused as data, never answered from part of a list:
 - its recipe is one this reader cannot name (a later release's): UNKNOWN;
 - the live generation says it does not file that purpose under the list: UNSUPPORTED.
 
-This is checked on every call of a read, so a list that stops being complete between two calls refuses the second.
+The reader checks a list when it opens or resumes that list. A later phase can use a completed
+list's result without reopening it: for example, after the name scan, PHASE_LENS can finish a
+version choice without querying the name list again. That result is valid only with the original
+trusted continuation at the same pinned state (same transaction for on-chain callers).
 
 Which lists a read needs:
 
@@ -268,39 +272,39 @@ newer than the one before (a check for each).
 | A, everyone, 64 authors | 65 | 1,545,866 | 1,853,497 | 1,568,359 | 1,875,990 |
 | A, 70 authors: the first call | 65 | 1,548,379 | | 1,575,459 | |
 | A, 70 authors: one further page | 6 | 228,367 | | 232,578 | |
-| B, everyone, 1 candidate | 4 | 294,128 | | 297,187 | |
-| B, everyone, 8 candidates | 25 | 1,054,128 | 1,129,898 | 1,062,717 | 1,138,487 |
-| B, everyone, 64 candidates | 193 | 7,537,120 | 8,255,320 | 7,589,949 | 8,308,149 |
-| B, 8 candidates, one silent listed author in front | 26 | | 1,202,434 | | 1,211,655 |
-| B, 64 candidates, one silent listed author in front | 194 | | 8,332,744 | | 8,386,205 |
-| B, 70 candidates: the first call | 193 | 7,541,502 | | 7,598,918 | |
-| B, 70 candidates: one further page | 18 | 758,795 | | 765,850 | |
+| B, everyone, 1 candidate | 4 | 294,195 | | 297,254 | |
+| B, everyone, 8 candidates | 25 | 1,054,468 | 1,130,238 | 1,063,057 | 1,138,827 |
+| B, everyone, 64 candidates | 193 | 7,539,644 | 8,257,844 | 7,592,473 | 8,310,673 |
+| B, 8 candidates, one silent listed author in front | 26 | | 1,202,774 | | 1,211,995 |
+| B, 64 candidates, one silent listed author in front | 194 | | 8,335,268 | | 8,388,729 |
+| B, 70 candidates: the first call | 193 | 7,544,026 | | 7,601,442 | |
+| B, 70 candidates: one further page | 18 | 759,049 | | 766,104 | |
 
 Read B costs about 118,000 to 129,000 gas a candidate: the entry, the candidate file's list, and its one saver, each
 from cold storage. Most of that is the three reads, not the check.
 
 **The well-formed check.** The same reads were run through a copy of the reader with the check taken out (every BOUND
-record head counts as a save, every record entry as a folder; a test double, `WinnerUnchecked`). The difference is
+record head counts as a save, every non-self record entry as a folder; a test double, `WinnerUnchecked`). The difference is
 the check, and it is the same on both targets:
 
 | The check | Gas |
 | --- | ---: |
-| the first check of a call (a record not yet read in the call) | 10,429 (A), 10,451 (B) |
-| each candidate, when each has a revision record of its own (B, worst order) | 10,441 (8 candidates), 10,893 (64) |
+| the first check of a call (a record not yet read in the call) | 10,429 (A), 10,462 (B) |
+| each candidate, when each has a revision record of its own (B, worst order) | 10,452 (8 candidates), 10,904 (64) |
 | each head, when the heads name a record already read in the call (A, worst order) | 5,118 (8 authors), 4,576 (64) |
 
 Without the check the reader would cost, per call (prague): A with 64 authors 1,535,656 (best order) or 1,560,629
-(worst) instead of 1,545,866 or 1,853,497; B with 64 candidates 7,525,121 or 7,558,134 instead of 7,537,120 or
-8,255,320. So the check is under 1% of a read in the common order and at most 16% (A) or 9% (B) in the worst.
+(worst) instead of 1,545,866 or 1,853,497; B with 64 candidates 7,526,941 or 7,559,954 instead of 7,539,644 or
+8,257,844. So the check is under 1% of a read in the common order and at most 16% (A) or 9% (B) in the worst.
 
 The listed authors cost about 9,600 gas each for every `headsAt` (one at the name, one at the chosen file): 64 silent
 listed authors add about 1.2 million gas to a call (`test_the_gas_of_one_call_is_bounded_by_its_reads`).
 
-For the bounded methods, the cold examples in `test/readers/WinnerReader.t.sol` cost 438,436 / 442,554
+For the bounded methods, the cold examples in `test/readers/WinnerReader.t.sol` cost 438,531 / 442,649
 gas for `winnerAtOnce` (two files, three savers) and 217,256 / 220,110 for `versionAtOnce` (two savers),
 prague / shanghai. These are examples, not upper bounds.
 
-Runtime size: 19,500 bytes on prague and 19,533 on shanghai (the limit is 24,576; spare 5,076 and 5,043).
+Runtime size: 19,586 bytes on prague and 19,619 on shanghai (the limit is 24,576; spare 4,990 and 4,957).
 
 ## 8. Review decisions for this candidate
 
