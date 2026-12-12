@@ -143,7 +143,14 @@ test("the Testnet 5 runbook says which figure is the node's estimate and which i
 
 test("CI runs the poll job when the tools it imports or the runbooks it reads change", () => {
   const ci = text("../../../.github/workflows/check.yml");
-  assert.match(ci, /git diff --name-only "\$BASE" HEAD -- integrations\/poll integrations\/biomapper chains tools docs \| grep -q \./);
+  const filter = ci.split("\n  poll:\n")[1]?.match(/git diff --quiet "\$BASE" HEAD -- ([^;]+); then/);
+  assert.ok(filter, "no poll job change filter");
+  const watched = filter[1].split(/\s+/);
+  for (const input of [
+    "integrations/poll", "integrations/biomapper", "chains", "tools", "docs",
+    "src/interfaces", "src/lib", "release/prague/expected.json", "compat/targets.json",
+    "foundry.toml", "soldeer.lock", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".node-version", ".github/workflows/check.yml",
+  ]) assert.ok(watched.includes(input), `the poll job does not watch ${input}`);
   // what the filter must cover: every file outside integrations/ that the deploy tool imports
   const imports = [...text("../deploy.mjs").matchAll(/from "(\.\.\/\.\.\/[^"]+)"/g)].map((m) => m[1].replace("../../", ""));
   assert.ok(imports.length > 0);
