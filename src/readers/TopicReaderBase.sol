@@ -93,7 +93,7 @@ abstract contract TopicReaderBase is IReader {
         /// Bit a: lens[a] is proven to hold no MASKED head at the viewed place (`_maskedAt` shortcut B; 0 unless the
         /// view sets it).
         uint256 quiet;
-        /// The place a lens view reads (`TopicMineReader`; unused elsewhere).
+        /// The place a lens view reads, when the view sets it.
         bytes32 place;
     }
 
@@ -327,7 +327,7 @@ abstract contract TopicReaderBase is IReader {
             c[:256], (uint256, bytes32, bytes32, uint256, uint256, uint256, uint256, uint256)
         );
         if (
-            version != CONTINUATION_VERSION || queryHash != r.queryHash || offset != 224
+            version != _continuationVersion() || queryHash != r.queryHash || offset != 224
                 || length != cursorLength || origin > r.observed.admissionHighWater
                 || selected >= 1 << 64
         ) return (Status.INVALID, cursor);
@@ -346,6 +346,11 @@ abstract contract TopicReaderBase is IReader {
         return (Status.PRESENT, cursor);
     }
 
+    /// Counted topic listings opt into /2. Lookup stays on the original wire format.
+    function _continuationVersion() internal pure virtual returns (uint256) {
+        return CONTINUATION_VERSION;
+    }
+
     /// Fills the page laws once the scan ran: the status, the coverage, the continuation. A served page's lists are
     /// all COMPLETE (`_served`), so its `listingCoverage` is about paging alone: COMPLETE when it started at the
     /// origin and finished, PARTIAL otherwise.
@@ -360,7 +365,7 @@ abstract contract TopicReaderBase is IReader {
         info.listingCoverage = info.completeFromOrigin ? Coverage.COMPLETE : Coverage.PARTIAL;
         if (scan != SCAN_EXHAUSTED) {
             info.next = abi.encode(
-                CONTINUATION_VERSION,
+                _continuationVersion(),
                 r.queryHash,
                 r.observed.executionSet,
                 r.observed.indexGeneration,

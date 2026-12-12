@@ -13,7 +13,7 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 // forge-lint: disable-start(calls-loop)
 // forge-lint: disable-start(require-revert-in-loop)
 
-/// @title TopicEveryoneReader/1 — the public views of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
+/// @title TopicEveryoneScan — the public views of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
 /// @notice A place is a topic or a home; "below" is the place and everything filed under its descendant topics.
 ///         The lens view is `TopicMineReader`; `about` is on `TopicLookupReader`.
 ///
@@ -63,7 +63,7 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 ///         never shift it. `frontier` is the first entry of the window not consumed at the stop (the window holds the
 ///         newest unread entries of both lists, so it is the larger of the two lists' next unread binding ordinals),
 ///         held already: no further read.
-contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
+abstract contract TopicEveryoneScan is TopicReaderBase {
     bytes32 internal constant DOM_QUERY = keccak256("efs/topic-everyone/query/1");
 
     /// The working state of one page.
@@ -76,6 +76,7 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
         uint32 limit;
         uint32 maxRows;
         uint256 gasReserve;
+        uint64 masked;
     }
 
     /// One window's facts per entry, read before any entry is consumed.
@@ -98,18 +99,28 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
         TopicReaderBase(ledger_, views_, reads_)
     {}
 
-    /// @inheritdoc ITopicEveryoneReader
-    function everyone(
-        PlaceQuery calldata query,
+    function _everyone(
+        ITopicEveryoneReader.PlaceQuery calldata query,
         bytes32[] calldata lens,
         BasisCommit calldata expected,
         bytes calldata continuation,
         uint32 limit,
         uint32 maxRows,
         uint256 gasReserve
-    ) external view returns (TopicPageInfo memory, PlaceRow[] memory) {
+    )
+        internal
+        view
+        returns (TopicPageInfo memory info, PlaceRow[] memory rows, uint64 maskedSkipped)
+    {
         Run memory r;
-        r.queryHash = keccak256(abi.encode(DOM_QUERY, LEDGER, query, lens));
+        r.queryHash = keccak256(
+            abi.encode(
+                _continuationVersion() == 2 ? keccak256("efs/topic-everyone/query/2") : DOM_QUERY,
+                LEDGER,
+                query,
+                lens
+            )
+        );
         Place memory p = Place(
             query.purpose,
             query.place,
@@ -118,9 +129,11 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
             query.sample,
             limit,
             maxRows,
-            gasReserve
+            gasReserve,
+            0
         );
-        return _page(r, p, lens, expected, continuation);
+        (info, rows) = _page(r, p, lens, expected, continuation);
+        if (info.q.status == Status.PRESENT) maskedSkipped = p.masked;
     }
 
     function _page(
@@ -130,7 +143,8 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
         BasisCommit calldata expected,
         bytes calldata continuation
     ) private view returns (TopicPageInfo memory info, PlaceRow[] memory rows) {
-        PlaceQuery memory query = PlaceQuery(p.purpose, p.place, p.below, p.raw, p.sample);
+        ITopicEveryoneReader.PlaceQuery memory query =
+            ITopicEveryoneReader.PlaceQuery(p.purpose, p.place, p.below, p.raw, p.sample);
         // below = the place itself (family 6) and every topic under it (family 7), merged newest first
         List[] memory ls = new List[](query.below ? 2 : 1);
         ls[0] = List(F_PLACE, query.purpose, 0, query.place, 0, 0, 0, 0);
@@ -241,7 +255,11 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
                     continue;
                 }
                 // a filing that does not show is not marked seen: an older filing of the thing may still show
-                if (!w.live[k]) continue;
+                if (!w.live[k]) {
+                    // Only the lens can suppress a position with a live yes. Raw keeps every position.
+                    if (_continuationVersion() == 2 && w.yes[k] != 0) ++p.masked;
+                    continue;
+                }
                 PlaceRow memory row;
                 row.position = w.positions[k];
                 row.topic = w.cells[k].subject;
@@ -397,3 +415,24 @@ contract TopicEveryoneReader is TopicReaderBase, ITopicEveryoneReader {
 // forge-lint: disable-end(require-revert-in-loop)
 // forge-lint: disable-end(calls-loop)
 // forge-lint: disable-end(unsafe-typecast)
+
+contract TopicEveryoneReader is TopicEveryoneScan, ITopicEveryoneReader {
+    constructor(address ledger_, address views_, address reads_)
+        TopicEveryoneScan(ledger_, views_, reads_)
+    {}
+
+    /// @inheritdoc ITopicEveryoneReader
+    function everyone(
+        PlaceQuery calldata query,
+        bytes32[] calldata lens,
+        BasisCommit calldata expected,
+        bytes calldata continuation,
+        uint32 limit,
+        uint32 maxRows,
+        uint256 gasReserve
+    ) external view returns (TopicPageInfo memory, PlaceRow[] memory) {
+        (TopicPageInfo memory info, PlaceRow[] memory rows,) =
+            _everyone(query, lens, expected, continuation, limit, maxRows, gasReserve);
+        return (info, rows);
+    }
+}

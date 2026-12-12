@@ -19,7 +19,7 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 // forge-lint: disable-start(require-revert-in-loop)
 // forge-lint: disable-start(divide-before-multiply)
 
-/// @title TopicMineReader/1 — the lens view of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
+/// @title TopicMineScan — the lens view of a place (design §5.13, §11; docs/TAG-DESIGN.md §6)
 /// @notice A place is a topic or a home; "below" is the place and everything filed under its descendant topics.
 ///         The public views are `TopicEveryoneReader`; `about` is on `TopicLookupReader`.
 ///
@@ -56,7 +56,7 @@ import {E_TOPIC_INCONSISTENT, TopicReaderBase} from "./TopicReaderBase.sol";
 ///         index per list counted from the list's start, so appends between pages never shift it. `frontier` is the
 ///         merge's front entry at the stop (the largest next unread binding ordinal over the lens lists), held already:
 ///         no further read.
-contract TopicMineReader is TopicReaderBase, ITopicMineReader {
+abstract contract TopicMineScan is TopicReaderBase {
     bytes32 internal constant DOM_QUERY = keccak256("efs/topic-mine/query/1");
 
     /// One lens author's list: its exact scope list (bitmap store) or its roll-up (posting list), and a window of
@@ -70,11 +70,12 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         List l;
     }
 
-    /// The bounds of one page.
+    /// The bounds and page-local count of one scan.
     struct Bounds {
         uint32 limit;
         uint32 maxRows;
         uint256 gasReserve;
+        uint64 masked;
     }
 
     /// @param ledger_ the ledger proxy this reader serves (its layout is pinned here: `layoutId()`)
@@ -84,8 +85,7 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         TopicReaderBase(ledger_, views_, reads_)
     {}
 
-    /// @inheritdoc ITopicMineReader
-    function mine(
+    function _mine(
         bytes32[] calldata lens,
         bytes32 place,
         bool below,
@@ -94,9 +94,21 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         uint32 limit,
         uint32 maxRows,
         uint256 gasReserve
-    ) external view returns (TopicPageInfo memory info, MineRow[] memory rows) {
+    )
+        internal
+        view
+        returns (TopicPageInfo memory info, MineRow[] memory rows, uint64 maskedSkipped)
+    {
         Run memory r;
-        r.queryHash = keccak256(abi.encode(DOM_QUERY, LEDGER, lens, place, below));
+        r.queryHash = keccak256(
+            abi.encode(
+                _continuationVersion() == 2 ? keccak256("efs/topic-mine/query/2") : DOM_QUERY,
+                LEDGER,
+                lens,
+                place,
+                below
+            )
+        );
         r.place = place;
         uint256 n = below ? 2 * lens.length : lens.length;
         (Status st, uint64[] memory cursor) =
@@ -116,7 +128,7 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         if (st == Status.PRESENT) (st, s, left) = _sources(r, lens, place, below, cursor, info);
         if (st != Status.PRESENT) {
             _refuse(info, st);
-            return (info, rows);
+            return (info, rows, 0);
         }
         uint256 cap = _capacity(limit, maxRows, left);
         assembly ("memory-safe") {
@@ -124,8 +136,9 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
             mstore(rows, cap)
             mstore(0x40, add(rows, mul(add(cap, 1), 32)))
         }
-        (uint8 scan, uint256 got) =
-            _merge(r, s, lens, rows, Bounds(limit, maxRows, gasReserve), info);
+        Bounds memory b = Bounds(limit, maxRows, gasReserve, 0);
+        (uint8 scan, uint256 got) = _merge(r, s, lens, rows, b, info);
+        maskedSkipped = b.masked;
         assembly ("memory-safe") {
             mstore(rows, got)
         }
@@ -277,7 +290,7 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
                 src[n] = best;
                 ++n;
             }
-            if (n != 0) got = _resolve(r, s, lens, ord, src, n, rows, got, info);
+            if (n != 0) got = _resolve(r, s, lens, ord, src, n, rows, got, info, b);
         }
         return (SCAN_EXHAUSTED, got); // unreachable: the loop returns
     }
@@ -323,7 +336,8 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         uint256 n,
         MineRow[] memory rows,
         uint256 got,
-        TopicPageInfo memory info
+        TopicPageInfo memory info,
+        Bounds memory b
     ) private view returns (uint256) {
         uint64[] memory o = new uint64[](n);
         uint8[] memory who = new uint8[](n);
@@ -336,8 +350,17 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
         for (uint256 i; i < n; ++i) {
             uint256 j = who[i];
             Head memory h = x.own[i];
-            // decided by a higher author, hidden, released, or "not this" at the viewed place by lens[0..j]
-            if (x.decider[i] != j || h.state != 1 || kv[i] != SELECTED_NONE) continue;
+            if (x.decider[i] != j || h.state != 1 || kv[i] != SELECTED_NONE) {
+                // Own no or release, and a higher yes, are not deciding masks. Never double-count a repeat.
+                if (
+                    _continuationVersion() == 2 && h.state == 1
+                        && (x.decided[i] == 2 || kv[i] != SELECTED_NONE)
+                ) {
+                    if (_mineShown(rows, got, th[i])) ++info.repeatsSkipped;
+                    else ++b.masked;
+                }
+                continue;
+            }
             if (_mineShown(rows, got, th[i])) {
                 ++info.repeatsSkipped; // the same thing filed under another topic: once per page
                 continue;
@@ -448,3 +471,24 @@ contract TopicMineReader is TopicReaderBase, ITopicMineReader {
 // forge-lint: disable-end(require-revert-in-loop)
 // forge-lint: disable-end(calls-loop)
 // forge-lint: disable-end(unsafe-typecast)
+
+contract TopicMineReader is TopicMineScan, ITopicMineReader {
+    constructor(address ledger_, address views_, address reads_)
+        TopicMineScan(ledger_, views_, reads_)
+    {}
+
+    /// @inheritdoc ITopicMineReader
+    function mine(
+        bytes32[] calldata lens,
+        bytes32 place,
+        bool below,
+        BasisCommit calldata expected,
+        bytes calldata continuation,
+        uint32 limit,
+        uint32 maxRows,
+        uint256 gasReserve
+    ) external view returns (TopicPageInfo memory info, MineRow[] memory rows) {
+        (info, rows,) =
+            _mine(lens, place, below, expected, continuation, limit, maxRows, gasReserve);
+    }
+}
