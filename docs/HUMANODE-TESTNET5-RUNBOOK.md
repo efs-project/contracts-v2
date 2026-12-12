@@ -21,8 +21,15 @@ sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bi
 > on 2026-12-09: 4,556 from the raw-text release and 1,133 from the emoji word rule, whose contract (step G10.10)
 > now carries its context tables and costs 6,512,958 gas. The stop, resume and kill rehearsals of "What was
 > rehearsed" were not repeated for this release; their figures there are the 2026-12-09 ones.
+>
+> **The node guard release (2026-12-12, release digest `7ae85124…1f93`).** The contracts and every gas figure are
+> the same as on `cc2411b`: 78 transactions, 121,639,862 gas, 735 checks. The tool changed. It now treats a step as
+> done only when its block is final on Humanode (a wait of about 12 to 18 seconds after each transaction), it does
+> not believe a node that answers "nothing is there" without proof that the node holds the block, and it has one
+> new command, `smoke-send` (step 3, optional). The stop, resume, kill and lost-journal rehearsals were repeated on
+> this release; see "What was rehearsed".
 
-It takes about 20 minutes. Each command below is complete: copy it whole.
+It takes about 45 minutes, most of it waiting. Each command below is complete: copy it whole.
 
 ## Before you start
 
@@ -134,6 +141,28 @@ output to the contracts dev.
 There is no priority fee to choose. Humanode's fee is fixed, so the tool offers exactly the base fee the chain
 reports and a tip of 0.
 
+### Optional: one small transfer first
+
+Whether to run this is James's call; the deploy does not need it. It sends ONE transfer of 0 HMND from your account
+to itself (21,000 gas, about 15 HMND at 715,000 gwei) through the same code the deployment sends with, waits until
+that block is final, and writes a small file. It shows that this tool's kind of transaction is accepted by
+Humanode, and how long a transaction takes to be mined and to become final, before step 4 spends about 2,991 HMND.
+
+```bash
+node tools/efs-deploy.mjs smoke-send --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain humanode-testnet5 \
+  --key-file ~/.config/efs/deploy.key --smoke-out deploy-out/smoke-send-14853.json --i-understand-this-is-a-live-network
+```
+
+Before it sends it prints the chain id, your account, its balance, the gas, the fee and the cost, and the sentence
+`This spends real funds when the chain is a main network`. Without the long flag it prints all of that and stops
+with `LIVE_NETWORK`, having sent nothing; `--dry-run` does the same without an error. A good run ends with
+`record: …/deploy-out/smoke-send-14853.json`. That file holds no key and no RPC address: the transaction hash, its
+block, the gas used, the fee paid, and the seconds from the send to the receipt and from the receipt to final.
+Give it to the PM session with the deployment file in step 7.
+
+The same command works on any chain that has a profile in `chains/` with a decided finality rule; nothing in it is
+specific to Testnet 5. Every way it can stop says whether a transaction went out.
+
 ## 4. Send the first transaction only
 
 This is a cheap proof that your account can send on Testnet 5 before the rest is paid for. It deploys one contract
@@ -148,13 +177,15 @@ node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humano
   --out deploy-out/testnet5 --i-understand-this-is-a-live-network --stop-after G1
 ```
 
-It should print one step line, `efs-deploy: G1  LedgerIngress  ok  4,183,075 gas …`, then
-`efs-deploy: stopped after G1 as asked`. That is success.
+It should print one step line, `efs-deploy: G1  LedgerIngress  ok  4,183,075 gas …`, then a line
+`efs-deploy: G1  final after … s (finalized block …)`, then `efs-deploy: stopped after G1 as asked`. That is
+success.
 
 ## 5. Run the rest
 
-The same command with `--resume` in place of `--stop-after G1`. It sends the other 77 transactions one at a time and
-waits for each. Expect 10 to 20 minutes. Leave the terminal open.
+The same command with `--resume` in place of `--stop-after G1`. It sends the other 77 transactions one at a time.
+After each it waits for the receipt, and then until Humanode calls that block final (about 12 to 18 seconds, read
+on 2026-12-11); only then is the step done and the next one sent. Expect 30 to 45 minutes. Leave the terminal open.
 
 ```bash
 node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain humanode-testnet5 \
@@ -163,8 +194,12 @@ node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humano
   --out deploy-out/testnet5 --i-understand-this-is-a-live-network --resume
 ```
 
-Each step prints one line ending in `ok`, its gas, its block and its transaction hash. When all are sent the tool
-checks the whole deployment against the chain by itself. A good run ends with these three lines:
+Each step prints one line ending in `ok`, its gas, its block and its transaction hash, and a second line
+`final after … s` when the wait was a second or more. Near the top the tool says which rule it runs by:
+`efs-deploy: a step is done by the rule final (the node's finalized block is at or past the receipt's block), from
+chains/humanode-testnet5.json; one wait lasts at most 600 s`. When all are sent it waits for the last block to be
+final, reads every receipt again (`efs-deploy: 78 receipts read again: each names the block the journal holds …`),
+and checks the whole deployment against the chain by itself, at one block. A good run ends with these three lines:
 
 ```text
 efs-deploy verify: OK — every address, runtime, describe() field, executionSet(), manifestHash(), Type id and seed row matches
@@ -283,12 +318,24 @@ already on the chain and sends only what is missing; nothing is ever sent twice.
 
 Never delete `deploy-out/testnet5/` and never drop `--resume` after step 4.
 
+If the folder is lost anyway (a wiped disk, another machine), the deployment is not lost: tell the contracts dev,
+wait a few minutes so that nothing is still on its way, then run step 5's command WITHOUT `--resume` and with a new,
+empty `--out` folder. The tool reads what is on the chain, sends only what is missing and writes the same
+`efs-deployment.json`. Rehearsed twice on 2026-12-12: with everything deployed (it sent nothing and found the
+ledger's creation block by itself) and part-way (it sent the other 41).
+
 | It printed | What it means | What to do |
 |---|---|---|
 | `NODE_UNREACHABLE`, or the terminal closed, or the Mac slept, or you pressed Ctrl-C (which prints nothing) | The run was cut off. Nothing is known about the last transaction yet. | Run step 5 again. |
 | `FUNDS` | The account holds less than the remaining steps need. The line says how much is missing. | Top the account up, run step 5 again. |
 | `NOT_MINED` | A transaction was accepted by the node but no block took it within 3 minutes. | Wait a few minutes and run step 5 again: it first looks for that transaction. If it stops the same way twice, send the output to the contracts dev. |
 | `BASE_FEE_MOVED` | Humanode changed its base fee during the run. | Run step 5 again: it reads the new fee and prints the new cost. Check the balance still covers it. |
+| `NOT_FINAL` | A step was mined, but Humanode did not call its block final within 10 minutes. The step is in the journal as mined; nothing was sent after it. | Finality on a test network can stall. Wait, then run step 5 again: it checks the same thing before going on. `--finality-wait SECONDS` waits longer. |
+| `NO_FINALITY_TAG` | The node did not answer the question "which block is final". Nothing was sent after the mined step. | Run step 5 again. If it repeats, send the output to the contracts dev: the RPC may have changed. |
+| `NODE_BEHIND` | The node answered from a block older than one this run already holds a receipt from, six times in a row. The line names the step and says whether its transaction had gone out. | Wait a few minutes and run step 5 again. Nothing was sent on the stale answer. |
+| `NODE_LACKS_BLOCK`, `RECEIPTS_UNREAD` | Every step is on the chain, but the node could not show the block the final checks need. No file was written, nothing was sent. | Run step 5 again. |
+| `DROPPED_BY_REORG`, `REORG` | A block this run relied on is no longer part of the chain. On a chain with finality this should not happen to a final block. The journal holds the affected transaction as pending again. | Send the output to the contracts dev, then run step 5 again: the step is judged afresh from the chain and sent again only if the chain does not show it. |
+| `TARGET_CODE` | Just before a send, the contract that transaction calls was not on the chain with the planned code. Not sent. | Run step 5 again: what is missing is sent first. If it repeats, send the output to the contracts dev. |
 | `REVERTED`, `GAS_CAP`, `ESTIMATE`, `VERIFY_FAILED`, or anything else | A real problem, not a hiccup. | Do not retry. Send the last 30 lines to the contracts dev. What is already deployed stays valid; the run can go on from there once the cause is known. |
 
 ### If the terminal dies while it runs
@@ -354,6 +401,32 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   here are the measured gas at 715,000 gwei, not HMND that a rehearsal paid.
 
 ## What was rehearsed
+
+On 2026-12-12, on the node guard release (branch head `ba69626`, release digest `7ae85124…1f93`), on local chains
+shaped like Testnet 5 (Shanghai rules, chain id 14853, 60,000,000 gas a block, 715,000 gwei). A local chain has no
+finality gadget, so these runs used the local rule (done at the first receipt) and did not wait; the wait for final
+is covered by the tool's tests against a node that reports a finalized block, and has not yet met the real chain.
+
+- Stop and resume: step 4 (G1, 4,183,075 gas), then step 5 stopped after G13 (36 more transactions), then step 5 to
+  the end (the other 41). 78 transactions, 121,639,862 gas, 735 checks passed; the account's nonce was 78. The
+  read-back sent nothing and passed the same 735 checks.
+- Killed hard four times in one run (`kill -9`), run again after each: before G11.4 was given to the node, after
+  the large step G19a was sent, after G21.6 was sent, and just after the first half of `big.bin`. Each time step 5
+  went on with no fix by hand. 78 transactions on the chain, the nonce 78, 121,639,862 gas, 735 checks, and the
+  read-back sent nothing.
+- The journal lost after a complete deployment: the `--out` folder was taken away and the command run with a new
+  one, without `--resume`. It sent nothing (the nonce and the block number did not move), passed 735 checks, and
+  found the block that created the ledger (block 42, with the same block hash the lost file named) from the chain
+  alone. The one thing it cannot recover is that transaction's hash, which the new file leaves empty.
+- The journal lost part-way (after G13, 37 transactions): run with a new folder and no `--resume`, it sent the
+  other 41 and passed 735 checks; the nonce was 78, so nothing was sent twice.
+- The optional transfer of step 3: a dry run sent nothing; the real one used 21,000 gas, paid 15.015 HMND at
+  715,000 gwei, and wrote its record.
+- Against the real Testnet 5, reads only (2026-12-12): the proof the tool uses for "this address held no code in
+  that block" answers on Humanode's node as it does locally.
+
+Not repeated on this release: steps 3 to 6 from a fresh clone, word for word; the independent run by another
+agent. The figures below are the earlier releases' and are kept for the comparison.
 
 On 2026-12-09, on main `e51cfe9` (release digest `72fb8869…f64e`), from a fresh clone, on a local chain shaped like
 Testnet 5 (Shanghai rules, chain id 14853, 60,000,000 gas a block, 715,000 gwei at the start):

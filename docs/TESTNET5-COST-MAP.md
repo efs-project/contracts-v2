@@ -31,11 +31,12 @@ section 1 are measured. One earlier figure was wrong and is corrected: a new `Le
 > new name record about 18% dearer. The emoji word rule moved no write of an ASCII word by more than 84 gas; a word
 > with wide characters is planned at the rule's own constants, which rose (tools/RELEASE.md).
 >
-> **What a whole Testnet 5 run must hold (kept current on each release; this line: 2026-12-11, the fold pin, whose
-> deploy costs what `cc2411b`'s does).** About **183,600 eHMND** of the 200,000 lent: the deploy 108,716 (what the
+> **What a whole Testnet 5 run must hold (kept current on each release; this line: 2026-12-12, the node guard
+> release, whose deploy costs to the gas what the fold pin's and `cc2411b`'s do).** About **183,600 eHMND** of the 200,000 lent: the deploy 108,716 (what the
 > tool asks for; it spends about 86,973), the two library seeds 51,901 and 22,155 (the client's figures for its
 > seed at this pin, as the integration owner gave them on 2026-12-11; this repository does not measure them), and
 > about 870 for the test vote contracts. So the loan covers one run that can stop and resume, not two runs.
+> The optional transfer of the runbook's step 3 (`smoke-send`) adds 15.015 eHMND each time it is sent (21,000 gas).
 > Testnet 5 reported a block gas limit of 60,000,000 and a base fee of 715,000 gwei at block 17,456,676
 > (2026-12-11); the largest step of the run is 12,592,277 gas (the first half of `big.bin`) and the largest
 > without the sample files 6,512,958 (`TopicWordRule`).
