@@ -536,8 +536,9 @@ async function run(raw, { env, log, timing }) {
   /** A transaction the chain no longer shows in the journal's block: pending again, with the block it was dropped from. */
   const unmine = (hash, now) => {
     const e = readJournal().findLast((x) => ours(x) && x.hash.toLowerCase() === hash.toLowerCase());
-    if (!e) return;
+    if (!e) return false;
     journalAnswer(hash, { state: "pending", reorganised: [...(e.reorganised ?? []), { blockNumber: e.blockNumber, blockHash: e.blockHash, ...(now ? { now } : {}) }], blockNumber: null, blockHash: null, final: null });
+    return true;
   };
   // the mark: the highest block of any receipt this chain's journal holds (read by a dry run too)
   const previous = activeEntries();
@@ -545,13 +546,13 @@ async function run(raw, { env, log, timing }) {
 
   /** Ends the run unless `out` (untilFinal, untilBlockFinal) says final. `what` names the step; `sentence` says what
    *  was and was not sent. A dropped transaction goes back to pending in the journal first. */
-  const finalOrStop = (out, { what, sentence, step = null }) => {
+  const finalOrStop = (out, { what, sentence, onReorg = sentence, step = null }) => {
     if (out.state === "final") return out;
     const details = { step, finality: { rule: fin.rule, blocks: fin.blocks ?? null, source: fin.source }, seen: out.seen ?? null, need: out.need ?? null };
     if (out.state === "reorganised") {
       const { tx, verdict } = out;
-      unmine(tx.hash, verdict.now);
-      fail("DROPPED_BY_REORG", `${what}: ${tx.hash} was mined in block ${tx.blockNumber} (${tx.blockHash}), and that block is no longer part of the chain: ${verdict.state === "moved" ? `the node now shows the transaction in block ${verdict.now.blockNumber} (${verdict.now.blockHash})` : `block ${tx.blockNumber} now has the hash ${verdict.now.blockHash}, and the node shows no receipt for the transaction`}. The transaction was dropped by a reorganisation. ${sentence} ${SENT_JOURNAL} holds it as pending again. Run the same command again: every step is judged afresh from the chain, and sent again only if the chain does not show it.`, EXIT.FAILURE, { ...details, hash: tx.hash, was: { blockNumber: tx.blockNumber, blockHash: tx.blockHash }, now: verdict.now });
+      const journalState = unmine(tx.hash, verdict.now) ? `${SENT_JOURNAL} holds it as pending again.` : `This transaction was not recorded in ${SENT_JOURNAL}.`;
+      fail("DROPPED_BY_REORG", `${what}: ${tx.hash} was mined in block ${tx.blockNumber} (${tx.blockHash}), and that block is no longer part of the chain: ${verdict.state === "moved" ? `the node now shows the transaction in block ${verdict.now.blockNumber} (${verdict.now.blockHash})` : `block ${tx.blockNumber} now has the hash ${verdict.now.blockHash}, and the node shows no receipt for the transaction`}. The transaction was dropped by a reorganisation. ${onReorg} ${journalState} Reconcile the hash on a synchronized node before running the command again.`, EXIT.FAILURE, { ...details, hash: tx.hash, was: { blockNumber: tx.blockNumber, blockHash: tx.blockHash }, now: verdict.now });
     }
     if (out.state === "no tag") fail("NO_FINALITY_TAG", `${what}: the node does not answer eth_getBlockByNumber("finalized"): asked ${out.tries} times, ${out.error}. ${fin.source} says a step on this chain is done only when its block is final, and the finalized block is how that is read, so nothing is taken as final without it. ${sentence} Run the same command again against a node of chain ${chainId} that answers the finalized tag.`, EXIT.FAILURE, { ...details, error: out.error });
     fail("NOT_FINAL", `${what}: not final after ${Math.round(out.waitedMs / 100) / 10} s (the bound: ${waitWords}): the node's ${out.tag === "latest" ? "head" : "finalized block"} must be at or past block ${out.need}, and ${out.last}. ${sentence} Run the same command again: it checks the same thing before it goes on (--finality-wait SECONDS waits longer).`, EXIT.FAILURE, { ...details, last: out.last, waitedMs: out.waitedMs });
@@ -564,6 +565,7 @@ async function run(raw, { env, log, timing }) {
     if (!waits(fin)) return finish(hash, Number(r.blockNumber));
     const out = finalOrStop({ ...(await untilFinal({ rpc, txs: [{ hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash }], tag: stepTag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs })), tag: stepTag }, {
       step: s.id, what: `${s.id} ${s.contract}`, sentence: `The transaction is in ${SENT_JOURNAL} as mined, not done, and nothing further was sent.`,
+      onReorg: "The transaction was sent; nothing further was sent.",
     });
     finish(hash, Number(r.blockNumber), out.seen);
     if (out.waitedMs >= 1000) log(`${s.id}  ${s.contract.padEnd(13)} final after ${Math.round(out.waitedMs / 100) / 10} s (${stepTag === "finalized" ? "finalized block" : "head"} ${out.seen})`);
@@ -574,21 +576,35 @@ async function run(raw, { env, log, timing }) {
   log(`a step is done by the rule ${ruleWords(fin)}, from ${fin.source}${waits(fin) ? `; one wait lasts at most ${waitWords}` : ""}`);
 
   // The run may have stopped after the send but before a receipt was written. Recover any receipt now, before
-  // judging the next step (also for legacy entries). A missing receipt does not decide a send: check code and nonce.
+  // judging the next step (also for legacy entries). Code and an advanced nonce cannot prove finality.
   if (o.sends) {
     for (const e of previous) {
       if (heldOf(e)) continue;
-      const r = await rpc.call("eth_getTransactionReceipt", [e.hash]);
-      if (!r) continue;
+      let r = await rpc.call("eth_getTransactionReceipt", [e.hash]);
+      if (!r) {
+        // Like efs-deploy, wait if the node has the transaction but its receipt lags. Unlike that tool,
+        // /1 does not bind the previous sender, so a nonce cannot prove a missing hash was superseded.
+        const known = await rpc.call("eth_getTransactionByHash", [e.hash]);
+        const stop = (reason) => fail("RECEIPTS_UNREAD", `${e.step} ${e.contract}: ${e.hash} in ${SENT_JOURNAL} has no receipt. ${reason} Nothing was sent by this run. Preserve the journal and reconcile the hash on a synchronized node of chain ${chainId} before continuing.`);
+        if (!known) stop("This node does not show the transaction either; that does not prove it was dropped.");
+        const whereTx = known.blockNumber ? `in block ${Number(known.blockNumber)}` : "pending";
+        try {
+          r = await waitReceipt(rpc, e.hash, { timeoutMs: o.receiptTimeoutMs, pollMs, step: e.step });
+        } catch (err) {
+          if (err.code !== "NOT_MINED") throw err;
+          stop(`The node showed it ${whereTx}, but its receipt never arrived within the wait.`);
+        }
+      }
       mined(e, e.hash, r);
       if (!waits(fin)) await untilDone(e, e.hash, r);
     }
   }
-  // An earlier run's mined transaction must be final before the next send.
-  if (o.sends && waits(fin)) {
+  // Also reconcile a local run stopped between journalling the receipt and marking it done. Depth zero
+  // does one receipt/block comparison at the head on restart; it never waits or reads the finalized tag.
+  if (o.sends) {
     const held = activeEntries().filter((e) => e.state === "mined").map(heldOf).filter(Boolean);
     if (held.length) {
-      const out = await untilFinal({ rpc, txs: held, tag: stepTag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs });
+      const out = await untilFinal({ rpc, txs: held, tag: stepTag, depth: fin.blocks ?? 0, waitMs: waits(fin) ? fin.waitMs : 0, pollMs });
       finalOrStop({ ...out, tag: stepTag }, { what: `an earlier run's ${held.length === 1 ? "transaction" : `${held.length} transactions`} (${held.map((t) => t.hash).join(", ")})`, sentence: "Nothing was sent by this run." });
       for (const t of held) finish(t.hash, t.blockNumber, out.seen);
       log(`${held.length} transaction(s) an earlier run left mined are final now (${stepTag === "finalized" ? "finalized block" : "head"} ${out.seen})`);
@@ -619,7 +635,7 @@ async function run(raw, { env, log, timing }) {
   const completed = new Set(activeEntries().filter((e) => e.state === "done" && e.status === "success").map((e) => e.address.toLowerCase()));
   const codeNow = async (s) => {
     const [fcode, code] = await rpc.batch([["eth_getCode", [factory, "latest"]], ["eth_getCode", [s.address, "latest"]]]);
-    if (typeof fcode !== "string" || fcode === "0x" || keccak256(fcode) !== factoryHash) fail("TARGET_CODE", `${s.id} ${s.contract}: ${factoryName} at ${factory}, the address every transaction of this tool calls, holds ${typeof fcode !== "string" || fcode === "0x" ? "no code" : `code with the hash ${keccak256(fcode)}`} now, not the planned code (hash ${factoryHash}). Nothing was sent for this step, and nothing after it. If it repeats, the node or the chain is not the one planned.`, EXIT.FAILURE, { step: s.id, to: factory });
+    if (typeof fcode !== "string" || fcode === "0x" || keccak256(fcode) !== factoryHash) fail("TARGET_CODE", `${s.id} ${s.contract}: ${factoryName} at ${factory}, the address every transaction of this tool calls, holds ${typeof fcode !== "string" || fcode === "0x" ? "no code" : `code with the hash ${keccak256(fcode)}`} now, not the planned code (hash ${factoryHash}). ${where.hash ? `Transaction ${where.hash} was sent and reverted; ${SENT_JOURNAL} records it as mined. Nothing further was sent.` : "Nothing was sent for this step, and nothing after it."} If it repeats, the node or the chain is not the one planned.`, EXIT.FAILURE, { step: s.id, to: factory, sentForStep: where.hash !== null, hash: where.hash });
     if (typeof code !== "string") fail("WRONG_CODE", `${s.contract}: the node answered eth_getCode(${s.address}) with ${JSON.stringify(code)}, not code. Nothing more was sent.`);
     if (code === "0x" && completed.has(s.address.toLowerCase())) fail("WRONG_CODE", `${s.contract}: the node shows no code at ${s.address}, but ${SENT_JOURNAL} records a successful deployment there. Nothing further was sent. Check the transaction against another node of chain ${chainId}.`);
     if (code !== "0x" && keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.contract}: ${s.address} holds code with hash ${keccak256(code)}, not ${s.runtimeCodeHash}. Nothing more was sent.`);

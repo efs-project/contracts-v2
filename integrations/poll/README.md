@@ -357,6 +357,11 @@ signed hash before sending, then the receipt and its finality. A malformed or ch
 (`BAD_JOURNAL`); preserve the folder and reconcile it with the chain. Do not delete it to bypass a stop.
 Empty code where the journal records a completed deployment is a conflict (`WRONG_CODE`), not permission to
 deploy again. Use a fresh folder for a new local rehearsal if you reset the chain.
+On a sending restart, a pending or legacy entry needs a receipt before another step can be sent. If only the
+transaction is visible, the tool waits up to `--receipt-timeout` for the receipt. If the hash is unknown or its
+receipt remains unavailable (`RECEIPTS_UNREAD`), keep the folder and check that hash against a synchronized node.
+An advanced nonce does not prove this transaction was final, and the journal does not pin a sender. If the
+transaction never landed, reconcile the signed attempt with the operator before deciding how to proceed.
 Head reads reject a node behind a known receipt. Verification uses one block with the factory code as a witness;
 the tool writes `poll-deployment.json` only after checking receipts and that block against the chain.
 

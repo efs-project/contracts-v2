@@ -177,6 +177,19 @@ test("recover a pending or legacy transaction mined while stopped before sending
   await n.stop("NOT_MINED");
   const [entry] = n.entries();
   assert.equal(entry.state, "pending");
+  // Even with code, an advanced nonce, and the transaction visible in a block, the receipt still lags.
+  n.txs[entry.hash].blockNumber = hex(17);
+  const lag = await n.stop("RECEIPTS_UNREAD");
+  assert.match(lag.message, /block 17/);
+  assert.ok(lag.message.includes(entry.hash));
+  assert.deepEqual(n.sent, ["P3"]);
+  assert.equal(n.entries()[0].state, "pending");
+  // Unknown at this node is not evidence of a drop. This legacy journal does not pin a sender.
+  delete n.txs[entry.hash];
+  const unknown = await n.stop("RECEIPTS_UNREAD", {}, {});
+  assert.match(unknown.message, /reconcile/i);
+  assert.deepEqual(n.sent, ["P3"]);
+  assert.deepEqual(n.entries(), [entry]);
   n.intercept = null;
   n.final = 16;
   for (const state of ["pending", undefined]) {
@@ -185,6 +198,37 @@ test("recover a pending or legacy transaction mined while stopped before sending
     assert.equal(n.entries()[0].state, "mined");
     assert.deepEqual(n.sent, ["P3"]);
   }
+});
+
+test("a local receipt left mined is reconciled before considering another deployment", async (t) => {
+  const n = await fixture(t);
+  n.final = 16;
+  await n.stop("NOT_FINAL");
+  const [entry] = n.entries();
+  writeFileSync(n.journal, JSON.stringify({ schema: "efs-poll-sent/1", sent: [{ ...entry, rehearsal: true }] }));
+  n.intercept = (m, params, batch, next) => m === "web3_clientVersion" ? "anvil/v1.8.3" : next();
+  delete n.code[plan[0].address.toLowerCase()];
+  await n.stop("WRONG_CODE", {}, {});
+  assert.equal(n.entries()[0].state, "done");
+  assert.deepEqual(n.entries()[0].final, { rule: "depth", blocks: 0, block: 17, seen: 17 });
+  assert.deepEqual(n.sent, ["P3"]);
+});
+
+test("a paid revert followed by a missing factory reports the submitted hash and receipt state", async (t) => {
+  const n = await fixture(t);
+  n.intercept = (m, [a], batch, next) => {
+    if (m === "eth_getTransactionReceipt") return { ...next(), status: "0x0" };
+    if (m === "eth_getCode" && a.toLowerCase() === factory && n.sent.length) return "0x";
+    return next();
+  };
+  const e = await n.stop("TARGET_CODE");
+  const [entry] = n.entries();
+  assert.equal(entry.status, "reverted");
+  assert.equal(entry.state, "mined");
+  assert.doesNotMatch(e.message, /nothing was sent/i);
+  assert.ok(e.message.includes(entry.hash));
+  assert.match(e.message, /reverted/i);
+  assert.deepEqual(n.sent, ["P3"]);
 });
 
 test("the manifest cannot use a different confirmation than the journal, even if a later reread matches", async (t) => {
@@ -228,7 +272,9 @@ test("a changed receipt hash at the same height puts a step back to pending", as
   const n = await fixture(t);
   n.intercept = (m, params, batch, next) =>
     m === "eth_getTransactionReceipt" && batch.length > 1 ? { ...next(), blockHash: blockHash(99) } : next();
-  await n.stop("DROPPED_BY_REORG");
+  const e = await n.stop("DROPPED_BY_REORG");
+  assert.doesNotMatch(e.message, /as mined, not done/);
+  assert.match(e.message, /pending again/);
   const [entry] = n.entries();
   assert.equal(entry.state, "pending");
   assert.equal(entry.reorganised[0].blockHash, blockHash(17));
