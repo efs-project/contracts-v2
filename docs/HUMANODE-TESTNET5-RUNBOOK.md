@@ -7,6 +7,20 @@ folder and the four sample files bound in it, checked against the chain, and one
 sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bin` in chunks on this chain,
 `remote.txt` through a `web3://` link this deployment's own gateway serves, `kite.txt` on Swarm.
 
+**Two things to know before you start.**
+
+- **Time: 45 minutes to an hour, with the terminal left open.** Step 5 alone is 30 to 45 minutes. The tool now
+  waits until each transaction's block is final before it sends the next one: about 12 to 18 seconds for each of
+  the 78 transactions, 16 to 23 minutes of the run that the earlier releases did not spend.
+- **Balance: about 183,600 eHMND for a whole Testnet 5 run**, of the 200,000 lent. The deploy tool asks for 108,716
+  (it spends about 86,973), the two library seeds take 51,901 and 22,155, and the test vote contracts about 870
+  ([the cost map](TESTNET5-COST-MAP.md) keeps this line current). The deploy alone will not start with less than
+  108,716. So the loan covers one run that can stop and resume, not two.
+
+The wait for final has not yet met the real chain: it was rehearsed on local chains, which have none, and against a
+test node that reports a finalized block. The optional transfer of step 3 (about 15 HMND) is how you see Humanode's
+real timing before step 4 spends about 2,991 HMND.
+
 > **Status (2026-12-09, main `e51cfe9`).** This is one build from main: the chain profile
 > `chains/humanode-testnet5.json` (`--chain humanode-testnet5`) supplies the chain id, the target, the fee schedule,
 > the fixed base fee, the factory and the 30,000,000 planning cap. Every figure below (the digest, gas, HMND, step
@@ -29,7 +43,7 @@ sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bi
 > new command, `smoke-send` (step 3, optional). The stop, resume, kill and lost-journal rehearsals were repeated on
 > this release; see "What was rehearsed".
 
-It takes about 45 minutes, most of it waiting. Each command below is complete: copy it whole.
+It takes 45 minutes to an hour, most of it waiting. Each command below is complete: copy it whole.
 
 ## Before you start
 
