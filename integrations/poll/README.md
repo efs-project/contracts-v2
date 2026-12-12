@@ -253,6 +253,45 @@ Agreed with the SDK session; the SDK owns the format. For reference:
 
 The file never contains its own `pollId` or `subject`. Readers refuse unknown fields in `count`.
 
+## Reading a decision poll from Solidity
+
+[PollEffect](src/PollEffect.sol) is an internal, read-only library for **efs-poll/2**. It changes neither
+the counter nor /1. A consumer first selects an immutable revision R from the winning decided-by
+PROPERTY position under its own policy. Do not substitute a file HEAD, the binder, or an RPC caller.
+
+- **Trusted inputs:** the selected R, the expected effect and count configuration, and a `Context` with
+  the ledger, its compatible LedgerReads facet and the four Files Type ids (root, child, content, bytes).
+  Pin these in the consuming contract from a verified deployment for that chain and Realm. Reconcile
+  the Realm, addresses and code identities with the chain, and the exact descriptors and registered Type
+  ids with that deployment's plan. The declaration key is part of the descriptors: a different owner
+  can change the ids even for the same rules. The vector fixture's ids are **not universal**.
+  Never forward those inputs unchecked from a caller. Independently approve the gate and generation;
+  this library does not certify a human electorate.
+- **Untrusted witness:** `Proof` supplies the file subject, parent (zero for root), payload (up to
+  64 KiB, subject also to the Realm's smaller record limits), media and ordered values (2–256).
+  Use empty media for inline. Form 1 reconstructs only a plaintext, single local chunk and descriptor.
+  Span, remote, encrypted and external descriptors cannot match. `project` verifies R and the exact
+  99-byte commitment prefix, checks the Realm, extracts the first publisher, and checks every record,
+  created subject or nonzero padded address. It returns the original counter tuple, not a tally.
+- **Result:** `read` additionally requires the published counter runtime and checks the response id,
+  length and sum. Most votes wins; the earliest tied choice wins, including index zero with no votes.
+  Another count chain, a tags count or an unreadable tally is **not** a zero tally and must not
+  trigger a default. A vote already counted is not retested for eligibility.
+
+The projection authenticates the committed words, **not canonical JSON**. Changed payload bytes cannot
+prove the same R. A *new* R with inconsistent display fields under a valid prefix can prove those words
+for a different poll id, even though the SDK refuses that file. A record word alone cannot distinguish
+text, revision and other record subtypes. Do not auto-apply untrusted results: validate the ballot,
+subtypes, allowed effect and authority separately.
+
+[Shared vectors](vectors/poll-effect.json): exact SDK blob `f4ece76e853b835e6bbf171b57b9b013d47ffe88`
+at `d10be27`, SHA-256 pinned by the poll suite. Run `FOUNDRY_PROFILE=ci forge test --match-contract
+PollEffectPublisherTest -vv` from the repository root for the separate real-kernel measurement.
+On Prague with Foundry 1.8.3, cooling the ledger and reader: 131,399 gas for the projection frame
+(synthetic 1 KiB inline payload, two record values, excluding tally and transaction gas). The publisher
+helper alone used 110,908 gas; a separate breakdown measured 12,858 for recordHeader, 25,989 for
+admission and 71,496 for evidence before helper checks. These are local measurements, not network quotes.
+
 ## Working on it
 
 ```bash

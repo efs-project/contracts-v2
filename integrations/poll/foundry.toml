@@ -13,12 +13,17 @@ optimizer_runs = 10000
 bytecode_hash = "none"
 cbor_metadata = false
 remappings = [
+  "src/interfaces/=../../src/interfaces/",
+  "src/lib/=../../src/lib/",
   "forge-std/=../../dependencies/forge-std-1.17.0/src/",
   "@biomapper-sdk/=../biomapper/standin/vendor/biomapper-sdk/",
 ]
-allow_paths = ["../../dependencies", "../biomapper"]
-# test/Published.t.sol deploys the committed creation code from the artifact file
-fs_permissions = [{ access = "read", path = "./artifacts" }]
+allow_paths = ["../../dependencies", "../biomapper", "../../src"]
+fs_permissions = [
+  { access = "read", path = "./artifacts" },
+  { access = "read", path = "./vectors" },
+  { access = "read", path = "../../release/prague/expected.json" },
+]
 
 [fuzz]
 runs = 512
