@@ -303,7 +303,7 @@ node integrations/poll/tools/build-artifacts.mjs
 ```
 
 ```bash
-node --test integrations/poll/test/deploy.test.mjs integrations/poll/test/deploy-mainnet.test.mjs integrations/poll/test/docs.test.mjs
+node --test "integrations/poll/test/*.test.mjs"
 ```
 
 ```bash
@@ -320,7 +320,8 @@ node integrations/poll/tools/two-chains.mjs stop --testnet5-port 8751 --mainnet-
 
 The first needs Foundry and the repository's `dependencies/` (`forge soldeer install` at the root). The second
 rewrites `artifacts/poll-artifacts.json` from that build (`--check` compares instead). The third runs the deploy
-command against fake nodes (Testnet 5's route, and mainnet's route through the Safe factory) and checks the documents' figures.
+command against fake nodes (Testnet 5's route and mainnet's Safe factory), checks the documents' figures and tests
+an interrupted deployment on a temporary local Anvil (needs `perl` and a free loopback port in 18960–18979).
 The forge suite also runs every test against contracts deployed from the committed creation code
 (`test/Published.t.sol`), and the review's tests (`test/Review.t.sol`).
 
@@ -350,6 +351,20 @@ command prints that sentence when it starts. A rehearsal in a browser uses a cha
 for which `artifacts/poll-artifacts.json` has a Biomapper gate built; any other chain is refused before anything is
 fetched. Today that is Humanode Testnet 5 and Humanode mainnet. A rehearsal uses `chains/local.json`'s `log` address,
 or, on a chain dressed as mainnet (chain id 5234), mainnet's.
+
+Use the same `--out` folder for a resume and only one writer at a time. Keep `poll-sent.json`: the tool records the
+signed hash before sending, then the receipt and its finality. A malformed or changing journal stops the run
+(`BAD_JOURNAL`); preserve the folder and reconcile it with the chain. Do not delete it to bypass a stop.
+Empty code where the journal records a completed deployment is a conflict (`WRONG_CODE`), not permission to
+deploy again. Use a fresh folder for a new local rehearsal if you reset the chain.
+Head reads reject a node behind a known receipt. Verification uses one block with the factory code as a witness;
+the tool writes `poll-deployment.json` only after checking receipts and that block against the chain.
+
+On `NOT_FINAL`, retry the same command later or extend `--finality-wait SECONDS` (per wait). A rehearsal uses
+local depth zero. On `NODE_BEHIND`, `NODE_LACKS_BLOCK`, `NO_FINALITY_TAG` or `RECEIPTS_UNREAD`, retry on a
+single node of the same chain that serves the required blocks and tags. On `REORG` or `DROPPED_BY_REORG`,
+recheck the journal and retry against the settled chain. A stop can follow a paid transaction. On `TARGET_CODE`,
+check the factory and chain before retrying. See [the node guard](../../docs/design/node-guard.md).
 
 Deploying to Humanode Testnet 5 is James's to run: the steps are in
 [`docs/HUMANODE-TESTNET5-RUNBOOK.md`](../../docs/HUMANODE-TESTNET5-RUNBOOK.md), section 8. Deploying to Humanode

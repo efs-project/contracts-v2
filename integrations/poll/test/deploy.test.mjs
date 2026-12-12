@@ -4,7 +4,7 @@
 // that is nobody's account.   node --test integrations/poll/test/deploy.test.mjs
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { block, blockHash, fakeNode } from "./fake-node.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -28,36 +28,31 @@ const fresh = () => ({ chainId: 14853, client: "Frontier/v1.0", code: { [FACTORY
 const DEPLOYED = { [FACTORY]: FACTORY_RUNTIME(), [LOG]: LOG_CODE, [artifacts.contracts.GatedPoll.address.toLowerCase()]: artifacts.contracts.GatedPoll.runtime, [artifacts.contracts.TestGate.address.toLowerCase()]: artifacts.contracts.TestGate.runtime, [T5.address.toLowerCase()]: T5.runtime };
 before(async () => {
   node = fresh();
-  server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => { body += d; });
-    req.on("end", () => {
-      const { id, method, params } = JSON.parse(body);
-      node.calls.push(method);
-      const answer = {
-        eth_chainId: () => `0x${node.chainId.toString(16)}`,
-        web3_clientVersion: () => node.client,
-        eth_getCode: () => node.code[params[0].toLowerCase()] ?? "0x",
-        eth_getTransactionCount: () => `0x${(params[1] === "pending" ? node.pending : node.latest).toString(16)}`,
-        eth_getBlockByNumber: () => ({ number: "0x10", gasLimit: "0x3938700", baseFeePerGas: node.baseFee === null ? null : `0x${node.baseFee.toString(16)}` }),
-        eth_gasPrice: () => "0x1",
-        eth_estimateGas: () => "0xa0000",
-        eth_getBalance: () => `0x${node.balance.toString(16)}`,
-        eth_sendRawTransaction: () => { node.raw.push(params[0]); node.onSend?.(); return keccak256(params[0]); },
-        eth_getTransactionReceipt: () => node.receipt,
-        eth_blockNumber: () => "0x10",
-      }[method];
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(answer ? { jsonrpc: "2.0", id, result: answer() } : { jsonrpc: "2.0", id, error: { code: -32601, message: `no ${method}` } }));
-    });
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  url = `http://127.0.0.1:${server.address().port}`;
+  ({ server, url } = await fakeNode((method, params) => {
+    node.calls.push(method);
+    return {
+      eth_chainId: () => `0x${node.chainId.toString(16)}`,
+      web3_clientVersion: () => node.client,
+      eth_getCode: () => node.code[params[0].toLowerCase()] ?? "0x",
+      eth_getTransactionCount: () => `0x${(params[1] === "pending" ? node.pending : node.latest).toString(16)}`,
+      eth_getBlockByNumber: () => ({ ...block(params[0], 17), gasLimit: "0x3938700", baseFeePerGas: node.baseFee === null ? null : `0x${node.baseFee.toString(16)}` }),
+      eth_gasPrice: () => "0x1",
+      eth_estimateGas: () => "0xa0000",
+      eth_getBalance: () => `0x${node.balance.toString(16)}`,
+      eth_sendRawTransaction: () => { node.raw.push(params[0]); node.onSend?.(); return keccak256(params[0]); },
+      eth_getTransactionReceipt: () => node.receipt,
+    eth_getTransactionByHash: () => null,
+      eth_blockNumber: () => "0x11",
+    };
+  }));
 });
 after(() => server.close());
 
-const UNUSED = join(tmpdir(), `efs-poll-unused-${process.pid}`);
+const sandbox = mkdtempSync(join(tmpdir(), "efs-poll-fakes-"));
+after(() => rmSync(sandbox, { recursive: true, force: true }));
+let UNUSED;
 const run = async (options, { env = {}, set = {} } = {}) => {
+  UNUSED = mkdtempSync(join(sandbox, "fresh-")); // a new fake chain also needs a new sent journal
   node = { ...fresh(), ...set };
   const lines = [];
   try { return { result: await deploy({ rpc: url, chainId: "14853", out: UNUSED, ...options }, { env, log: (l) => lines.push(l) }), lines }; } catch (e) {
@@ -232,7 +227,7 @@ test("with the live flag it signs one transaction for Humanode and stops when it
 
 test("a transaction that reverts, or leaves no code, stops the run after that one transaction", async () => {
   const env = { EFS_DEPLOY_KEY: NOBODY };
-  const mined = (status) => ({ status, gasUsed: "0x9c400", blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` });
+  const mined = (status) => ({ status, gasUsed: "0x9c400", blockHash: blockHash(17), blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` });
   let r = await run({ ...LIVE, fixedBaseFee: true }, { env, set: { receipt: mined("0x0") } });
   assert.equal(r.error?.code, "REVERTED");
   assert.equal(node.raw.length, 1);

@@ -6,7 +6,7 @@
 //   node --test integrations/poll/test/deploy-mainnet.test.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { block, blockHash, fakeNode } from "./fake-node.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -43,33 +43,22 @@ const baseCode = () => ({ [LOG.toLowerCase()]: LOG_CODE, [SAFE_FACTORY.toLowerCa
 const fresh = () => ({ chainId: 5234, client: "humanode/v135.1/fc-rpc-2.0.0-dev", code: baseCode(), latest: 0, pending: 0, balance: 10n ** 24n, baseFee: HUMANODE_FEE, estimate: 200_000n, raw: [], calls: [], receipts: {}, txs: {}, onSend: null, onEstimate: null });
 before(async () => {
   node = fresh();
-  server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => { body += d; });
-    req.on("end", () => {
-      const { id, method, params } = JSON.parse(body);
-      node.calls.push(method);
-      const answer = {
-        eth_chainId: () => `0x${node.chainId.toString(16)}`,
-        web3_clientVersion: () => node.client,
-        eth_getCode: () => node.code[params[0].toLowerCase()] ?? "0x",
-        eth_getTransactionCount: () => `0x${(params[1] === "pending" ? node.pending : node.latest).toString(16)}`,
-        eth_getBlockByNumber: () => ({ number: "0x10", gasLimit: "0x3938700", ...(node.baseFee === null ? {} : { baseFeePerGas: `0x${node.baseFee.toString(16)}` }) }),
-        eth_estimateGas: () => { node.onEstimate?.(); return `0x${node.estimate.toString(16)}`; },
-        eth_getBalance: () => `0x${node.balance.toString(16)}`,
-        eth_sendRawTransaction: () => { const h = keccak256(params[0]); const t = parseTransaction(params[0]); node.raw.push(params[0]); node.txs[h] = { hash: h, to: t.to, input: t.data }; node.onSend?.(params[0], h); return h; },
-        eth_getTransactionReceipt: () => node.receipts[params[0]] ?? null,
-        eth_getTransactionByHash: () => node.txs[params[0]] ?? null,
-        eth_blockNumber: () => "0x10",
-      }[method];
-      res.setHeader("content-type", "application/json");
-      let out;
-      try { out = answer ? { jsonrpc: "2.0", id, result: answer() } : { jsonrpc: "2.0", id, error: { code: -32601, message: `no ${method}` } }; } catch (e) { out = { jsonrpc: "2.0", id, error: { code: -32602, message: e.message } }; }
-      res.end(JSON.stringify(out));
-    });
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  url = `http://127.0.0.1:${server.address().port}`;
+  ({ server, url } = await fakeNode((method, params) => {
+    node.calls.push(method);
+    return {
+      eth_chainId: () => `0x${node.chainId.toString(16)}`,
+      web3_clientVersion: () => node.client,
+      eth_getCode: () => node.code[params[0].toLowerCase()] ?? "0x",
+      eth_getTransactionCount: () => `0x${(params[1] === "pending" ? node.pending : node.latest).toString(16)}`,
+      eth_getBlockByNumber: () => ({ ...block(params[0], 17), gasLimit: "0x3938700", ...(node.baseFee === null ? {} : { baseFeePerGas: `0x${node.baseFee.toString(16)}` }) }),
+      eth_estimateGas: () => { node.onEstimate?.(); return `0x${node.estimate.toString(16)}`; },
+      eth_getBalance: () => `0x${node.balance.toString(16)}`,
+      eth_sendRawTransaction: () => { const h = keccak256(params[0]); const t = parseTransaction(params[0]); node.raw.push(params[0]); node.txs[h] = { hash: h, to: t.to, input: t.data }; node.onSend?.(params[0], h); return h; },
+      eth_getTransactionReceipt: () => node.receipts[params[0]] ?? null,
+      eth_getTransactionByHash: () => node.txs[params[0]] ?? null,
+      eth_blockNumber: () => "0x11",
+    };
+  }));
 });
 after(() => server.close());
 
@@ -99,7 +88,7 @@ const mining = ({ lose = null } = {}) => ({
     const data = parseTransaction(raw).data;
     const name = data.endsWith(GATE_INIT.slice(2)) ? "BiomapperGate" : "GatedPoll";
     node.code[AT[name].toLowerCase()] = RUNTIME[name];
-    node.receipts[hash] = { status: name === lose ? "0x0" : "0x1", to: SAFE_FACTORY, gasUsed: name === "GatedPoll" ? "0xa33fc" : "0x3ab9f", blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` };
+    node.receipts[hash] = { status: name === lose ? "0x0" : "0x1", to: SAFE_FACTORY, gasUsed: name === "GatedPoll" ? "0xa33fc" : "0x3ab9f", blockHash: blockHash(17), blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` };
     node.latest += 1; node.pending += 1;
   },
 });
@@ -306,7 +295,7 @@ test("losing the race: someone else creates the gate first; the contract is the 
   assert.equal(parseTransaction(node.raw[0]).data, concat([artifacts.factory.salt, artifacts.contracts.GatedPoll.creation]));
   assert.ok(r2.lines.some((l) => /^P3 {2}BiomapperGate created by someone else first/.test(l)));
   // a revert with no contract at the address is still a refusal
-  const lost = { onSend: (raw, hash) => { node.receipts[hash] = { status: "0x0", to: SAFE_FACTORY, gasUsed: "0x10", blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` }; node.latest += 1; node.pending += 1; } };
+  const lost = { onSend: (raw, hash) => { node.receipts[hash] = { status: "0x0", to: SAFE_FACTORY, gasUsed: "0x10", blockHash: blockHash(17), blockNumber: "0x11", effectiveGasPrice: `0x${HUMANODE_FEE.toString(16)}` }; node.latest += 1; node.pending += 1; } };
   const r3 = await run(GO, { env: ENV, set: lost });
   assert.equal(r3.error?.code, "REVERTED");
   assert.equal(node.raw.length, 1);
