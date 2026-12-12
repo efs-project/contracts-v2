@@ -14,14 +14,26 @@
 //   - on a chain whose coin is real money the most a run can spend is fixed before it sends: the fee you state
 //     (--fixed-base-fee WEI) times the committed gas limit of each step (gas.json), and printed;
 //   - every transaction is written to poll-sent.json in --out as soon as the node takes it, and a transaction is
-//     recorded in a written file only when this chain confirms it.
+//     recorded in a written file only when this chain confirms it;
+//   - the node guard of tools/efs-deploy.mjs (docs/design/node-guard.md): one JSON-RPC client (efs-fixture's), every
+//     read at the head behind eth_blockNumber and not believed while that head is below the highest block this run
+//     holds a receipt from (NODE_BEHIND); "no code there" is believed only beside the factory's pinned code in the same
+//     batch, and that read is also the check, just before each transaction is signed, that the address it calls holds
+//     the factory (TARGET_CODE);
+//   - a step is done only when its block is final by the chain profile's `finality` rule (a rehearsal: chains/local.json's,
+//     depth 0); until then poll-sent.json holds it as mined, and a later run checks it before going on (NOT_FINAL,
+//     NO_FINALITY_TAG, DROPPED_BY_REORG; --finality-wait SECONDS bounds one wait). A chain whose rule is undecided takes
+//     no run that would send, refused before any key is read;
+//   - poll-deployment.json is written only over final state: one wait for the last receipt's block, every receipt read
+//     again beside its block's hash, and the checks made at one block behind the factory's code (pinGuard).
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concat, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { LIVE_FLAG, isDevNode, isLoopback, isPublicDevAccount, keyFileCommittable, shownRpc } from "../../tools/efs-deploy.mjs";
+import { LIVE_FLAG, finalityRefusal, isDevNode, isLoopback, isPublicDevAccount, keyFileCommittable, readAgain, ruleWords, shownRpc, untilBlockFinal, untilFinal, waitWordsOf, waits } from "../../tools/efs-deploy.mjs";
+import { FixtureError, GUARD_RETRIES, headGuard, pinGuard, rpcClient } from "../../tools/efs-fixture.mjs";
 import { FACTORIES } from "../../tools/deploy-plan.mjs";
 import { loadChain, loadChains } from "../../tools/chains.mjs";
 import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, SALT, create2, create2At, fillImmutables, recordDeployment, recordOf, serialize, unrecorded } from "./tools/build-artifacts.mjs";
@@ -60,11 +72,25 @@ export function checkRealMoneyRoute(artifacts) {
 export const REHEARSAL_RECORD_FILE = "poll-artifacts.rehearsal.json";
 export const NETWORKS = Object.fromEntries(loadChains()
   .filter((c) => c.realNetwork && c.modules?.biomapper?.log && c.modules.biomapper.logRuntimeHash && GATES[c.chainId])
-  .map((c) => [c.chainId, { name: c.name, unit: c.coin.symbol, profile: `chains/${c.shortName}.json`, biomapperLog: getAddress(c.modules.biomapper.log), biomapperLogRuntimeCodeHash: c.modules.biomapper.logRuntimeHash }]));
+  .map((c) => [c.chainId, { name: c.name, unit: c.coin.symbol, profile: `chains/${c.shortName}.json`, biomapperLog: getAddress(c.modules.biomapper.log), biomapperLogRuntimeCodeHash: c.modules.biomapper.logRuntimeHash, finality: c.finality, finalityNote: c.notes?.finality ?? null }]));
 /** A rehearsal's BiomapperLog: chains/local.json's (the stand-in installs Humanode's mock at Testnet 5's address). */
-const REHEARSAL_LOG = getAddress(loadChain("local").modules.biomapper.log);
+const LOCAL = loadChain("local");
+const REHEARSAL_LOG = getAddress(LOCAL.modules.biomapper.log);
 export const EXIT = { OK: 0, FAILURE: 1, USAGE: 2 };
-const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180 };
+const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, finalityWait: 600 };
+/** Every method this tool asks a node; the client refuses any other (a run that sends adds eth_sendRawTransaction). */
+export const READ_METHODS = Object.freeze(["eth_chainId", "web3_clientVersion", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_call", "eth_getTransactionCount", "eth_gasPrice", "eth_estimateGas", "eth_getBalance", "eth_getTransactionReceipt", "eth_getTransactionByHash"]);
+/** How many receipts one read-again batch carries before the manifest. */
+const READ_AGAIN = 40;
+/** When a mined step is done on this run's chain: a rehearsal (a loopback anvil or Hardhat node) is a local chain,
+ *  whatever chain id it is dressed as, and runs by chains/local.json's rule; a network by its profile's. */
+export function finalityOf({ rehearsal, chainId, finalityWait = null }) {
+  const fin = rehearsal
+    ? { ...LOCAL.finality, source: "chains/local.json (a rehearsal is a local chain)", reason: LOCAL.notes?.finality ?? "" }
+    : { ...NETWORKS[chainId].finality, source: NETWORKS[chainId].profile, reason: NETWORKS[chainId].finalityNote ?? "" };
+  fin.waitMs = Math.round(1000 * (finalityWait ?? fin.waitSeconds ?? DEFAULTS.finalityWait));
+  return fin;
+}
 
 export class PollDeployError extends Error {
   constructor(code, message, exitCode = EXIT.FAILURE) { super(message); this.code = code; this.exitCode = exitCode; }
@@ -82,39 +108,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- the node -------------------------------------------------------------------------------------------------------
 
-/** JSON-RPC over fetch. No message of this client repeats the URL (a provider's URL carries its key), and a redirect
- *  is an error, so a request never leaves the host that was named. */
-export function rpcClient(url, { timeoutMs = 30_000 } = {}) {
-  let id = 0;
-  const call = async (method, params = []) => {
-    let res;
-    try {
-      res = await fetch(url, { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
-    } catch (e) {
-      const err = new Error(`${method}: the node at ${shownRpc(url)} did not answer (${e.cause?.code ?? e.name})`);
-      err.transport = true;
-      throw err;
-    }
-    let body;
-    try { body = await res.json(); } catch { body = null; }
-    if (!res.ok || body === null || typeof body !== "object" || Array.isArray(body)) {
-      const err = new Error(`${method}: HTTP ${res.status} from ${shownRpc(url)}${body?.error?.message ? `: ${String(body.error.message).slice(0, 200)}` : ""}`);
-      err.transport = true;
-      throw err;
-    }
-    if (body.error) {
-      const err = new Error(`${method}: ${String(body.error.message ?? "error").slice(0, 400)}`);
-      err.rpc = body.error;
-      throw err;
-    }
-    return body.result;
-  };
-  return { call };
-}
+/** The JSON-RPC client is tools/efs-fixture.mjs's, the one tools/efs-deploy.mjs sends with: it carries the node guard
+ *  (`setGuard`), batches, and an allow-list of methods. Exported again here for the tools that import it from this file. */
+export { rpcClient };
 
 // ---- options and the key ----------------------------------------------------------------------------------------------
 
-const VALUES = ["rpc", "chain-id", "key-file", "owner", "out", "priority-fee", "gas-margin", "fee-multiplier", "receipt-timeout", "biomapper-log"];
+const VALUES = ["rpc", "chain-id", "key-file", "owner", "out", "priority-fee", "gas-margin", "fee-multiplier", "receipt-timeout", "finality-wait", "biomapper-log"];
 const FLAGS = ["dry-run", "verify-only", LIVE_FLAG, REAL_MONEY_FLAG, "help"];
 const OPTIONAL = ["fixed-base-fee"];
 export const USAGE = `usage: node integrations/poll/deploy.mjs --chain-id N --out DIR --key-file PATH [options]
@@ -134,6 +134,8 @@ export const USAGE = `usage: node integrations/poll/deploy.mjs --chain-id N --ou
   --gas-margin X          gas limit = estimate × X (default ${DEFAULTS.gasMargin})
   --fee-multiplier X      max fee = base fee × X + tip, on a chain whose base fee moves (default ${DEFAULTS.feeMultiplier})
   --receipt-timeout S     how long to wait for each transaction (default ${DEFAULTS.receiptTimeout})
+  --finality-wait S       how long one wait for a final block may last before the run stops with NOT_FINAL
+                          (default: the chain profile's waitSeconds, else ${DEFAULTS.finalityWait})
   --biomapper-log 0x…     on a local rehearsal only: a BiomapperLog other than Humanode Testnet 5's address
   --verify-only           send nothing: check what is on the chain and write ${MANIFEST}
   --${REAL_MONEY_FLAG}
@@ -230,6 +232,7 @@ function checkOptions(raw, env) {
     gasMargin: given(o.gasMargin) ? num(o.gasMargin, "--gas-margin", 1) : DEFAULTS.gasMargin,
     feeMultiplier: given(o.feeMultiplier) ? num(o.feeMultiplier, "--fee-multiplier", 1) : DEFAULTS.feeMultiplier,
     receiptTimeoutMs: 1000 * (given(o.receiptTimeout) ? num(o.receiptTimeout, "--receipt-timeout", 1) : DEFAULTS.receiptTimeout),
+    finalityWait: given(o.finalityWait) ? num(o.finalityWait, "--finality-wait", 0) : null,
   };
 }
 
@@ -331,7 +334,8 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null
     }
   }
   const read = async (address, abi, functionName, args = []) => decodeFunctionResult({ abi, functionName, data: await rpc.call("eth_call", [{ to: address, data: encodeFunctionData({ abi, functionName, args }) }, "latest"]) });
-  const attempt = async (name, body) => { try { await body(); } catch (e) { if (e.transport) throw e; check(name, false, e.message); } };
+  // the node guard's failure (NODE_LACKS_BLOCK, REORG, NODE_BEHIND) ends the checks: it is never a failed check
+  const attempt = async (name, body) => { try { await body(); } catch (e) { if (e.transport || e.guard || rpc.guard?.failure) throw rpc.guard?.failure ?? e; check(name, false, e.message); } };
 
   for (const s of plan) {
     const code = await rpc.call("eth_getCode", [s.address, "latest"]);
@@ -384,7 +388,24 @@ export async function verify({ rpc, artifacts, plan, biomapperLog, logPin = null
 
 // ---- the run ----------------------------------------------------------------------------------------------------------
 
-export async function deploy(raw = {}, { env = process.env, log = (line) => console.log(`poll-deploy: ${line}`) } = {}) {
+/** Runs the tool. Throws PollDeployError; a stop of the node guard or the finality rule (efs-fixture's and
+ *  efs-deploy's FixtureError) comes out as a PollDeployError with the same code, message and details. `timing` is for
+ *  the tests only (not on the command line): `guardPauseMs` (the pause before the k-th asking again, × k) and `pollMs`
+ *  (between two reads of a wait). */
+export async function deploy(raw = {}, { env = process.env, log = (line) => console.log(`poll-deploy: ${line}`), timing = {} } = {}) {
+  try {
+    return await run(raw, { env, log, timing });
+  } catch (e) {
+    if (e instanceof FixtureError) {
+      const out = new PollDeployError(e.code, e.message, e.exitCode === EXIT.USAGE ? EXIT.USAGE : EXIT.FAILURE);
+      out.details = e.details;
+      throw out;
+    }
+    throw e;
+  }
+}
+
+async function run(raw, { env, log, timing }) {
   const o = checkOptions(raw, env);
   const artifacts = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
   if (artifacts.schema !== "efs-poll-artifacts/1") fail("BAD_ARTIFACTS", `${ARTIFACTS}: unknown schema ${JSON.stringify(artifacts.schema)}`);
@@ -392,7 +413,24 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   const realMoney = !!REAL_MONEY[o.chainId];
   const limits = realMoney ? COMMITTED_LIMITS[o.chainId] : null;
   if (realMoney && !o.verifyOnly && !(limits.BiomapperGate > 0n && limits.GatedPoll > 0n)) fail("BAD_ARTIFACTS", `gas.json has no committed gas limits for chain ${o.chainId} (mainnetSafeFactory). Nothing was fetched or sent.`);
-  const rpc = rpcClient(o.rpc);
+  // a refusal that needs no key is decided before any key is read: off loopback the chain profile's finality rule is
+  // known now, and a chain whose rule is undecided takes no run that would send (a dry run only reads)
+  const refuseUndecided = (fin, untouched) => finalityRefusal({ finality: fin, dryRun: o.dryRun, chainId: o.chainId, rpc: o.rpc }, untouched);
+  if (!o.loopbackHost) refuseUndecided(finalityOf({ rehearsal: false, chainId: o.chainId, finalityWait: o.finalityWait }), "Nothing was fetched or sent.");
+  const rpc = rpcClient(o.rpc, { allow: new Set(o.sends ? [...READ_METHODS, "eth_sendRawTransaction"] : READ_METHODS), timeoutMs: 30_000 });
+  // the node guard, set before the first read of any block: every read at the head travels behind eth_blockNumber,
+  // and a head below the mark (the highest block this run holds a receipt from) is asked again, then NODE_BEHIND.
+  // The mark is raised below from the sent journal once the run knows which of its entries are this chain's, and by
+  // the client from every receipt the node shows it
+  const guard = rpc.setGuard(headGuard({ mark: 0, retries: GUARD_RETRIES, pauseMs: timing.guardPauseMs ?? 2000 }));
+  // where the run is, for the guard's message: the step a refused read belongs to, and whether its transaction went out
+  const where = { phase: "start", step: null, hash: null };
+  const again = () => `Run the same command again once the node has caught up, or against another node of chain ${o.chainId}.`;
+  guard.context = () => {
+    if (where.step !== null && where.hash !== null) return { text: `This was a read after step ${where.step}'s transaction ${where.hash} had been sent; it is in ${SENT_JOURNAL}, and nothing was sent after it. ${again()}`, details: { step: where.step, sentForStep: true, hash: where.hash } };
+    if (where.step !== null) return { text: `This was a read of step ${where.step}, before its transaction was signed. Nothing was sent for this step. ${again()}`, details: { step: where.step, sentForStep: false } };
+    return { text: `${where.phase === "manifest" ? `Every step was on the chain; nothing was sent for the checks, and ${MANIFEST} was not written` : "Nothing was sent on this answer"}. ${again()}`, details: { step: null, sentForStep: false } };
+  };
 
   // the node: its chain, and whether it is a rehearsal (a loopback host AND a node that says it is anvil or Hardhat)
   const chainId = Number(await rpc.call("eth_chainId"));
@@ -405,6 +443,14 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     if (o.sends && !o.live) fail("LIVE_NETWORK", `${shownRpc(o.rpc)} ${why}: this would send transactions to a network. Nothing was sent. Run with --dry-run first; to send for real, pass --${LIVE_FLAG}.`, EXIT.USAGE);
     if (o.biomapperLog) usage("BAD_OPTION", `--biomapper-log is for a local rehearsal; on ${NETWORKS[chainId].name} the gate is fixed to Humanode's BiomapperLog. Nothing was sent.`);
   }
+  // when a mined step is done: the profile's rule on a network (decided above off loopback; here for a loopback node
+  // that is not anvil or Hardhat), chains/local.json's on a rehearsal. Before any key is read
+  const fin = finalityOf({ rehearsal, chainId, finalityWait: o.finalityWait });
+  if (!rehearsal) refuseUndecided(fin, "Nothing was sent.");
+  const stepTag = fin.rule === "final" ? "finalized" : "latest";
+  const waitWords = waitWordsOf(fin, o.finalityWait);
+  const pollMs = timing.pollMs ?? (rehearsal ? 50 : 1000);
+  if (rehearsal && timing.guardPauseMs === undefined) guard.pauseMs = 50;
   const unit = NETWORKS[chainId]?.unit ?? "ETH";
   const amount = (wei) => `${formatEther(BigInt(wei))} ${unit}`;
   // Humanode Testnet 5's address is the default everywhere: the local stand-in installs Humanode's mock at that address
@@ -424,15 +470,91 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     }
   }
 
+  // the journal of what this run signed for a node: each transaction is written BEFORE it is handed over (its hash is
+  // the hash of what was signed), so a process that dies between the send and the next line loses nothing; the node's
+  // answer, and then the chain's (its block, and whether that block is final), are written into the same entry
+  const journalPath = o.out ? join(o.out, SENT_JOURNAL) : null;
+  const readJournal = () => {
+    if (!journalPath || !existsSync(journalPath)) return [];
+    try { const j = JSON.parse(readFileSync(journalPath, "utf8")); return Array.isArray(j.sent) ? j.sent : []; } catch { return []; }
+  };
+  const writeJournal = (sent) => {
+    mkdirSync(o.out, { recursive: true });
+    writeFileSync(journalPath, JSON.stringify({ schema: "efs-poll-sent/1", note: "every transaction this tool's runs in this folder signed for a node, written before it was handed over; `node` says what the node answered (\"not answered yet\": the run stopped before the answer, and the node may hold the transaction); `state` is what the chain showed: pending (no receipt yet, or dropped by a reorganisation: see `reorganised`), mined (a receipt in blockNumber/blockHash, that block not yet final by the chain's rule), done (final); a written file records one only when the chain confirms it", sent }, null, 2) + "\n");
+  };
+  const journal = (entry) => writeJournal([...readJournal(), entry]);
+  /** Writes `answer` into the newest entry of that hash. */
+  const journalAnswer = (hash, answer) => {
+    const sent = readJournal();
+    const i = sent.map((e) => e.hash).lastIndexOf(hash);
+    if (i >= 0) { sent[i] = { ...sent[i], ...answer }; writeJournal(sent); }
+  };
+  const ours = (e) => e.chainId === chainId && e.rehearsal === rehearsal;
+  const heldOf = (e) => (Number.isSafeInteger(e.blockNumber) && typeof e.blockHash === "string" && (e.state === "mined" || e.state === "done") ? { hash: e.hash, blockNumber: e.blockNumber, blockHash: e.blockHash } : null);
+  /** A transaction the chain no longer shows in the journal's block: pending again, with the block it was dropped from. */
+  const unmine = (hash, now) => {
+    const e = readJournal().filter((x) => x.hash === hash).pop();
+    if (!e) return;
+    journalAnswer(hash, { state: "pending", reorganised: [...(e.reorganised ?? []), { blockNumber: e.blockNumber, blockHash: e.blockHash, ...(now ? { now } : {}) }], blockNumber: null, blockHash: null, final: null });
+  };
+  // the mark: the highest block of any receipt this chain's journal holds (read by a dry run too)
+  guard.mark = Math.max(0, ...readJournal().filter(ours).map((e) => e.blockNumber).filter(Number.isSafeInteger));
+
+  /** Ends the run unless `out` (untilFinal, untilBlockFinal) says final. `what` names the step; `sentence` says what
+   *  was and was not sent. A dropped transaction goes back to pending in the journal first. */
+  const finalOrStop = (out, { what, sentence, step = null }) => {
+    if (out.state === "final") return out;
+    const details = { step, finality: { rule: fin.rule, blocks: fin.blocks ?? null, source: fin.source }, seen: out.seen ?? null, need: out.need ?? null };
+    if (out.state === "reorganised") {
+      const { tx, verdict } = out;
+      unmine(tx.hash, verdict.now);
+      fail("DROPPED_BY_REORG", `${what}: ${tx.hash} was mined in block ${tx.blockNumber} (${tx.blockHash}), and that block is no longer part of the chain: ${verdict.state === "moved" ? `the node now shows the transaction in block ${verdict.now.blockNumber} (${verdict.now.blockHash})` : `block ${tx.blockNumber} now has the hash ${verdict.now.blockHash}, and the node shows no receipt for the transaction`}. The transaction was dropped by a reorganisation. ${sentence} ${SENT_JOURNAL} holds it as pending again. Run the same command again: every step is judged afresh from the chain, and sent again only if the chain does not show it.`, EXIT.FAILURE, { ...details, hash: tx.hash, was: { blockNumber: tx.blockNumber, blockHash: tx.blockHash }, now: verdict.now });
+    }
+    if (out.state === "no tag") fail("NO_FINALITY_TAG", `${what}: the node does not answer eth_getBlockByNumber("finalized"): asked ${out.tries} times, ${out.error}. ${fin.source} says a step on this chain is done only when its block is final, and the finalized block is how that is read, so nothing is taken as final without it. ${sentence} Run the same command again against a node of chain ${chainId} that answers the finalized tag.`, EXIT.FAILURE, { ...details, error: out.error });
+    fail("NOT_FINAL", `${what}: not final after ${Math.round(out.waitedMs / 100) / 10} s (the bound: ${waitWords}): the node's ${out.tag === "latest" ? "head" : "finalized block"} must be at or past block ${out.need}, and ${out.last}. ${sentence} Run the same command again: it checks the same thing before it goes on (--finality-wait SECONDS waits longer).`, EXIT.FAILURE, { ...details, last: out.last, waitedMs: out.waitedMs });
+  };
+  /** The step's transaction is mined (its receipt in `r`): it is done when its block is final by the chain's rule and
+   *  its receipt, read again beside the chain's block of that number, still names that block. Until then the journal
+   *  says mined. Depth 0 (a rehearsal) waits for nothing and reads nothing more. */
+  const untilDone = async (s, hash, r) => {
+    if (!waits(fin)) { journalAnswer(hash, { state: "done", final: { rule: fin.rule, blocks: fin.blocks, block: Number(r.blockNumber) } }); return; }
+    const out = finalOrStop({ ...(await untilFinal({ rpc, txs: [{ hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash }], tag: stepTag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs })), tag: stepTag }, {
+      step: s.id, what: `${s.id} ${s.contract}`, sentence: `The transaction is in ${SENT_JOURNAL} as mined, not done, and nothing further was sent.`,
+    });
+    journalAnswer(hash, { state: "done", final: { rule: fin.rule, ...(fin.rule === "depth" ? { blocks: fin.blocks } : {}), block: out.need, seen: out.seen } });
+    if (out.waitedMs >= 1000) log(`${s.id}  ${s.contract.padEnd(13)} final after ${Math.round(out.waitedMs / 100) / 10} s (${stepTag === "finalized" ? "finalized block" : "head"} ${out.seen})`);
+  };
+
   log(`${rehearsal ? `rehearsal on ${client}${route ? ` (dressed as ${route.chain})` : ""}` : NETWORKS[chainId].name}, chain ${chainId}, ${shownRpc(o.rpc)}${o.dryRun ? " (dry run: nothing will be sent)" : o.verifyOnly ? " (verify only: nothing will be sent)" : ""}`);
   if (route) log("through the Safe singleton factory: two contracts, the Biomapper gate then the counter; the TEST gate is never deployed on this chain");
+  log(`a step is done by the rule ${ruleWords(fin)}, from ${fin.source}${waits(fin) ? `; one wait lasts at most ${waitWords}` : ""}`);
+
+  // a run that would send first checks what an earlier run left mined and not yet final (poll-sent.json): each must be
+  // final, or dropped by a reorganisation (then pending again: its step is judged afresh from the chain below)
+  if (o.sends && waits(fin)) {
+    let held = readJournal().filter((e) => ours(e) && e.state === "mined").map(heldOf).filter(Boolean);
+    while (held.length) {
+      const out = await untilFinal({ rpc, txs: held, tag: stepTag, depth: fin.blocks ?? 0, waitMs: fin.waitMs, pollMs });
+      if (out.state === "reorganised") {
+        unmine(out.tx.hash, out.verdict.now);
+        log(`${out.tx.hash}, mined in block ${out.tx.blockNumber} by an earlier run, is no longer in that block: dropped by a reorganisation. Its step is judged afresh from the chain`);
+        held = held.filter((t) => t.hash !== out.tx.hash);
+        continue;
+      }
+      finalOrStop({ ...out, tag: stepTag }, { what: `an earlier run's ${held.length === 1 ? "transaction" : `${held.length} transactions`} (${held.map((t) => t.hash).join(", ")})`, sentence: "Nothing was sent by this run." });
+      for (const t of held) journalAnswer(t.hash, { state: "done", final: { rule: fin.rule, ...(fin.rule === "depth" ? { blocks: fin.blocks } : {}), block: t.blockNumber, seen: out.seen } });
+      log(`${held.length} transaction(s) an earlier run left mined are final now (${stepTag === "finalized" ? "finalized block" : "head"} ${out.seen})`);
+      held = [];
+    }
+  }
 
   // the factory and the BiomapperLog must be there, with the code this tool expects
   const factory = route ? SAFE_FACTORY : getAddress(artifacts.factory.address);
   const factoryName = route ? "the Safe singleton factory" : "Arachnid's deployment proxy";
+  const factoryHash = FACTORIES.arachnid.runtimeCodehash;
   const factoryCode = await rpc.call("eth_getCode", [factory, "latest"]);
   if (factoryCode === "0x") fail("NO_FACTORY", `${factoryName} ${factory} has no code on chain ${chainId}${rehearsal ? (route ? " (install the proxy's runtime there: tools/two-chains.mjs does)" : " (start anvil without --no-create2, or install the proxy)") : ""}. Nothing was sent.`);
-  if (keccak256(factoryCode) !== FACTORIES.arachnid.runtimeCodehash) fail("BAD_FACTORY", `the code at ${factory} is not ${factoryName} (code hash ${keccak256(factoryCode)}, not ${FACTORIES.arachnid.runtimeCodehash}). Nothing was sent.`);
+  if (keccak256(factoryCode) !== factoryHash) fail("BAD_FACTORY", `the code at ${factory} is not ${factoryName} (code hash ${keccak256(factoryCode)}, not ${factoryHash}). Nothing was sent.`);
   const logCode = await rpc.call("eth_getCode", [biomapperLog, "latest"]);
   if (logCode === "0x") fail("NO_BIOMAPPER", `BiomapperLog ${biomapperLog} has no code on chain ${chainId}${rehearsal ? ": install the stand-in first (node integrations/biomapper/standin/standin.mjs --rpc URL)" : ""}. Nothing was sent.`);
   // on a network the code there must be Humanode's own proxy: a gate fixed to anything else is not a Biomapper gate
@@ -443,41 +565,34 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
   // said when it passes too: the gate is fixed to this contract for good
   log(rehearsal ? `BiomapperLog ${biomapperLog}: code hash ${keccak256(logCode)} (a rehearsal: no pin is checked)` : `BiomapperLog ${biomapperLog}: code hash ${keccak256(logCode)} matches the pin (${NETWORKS[chainId].profile} and ${ARTIFACTS})`);
 
-  // what is there already: the pinned runtime is skipped, anything else at the address is refused
+  // what is there already: the pinned runtime is skipped, anything else at the address is refused. "No code" decides a
+  // send, so it is believed only from a node whose head is not below the mark (the guard) and that shows, in the same
+  // batch, the factory's pinned code at the head. That same read is the check, just before a transaction is signed,
+  // that the address it calls holds the factory (TARGET_CODE): a call to an address without code is mined and does nothing
   const codeNow = async (s) => {
-    const code = await rpc.call("eth_getCode", [s.address, "latest"]);
+    const [fcode, code] = await rpc.batch([["eth_getCode", [factory, "latest"]], ["eth_getCode", [s.address, "latest"]]]);
+    if (typeof fcode !== "string" || fcode === "0x" || keccak256(fcode) !== factoryHash) fail("TARGET_CODE", `${s.id} ${s.contract}: ${factoryName} at ${factory}, the address every transaction of this tool calls, holds ${typeof fcode !== "string" || fcode === "0x" ? "no code" : `code with the hash ${keccak256(fcode)}`} now, not the planned code (hash ${factoryHash}). Nothing was sent for this step, and nothing after it. If it repeats, the node or the chain is not the one planned.`, EXIT.FAILURE, { step: s.id, to: factory });
+    if (typeof code !== "string") fail("WRONG_CODE", `${s.contract}: the node answered eth_getCode(${s.address}) with ${JSON.stringify(code)}, not code. Nothing more was sent.`);
     if (code !== "0x" && keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.contract}: ${s.address} holds code with hash ${keccak256(code)}, not ${s.runtimeCodeHash}. Nothing more was sent.`);
     return code !== "0x";
   };
-  for (const s of plan) s.deployed = await codeNow(s);
+  where.phase = "scan";
+  for (const s of plan) { where.step = s.id; s.deployed = await codeNow(s); }
+  where.step = null;
   let todo = plan.filter((s) => !s.deployed);
   for (const s of plan) log(`${s.id}  ${s.contract.padEnd(13)} ${s.address}  ${s.deployed ? "already deployed, code hash matches" : route ? "to deploy (the address the artifact file predicts)" : "to deploy"}; runtime code hash ${s.runtimeCodeHash}`);
   const raceLine = (s) => `${s.id}  ${s.contract.padEnd(13)} created by someone else first: ${s.address} holds the pinned runtime; the contract is the pinned one`;
-
-  // the journal of what this run signed for a node: each transaction is written BEFORE it is handed over (its hash is
-  // the hash of what was signed), so a process that dies between the send and the next line loses nothing; the node's
-  // answer is then written into the same entry
-  const journalPath = o.out ? join(o.out, SENT_JOURNAL) : null;
-  const readJournal = () => {
-    if (!journalPath || !existsSync(journalPath)) return [];
-    try { const j = JSON.parse(readFileSync(journalPath, "utf8")); return Array.isArray(j.sent) ? j.sent : []; } catch { return []; }
-  };
-  const writeJournal = (sent) => {
-    mkdirSync(o.out, { recursive: true });
-    writeFileSync(journalPath, JSON.stringify({ schema: "efs-poll-sent/1", note: "every transaction this tool's runs in this folder signed for a node, written before it was handed over; `node` says what the node answered (\"not answered yet\": the run stopped before the answer, and the node may hold the transaction); a written file records one only when the chain confirms it", sent }, null, 2) + "\n");
-  };
-  const journal = (entry) => writeJournal([...readJournal(), entry]);
-  /** Writes the node's answer into the newest entry of that hash. */
-  const journalAnswer = (hash, answer) => {
-    const sent = readJournal();
-    const i = sent.map((e) => e.hash).lastIndexOf(hash);
-    if (i >= 0) { sent[i] = { ...sent[i], ...answer }; writeJournal(sent); }
-  };
 
   const result = { chainId, rehearsal, biomapperLog, plan, sent: [], dryRun: o.dryRun };
   if (o.verifyOnly) {
     if (todo.length) fail("NOT_DEPLOYED", `--verify-only: ${todo.map((s) => s.contract).join(", ")} ${todo.length === 1 ? "is" : "are"} not deployed on chain ${chainId}.`);
   } else if (todo.length) {
+    where.phase = "steps";
+    // the fee: it needs no key, so its refusals (NO_BASE_FEE, FEE_MOVED, a network without --fixed-base-fee or
+    // --priority-fee) are decided before the key is read; and on a real-money chain the committed limits against the
+    // block gas limit (GAS_CAP), which need no estimate
+    const fee = await feeOf(rpc, o, rehearsal, realMoney);
+    if (realMoney) for (const s of todo) if (limits[s.contract] > fee.block.gasLimit) fail("GAS_CAP", `${s.id} ${s.contract}: the committed gas limit ${n(limits[s.contract])} is above the block gas limit ${n(fee.block.gasLimit)}. Nothing was sent.`);
     // who sends
     const key = readKey({ keyFile: o.keyFile, env });
     if (key === null && !(o.dryRun && o.owner)) usage("BAD_KEY", `no signing key: set EFS_DEPLOY_KEY or pass --key-file PATH${o.dryRun ? " (a dry run can also take --owner 0x…, the address that will send)" : ""}`);
@@ -489,16 +604,16 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     if (!rehearsal && isPublicDevAccount(sender)) usage("BAD_KEY", `${sender} is one of anvil's public accounts: anyone holds its key. It is refused on a network. Nothing was sent.`);
     // a rehearsal of a real-money chain signs transactions valid on the real chain: only with a key everyone knows
     if (rehearsal && realMoney && account && !isPublicDevAccount(account.address)) usage("BAD_KEY", `this is a rehearsal of ${REAL_MONEY[chainId]} (chain ${chainId}): what it signs is valid on the real chain, so it signs only with one of anvil's public development keys, never a real one. Nothing was sent.`);
-    const nonce = BigInt(await rpc.call("eth_getTransactionCount", [sender, "latest"]));
-    const pending = BigInt(await rpc.call("eth_getTransactionCount", [sender, "pending"]));
+    const [nonceHex, pendingHex] = await rpc.batch([["eth_getTransactionCount", [sender, "latest"]], ["eth_getTransactionCount", [sender, "pending"]]]);
+    const nonce = BigInt(nonceHex), pending = BigInt(pendingHex);
     if (pending !== nonce) fail("PENDING", `${sender} has ${pending - nonce} pending transaction(s) (nonce ${nonce} mined, ${pending} with the pool). Nothing was sent: wait for them to be mined, then run the same command again.`);
 
     // gas, fee, cost: shown before anything is sent
-    const fee = await feeOf(rpc, o, rehearsal, realMoney);
     for (const s of todo) {
+      where.step = s.id;
       let estimate;
       try { estimate = BigInt(await rpc.call("eth_estimateGas", [{ from: sender, to: factory, data: s.data }])); } catch (e) {
-        if (e.transport) throw e;
+        if (e.transport || e.guard || rpc.guard?.failure) throw rpc.guard?.failure ?? e;
         // the creation fails when the contract is already there: someone created it since this run read the chain
         if (await codeNow(s)) { s.deployed = true; log(raceLine(s)); continue; }
         fail("ESTIMATE", `${s.id} ${s.contract}: the node could not estimate the deployment (${e.message}). Nothing was sent.`);
@@ -510,6 +625,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
       } else s.gas = (estimate * BigInt(Math.round(o.gasMargin * 1000)) + 999n) / 1000n;
       if (s.gas > fee.block.gasLimit) fail("GAS_CAP", `${s.id} ${s.contract}: the gas limit ${n(s.gas)} is above the block gas limit ${n(fee.block.gasLimit)}. Nothing was sent.`);
     }
+    where.step = null;
     todo = todo.filter((s) => !s.deployed);
     const expected = todo.reduce((a, s) => a + s.estimate * fee.expected, 0n);
     const required = todo.reduce((a, s) => a + s.gas * fee.ceiling, 0n);
@@ -528,26 +644,30 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
     }
     if (o.dryRun) { log("dry run: nothing was sent"); return result; }
 
-    // send, one at a time, each checked before the next
+    // send, one at a time, each final before the next
     let next = nonce;
     for (const s of todo) {
+      where.step = s.id; where.hash = null;
       const now = await feeOf(rpc, o, rehearsal, realMoney);
       if (now.expected > fee.ceiling) fail("FEE_MOVED", `${s.id} ${s.contract}: the fee is now ${gwei(now.expected)}, above the ${gwei(fee.ceiling)} this run offers. Nothing more was sent. Run the same command again to see the new cost.`);
       if (route) refuseTestGate(artifacts, [s]);
-      // created by someone else since the run began: nothing to send for it
+      // created by someone else since the run began: nothing to send for it. (And the factory is checked here, the
+      // last read before the transaction is signed: TARGET_CODE)
       if (await codeNow(s)) { s.deployed = true; log(raceLine(s)); continue; }
       const signed = await account.signTransaction({ chainId, nonce: Number(next), to: factory, data: s.data, gas: s.gas, value: 0n, ...fee.tx });
       // the transaction's hash is the hash of what was signed, whatever the node answers
       const hash = keccak256(signed);
       // written before the node is asked; if this write fails, nothing is sent
-      journal({ chainId, rehearsal, step: s.id, contract: s.contract, address: s.address, hash, nonce: Number(next), factory, at: new Date().toISOString(), node: "not answered yet" });
+      journal({ chainId, rehearsal, step: s.id, contract: s.contract, address: s.address, hash, nonce: Number(next), factory, at: new Date().toISOString(), node: "not answered yet", state: "pending" });
+      where.hash = hash;
       let taken = true, why = null;
       try { await rpc.call("eth_sendRawTransaction", [signed]); } catch (e) { taken = false; why = e.message; }
       // a node that refused may still have taken it: the entry stays, and a written file records it only if the chain confirms it
       journalAnswer(hash, taken ? { node: "took it" } : { node: "refused", nodeRefused: String(why).slice(0, 200) });
       if (!taken) fail("SEND", `${s.id} ${s.contract}: the node did not take the transaction ${hash} (${why}). It may or may not have been accepted: run the same command again, it skips what is deployed and refuses while a transaction is pending.`);
       const r = await waitReceipt(rpc, hash, { timeoutMs: o.receiptTimeoutMs, pollMs: rehearsal ? 50 : 1000, step: s.id });
-      if (typeof r.status !== "string" || typeof r.gasUsed !== "string") fail("ODD_RECEIPT", `${s.id} ${s.contract}: the receipt of ${hash} has no status or no gas used. Nothing more was sent. Run the same command again: it reads the chain and skips what is deployed.`);
+      if (typeof r.status !== "string" || typeof r.gasUsed !== "string" || typeof r.blockHash !== "string") fail("ODD_RECEIPT", `${s.id} ${s.contract}: the receipt of ${hash} has no status, no gas used or no block hash. Nothing more was sent. Run the same command again: it reads the chain and skips what is deployed.`);
+      journalAnswer(hash, { state: "mined", status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), blockHash: r.blockHash });
       next += 1n;
       const measured = typeof r.effectiveGasPrice === "string";
       const price = measured ? BigInt(r.effectiveGasPrice) : fee.expected;
@@ -555,6 +675,7 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
       if (BigInt(r.status) !== 1n) {
         // losing the race: the same creation landed first; the contract is the pinned one, only this fee is lost
         if (await codeNow(s)) {
+          await untilDone(s, hash, r);
           s.deployed = true;
           s.lost = { hash, cost };
           log(`${raceLine(s)}; this transaction ${hash} reverted in block ${Number(r.blockNumber)} and its fee was spent (${amount(cost)})`);
@@ -564,10 +685,12 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
       }
       const code = await rpc.call("eth_getCode", [s.address, "latest"]);
       if (code === "0x" || keccak256(code) !== s.runtimeCodeHash) fail("WRONG_CODE", `${s.id} ${s.contract}: ${hash} was mined, but ${s.address} holds ${code === "0x" ? "no code" : `code with hash ${keccak256(code)}`}. Nothing more was sent.`);
+      await untilDone(s, hash, r);
       s.tx = { hash, block: Number(r.blockNumber), gasUsed: BigInt(r.gasUsed), effectiveGasPrice: price, cost, priceMeasured: measured };
       result.sent.push(s.id);
       log(`${s.id}  ${s.contract.padEnd(13)} ok  ${n(s.tx.gasUsed)} gas  ${amount(s.tx.cost)}  block ${s.tx.block}  ${hash}`);
     }
+    where.step = where.hash = null;
     const spent = todo.reduce((a, s) => a + (s.tx?.cost ?? s.lost?.cost ?? 0n), 0n);
     log(`sent ${result.sent.length + todo.filter((s) => s.lost).length} transaction(s), ${amount(spent)}`);
     result.spent = spent;
@@ -575,39 +698,95 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
 
   if (o.dryRun && todo.length) return result;
   const writes = !!o.out && !o.dryRun; // a dry run reads and checks; it never writes a file
+  where.phase = "manifest";
 
-  // verify what is on the chain, then write the manifest
-  log("verify:");
-  const { checks, scope, logHash } = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log, safe: route !== null, route: route && !o.biomapperLog ? route : null });
-  log(`verify: ${checks.length} checks passed`);
-  result.checks = checks.length;
-  if (o.dryRun) log("dry run: nothing was sent and no file was written");
+  // the manifest is written only over final state. First the transactions it will name: a transaction is written only
+  // when this chain confirms it (mined with status 1, sent to the factory, its input the salt and init code of this
+  // step): this run's, then the journal's, then an earlier file's
+  let path = null, earlier = null, committedRec = null;
+  const txOf = {};
+  const held = new Map();
   if (writes) {
-    const path = join(o.out, MANIFEST);
-    let earlier = null;
+    path = join(o.out, MANIFEST);
     if (existsSync(path)) { try { earlier = JSON.parse(readFileSync(path, "utf8")); } catch { earlier = null; } }
     // an earlier manifest of another chain, or of a rehearsal when this is not one (or the reverse), is ignored
     if (earlier && (earlier.chainId !== chainId || earlier.schema !== "efs-poll-deployment/1" || earlier.rehearsal !== rehearsal)) earlier = null;
-    const committedRec = rehearsal ? null : recordOf(artifacts, chainId);
-    const sentBefore = readJournal().filter((j) => j.chainId === chainId && j.rehearsal === rehearsal);
-    // a transaction is written only when this chain confirms it: mined with status 1, sent to the factory, and its
-    // input the salt and init code of this step. This run's, then the journal's, then an earlier file's.
+    committedRec = rehearsal ? null : recordOf(artifacts, chainId);
+    const sentBefore = readJournal().filter(ours);
     const confirmed = async (s, hash) => {
       if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null;
-      const [r, t] = await Promise.all([rpc.call("eth_getTransactionReceipt", [hash]), rpc.call("eth_getTransactionByHash", [hash])]);
-      if (!r || !t || typeof r.status !== "string" || BigInt(r.status) !== 1n || !r.to || getAddress(r.to) !== factory || String(t.input ?? t.data ?? "").toLowerCase() !== s.data.toLowerCase()) return null;
+      const [r, t] = await rpc.batch([["eth_getTransactionReceipt", [hash]], ["eth_getTransactionByHash", [hash]]]);
+      if (!r || !t || typeof r.status !== "string" || BigInt(r.status) !== 1n || !r.to || getAddress(r.to) !== factory || String(t.input ?? t.data ?? "").toLowerCase() !== s.data.toLowerCase() || typeof r.blockHash !== "string") return null;
       const measured = typeof r.effectiveGasPrice === "string";
       const price = measured ? BigInt(r.effectiveGasPrice) : BigInt(t.gasPrice ?? 0);
+      // read again below beside its block's hash: the journal's block when the journal holds it, else the receipt's
+      const j = sentBefore.filter((e) => e.hash === hash).map(heldOf).filter(Boolean).pop();
+      held.set(hash, j ?? { hash, blockNumber: Number(r.blockNumber), blockHash: r.blockHash });
       return { hash, block: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: price.toString(), cost: (BigInt(r.gasUsed) * price).toString(), ...(measured ? {} : { priceNote: "the receipt gave no effectiveGasPrice: the transaction's gasPrice is shown" }) };
     };
-    const txOf = {};
     for (const s of plan) {
       const candidates = [s.tx?.hash, ...sentBefore.filter((j) => j.contract === s.contract && j.address === s.address).map((j) => j.hash).reverse(), earlier?.contracts?.[s.contract]?.address === s.address ? earlier.contracts[s.contract].transaction?.hash : null, committedRec?.contracts?.[s.contract]?.transaction?.hash];
       txOf[s.contract] = null;
       for (const h of [...new Set(candidates.filter(Boolean))]) { txOf[s.contract] = await confirmed(s, h); if (txOf[s.contract]) break; }
       if (!txOf[s.contract]) log(`${s.id}  ${s.contract.padEnd(13)} no transaction recorded: this chain confirms none that this folder knows of (created by another account, or sent by a run whose journal is not in this folder)`);
     }
-    const head = Number(await rpc.call("eth_blockNumber"));
+    // and every other receipt this chain's journal holds (a reverted race, say): each is read again too
+    for (const e of sentBefore) { const h = heldOf(e); if (h && !held.has(h.hash)) held.set(h.hash, h); }
+  }
+  // one wait until the last receipt's block is final (the finalized block, for every rule that waits; depth 0 says the
+  // chain does not reorganise, so nothing waits and the tag is not read), then every receipt read again: each must still
+  // name the block the journal holds, beside the chain's block of that number with that hash
+  const heldAll = [...held.values()];
+  if (heldAll.length) {
+    const lastTx = heldAll.reduce((a, t) => (t.blockNumber > a.blockNumber ? t : a));
+    const tag = waits(fin) ? "finalized" : "latest";
+    const sentence = `Every step is on the chain; ${MANIFEST} was not written, and nothing was sent.`;
+    if (waits(fin)) finalOrStop({ ...(await untilFinal({ rpc, txs: [lastTx], tag, waitMs: fin.waitMs, pollMs })), tag }, { what: `the last transaction (block ${lastTx.blockNumber})`, sentence });
+    for (let i = 0; i < heldAll.length; i += READ_AGAIN) {
+      const part = heldAll.slice(i, i + READ_AGAIN);
+      for (let attempt = 0; ; attempt++) {
+        const { at, verdicts } = await readAgain(rpc, tag, part);
+        const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
+        if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: `${MANIFEST} was not written, and nothing was sent.` });
+        const unsure = verdicts.find((v) => v.state === "cannot say");
+        const lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
+        if (lacks === null) break;
+        if (attempt >= GUARD_RETRIES) fail("RECEIPTS_UNREAD", `before ${MANIFEST}, every receipt this folder holds is read again and must name the block the journal holds; the node could not confirm that (asked ${attempt + 1} times): ${lacks}. ${sentence} Run the same command again, or against another node of chain ${chainId}.`, EXIT.FAILURE, { lacks });
+        await sleep(pollMs * (attempt + 1));
+      }
+    }
+    log(`${heldAll.length} receipt(s) read again: each names the block the journal holds; the last is in block ${lastTx.blockNumber}${waits(fin) ? ", which is final" : ` (${ruleWords(fin)})`}`);
+  }
+
+  // verify what is on the chain at ONE block, not below the mark, every read in one batch with the factory's code at
+  // that block (pinGuard): a node that does not hold that block shows no factory, and none of its answers is used
+  log("verify:");
+  const b = await rpc.call("eth_getBlockByNumber", ["latest", false]);
+  const at = b && typeof b.number === "string" && typeof b.hash === "string" ? { number: Number(b.number), hash: b.hash } : null;
+  if (at === null || at.number < guard.mark) fail("NODE_BEHIND", `the node's latest block is ${at === null ? "not a block" : at.number}, below block ${guard.mark}, the last block this run holds a receipt from. Nothing was checked and ${MANIFEST} was not written; nothing was sent for the checks. ${again()}`);
+  let checked;
+  try {
+    rpc.setGuard(pinGuard({ number: at.number, hash: at.hash, witness: { address: factory, runtimeCodehash: factoryHash }, retries: GUARD_RETRIES, pauseMs: timing.guardPauseMs ?? (rehearsal ? 50 : 500) }));
+    checked = await verify({ rpc, artifacts, plan, biomapperLog, logPin: rehearsal ? null : logPin, log, safe: route !== null, route: route && !o.biomapperLog ? route : null });
+    // the block the checks read still has the hash it had when they began (REORG otherwise)
+    await rpc.call("eth_getBlockByNumber", ["latest", false]);
+  } finally {
+    const failure = rpc.guard?.kind === "pin" ? rpc.guard.failure : null;
+    rpc.setGuard(guard);
+    if (failure) throw failure;
+  }
+  const { checks, scope, logHash } = checked;
+  log(`verify: ${checks.length} checks passed at block ${at.number}`);
+  result.checks = checks.length;
+  // where the rule waits, the block the checks read must itself be final before the manifest is written: a contract
+  // this folder did not send (one found on the chain) has no receipt to wait for, and this covers it
+  if (writes && waits(fin)) {
+    const out = await untilBlockFinal({ rpc, number: at.number, hash: at.hash, waitMs: fin.waitMs, pollMs });
+    if (out.state === "changed") fail("REORG", `the checks read block ${at.number} with the hash ${at.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. ${MANIFEST} was not written, and nothing was sent. Run the same command again.`, EXIT.FAILURE, { block: at.number, was: at.hash, now: out.now });
+    finalOrStop({ ...out, tag: "finalized" }, { what: `block ${at.number}, which the checks read`, sentence: `Every step is on the chain and every check passed; ${MANIFEST} was not written, and nothing was sent.` });
+  }
+  if (o.dryRun) log("dry run: nothing was sent and no file was written");
+  if (writes) {
     const entry = (s, extra = {}) => ({ address: s.address, runtimeCodeHash: s.runtimeCodeHash, runtimeBytes: s.runtimeBytes, ...(route ? { initcodeHash: keccak256(s.initcode) } : {}), ...extra, transaction: txOf[s.contract] });
     const testStep = plan.find((s) => s.contract === "TestGate");
     const manifest = {
@@ -621,8 +800,8 @@ export async function deploy(raw = {}, { env = process.env, log = (line) => cons
         ...(testStep ? { TestGate: entry(testStep, { kind: "efs.gate.TEST/1", badge: "TEST: anyone can make any account eligible" }) } : {}),
         BiomapperGate: entry(bioStep, { kind: "efs.gate.biomapper/1", biomapperLog, biomapperLogRuntimeCodeHash: logHash, biomapperLogIsHumanodes: !rehearsal && logHash === logPin, badge: rehearsal ? "REHEARSAL: a local chain; the Biomapper behind this gate is a stand-in, whatever the chain id says" : "verified humans (Biomapper)" }),
       },
-      currentScope: { scope, readAtBlock: head, note: "BiomapperLog's current generation when this was verified; a poll file names the scope it counts in" },
-      verified: { checks: checks.length, atBlock: head },
+      currentScope: { scope, readAtBlock: at.number, note: "BiomapperLog's current generation when this was verified; a poll file names the scope it counts in" },
+      verified: { checks: checks.length, atBlock: at.number },
       ...(route ? { testGate: "never deployed on this chain by this tool" } : {}),
     };
     mkdirSync(o.out, { recursive: true });

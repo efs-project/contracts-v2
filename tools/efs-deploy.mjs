@@ -460,7 +460,7 @@ function publicKeyRefusal(o, address, who, so) {
   if (!o.rehearsal && isPublicDevAccount(address)) usage("PUBLIC_KEY", `${who} ${address} is one of the 20 public anvil/hardhat accounts (the mnemonic "${PUBLIC_DEV_MNEMONIC}"): anyone holds this key, ${so}. ${shownRpc(o.rpc)} ${o.whyNetwork}; nothing was sent. Use a key of your own (tools/RELEASE.md "The network deployer").`);
 }
 /** A chain whose rule for "done" is not decided takes no run that would send; a dry run only reads. */
-function finalityRefusal(o, untouched) {
+export function finalityRefusal(o, untouched) {
   if (o.finality.rule === "undecided" && !o.dryRun) usage("FINALITY_UNDECIDED", `chain ${o.chainId} is refused on ${shownRpc(o.rpc)}: ${o.finality.source} states no rule yet for when a mined step is done (finality.rule undecided), and a run that would send needs one. The confirmation depth must be decided and written there, reviewed like code, before anyone deploys to this chain. ${untouched} --dry-run reads the chain and sends nothing, and a rehearsal on a local anvil runs by chains/local.json's rule. The profile's note: ${o.finality.reason}`);
 }
 /** The chain is the one named (eth_chainId), and what the node calls itself (web3_clientVersion; null when it does
@@ -472,7 +472,7 @@ async function nodeIdentity(rpc, o) {
   return rpc.call("web3_clientVersion").then((v) => (typeof v === "string" ? v : null), (e) => { if (e.transport) throw e; return null; });
 }
 /** How long one wait for final may last, and who said so. */
-const waitWordsOf = (fin, asked) => `${Math.round(fin.waitMs / 100) / 10} s (${asked !== undefined && asked !== null ? "--finality-wait" : fin.waitSeconds !== undefined ? fin.source : "the tool's default"})`;
+export const waitWordsOf = (fin, asked) => `${Math.round(fin.waitMs / 100) / 10} s (${asked !== undefined && asked !== null ? "--finality-wait" : fin.waitSeconds !== undefined ? fin.source : "the tool's default"})`;
 
 // ---- the factory ---------------------------------------------------------------------------------------------------
 
@@ -1685,7 +1685,7 @@ async function splitStateGas(rpc, tx, cap, log, id) {
 export const ruleWords = (f) => (f.rule === "final" ? "final (the node's finalized block is at or past the receipt's block)"
   : f.rule === "depth" ? `depth ${f.blocks} (${f.blocks === 0 ? "the chain does not reorganise: done at the first receipt" : `the head is ${f.blocks} block${f.blocks === 1 ? "" : "s"} past the receipt's block`})` : "undecided");
 /** True when the rule makes a step wait after its receipt: every rule but depth 0. */
-const waits = (f) => !(f.rule === "depth" && f.blocks === 0);
+export const waits = (f) => !(f.rule === "depth" && f.blocks === 0);
 const sameHash = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
 const blockHex = (b) => `0x${BigInt(b).toString(16)}`;
 /** The transactions a journal entry holds as mined, each with the block the journal says it is in. */
