@@ -44,12 +44,20 @@ Fail first on the old selectors. Verify both versions, both ordering examples,
 limits, refusals, raw, and mixed-version calls and cursors. Mutate the count to
 break the page law. Compare /1 and /2 runtimes and cold read gas on both targets.
 
-For a later coordinated cut only: deploy the /2 units for R6/R7 and use the
-/2 kinds at R9/R10; retain R8/R11 lookup /1. R12 would deploy WinnerReader
-with ledger, views, reads, root, child and directory Type pins, R13 list
-efs/reader/winner/1. Update release, fixture, verifier, SDK and client together;
-verify exact reader code, immutables and selectors, never infer version from
-return bytes. No such switch is made here.
+For a later compatibility rehearsal, keep all /1 names, kinds and steps intact.
+Append the new sends **after the existing seed calls** to preserve seed nonces:
+R12 deploys WinnerReader with ledger, views, reads, root, child and directory
+Type pins; R13 lists it under `efs/reader/winner/1`. R14/R15 deploy counted
+mine/everyone; R16/R17 list them separately under their /2 kinds above.
+This is not a release. Keep existing deployment documents and pins unchanged.
+
+Recompilation changes /1 creation code, so CREATE2 addresses and code hashes
+are not promised to match. Compare both unsigned plans, including addresses.
+Verify document entries, deployed code, immutables and selectors on both deploy
+and fixture paths; a directory listing alone is not authentication. Coordinate
+separate optional keys and ABIs with the SDK and client. An old reader's count
+is unavailable, not zero. Never infer the version from return bytes or silently
+retry a failed /2 call on /1. Omitting /1 needs prior schema and SDK support.
 
 ## Local measurements
 

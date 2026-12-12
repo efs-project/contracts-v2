@@ -1,0 +1,1196 @@
+{
+  "name": "IWinnerReader",
+  "source": "src/interfaces/IWinnerReader.sol",
+  "closure": true,
+  "methodIdentifiers": {
+    "0xca3e077c": "layoutId()",
+    "0x56397c35": "ledger()",
+    "0x5fd7c347": "supportedProfiles()",
+    "0xc7397115": "versionAt(bytes32,bool,bytes32[],(bytes32,uint32,uint32,uint64,uint64,uint8),bytes,(uint32,uint16,uint256))",
+    "0x8e9fbaac": "versionAtOnce(bytes32,bool,bytes32[],(bytes32,uint32,uint32,uint64,uint64,uint8),(uint32,uint16,uint256))",
+    "0x7fc1b422": "winnerAt((bytes32,bytes32,bool,bool),bytes32[],(bytes32,uint32,uint32,uint64,uint64,uint8),bytes,(uint32,uint16,uint256))",
+    "0x36f24c95": "winnerAtOnce((bytes32,bytes32,bool,bool),bytes32[],(bytes32,uint32,uint32,uint64,uint64,uint8),(uint32,uint16,uint256))"
+  },
+  "events": {},
+  "errors": {
+    "0xd1a57b67": "E_WINNER_INCOMPLETE(uint8,uint8)"
+  },
+  "structs": {
+    "BasisCommit": [
+      {
+        "internalType": "bytes32",
+        "name": "executionSet",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "revision",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "indexGeneration",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint64",
+        "name": "registryMutations",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "admissionHighWater",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint8",
+        "name": "phase",
+        "type": "uint8"
+      }
+    ],
+    "Qualified": [
+      {
+        "internalType": "enum Status",
+        "name": "status",
+        "type": "uint8"
+      },
+      {
+        "internalType": "struct BasisCommit",
+        "name": "observed",
+        "type": "tuple"
+      }
+    ],
+    "WinnerBounds": [
+      {
+        "internalType": "uint32",
+        "name": "budget",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint16",
+        "name": "page",
+        "type": "uint16"
+      },
+      {
+        "internalType": "uint256",
+        "name": "gasReserve",
+        "type": "uint256"
+      }
+    ],
+    "WinnerInfo": [
+      {
+        "internalType": "struct Qualified",
+        "name": "q",
+        "type": "tuple"
+      },
+      {
+        "internalType": "uint8",
+        "name": "scanStatus",
+        "type": "uint8"
+      },
+      {
+        "internalType": "bool",
+        "name": "startsAtOrigin",
+        "type": "bool"
+      },
+      {
+        "internalType": "uint32",
+        "name": "reads",
+        "type": "uint32"
+      },
+      {
+        "internalType": "bytes",
+        "name": "next",
+        "type": "bytes"
+      }
+    ],
+    "WinnerPick": [
+      {
+        "internalType": "enum Status",
+        "name": "status",
+        "type": "uint8"
+      },
+      {
+        "internalType": "uint8",
+        "name": "by",
+        "type": "uint8"
+      },
+      {
+        "internalType": "bool",
+        "name": "fromEveryone",
+        "type": "bool"
+      },
+      {
+        "internalType": "uint8",
+        "name": "targetKind",
+        "type": "uint8"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "target",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "principalId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint64",
+        "name": "revision",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "admission",
+        "type": "uint64"
+      }
+    ],
+    "WinnerQuery": [
+      {
+        "internalType": "bytes32",
+        "name": "place",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "nameRole",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bool",
+        "name": "folderStep",
+        "type": "bool"
+      },
+      {
+        "internalType": "bool",
+        "name": "everyone",
+        "type": "bool"
+      }
+    ]
+  },
+  "abi": [
+    {
+      "type": "error",
+      "name": "E_WINNER_INCOMPLETE",
+      "inputs": [
+        {
+          "name": "status",
+          "type": "uint8",
+          "internalType": "enum Status"
+        },
+        {
+          "name": "scanStatus",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ]
+    },
+    {
+      "type": "function",
+      "name": "layoutId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "ledger",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "supportedProfiles",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "callbackProfiles",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        },
+        {
+          "name": "physicalProfiles",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "versionAt",
+      "inputs": [
+        {
+          "name": "file",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "everyone",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "lens",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        },
+        {
+          "name": "expected",
+          "type": "tuple",
+          "internalType": "struct BasisCommit",
+          "components": [
+            {
+              "name": "executionSet",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "indexGeneration",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "registryMutations",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admissionHighWater",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "phase",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ]
+        },
+        {
+          "name": "trustedSameTxContinuation",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "bounds",
+          "type": "tuple",
+          "internalType": "struct WinnerBounds",
+          "components": [
+            {
+              "name": "budget",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "page",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "gasReserve",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "info",
+          "type": "tuple",
+          "internalType": "struct WinnerInfo",
+          "components": [
+            {
+              "name": "q",
+              "type": "tuple",
+              "internalType": "struct Qualified",
+              "components": [
+                {
+                  "name": "status",
+                  "type": "uint8",
+                  "internalType": "enum Status"
+                },
+                {
+                  "name": "observed",
+                  "type": "tuple",
+                  "internalType": "struct BasisCommit",
+                  "components": [
+                    {
+                      "name": "executionSet",
+                      "type": "bytes32",
+                      "internalType": "bytes32"
+                    },
+                    {
+                      "name": "revision",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "indexGeneration",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "registryMutations",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "admissionHighWater",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "phase",
+                      "type": "uint8",
+                      "internalType": "uint8"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "scanStatus",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "startsAtOrigin",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "reads",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "next",
+              "type": "bytes",
+              "internalType": "bytes"
+            }
+          ]
+        },
+        {
+          "name": "version",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "versionAtOnce",
+      "inputs": [
+        {
+          "name": "file",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "everyone",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "lens",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        },
+        {
+          "name": "expected",
+          "type": "tuple",
+          "internalType": "struct BasisCommit",
+          "components": [
+            {
+              "name": "executionSet",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "indexGeneration",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "registryMutations",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admissionHighWater",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "phase",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ]
+        },
+        {
+          "name": "bounds",
+          "type": "tuple",
+          "internalType": "struct WinnerBounds",
+          "components": [
+            {
+              "name": "budget",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "page",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "gasReserve",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "info",
+          "type": "tuple",
+          "internalType": "struct WinnerInfo",
+          "components": [
+            {
+              "name": "q",
+              "type": "tuple",
+              "internalType": "struct Qualified",
+              "components": [
+                {
+                  "name": "status",
+                  "type": "uint8",
+                  "internalType": "enum Status"
+                },
+                {
+                  "name": "observed",
+                  "type": "tuple",
+                  "internalType": "struct BasisCommit",
+                  "components": [
+                    {
+                      "name": "executionSet",
+                      "type": "bytes32",
+                      "internalType": "bytes32"
+                    },
+                    {
+                      "name": "revision",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "indexGeneration",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "registryMutations",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "admissionHighWater",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "phase",
+                      "type": "uint8",
+                      "internalType": "uint8"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "scanStatus",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "startsAtOrigin",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "reads",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "next",
+              "type": "bytes",
+              "internalType": "bytes"
+            }
+          ]
+        },
+        {
+          "name": "version",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "winnerAt",
+      "inputs": [
+        {
+          "name": "query",
+          "type": "tuple",
+          "internalType": "struct WinnerQuery",
+          "components": [
+            {
+              "name": "place",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "nameRole",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "folderStep",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "everyone",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ]
+        },
+        {
+          "name": "lens",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        },
+        {
+          "name": "expected",
+          "type": "tuple",
+          "internalType": "struct BasisCommit",
+          "components": [
+            {
+              "name": "executionSet",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "indexGeneration",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "registryMutations",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admissionHighWater",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "phase",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ]
+        },
+        {
+          "name": "trustedSameTxContinuation",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "bounds",
+          "type": "tuple",
+          "internalType": "struct WinnerBounds",
+          "components": [
+            {
+              "name": "budget",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "page",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "gasReserve",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "info",
+          "type": "tuple",
+          "internalType": "struct WinnerInfo",
+          "components": [
+            {
+              "name": "q",
+              "type": "tuple",
+              "internalType": "struct Qualified",
+              "components": [
+                {
+                  "name": "status",
+                  "type": "uint8",
+                  "internalType": "enum Status"
+                },
+                {
+                  "name": "observed",
+                  "type": "tuple",
+                  "internalType": "struct BasisCommit",
+                  "components": [
+                    {
+                      "name": "executionSet",
+                      "type": "bytes32",
+                      "internalType": "bytes32"
+                    },
+                    {
+                      "name": "revision",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "indexGeneration",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "registryMutations",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "admissionHighWater",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "phase",
+                      "type": "uint8",
+                      "internalType": "uint8"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "scanStatus",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "startsAtOrigin",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "reads",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "next",
+              "type": "bytes",
+              "internalType": "bytes"
+            }
+          ]
+        },
+        {
+          "name": "entry",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        },
+        {
+          "name": "version",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "winnerAtOnce",
+      "inputs": [
+        {
+          "name": "query",
+          "type": "tuple",
+          "internalType": "struct WinnerQuery",
+          "components": [
+            {
+              "name": "place",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "nameRole",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "folderStep",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "everyone",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ]
+        },
+        {
+          "name": "lens",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        },
+        {
+          "name": "expected",
+          "type": "tuple",
+          "internalType": "struct BasisCommit",
+          "components": [
+            {
+              "name": "executionSet",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "indexGeneration",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "registryMutations",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admissionHighWater",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "phase",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ]
+        },
+        {
+          "name": "bounds",
+          "type": "tuple",
+          "internalType": "struct WinnerBounds",
+          "components": [
+            {
+              "name": "budget",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "page",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "gasReserve",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "info",
+          "type": "tuple",
+          "internalType": "struct WinnerInfo",
+          "components": [
+            {
+              "name": "q",
+              "type": "tuple",
+              "internalType": "struct Qualified",
+              "components": [
+                {
+                  "name": "status",
+                  "type": "uint8",
+                  "internalType": "enum Status"
+                },
+                {
+                  "name": "observed",
+                  "type": "tuple",
+                  "internalType": "struct BasisCommit",
+                  "components": [
+                    {
+                      "name": "executionSet",
+                      "type": "bytes32",
+                      "internalType": "bytes32"
+                    },
+                    {
+                      "name": "revision",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "indexGeneration",
+                      "type": "uint32",
+                      "internalType": "uint32"
+                    },
+                    {
+                      "name": "registryMutations",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "admissionHighWater",
+                      "type": "uint64",
+                      "internalType": "uint64"
+                    },
+                    {
+                      "name": "phase",
+                      "type": "uint8",
+                      "internalType": "uint8"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "scanStatus",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "startsAtOrigin",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "reads",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "next",
+              "type": "bytes",
+              "internalType": "bytes"
+            }
+          ]
+        },
+        {
+          "name": "entry",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        },
+        {
+          "name": "version",
+          "type": "tuple",
+          "internalType": "struct WinnerPick",
+          "components": [
+            {
+              "name": "status",
+              "type": "uint8",
+              "internalType": "enum Status"
+            },
+            {
+              "name": "by",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "fromEveryone",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "targetKind",
+              "type": "uint8",
+              "internalType": "uint8"
+            },
+            {
+              "name": "target",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "principalId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "revision",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "admission",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    }
+  ]
+}
