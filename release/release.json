@@ -3,8 +3,8 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "9260a835a286fc92d9598aae434de2f406791b42",
-    "tree": "bad8b551976d96d19721e7365aa9f43d1986349b",
+    "commit": "db2fb9d61f5c54e537fca8549fc21aabf3ff3f31",
+    "tree": "bad6b042f82fc6839b51980c7deae1bc97572d0a",
     "dirty": 0,
     "standardJsonInputHash": null
   },
@@ -3381,7 +3381,7 @@
   "chains": {
     "humanode": {
       "path": "chains/humanode.json",
-      "sha256": "0xbb7b84e48a64f8edf9e53cf0f235ddcb5960ac75fea18d38d6c6c8f5c6fcfb1a",
+      "sha256": "0x6275cf1294a44dc2eb95c87f1c022bda0f7bb25469efc0b8c2c882ce29246282",
       "chainId": 5234,
       "target": "shanghai",
       "schedule": "shanghai",
@@ -3389,7 +3389,7 @@
     },
     "humanode-testnet5": {
       "path": "chains/humanode-testnet5.json",
-      "sha256": "0xc59c5d6deabdd80774a4c700e49c0bf71d5dc08c480f1892469a305643ed1c97",
+      "sha256": "0x31e112da60a24a6f41d0cafac5283b338dc4c4c8672efc17900cbb18112994f4",
       "chainId": 14853,
       "target": "shanghai",
       "schedule": "shanghai",
@@ -3397,7 +3397,7 @@
     },
     "local": {
       "path": "chains/local.json",
-      "sha256": "0xf2cbeb9ac502347c98e14bc144de34588c157fdef1df0cc1a643c3566eecbe17",
+      "sha256": "0x75d5f5dcdccd9e989b5fa2eff388517a1a3516fe3682bc997d4704a0e3f7dbfd",
       "chainId": 31337,
       "target": "prague",
       "schedule": "prague",
@@ -3405,7 +3405,7 @@
     },
     "sepolia": {
       "path": "chains/sepolia.json",
-      "sha256": "0xfa90db2c6579dc7fda03be6722c0ca8a50b87bd8934a9379563ab9b745422d70",
+      "sha256": "0x15b9406d11c70e79e3aed16e1fcce836f088405686ca2ac640b5b177b2bdc2f0",
       "chainId": 11155111,
       "target": "prague",
       "schedule": "amsterdam",
