@@ -42,7 +42,7 @@ import { concat as concatHex, createPublicClient, createWalletClient, custom, de
 import { privateKeyToAccount } from "viem/accounts";
 import {
   ACTION, ADMIN_SLOT, DEFAULTS, FACTORY, FACTORY_RUNTIME, FIXTURE_KEY, IMPLEMENTATION_SLOT,
-  FLOOR_LIMIT_FIELDS, GLAMSTERDAM_FLOOR, buildPlan, domainSeparator, floorPrices, executionSet, factoryOf, jsonable, keys, limitsProfileId, planDocument, priceMismatches, root, toJSON, validate,
+  FLOOR_LIMIT_FIELDS, GLAMSTERDAM_FLOOR, REHEARSAL_READERS, buildPlan, domainSeparator, floorPrices, executionSet, factoryOf, jsonable, keys, limitsProfileId, planDocument, priceMismatches, root, toJSON, validate,
 } from "./deploy-plan.mjs";
 import {
   DEFAULT_RANGES, EXIT, FixtureError, allocate, assertName, defaultName, gc as registryGc, instanceDir, leasePath, list as registryList,
@@ -558,6 +558,92 @@ async function chainFacts(pub, hardfork, target) {
   return { target, hardfork, feeSchedule, pair, ...(pair ? {} : { pairNote: `${pairKey(target, feeSchedule)} is not a measured pair (tools/targets.mjs PAIRS): no gas-model profile prices it` }), txGasCap: cap, txGasCapEnforced: cap !== null, txGasCapRule: cap === null ? null : "EIP-7825: a transaction whose gas limit exceeds the cap is rejected", blockGasLimit: Number(block.gasLimit), atBlock: Number(block.number), snapshot: "taken when the instance was deployed; read live values from the chain" };
 }
 
+const READER_PHYSICAL = keccak256(toHex("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head"));
+const rehearsalReaders = (plan) => plan.local.readerRehearsal ? REHEARSAL_READERS : [];
+const listingTuple = (plan, reader) => [[reader.address], [reader.runtimeCodehash], [plan.layoutId], [READER_PHYSICAL], 0];
+
+function rehearsalEntries(plan, tx) {
+  const a = plan.addresses;
+  const types = Object.fromEntries(plan.profile.map((p) => [p.type, p.typeId]));
+  return Object.fromEntries(rehearsalReaders(plan).map(({ key, field, create }) => [field, {
+    ...plan.readers[key], ledger: a.ledgerProxy, views: a.ledgerViews, reads: a.ledgerReads, layoutId: plan.layoutId,
+    ...(key === "winner" ? { rootType: types["files-root/1"], childType: types["files-child/1"], directoryType: types["files-directory/1"] } : {}),
+    txHash: tx[create]?.txHash ?? null,
+  }]));
+}
+
+function advertisesRehearsal(dep) {
+  const matches = (row, label, kind) => row?.kindLabel === label || row?.kind?.toLowerCase() === kind;
+  return !!dep.unsignedReaderRehearsal || REHEARSAL_READERS.some(({ field, unit, label }) => {
+    const kind = keccak256(toHex(label));
+    return dep.readers?.[field] !== undefined || dep.contracts?.[unit] !== undefined || dep.capabilities?.readers?.includes(label)
+      || Object.values(dep.readers ?? {}).some((row) => matches(row, label, kind))
+      || dep.readers?.listed?.some((row) => matches(row, label, kind));
+  });
+}
+
+// Validate known reader kinds only. A future, unrelated kind need not be removed to check this profile.
+function checkReaderDocument(plan, dep) {
+  const a = plan.addresses;
+  const types = Object.fromEntries(plan.profile.map((p) => [p.type, p.typeId]));
+  const fields = {
+    lensReader: "lens", filesPageReader: "filesPage", topicMineReader: "topicMine",
+    topicEveryoneReader: "topicEveryone", topicLookupReader: "topicLookup",
+  };
+  const extra = {
+    filesPageReader: { nameType: types["files-name/3"], rootType: types["files-root/1"], childType: types["files-child/1"] },
+    topicLookupReader: { topicType: types["topic/1"], wordType: types["topic-word/1"] },
+  };
+  for (const [field, key] of Object.entries(fields)) {
+    const got = dep.readers?.[field];
+    const want = { ...plan.readers[key], ledger: a.ledgerProxy, views: a.ledgerViews, reads: a.ledgerReads, layoutId: plan.layoutId, ...extra[field] };
+    for (const [k, value] of Object.entries(want)) {
+      if (k !== "kindLabel" || got?.kindLabel !== undefined) assert.equal(got?.[k], value, `reader ${field}.${k}`);
+    }
+  }
+  for (const r of Object.values(plan.readers)) {
+    const matches = dep.readers?.listed?.filter((x) => x.kind?.toLowerCase() === r.kind || x.kindLabel === r.kindLabel);
+    assert.equal(matches?.length, 1, `reader listing ${r.kindLabel}`);
+    const [row] = matches;
+    const want = { kind: r.kind, ordinal: 0, reader: r.address, codehash: r.runtimeCodehash, layoutId: plan.layoutId, physicalProfile: READER_PHYSICAL };
+    if (row.kindLabel !== undefined || plan.local.readerRehearsal) want.kindLabel = r.kindLabel;
+    for (const [k, value] of Object.entries(want)) assert.equal(row[k], value, `reader listing ${r.kindLabel}.${k}`);
+    if (plan.local.readerRehearsal) assert.equal(dep.capabilities?.readers?.filter((k) => k === r.kindLabel).length, 1, "reader capabilities");
+  }
+}
+
+/** Check legacy bindings in either mode; only the unsigned rehearsal has extra readers to inspect. */
+export async function verifyReaderRehearsal({ plan, pub, dep }) {
+  if (!plan.local.readerRehearsal) assert.ok(!advertisesRehearsal(dep), "unexpected reader rehearsal document");
+  checkReaderDocument(plan, dep);
+  if (!plan.local.readerRehearsal) return;
+  assert.equal(plan.local.unsigned, true, "reader rehearsal must be unsigned");
+  assert.equal(dep.unsignedReaderRehearsal, true, "missing reader rehearsal marker");
+  assert.equal(dep.releaseDigest, null, "reader rehearsal is not a release");
+  assert.equal(dep.evidenceGrade, "local-rehearsal", "reader rehearsal evidence grade");
+  const a = plan.addresses;
+  const { read } = bind(plan);
+  const expected = rehearsalEntries(plan, {});
+  for (const { key, field, unit, create } of REHEARSAL_READERS) {
+    const reader = plan.readers[key];
+    const { address, runtimeCodehash, initcodeHash } = plan.steps.find((s) => s.id === create);
+    const what = `reader ${unit}`;
+    assert.deepEqual(dep.readers[field], expected[field], `${what} document`);
+    assert.deepEqual(dep.contracts?.[unit], { address, runtimeCodehash, initcodeHash, step: create, txHash: null, blockNumber: null }, `${what} contract`);
+    assert.equal(keccak256((await pub.getCode({ address })) ?? "0x"), runtimeCodehash, `${what} code`);
+    const pins = { LEDGER: a.ledgerProxy, VIEWS: a.ledgerViews, READS: a.ledgerReads, LAYOUT: plan.layoutId };
+    if (key === "winner") {
+      const w = expected[field];
+      Object.assign(pins, { ROOT_TYPE: w.rootType, CHILD_TYPE: w.childType, DIRECTORY_TYPE: w.directoryType });
+    }
+    for (const [fn, value] of Object.entries(pins)) {
+      assert.equal(await read(pub, address, unit, fn), value, `${what} ${fn}`);
+    }
+    const listed = await read(pub, a.readerDirectory, "ReaderDirectory", "readers", [a.ledgerProxy, reader.kind, 0, 16]);
+    assert.deepEqual(listed, listingTuple(plan, reader), `${what} directory`);
+  }
+}
+
 function capabilitiesOf(plan, signer, chain) {
   return {
     filesSeed: plan.seed.version,
@@ -567,7 +653,7 @@ function capabilitiesOf(plan, signer, chain) {
     externalLocations: plan.seed.files.some((f) => f.externalRecordId),
     keysView: !!plan.addresses.keysView,
     web3Gateway: !!plan.addresses.web3Gateway,
-    readers: [plan.readers.lens.kindLabel, plan.readers.filesPage.kindLabel, plan.readers.topicMine.kindLabel, plan.readers.topicEveryone.kindLabel, plan.readers.topicLookup.kindLabel],
+    readers: Object.values(plan.readers).map((r) => r.kindLabel),
     signerCapable: signer.signerCapable,
     unlockedAccounts: signer.accounts,
     hardfork: chain.hardfork,
@@ -582,7 +668,7 @@ function upResult(lease, plan, { home, releaseWritten }) {
     rpcUrl: lease.url, host: lease.host, port: lease.port, chainId: lease.chainId, realmSalt: lease.realmSalt, realmId: plan.realm.realmId,
     pid: lease.pid, stateDir: lease.stateDir, deployment: lease.deployment, expected: lease.expected, journal: lease.journal, log: lease.log,
     ledger: a.ledgerProxy, registry: a.registryProxy, controller: a.controller,
-    readers: { ledgerReads: a.ledgerReads, ledgerViews: a.ledgerViews, readerDirectory: a.readerDirectory, lensReader: a.lensReader, filesPageReader: a.filesPageReader, topicMineReader: a.topicMineReader, topicEveryoneReader: a.topicEveryoneReader, topicLookupReader: a.topicLookupReader, keysView: a.keysView, web3Gateway: a.web3Gateway, web3Content: a.web3Content },
+    readers: { ledgerReads: a.ledgerReads, ledgerViews: a.ledgerViews, readerDirectory: a.readerDirectory, lensReader: a.lensReader, filesPageReader: a.filesPageReader, topicMineReader: a.topicMineReader, topicEveryoneReader: a.topicEveryoneReader, topicLookupReader: a.topicLookupReader, ...Object.fromEntries(rehearsalReaders(plan).map(({ field }) => [field, a[field]])), keysView: a.keysView, web3Gateway: a.web3Gateway, web3Content: a.web3Content },
     keysView: a.keysView,
     web3Gateway: a.web3Gateway,
     web3Url: `${plan.gateway.urlBase}~efs/o/${plan.gateway.rootDirectory}/`,
@@ -686,7 +772,31 @@ async function deploy({ plan, rpc, pub, wallet, log, instance = {} }) {
  * transaction is sent. Every "not there" above is an answer of the node behind `pub`: the network deployer puts that
  * client under the node guard (headGuard), so a node that is behind what the run has itself seen is not believed.
  */
-export async function runPlanSteps({ plan, pub, sender, send, onStep = () => {}, beforeStep = () => {} }) {
+export async function runPlanSteps(options) {
+  const { plan } = options;
+  assert.ok(!plan.local.unsigned && !plan.local.readerRehearsal
+    && !plan.steps.some((s) => REHEARSAL_READERS.some((r) => r.create === s.id || r.list === s.id)),
+    "an unsigned plan or reader rehearsal cannot be sent");
+  return walkPlanSteps(options);
+}
+
+/** Check the six candidate steps against two read-only states. No signer, sender or transaction callback. */
+export async function checkReaderTransition({ plan, before, after }) {
+  assert.ok(plan.local.unsigned && plan.local.readerRehearsal, "expected unsigned reader rehearsal");
+  const steps = plan.steps.slice(-6);
+  assert.deepEqual(steps.map((s) => s.id), ["R12", "R13", "R14", "R15", "R16", "R17"]);
+  let state;
+  const needed = [];
+  await walkPlanSteps({
+    plan: { ...plan, steps },
+    pub: { getCode: (query) => state.getCode(query), readContract: (query) => state.readContract(query) },
+    beforeStep() { state = before; },
+    send(step) { needed.push(step.id); state = after; return { simulated: true }; },
+  });
+  return needed;
+}
+
+async function walkPlanSteps({ plan, pub, sender, send, onStep = () => {}, beforeStep = () => {} }) {
   const { read } = bind(plan);
   const codeAt = async (a) => (await pub.getCode({ address: a })) ?? "0x";
   const ledger = plan.addresses.ledgerProxy;
@@ -724,6 +834,14 @@ export async function runPlanSteps({ plan, pub, sender, send, onStep = () => {},
         : "G20b revision");
       assert.equal(await read(pub, ledger, "LedgerCore", "executionSet"), plan.activation.expectedExecutionSet, "G20b executionSet");
       why = `the ledger is at revision ${plan.activation.revision}`;
+    } else if (rehearsalReaders(plan).some((r) => r.list === step.id)) {
+      const { key } = REHEARSAL_READERS.find((r) => r.list === step.id);
+      const reader = plan.readers[key];
+      const listed = () => read(pub, plan.addresses.readerDirectory, "ReaderDirectory", "readers", [ledger, reader.kind, 0, 16]);
+      const before = await listed();
+      if (before[0].length === 0) receipt = await tx(step);
+      assert.deepEqual(receipt ? await listed() : before, listingTuple(plan, reader), `${step.id}: reader listing differs from plan`);
+      why = "the reader listing matches the plan";
     } else if (["R3", "R4", "R9", "R10", "R11"].includes(step.id)) {
       const [l, kind, reader] = step.args;
       const listed = await read(pub, step.to, "ReaderDirectory", "readers", [l, kind, 0, 16]);
@@ -804,7 +922,7 @@ export async function deploymentDocument({ plan, planHash, pub, url, factoryMeth
   const { read } = bind(plan);
   const a = plan.addresses;
   const relPath = join(relDir(plan), "release.json");
-  const releaseDigest = existsSync(relPath) ? `0x${createHash("sha256").update(readFileSync(relPath)).digest("hex")}` : null;
+  const releaseDigest = !plan.local.readerRehearsal && existsSync(relPath) ? `0x${createHash("sha256").update(readFileSync(relPath)).digest("hex")}` : null;
   const tx = Object.fromEntries(journal.map((j) => [j.id, j]));
   const contracts = {};
   for (const s of plan.steps) {
@@ -865,6 +983,7 @@ export async function deploymentDocument({ plan, planHash, pub, url, factoryMeth
       topicMineReader: { address: a.topicMineReader, runtimeCodehash: plan.readers.topicMine.runtimeCodehash, kind: plan.readers.topicMine.kind, kindLabel: plan.readers.topicMine.kindLabel, ledger: a.ledgerProxy, views: a.ledgerViews, reads: a.ledgerReads, layoutId: plan.layoutId, txHash: tx.R6?.txHash ?? null },
       topicEveryoneReader: { address: a.topicEveryoneReader, runtimeCodehash: plan.readers.topicEveryone.runtimeCodehash, kind: plan.readers.topicEveryone.kind, kindLabel: plan.readers.topicEveryone.kindLabel, ledger: a.ledgerProxy, views: a.ledgerViews, reads: a.ledgerReads, layoutId: plan.layoutId, txHash: tx.R7?.txHash ?? null },
       topicLookupReader: { address: a.topicLookupReader, runtimeCodehash: plan.readers.topicLookup.runtimeCodehash, kind: plan.readers.topicLookup.kind, kindLabel: plan.readers.topicLookup.kindLabel, ledger: a.ledgerProxy, views: a.ledgerViews, reads: a.ledgerReads, layoutId: plan.layoutId, topicType: typeIds["topic/1"], wordType: typeIds["topic-word/1"], txHash: tx.R8?.txHash ?? null },
+      ...rehearsalEntries(plan, tx),
       listed: await listedReaders(pub, plan),
       // ERC-5219 over web3:// (docs/LARGE-FILES.md): `${urlBase}0x<address>/<name>/…` (a home) or
       // `${urlBase}~efs/o/<folder id>/<name>/…` (a folder by id; the seed's root: its creator is the default lens)
@@ -879,14 +998,15 @@ export async function deploymentDocument({ plan, planHash, pub, url, factoryMeth
     capabilities: capabilitiesOf(plan, signer, chain),
     chain,
     rpc: { url, chainId: plan.chainId, hardfork: chain.hardfork },
-    evidenceGrade: "local-fixture",
+    evidenceGrade: plan.local.readerRehearsal ? "local-rehearsal" : "local-fixture",
+    ...(plan.local.readerRehearsal ? { unsignedReaderRehearsal: true } : {}),
   };
 }
 
 async function listedReaders(pub, plan) {
   const { read } = bind(plan);
   const out = [];
-  for (const r of [plan.readers.lens, plan.readers.filesPage, plan.readers.topicMine, plan.readers.topicEveryone, plan.readers.topicLookup]) {
+  for (const r of Object.values(plan.readers)) {
     const [readers, codehashes, layoutIds, physical] = await read(pub, plan.addresses.readerDirectory, "ReaderDirectory", "readers", [plan.addresses.ledgerProxy, r.kind, 0, 16]);
     readers.forEach((x, i) => out.push({ kind: r.kind, kindLabel: r.kindLabel, ordinal: i, reader: x, codehash: codehashes[i], layoutId: layoutIds[i], physicalProfile: physical[i] }));
   }
@@ -1046,7 +1166,14 @@ async function verifyAtOneBlock({
   if (dep.chainId !== chainId || dep.realmSalt !== realmSalt) {
     fail("DOCUMENTS_MISMATCH", `${depPath} describes chain ${dep.chainId} / salt ${dep.realmSalt}, instance ${name} runs chain ${chainId} / salt ${realmSalt}`, EXIT.MISMATCH);
   }
-  const { rpc, pub } = clients(url, chainId, rpcOptions);
+  // This check precedes constructing any signer, rebuilding a signed plan, or even opening the RPC.
+  const rehearsal = !!planOptions.readerRehearsal;
+  if (rehearsal || advertisesRehearsal(dep)) {
+    if (!rehearsal || !dep.unsignedReaderRehearsal || planOptions.key !== null || probeTxGasCap) {
+      fail("READER_REHEARSAL", "reader rehearsal requires matching unsigned inputs and no signed gas-cap probe", EXIT.MISMATCH);
+    }
+  }
+  const { rpc, pub } = clients(url, chainId, rehearsal ? { ...rpcOptions, key: null } : rpcOptions);
   seen.rpc = rpc;
   let plan;
   try { plan = await buildPlan({ chainId, realmSalt, artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`, EXIT.FAILURE); }
@@ -1339,6 +1466,7 @@ async function verifyAtOneBlock({
   eq("seed root-is-directory", (await read(pub, a.ledgerProxy, "LedgerCore", "recordHeader", [dep.root.directoryRecordId]))[0], dep.typeIds["files-directory/1"]);
 
   // 9b. the readers: immutables, the directory listing, and one page of the seeded folder
+  await verifyReaderRehearsal({ plan, pub, dep });
   const lensR = a.lensReader;
   const pageR = a.filesPageReader;
   eq("readers lens.ledger", await read(pub, lensR, "LensReader", "ledger"), a.ledgerProxy);
@@ -1353,7 +1481,7 @@ async function verifyAtOneBlock({
       eq(`readers ${name}.${fn}`, await read(pub, r, name, fn), value);
     }
   }
-  const physical = keccak256(toHex("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head"));
+  const physical = READER_PHYSICAL;
   for (const r of [plan.readers.lens, plan.readers.filesPage, plan.readers.topicMine, plan.readers.topicEveryone, plan.readers.topicLookup]) {
     const [readers, codehashes, layoutIds, profiles] = await read(pub, a.readerDirectory, "ReaderDirectory", "readers", [a.ledgerProxy, r.kind, 0, 16]);
     eq(`readers directory ${r.kindLabel}`, [readers, codehashes, layoutIds, profiles], [[r.address], [r.runtimeCodehash], [plan.layoutId], [physical]]);

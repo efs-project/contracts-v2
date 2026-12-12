@@ -154,6 +154,13 @@ export const HOT_ABI_ID_STRING = "efs/ledger-hot/2";
 /** keccak(name ‖ for each ILedgerHot function by selector: selector ‖ keccak(output tuple)) (tools/abi-id.mjs), from the
  *  committed test/snapshots/abi/ILedgerHot.json; `pnpm abi:check` fails when this pin differs from the snapshot. */
 export const HOT_ABI_ID = "0xf37d24d0ced96ce84fa2a8dd011fc0594eec8f33e3212c27762b76fc9e469856";
+// Local Forge-only, unsigned compatibility proof. No release unit, CLI switch or replacement for /1.
+export const REHEARSAL_READERS = Object.freeze([
+  { key: "winner", field: "winnerReader", unit: "WinnerReader", create: "R12", list: "R13", label: "efs/reader/winner/1" },
+  { key: "topicMineV2", field: "topicMineReaderV2", unit: "TopicMineReaderV2", create: "R14", list: "R16", label: "efs/reader/topic-mine/2" },
+  { key: "topicEveryoneV2", field: "topicEveryoneReaderV2", unit: "TopicEveryoneReaderV2", create: "R15", list: "R17", label: "efs/reader/topic-everyone/2" },
+].map(Object.freeze));
+
 /** ReaderDirectory kind labels (the directory does not interpret them; the strings of test/periphery/ReaderDirectory.t.sol). */
 export const READER_KINDS = { lens: h("efs/reader/lens/1"), filesPage: h("efs/reader/files-page/1"), topicMine: h("efs/reader/topic-mine/1"), topicEveryone: h("efs/reader/topic-everyone/1"), topicLookup: h("efs/reader/topic-lookup/1") };
 /** The per-schedule storage prices, the single source (docs/GAS-SCHEDULES.md; design §4.2, §10.4): execution gas is what
@@ -378,7 +385,7 @@ function astNames() {
 
 /** Whether the AST build has this unit with its AST (a build without `--ast` has the artifact but no tree). */
 export function hasAst(name) {
-  const path = join(AST_OUT, `${UNITS[name]}.sol`, `${name}.json`);
+  const path = join(AST_OUT, `${UNITS[name] ?? name}.sol`, `${name}.json`);
   if (!astSeen.has(path)) astSeen.set(path, existsSync(path) && !!JSON.parse(readFileSync(path, "utf8")).ast);
   return astSeen.get(path);
 }
@@ -662,7 +669,11 @@ export function buildPlan(opts = {}) {
  *  that follows from the owner is right, but the thirteen declaration signatures are placeholders (65 zero bytes), so
  *  the descriptor blobs' addresses (G11) and the registrations that name them (G21) are not the real ones
  *  (`local.unsigned` is true). */
-async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.realmSalt, key = FIXTURE_KEY, owner: ownerOnly = null, factory = FACTORY.address, floorSchedule = "prague" } = {}) {
+async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.realmSalt, key = FIXTURE_KEY, owner: ownerOnly = null, factory = FACTORY.address, floorSchedule = "prague", readerRehearsal = false } = {}) {
+  if (readerRehearsal) {
+    assert.equal(key, null, "reader rehearsal is unsigned: specify key: null and owner");
+    assert.equal(ARTIFACTS_MODE, "forge", "reader rehearsal needs a local Forge build");
+  }
   assert.ok(key !== null || /^0x[0-9a-fA-F]{40}$/.test(ownerOnly ?? ""), "a plan without a key needs `owner`");
   const owner = key === null ? getAddress(ownerOnly) : privateKeyToAccount(key).address;
   assert.ok(key === null || ownerOnly === null || getAddress(ownerOnly) === owner, "`owner` must be the key's address");
@@ -853,20 +864,44 @@ async function computePlan({ chainId = DEFAULTS.chainId, realmSalt = DEFAULTS.re
   listing("R11", READER_KINDS.topicLookup, topicLookup.address, "list TopicLookupReader under efs/reader/topic-lookup/1");
   steps.push(...seed.steps.map((s) => ({ id: s.id, kind: "EXECUTE", contract: "LedgerCore", to: ledgerProxy, from: owner, label: s.label, actions: jsonable(s.actions), bodies: s.bodies, marker: s.marker, postCheck: s.postCheck })));
 
+  // Append after the last seed call. Never renumber an old reader or take a seed sender nonce.
+  const extraAddresses = {}, extraReaders = {}, extraAbis = {};
+  if (readerRehearsal) {
+    const args = [ledgerProxy, views.address, reads.address];
+    const pins = { LEDGER: ledgerProxy, VIEWS: views.address, READS: reads.address, LAYOUT: layoutId };
+    const types = { ROOT_TYPE: ids[T.ROOT], CHILD_TYPE: ids[T.CHILD], DIRECTORY_TYPE: ids[T.DIRECTORY] };
+    const deploy = ({ key, field, unit, create, label }) => {
+      const extra = key === "winner" ? types : {};
+      const { address, runtimeCodehash } = add(create, unit, [...args, ...Object.values(extra)], { ...pins, ...extra });
+      extraAddresses[field] = address;
+      extraReaders[key] = { address, kind: h(label), kindLabel: label, runtimeCodehash };
+      extraAbis[unit] = artifact(unit).abi;
+    };
+    const list = ({ key, unit, list, label }) => listing(list, h(label), extraReaders[key].address, `list ${unit} under ${label}`);
+    const [winner, mine, everyone] = REHEARSAL_READERS;
+    deploy(winner);
+    list(winner);
+    deploy(mine);
+    deploy(everyone);
+    list(mine);
+    list(everyone);
+  }
+
   return {
     schema: "efs-deploy-plan/1",
     chainId, realmSalt, owner, fixturePrincipal: owner, declarationKey: owner, factory: FAC.address,
     hotAbiId: HOT_ABI_ID, layoutId, executionProfileId, limits, workModel: WORK_MODEL,
     genesis: { address: G, nonces: { controller: 1, registryProxy: 2, ledgerProxy: 3 } },
-    addresses: { ingress: ingress.address, apply: apply.address, control: control.address, ledgerReads: reads.address, ledgerViews: views.address, descriptorStore: store.address, indexReplayDecoder: decoder.address, readerDirectory: directory.address, filesFinalValidator: validator.address, refuseAllPolicy: refuseAll.address, ledgerImpl: core.address, registryImpl: registryImpl.address, genesis: G, controller, registryProxy, ledgerProxy, ledgerAdmin, registryAdmin, postingStore: posting.address, bitmapStore: bitmap.address, indexReads: indexReads.address, index: index.address, lensReader: lens.address, filesPageReader: page.address, topicMineReader: topicMine.address, topicEveryoneReader: topicEveryone.address, topicLookupReader: topicLookup.address, keysView: keysView.address, web3Gateway: gateway.address, web3Content: web3Content.address },
-    readers: { lens: { address: lens.address, kind: READER_KINDS.lens, kindLabel: "efs/reader/lens/1", runtimeCodehash: lens.runtimeCodehash }, filesPage: { address: page.address, kind: READER_KINDS.filesPage, kindLabel: "efs/reader/files-page/1", runtimeCodehash: page.runtimeCodehash }, topicMine: { address: topicMine.address, kind: READER_KINDS.topicMine, kindLabel: "efs/reader/topic-mine/1", runtimeCodehash: topicMine.runtimeCodehash }, topicEveryone: { address: topicEveryone.address, kind: READER_KINDS.topicEveryone, kindLabel: "efs/reader/topic-everyone/1", runtimeCodehash: topicEveryone.runtimeCodehash }, topicLookup: { address: topicLookup.address, kind: READER_KINDS.topicLookup, kindLabel: "efs/reader/topic-lookup/1", runtimeCodehash: topicLookup.runtimeCodehash } },
+    addresses: { ingress: ingress.address, apply: apply.address, control: control.address, ledgerReads: reads.address, ledgerViews: views.address, descriptorStore: store.address, indexReplayDecoder: decoder.address, readerDirectory: directory.address, filesFinalValidator: validator.address, refuseAllPolicy: refuseAll.address, ledgerImpl: core.address, registryImpl: registryImpl.address, genesis: G, controller, registryProxy, ledgerProxy, ledgerAdmin, registryAdmin, postingStore: posting.address, bitmapStore: bitmap.address, indexReads: indexReads.address, index: index.address, lensReader: lens.address, filesPageReader: page.address, topicMineReader: topicMine.address, topicEveryoneReader: topicEveryone.address, topicLookupReader: topicLookup.address, keysView: keysView.address, web3Gateway: gateway.address, web3Content: web3Content.address, ...extraAddresses },
+    readers: { lens: { address: lens.address, kind: READER_KINDS.lens, kindLabel: "efs/reader/lens/1", runtimeCodehash: lens.runtimeCodehash }, filesPage: { address: page.address, kind: READER_KINDS.filesPage, kindLabel: "efs/reader/files-page/1", runtimeCodehash: page.runtimeCodehash }, topicMine: { address: topicMine.address, kind: READER_KINDS.topicMine, kindLabel: "efs/reader/topic-mine/1", runtimeCodehash: topicMine.runtimeCodehash }, topicEveryone: { address: topicEveryone.address, kind: READER_KINDS.topicEveryone, kindLabel: "efs/reader/topic-everyone/1", runtimeCodehash: topicEveryone.runtimeCodehash }, topicLookup: { address: topicLookup.address, kind: READER_KINDS.topicLookup, kindLabel: "efs/reader/topic-lookup/1", runtimeCodehash: topicLookup.runtimeCodehash }, ...extraReaders },
     gateway: { address: gateway.address, runtimeCodehash: gateway.runtimeCodehash, resolveMode: "5219", rootDirectory, pager: page.address, content: { address: web3Content.address, runtimeCodehash: web3Content.runtimeCodehash }, urlBase: `web3://${gateway.address}:${chainId}/` },
     hotAbiIdString: HOT_ABI_ID_STRING,
     realm, activation: liveSet, genesisActivation: genesisSet, index: { address: index.address, runtimeCodehash: index.runtimeCodehash, reads: { address: indexReads.address, runtimeCodehash: indexReads.runtimeCodehash }, manifestHash: mHash, families, units: unitsList, specs, validatorIdentity },
     profile, seed: seed.expected, units, steps,
     local: {
       artifacts: artifactSource(),
-      abis: Object.fromEntries(Object.entries(UNITS).map(([n, f]) => [n, artifact(n, { file: f }).abi])),
+      abis: { ...Object.fromEntries(Object.entries(UNITS).map(([n, f]) => [n, artifact(n, { file: f }).abi])), ...extraAbis },
+      readerRehearsal,
       proxyAdminImmutableOffsets: Object.values(artifact("TransparentUpgradeableProxy").refs).flat().map((r) => r.start).sort((x, y) => x - y),
       harnessFactoryRuntime: harnessFactoryRuntime(),
       repoRoot: REPO_ROOT,

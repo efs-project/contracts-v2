@@ -59,6 +59,34 @@ separate optional keys and ABIs with the SDK and client. An old reader's count
 is unavailable, not zero. Never infer the version from return bytes or silently
 retry a failed /2 call on /1. Omitting /1 needs prior schema and SDK support.
 
+### Unsigned wiring rehearsal
+
+The opt-in `buildPlan({ key: null, owner, readerRehearsal: true })` is for a
+local Forge build only. It adds no release units or CLI flag. The normal step
+runner refuses unsigned plans. The proof compares each target's original and
+extended plan using the **same** artifact build, exercises the last six steps
+against in-memory before/after states, and rejects altered documents, code,
+Type pins and listings. A separate zero-account Anvil check runs constructor
+bytes, getters and directory calls via `eth_call` with code overrides (a fixed
+ledger layout reply). No send, persisted listing, receipt or live Realm is proved.
+The rehearsal document marks this explicitly and has no release digest.
+Verification covers the known /1 bindings and, for this rehearsal, the three
+candidate bindings. It makes no claim about unrelated optional readers. A signed
+gas-cap probe is incompatible with rehearsal inputs. This is neither a network
+deployment nor a check of a complete deployed Realm.
+
+After the normal identity builds, use the machine's shared heavy slot and
+watchdog for each command. Run once per target with `profile=ci`, `artifacts=out`
+then `profile=shanghai`, `artifacts=out/shanghai`. Use a fresh scratch directory
+for each target. The AST build must match the identity bytecode and offsets.
+
+```sh
+scratch=$(mktemp -d)
+FOUNDRY_PROFILE="$profile" FOUNDRY_OUT="$scratch/ast" FOUNDRY_CACHE_PATH="$scratch/cache" \
+  forge build --ast src/readers/WinnerReader.sol src/readers/TopicMineReaderV2.sol src/readers/TopicEveryoneReaderV2.sol
+EFS_AST_DIR="$scratch/ast" EFS_ARTIFACTS_DIR="$artifacts" node --test tools/rehearsal/reader-wiring.test.mjs
+```
+
 ## Local measurements
 
 Using Foundry 1.8.3 and solc 0.8.37. The page cost is cold call-frame gas, no
