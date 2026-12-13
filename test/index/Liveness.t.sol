@@ -83,9 +83,8 @@ contract BreakableReads is IndexReads {
 /// @notice A test double of the ledger implementation, etched over it: `setPhase` records a phase (in a slot of its
 ///         own, in the proxy's storage), and `activate` writes it into the publication lock, as `LedgerCore` would
 ///         mid-publication, then delegates to the real `LedgerControl` WITHOUT `LedgerCore`'s `idle` gate, so the
-///         control body's own phase check is reachable. On a target that keeps the lock in ordinary storage
-///         (`compat/impl/LockStorage.sol`) the double's word stays until the next `activate` writes another; Foundry
-///         clears transient storage between a test's top-level calls. The test ends on IDLE on both.
+///         control body's own phase check is reachable. Both refused activations unwind the lock write, whether
+///         the target keeps the lock in transient or ordinary storage.
 contract UngatedActivation is LedgerStorage {
     address internal immutable CONTROL;
     bytes32 internal constant PHASE_SLOT = keccak256("efs/test/liveness/ungated-phase");
@@ -843,8 +842,8 @@ contract LivenessTest is Test {
     /// publication lock is not IDLE. `LedgerCore.activate` is `idle`-gated, so the refusal is reached here through
     /// an implementation double (`UngatedActivation`, etched over the ledger implementation) that sets the lock and
     /// delegates to the real `LedgerControl`: with the lock APPLYING the keep is refused 2 before the index is read;
-    /// with the lock IDLE the same double activates. The index's readiness reverts throughout; its work model answers
-    /// (the one read a kept index gets).
+    /// with the lock IDLE the previous revision's implementation pin rejects the double. The restored implementation
+    /// activates while the index's readiness still reverts; its work model answers (the one read a kept index gets).
     function test_reason_2_is_the_ledgers_own_phase() public {
         _history(a);
         address live = address(a.g.index);
@@ -853,21 +852,20 @@ contract LivenessTest is Test {
         bytes memory original = impl.code;
         UngatedActivation double_ = new UngatedActivation(address(a.k.control));
         vm.etch(impl, address(double_).code);
-        vm.mockCallRevert(
-            live,
-            abi.encodeWithSelector(IRealmIndex.replayReadiness.selector),
-            abi.encodeWithSignature("E_DEAD()")
-        );
+        breakable.breakNow();
         ActivationSet memory set = _keepSet(a, live, manifestHash);
-        set.components.ledgerImplCodehash = impl.codehash;
-        set.expectedExecutionSet = ExecutionSets.executionSet(set, a.k.proxy);
         UngatedActivation(a.k.proxy).setPhase(Phase.APPLYING);
         _expectExecRevert(a, set, _notReady(2));
         UngatedActivation(a.k.proxy).setPhase(Phase.IDLE);
+        _expectExecRevert(a, set, abi.encodeWithSelector(E_PIN.selector, impl, uint8(14)));
+
+        vm.etch(impl, original);
+        set = _keepSet(a, live, manifestHash);
+        vm.expectRevert(BreakableReads.E_BROKEN.selector);
+        IRealmIndex(live).replayReadiness();
         _activateSet(a, set);
-        vm.clearMockedCalls();
-        vm.etch(impl, original); // the hot reads below are the real implementation's
         _assertKept(a, set, live, manifestHash);
+        assertEq(_revisionWord(a, set.revision, 3), keccak256(original), "pinned implementation");
     }
 
     // =============================================================================================

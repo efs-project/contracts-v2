@@ -4,6 +4,14 @@ This is the release and deployment surface the SDK consumes (design §13, §8.2,
 "root and home"). It is a **local fixture release**: it has not been reviewed or published, and the fixture key is
 public. Run everything from the repository root under Node 24.21.0 (`eval "$(fnm env)" && fnm use 24.21.0`).
 
+**Pre-genesis candidate (2026-12-13).** The `topic-word/1` description now names NFC and the leading-hyphen
+restriction and defers Unicode exclusions and joiner/tag contexts to the pinned rule. The old blanket ban on
+joiners was false (see the registered family emoji and refused Latin-letter join in `test/integration/Topics.t.sol`).
+No word algorithm changed. The description is identity-bearing: for the same declaration key this changes the
+word Type id, the dependent `topic/1` Type id and their record ids. Never relabel old data. Regenerate both targets,
+dependent plans, fixtures and vectors together. Kernel changes K-3 through K-5 below also change the execution set.
+This is not a freeze or deployment authorization.
+
 ## Commands
 
 Two build targets, `prague` (`out/`) and `shanghai` (`out/shanghai/`); the per-target layout, the release's
@@ -1215,9 +1223,8 @@ Newly done in the list release (items 49 to 59):
 registry; the index and readers; the gateway and tools). No finding lets an unprivileged author, relayer, Type owner
 or reader admit content as another principal, change an admitted row, leave partial state after a refusal, or stop a
 Realm. Each kernel finding below was written as a test by the auditor and run unmodified by an independent verifier;
-the tests are in `test/known/`, one file per finding. **Those tests pin today's wrong behaviour: a pass there is not
-a passing gate, and each fix must invert its test in the same change.** No fix is made here: every one moves a code
-hash the execution set pins.
+the tests are in `test/known/`, one file per finding. **K-1 and K-2 still pin wrong behaviour: a pass there is not
+a passing gate, and each fix must invert its test in the same change.** K-3 to K-5 now test the required behaviour.
 
 Gates (each blocks freezing a Realm; both are one-way doors and want a ruling first):
 
@@ -1248,28 +1255,16 @@ Gates (each blocks freezing a Realm; both are one-way doors and want a ruling fi
   `DescribedTypeRule`'s code hash, which is the rule id inside every grade-1 and grade-2 Type id, so it must precede
   the first persistent Realm).
 
-For the next release that changes the kernel (small; each moves `LedgerCore`'s pinned hashes and so the execution
-set):
+Corrected in the pre-genesis candidate:
 
-- **K-3. After a transition expires, anyone can restart its cooldown from the current block**
-  (`test/known/K3_AbortRestartsCooldown.t.sol`). `abortTransition` has no controller gate (by design, so anyone can
-  clear an expired transition) and counts the cooldown from `block.number`, where the two lazy-expiry sites count
-  from the deadline. The controller loses `beginTransition` (the write pause) for up to `maxTransitionBlocks`, once
-  per expired transition; activation itself is not blocked. Fix: when the deadline has passed, the cooldown ends at
-  `deadline + maxTransitionBlocks`.
-- **K-4. Two refusals are untyped panics** (`test/known/K4_LimitsAndGasPanics.t.sol`). (a) `LedgerIngress._accept`
-  computes `gasleft() - kernelTail` unguarded, so a publication that reaches its first rule with less than
-  `kernelTail` gas answers `Panic(0x11)` where `E_GAS` belongs (a window about `kernelTail × 64/63` wide just under
-  the first gas that answers `E_GAS`); a panic has no retry class, `E_GAS` is "resubmit". Fix: compute the available
-  gas as zero there, as `_final` does. (b) `limits.maxRefs` only sizes the publication's reference buffer and no
-  activation checks it: with `maxRefs = 1` a lone two-reference PUBLISH answers `Panic(0x32)` while the same leaf
-  behind a CREATE is admitted. Fix: a typed per-leaf check against the limit, and domain checks for `maxRefs` and
-  `witnessRetention` at activation (read, not run: design §4.2 says 0 and 3..255 are refused for the latter).
-- **K-5. An implementation with another hot ABI id can be activated over a kept index**
-  (`test/known/K5_KeptIndexHotAbi.t.sol`). The hot-ABI membership check exists only on the new-index path; the
-  kept-index path returns before it, and the superset rule of design §8.3 step 5g is implemented nowhere. A missing
-  check: no broken read or write is shown. Fix: when the implementation changes, its supported list must contain
-  every id of the current revision's implementation.
+- **K-3** (`test/known/K3_AbortRestartsCooldown.t.sol`). Anyone can clear an expired pause, but the cooldown
+  runs from the deadline, even on a limits change. Early controller aborts still count from the abort block.
+- **K-4** (`test/known/K4_LimitsAndGasPanics.t.sol`). A rule gas check below `kernelTail` now reports
+  `E_GAS(leaf, needed, 0)`. PUBLISH and REUSE refuse too many references before resolving them, regardless of
+  batch shape (`E_REF(leaf, maxRefs, 5)`). Initialization and activation enforce `maxRefs` 1..8 and
+  `witnessRetention` 1 or 2 (`E_RESERVED` fields 34 and 35); this does not enable a new witness lane.
+- **K-5** (`test/known/K5_KeptIndexHotAbi.t.sol`). An upgrade must preserve every supported hot ABI id of the
+  previous codehash-pinned implementation, even when changing indexes. Kept indexes are not asked for readiness.
 
 Not concrete, recorded so they are not rediscovered: `CodeScan` walks `0xEF`-prefixed code other than the 23-byte
 designator as legacy code (none can exist under EIP-3541; refusing any runtime that starts `0xEF` is cheap

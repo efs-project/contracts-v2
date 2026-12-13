@@ -594,6 +594,8 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
             if (have != a.typeId) revert E_TYPE_MISMATCH(leaf, a.typeId, have);
             bodyMem = _loadBody(rid);
         }
+        uint8 limit = $.limits.maxRefs;
+        if (info.refCount > limit) revert E_REF(leaf, limit, 5);
         v.refCount = info.refCount;
         v.policyRow = info.policyRow;
         v.typeFlags = info.flags;
@@ -721,7 +723,8 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
         uint8 which,
         uint16 policyRow
     ) private view {
-        uint256 available = (gasleft() - kernelTail) * 63 / 64;
+        uint256 g = gasleft();
+        uint256 available = g > kernelTail ? (g - kernelTail) * 63 / 64 : 0;
         if (available < need) revert E_GAS(leaf, need, uint32(available));
         bytes memory data = abi.encodeCall(IAcceptor.accept, (ctx, body, refs, headers));
         bool ok;

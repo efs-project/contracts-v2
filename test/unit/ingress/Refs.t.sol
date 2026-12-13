@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
-import {stdError} from "forge-std/StdError.sol";
 import {KernelFixture} from "../../harness/KernelFixture.sol";
 import {AcceptAll, ContextAssertingAcceptor} from "../../harness/doubles/Acceptors.sol";
 import {Action} from "../../../src/interfaces/Actions.sol";
@@ -234,18 +233,14 @@ contract RefsTest is KernelFixture {
         (l[0], l[1]) = (a, b);
     }
 
-    // The kernel never compares TypeInfo.refCount with limits.maxRefs (8): it trusts the registry's row. A row
-    // with refCount 9 validates, then overruns the apply delegate's bytes32[8] refs buffer
-    // (src/core/LedgerApply.sol:157-160) and the publication reverts Panic(0x32). Only a misbehaving registry
-    // reaches this; recorded so a registry-side bound is not assumed to be a kernel one.
-    function test_refcount_above_maxRefs_reverts_in_apply() public {
+    // Even a registry returning a ninth reference cannot overrun the kernel's fixed buffer.
+    function test_refcount_above_maxRefs_refused_before_apply() public {
         bytes32 t = keccak256("refs/nine");
         _refType(t, 9, _any(9), address(acceptAll), 1);
         bytes memory body;
         for (uint256 i; i < 9; ++i) {
             body = bytes.concat(body, targets[i % 8]);
         }
-        vm.expectRevert(stdError.indexOOBError);
-        ledger.execute(_acts(_publish(t, body)), _bodies(1, 0, body), _native(1), "");
+        _refuse(t, body, _ref(8, 5));
     }
 }

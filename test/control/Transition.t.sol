@@ -196,7 +196,7 @@ contract TransitionTest is ControlFixture {
         vm.prank(stranger);
         ctl.abortTransition();
         assertEq(transitionWord().target, 0);
-        assertEq(transitionWord().cooldownUntil, vm.getBlockNumber() + MAX_BLOCKS);
+        assertEq(transitionWord().cooldownUntil, uint256(d) + MAX_BLOCKS);
     }
 
     function test_abort_with_none_open_E_TRANSITION_TARGET_0() public {
@@ -213,13 +213,6 @@ contract TransitionTest is ControlFixture {
         ctl.abortTransition();
     }
 
-    /// DESIGN-DIVERGENCE: §8.7 gates `LedgerCore.abortTransition` with "onlyController; phase == IDLE" and
-    /// §2.2 S1 requires IDLE for every transition call. `LedgerCore.abortTransition`
-    /// (src/core/LedgerCore.sol:139-141) carries no `idle` (and no `notFrozen`) modifier and the delegate
-    /// body (src/core/LedgerControl.sol:446-457) has no phase check, so an index callback can abort an
-    /// expired transition from inside a publication. After the deadline anyone may abort anyway, so the
-    /// only extra power is doing it mid-publication (the transition word and the cooldown move under a
-    /// staged publication).
     /// §8.7 / §2.2 S1: an index callback cannot abort an expired transition from inside a publication;
     /// the idle gate refuses it and the transition stays open for an idle caller.
     function test_abortTransition_is_idle_gated() public {
@@ -242,7 +235,7 @@ contract TransitionTest is ControlFixture {
         ctl.abortTransition();
         t = transitionWord();
         assertEq(t.target, 0);
-        assertEq(t.cooldownUntil, vm.getBlockNumber() + MAX_BLOCKS);
+        assertEq(t.cooldownUntil, uint256(d) + MAX_BLOCKS);
     }
 
     // =============================================================================================
@@ -265,14 +258,16 @@ contract TransitionTest is ControlFixture {
         publishMarker("reopened-by-activation");
     }
 
-    /// KERNEL-BUG: `_closeTransition` (src/core/LedgerControl.sol:397-408) tests `target == activated`
-    /// before the expiry branch. Every transition targets `revision + 1` (beginTransition, :421) and every
-    /// activation is `revision + 1` (:153), so an activation that follows an unobserved expiry always takes
-    /// the first branch: it emits TransitionEnded(target, 1) instead of 3 and never sets
-    /// `cooldownUntil := deadline + maxTransitionBlocks` (§8.3 j, §8.8, §16.4 "the next beginTransition/activate
-    /// emits TransitionEnded(3)"). The expiry branch is dead code, and so is beginTransition's (:423-429,
-    /// reachable only before genesis, where it reverts E_TRANSITION). Consequence: after an expired pause
-    /// plus an activation the controller can open the next pause immediately, with no cooldown.
+    function test_expiry_cooldown_uses_the_paused_revisions_limits() public {
+        uint48 d = uint48(vm.getBlockNumber() + 100);
+        _begin(2, d);
+        vm.roll(uint256(d) + 1);
+        ActivationSet memory set = nextSet();
+        set.limits.maxTransitionBlocks = MAX_BLOCKS / 2;
+        activate(seal(set));
+        assertEq(transitionWord().cooldownUntil, uint256(d) + MAX_BLOCKS);
+    }
+
     function test_activation_after_an_unobserved_expiry_ends_it_with_how_3() public {
         uint48 d = uint48(vm.getBlockNumber() + 100);
         _begin(2, d);

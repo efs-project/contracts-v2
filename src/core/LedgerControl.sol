@@ -155,6 +155,10 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
     /// Realm limit above it would admit publications no later generation could replay.
     function _checkLimits(Limits calldata l) private pure {
         if (l.maxActions == 0 || l.maxActions > 64) revert E_RESERVED(32, l.maxActions);
+        if (l.maxRefs == 0 || l.maxRefs > 8) revert E_RESERVED(34, l.maxRefs);
+        if (l.witnessRetention != 1 && l.witnessRetention != 2) {
+            revert E_RESERVED(35, l.witnessRetention);
+        }
     }
 
     /// A capability is enabled only when this build implements it: the native guard (b0) and the secp256k1
@@ -212,13 +216,15 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
         }
         // g–h. index readiness, pins and scans, the admin ownership
         _checkIndex(set, $);
+        RevisionRow storage prev = _revisions().rows[current];
+        if (current != 0) _checkHotContinuity(prev, live);
         _checkAdmin();
         // i. the revision row and the flags
-        RevisionRow storage prev = _revisions().rows[current];
         RevisionRow storage row = _revisions().rows[set.revision];
         flags |= _flags(set, prev, $);
         _writeRevision(row, set, flags);
         // j. the realm
+        _closeTransition($, set.revision); // expiry uses the outgoing revision's limits
         if (set.components.index != $.index) $.indexGeneration = set.revision;
         $.index = set.components.index;
         $.controller = set.components.controller;
@@ -231,7 +237,6 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
         $.limitsProfileId = keccak256(abi.encode(set.limits));
         $.noticePrincipal = set.noticePrincipal;
         $.revision = set.revision;
-        _closeTransition($, set.revision);
         $.domainSeparator = keccak256(
             abi.encode(
                 DOMAIN_TYPEHASH,
@@ -264,6 +269,19 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
         if (set.expectedExecutionSet != es) revert E_EXPECTED_SET(set.expectedExecutionSet, es);
         // k.
         emit Activated(set.revision, es, uint64(block.number), _counters().admissions, flags);
+    }
+
+    /// §8.3 step 5g, for both index paths. The proxy already points at the candidate;
+    /// the previous implementation's immutable list covers the kept index and its units.
+    function _checkHotContinuity(RevisionRow storage prev, address live) private view {
+        address old = prev.ledgerImpl;
+        if (old.codehash != prev.ledgerImplCodehash) revert E_PIN(old, 14);
+        if (old == live) return;
+        bytes32[] memory required = ILedgerHot(old).supportedHotAbiIds();
+        bytes32[] memory supported = ILedgerHot(live).supportedHotAbiIds();
+        for (uint256 i; i < required.length; ++i) {
+            if (!_contains(supported, required[i])) revert E_HOT_ABI(old);
+        }
     }
 
     /// Design §8.3 steps 5g–5h: the index's readiness and every pin it enumerates.
@@ -591,11 +609,13 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
         RealmStorage storage $ = _realm();
         uint32 target = $.transitionTarget;
         if (target == 0) revert E_TRANSITION_TARGET(0);
-        if ($.transitionDeadline >= block.number && msg.sender != $.controller) {
+        uint48 deadline = $.transitionDeadline;
+        if (deadline >= block.number && msg.sender != $.controller) {
             revert E_NOT_CONTROLLER(msg.sender);
         }
         emit TransitionEnded(target, 2);
-        $.transitionCooldownUntil = uint48(block.number) + $.limits.maxTransitionBlocks;
+        uint48 end = deadline < block.number ? deadline : uint48(block.number);
+        $.transitionCooldownUntil = end + $.limits.maxTransitionBlocks;
         $.transitionTarget = 0;
         $.transitionDeadline = 0;
     }

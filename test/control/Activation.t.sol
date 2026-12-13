@@ -301,6 +301,33 @@ contract ActivationTest is ControlFixture {
     // 5g–5h — the index: pins and readiness
     // =============================================================================================
 
+    function test_maxRefs_must_be_one_through_eight() public {
+        ActivationSet memory set = nextSet();
+        set.limits.maxRefs = 0;
+        expectActivateRevert(
+            seal(set), abi.encodeWithSelector(E_RESERVED.selector, uint8(34), uint256(0))
+        );
+        set.limits.maxRefs = 9;
+        expectActivateRevert(
+            seal(set), abi.encodeWithSelector(E_RESERVED.selector, uint8(34), uint256(9))
+        );
+    }
+
+    function test_witnessRetention_must_be_LOG_ONLY_or_STATE() public {
+        ActivationSet memory set = nextSet();
+        set.limits.witnessRetention = 0;
+        expectActivateRevert(
+            seal(set), abi.encodeWithSelector(E_RESERVED.selector, uint8(35), uint256(0))
+        );
+        set.limits.witnessRetention = 3;
+        expectActivateRevert(
+            seal(set), abi.encodeWithSelector(E_RESERVED.selector, uint8(35), uint256(3))
+        );
+        set.limits.witnessRetention = 2;
+        activate(seal(set));
+        assertEq(revisionRow(2).limits.witnessRetention, 2);
+    }
+
     function test_zero_index_refused_E_CODE_SHAPE() public {
         ActivationSet memory set = nextSet();
         set.components.index = address(0);
