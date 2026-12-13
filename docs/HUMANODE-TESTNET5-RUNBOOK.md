@@ -7,10 +7,11 @@ For James. You run this yourself, with your own key. No agent runs it and no age
 > `release/` are local chain 31337 examples. Neither these examples nor Anvil runs numbered 14853 are public deployments.
 > The word and path Type IDs changed. Recompute paths, settings and seed targets for the chosen deployment.
 
-What you get at the end: EFS v2 (its `shanghai` target, `artifacts/shanghai/`) on Humanode Testnet 5, with a root
-folder and the four sample files bound in it, checked against the chain, and one file to hand to the SDK and client
+What you get at the end: EFS v2 (its `shanghai` target, `artifacts/shanghai/`) on Humanode Testnet 5, by default with a
+seed Directory and four files bound in it, checked against the chain, and one file to hand to the SDK and client
 sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bin` in chunks on this chain,
 `remote.txt` through a `web3://` link this deployment's own gateway serves, `kite.txt` on Swarm.
+The gateway's seeded Directory is not the shared path root. Omitting samples does not disable shared paths.
 
 **Two things to know before you start.**
 
@@ -419,7 +420,7 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   - **What to hold against it** is the gas limit the tool sends, which is the estimate with its margin: 16,100,447
     for the first half of the sample file in the rehearsal (31% of the bound). Normal transactions share
     60,000,000 gas of weight a block, so a transaction of that limit waits for a block with room; it is not dropped.
-- **A new account sending at all.** Step 4 proves that for 2,991 HMND.
+- **A new account sending at all.** Step 4 tests that for about 3,004 test HMND at the rehearsal fee.
 - **Humanode's own runtime.** The rehearsals ran on a local chain set up like Testnet 5 (Shanghai rules, chain id
   14853, the same block size, the same fee at the start). The gas figures are the EVM's and should match closely; a
   limit that only Humanode has can only show on Humanode. The local chain does not hold the fee, so the HMND figures
@@ -511,16 +512,18 @@ branch's of 2026-12-08, and the upgrade command is not cleared for a run against
 
 ## Fixing the core after the deploy
 
-This is not part of the deploy. Use it only when the contracts dev says there is a fix for the ledger or the Type
-registry, and names what to swap.
+**Stop here for any network.** `tools/efs-upgrade.mjs` enforces `NETWORK_HOLD`, including dry runs.
+Only loopback Anvil or Hardhat rehearsals are supported. No flag lifts this hold. Clearing it for another
+network would not clear Testnet 5. These historical measurements are not a procedure for a live upgrade.
 
 **What it does.** The ledger and the Type registry each sit behind a proxy, so the code behind them can be replaced.
 The command creates the new code, then sends one `activate` transaction that switches to it. Nothing that was written
 is lost, and no address the SDK or the client uses moves: the ledger, the registry, the index and the readers stay
 where they are.
 
-**What it cannot do.** It does not touch the index, the Types, the readers or the gateway. It refuses a fix that
-changes how the ledger stores its rows (`LAYOUT_CHANGED`). Those are bigger jobs; ask the contracts dev.
+**Scope.** The table below does not cover replacing the index. That is a separate rebuild and
+activation rehearsal (`tools/test/upgrade-rehearsal.test.mjs`). A ledger storage layout change is refused
+(`LAYOUT_CHANGED`); there is no automatic migration.
 
 **What it costs** (measured on a local Humanode-shaped chain, 715 HMND per million gas):
 
@@ -535,88 +538,16 @@ changes how the ledger stores its rows (`LAYOUT_CHANGED`). Those are bigger jobs
 A fix in `LedgerIngress` or `LedgerApply` always brings a new `LedgerControl` and a new `LedgerCore`, because each
 of those holds the address of the one before it. The command adds them itself and says so.
 
-### A. Get the fix
+### Before any future network upgrade
 
-In the clone you deployed from:
+Require a network-specific procedure, exact reviewed release, rehearsal against populated state, and a
+verified read-back before handing out a new deployment file. Preserve the old manifests and journals.
+After an interruption, identify which revision and execution set are live before considering any retry.
+A failed verification does not imply a failed activation.
 
-```bash
-git pull --ff-only
-```
-
-The contracts dev tells you the `--swap` list. In the commands below it is `ledger`; put theirs in its place.
-
-### B. Dry run: look before anything is sent
-
-This reads the chain and sends nothing. It needs no key.
-
-```bash
-node tools/efs-upgrade.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
-  --deployment deploy-out/testnet5/efs-deployment.json --swap ledger --fixed-base-fee --dry-run
-```
-
-| Line | It should say |
-|---|---|
-| `efs-upgrade: ledger 0x…, controller 0x…, owner 0x…` | your ledger's address, and **your** account as the owner |
-| `efs-upgrade: revision 2 → 3; swap: LedgerCore` | the next revision, and the contracts the contracts dev named. A line `… is added: …` under it names a contract the command adds itself. |
-| one indented row for each new contract, and one for `activate` | the address each will have, and its gas |
-| `efs-upgrade: about … gas, …` | the cost, and your balance |
-| last line | `efs-upgrade: dry run: nothing was sent` |
-
-If it prints `NOTHING_TO_SWAP`, the fix is not in this clone: the code here is the code already on the chain. Stop
-and tell the contracts dev.
-
-On Testnet 5 a row may say `the deployment's reference` where a local chain says `eth_estimateGas`. That is
-expected: a node cannot estimate a step that needs a contract which does not exist yet, and then the row shows what
-the same contract cost at the deploy. The real estimate is taken just before each transaction is sent.
-
-### C. Send it
-
-The same command with your key, a new output folder and the live-network flag, without `--dry-run`:
-
-```bash
-node tools/efs-upgrade.mjs --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain-id 14853 \
-  --deployment deploy-out/testnet5/efs-deployment.json --swap ledger --fixed-base-fee \
-  --key-file ~/.config/efs/deploy.key --out deploy-out/testnet5-r3 --i-understand-this-is-a-live-network
-```
-
-It prints one line for each transaction, checks the result against the chain by itself (46 checks, one of them a
-test save that is simulated and never sent), and ends with:
-
-```text
-efs-upgrade: OK: revision 3, execution set 0x…; 46 checks; … gas, … paid by this journal's transactions
-efs-upgrade: the new manifest is …/deploy-out/testnet5-r3/efs-deployment.json. The SDK and the client need it: …
-```
-
-The Realm changes only when the `activate` transaction is mined. Until then the new contracts sit unused and
-everything works as before.
-
-### D. Hand over the new file, at once
-
-Tell the PM session the upgrade is done and give it the new path:
-
-```text
-~/Code/EFS/contracts-v2-humanode/deploy-out/testnet5-r3/efs-deployment.json
-```
-
-**Every upgrade gives the Realm a new revision and a new execution set. A save built for the old one is refused.**
-So the SDK and the client must take the new file before anyone saves again. Reading what is already there is not
-affected on the chain.
-
-The next upgrade starts from this new file (`--deployment deploy-out/testnet5-r3/efs-deployment.json`) and writes to
-another new folder (`--out deploy-out/testnet5-r4`). Keep every folder.
-
-### If it stops
-
-Run the same command of step C again. A contract that is already there is not created twice, and a switch that is
-already live is only checked.
-
-| It printed | What it means | What to do |
-|---|---|---|
-| `NODE_UNREACHABLE`, `NOT_MINED`, `PENDING`, or the terminal closed | The run was cut off, or a transaction is still waiting. | Wait a few minutes and run step C again. |
-| `BALANCE` | The account holds less than the run needs. The line says how much. | Top the account up, run step C again. |
-| `STATE_MISMATCH` | The file given with `--deployment` is not the Realm's current one (an upgrade happened after it was written). | Use the file of the last upgrade. |
-| `NOT_IDLE` | A large save or a build is half-way through on the ledger. Nothing was sent. | Wait until it has finished, then run step C again. |
-| `WOULD_REVERT`, `TX_REVERTED`, `CODE_MISMATCH`, `FAILED: … checks`, or anything else | A real problem. | Do not retry. Send the output to the contracts dev. A reverted `activate` leaves the Realm unchanged. |
+An upgrade advances the revision and execution set. A save **bound to the old execution set** is refused;
+do not assume an unbound native call has that protection. Refresh the SDK and client deployment inputs
+and re-plan pending work before resuming writes.
 
 ### After an upgrade, the deploy command is finished
 
@@ -633,11 +564,13 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
 - The same command again after each run sent nothing. An old manifest was refused. A run stopped between the new
   contracts and the switch went on from there (in `tools/test/efs-upgrade.test.mjs`, which also sends a real save
   after an upgrade, reads it back, and shows a save built for the old execution set refused).
-- No fix exists yet, so the rehearsal swapped in the same code at new addresses (`--salt`). The steps and the gas
-  are those of a real fix of the same size; the new code itself is what a real fix adds, and its own tests cover it.
+- That rehearsal swapped in the same code at new addresses (`--salt`). A different release must be measured again.
+- 2026-12-13: on a local Prague fixture, the cross-release test from `a288ce6` replaced the index, then changed
+  the kernel. Both switches refused the previous bound plan with `E_EXECUTION_SET(old, live)`. The second
+  activation check sent nothing, and the new plan updated an existing author's folder mark.
 - Not rehearsed: anything on Testnet 5 itself. There is no deployment there yet.
 - Not rehearsed: a real Humanode node (the rehearsal chain is a local one with Humanode's fee and rules), and an
-  upgrade while people are saving. A save signed before the switch and mined after it is refused, and the person
+  upgrade while people are saving. A save bound to the previous execution set and mined after the switch is refused, and the person
   saves again with the new file. Pick a quiet moment and tell the people using the site first.
 
 ## Notes for the agents

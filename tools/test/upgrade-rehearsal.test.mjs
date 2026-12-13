@@ -47,6 +47,7 @@ const ZERO = pad("0x", { size: 32 });
 const HEAD_PURPOSE = keccak256(stringToHex("efs/purpose/head/1"));
 const FOLDER_PURPOSE = keccak256(stringToHex("efs/purpose/folder/1"));
 const E_FILES_FINAL = keccak256(stringToHex("E_FILES_FINAL(uint8,uint8)")).slice(0, 10);
+const E_EXECUTION_SET = keccak256(stringToHex("E_EXECUTION_SET(bytes32,bytes32)")).slice(0, 10);
 /** The kernel's wrapper of a revert raised in an index call (LedgerIngress), carrying the index's own revert data. */
 const E_INDEX_CALL = keccak256(stringToHex("E_INDEX_CALL(bytes)")).slice(0, 10);
 const tmp = mkdtempSync(join(tmpdir(), "efs-upgrade-rehearsal-"));
@@ -83,6 +84,18 @@ async function publication(dep, who, actions, bodies) {
   const ingress = (await describe(dep)).ingress;
   const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(ingress, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
   return encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, bodies, ctx, "0x"] });
+}
+/** A timeout, a stale nonce or another refusal does not prove the execution-set fence worked. */
+async function expectStaleSet(old, live, who, actions) {
+  const expected = old.activation.executionSet;
+  const actual = live.activation.executionSet;
+  assert.notEqual(expected, actual);
+  const data = await publication(old, who, actions, actions.map(() => "0x"));
+  await assert.rejects(rpc("eth_call", [{ from: who, to: live.ledger, data }, "latest"]), (err) => {
+    const reason = typeof err.rpc?.data === "string" ? err.rpc.data : err.rpc?.data?.data;
+    assert.equal(reason, E_EXECUTION_SET + expected.slice(2) + actual.slice(2), err.message);
+    return true;
+  });
 }
 /** Sends it: the owner signs with the fixture key, the second author is the node's own account. */
 async function publish(dep, who, actions, bodies = actions.map(() => "0x")) {
@@ -283,7 +296,7 @@ test("from the activation on: the laws refuse each junk mark, an inherited one c
   if (skip) return t.skip(skip);
   const { t5, library, books, shelfId, address } = made;
   // a publication built for the earlier execution set is refused (not by a law: by the kernel)
-  await assert.rejects(rpc("eth_call", [{ from: OWNER, to: now.ledger, data: await publication(was, OWNER, [mark(library, books, { strength: 1, expected: 1n })], ["0x"]) }, "latest"]));
+  await expectStaleSet(was, now, OWNER, [mark(library, books, { strength: 1, expected: 1n })]);
   // 17: a mark at a place that is neither the root nor a registered topic (a home)
   assert.equal(await refusedBy(now, OWNER, [mark(pad(OWNER, { size: 32 }), library)]), 17);
   // 18: the child named is not a child of the place
@@ -334,7 +347,7 @@ test("the kernel changes next, keeping the populated index, old Types, file and 
   assert.deepEqual(await list(next, "place", PURPOSES.TAG, library), [1, 1]);
   assert.deepEqual(await authorsOf(next, library, books), [2, 2]);
   const change = [mark(library, books, { kind: ACTION.UNBIND, expected: 1n })];
-  await assert.rejects(rpc("eth_call", [{ from: second, to: now.ledger, data: await publication(now, second, change, ["0x"]) }, "latest"]));
+  await expectStaleSet(now, next, second, change);
   await publish(next, second, change);
   assert.deepEqual(await authorsOf(next, library, books), [2, 1]);
 });
