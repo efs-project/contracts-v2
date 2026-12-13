@@ -567,6 +567,85 @@ test("the whole deployment: G18 must be a confirmed creation receipt, not just a
   }
 });
 
+test("manifest provenance: only unique successes for the planned steps, even on a complete chain", { timeout: 180_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  const source = readFileSync(join(tmp, "whole", "journal.json"), "utf8");
+  const swap = (a, b) => (steps) => { [steps[a].transactions, steps[b].transactions] = [steps[b].transactions, steps[a].transactions]; };
+  for (const [name, change, step] of [
+    ["libraries", swap("G1", "G2"), "G1"],
+    ["descriptors", swap("G11.0", "G11.1"), "G11.0"],
+    ["registrations", swap("G21.0", "G21.1"), "G21.0"],
+    ["activation", swap("G20", "G20b"), "G20"],
+    ["seed", swap("G22.root", "G22.file"), "G22.root"],
+    ["missing-pin", (s) => { delete s.G20.transactions[0].blockHash; }, "G20"],
+    ["inverted", (s) => { s.G1.transactions[0].status = "reverted"; }, "G1"],
+    ["missing-status", (s) => { delete s.G1.transactions[0].status; }, "G1"],
+    ["missing-height", (s) => {
+      s.G1.transactions[0].status = "reverted";
+      delete s.G1.transactions[0].blockNumber;
+    }, "G1"],
+    ["duplicate", (s) => s.G1.transactions.push(s.G1.transactions[0]), "G1"],
+    ["publication", (s) => { s["G22.root"].transactions[0].publication = 2; }, "G22.root"],
+  ]) {
+    await t.test(name, async () => {
+      const out = join(tmp, "proof-" + name);
+      mkdirSync(out);
+      const j = JSON.parse(source);
+      change(j.steps);
+      writeFileSync(join(out, "journal.json"), JSON.stringify(j));
+      const e = await refused(deploy(options({ out, resume: true, txGasCap: 16_777_216, fixedBaseFee: true })), "MANIFEST");
+      assert.ok(e.message.includes(step), e.message);
+      assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+      assert.equal(await nonce(), 78);
+    });
+  }
+});
+
+test("manifest provenance: check the signed call, its block position and the ledger's own event", { timeout: 120_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  const source = readFileSync(join(tmp, "whole", "journal.json"), "utf8");
+  for (const [step, method, change] of [
+    ["G1", "eth_getTransactionByHash", (tx) => { tx.r = tx.s; }],
+    ["G2", "eth_getTransactionReceipt", (r) => { r.transactionIndex = "0x1"; }],
+    ["G20b", "eth_getTransactionReceipt", (r) => { r.logs = []; }],
+    ["G22.file", "eth_getTransactionReceipt", (r) => { r.logs = []; }],
+    ["G22.root", "eth_getTransactionReceipt", (r) => {
+      const event = r.logs.at(-1); // Published follows all admissions
+      assert.equal(Number(event.topics[1]), 1);
+      event.topics[1] = "0x" + "2".padStart(64, "0");
+    }],
+  ]) {
+    await t.test(step, async () => {
+      const out = join(tmp, "proof-rpc-" + step);
+      mkdirSync(out);
+      writeFileSync(join(out, "journal.json"), source);
+      const { hash } = JSON.parse(source).steps[step].transactions[0];
+      const result = await rpc(method, [hash]);
+      change(result);
+      const w = watchFetch({ answers: { [method]: (c) => c.params[0] === hash ? { result } : undefined } });
+      try {
+        const e = await refused(deploy(options({ out, resume: true, txGasCap: 16_777_216, fixedBaseFee: true })), "MANIFEST");
+        assert.ok(e.message.includes(step), e.message);
+        assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+        assert.equal(w.sends(), 0);
+      } finally { w.restore(); }
+    });
+  }
+});
+
+test("manifest provenance: a seed simulation can lag the mined publication; only the event supplies the number", { timeout: 120_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  const out = join(tmp, "proof-prediction");
+  mkdirSync(out);
+  const j = JSON.parse(readFileSync(join(tmp, "whole", "journal.json"), "utf8"));
+  const tx = j.steps["G22.file"].transactions[0];
+  tx.publication = 1;
+  writeFileSync(join(out, "journal.json"), JSON.stringify(j));
+  const run = await deploy(options({ out, resume: true, txGasCap: 16_777_216, fixedBaseFee: true }));
+  const file = JSON.parse(readFileSync(run.manifest, "utf8")).seed.transactions.find((s) => s.id === "G22.file");
+  assert.deepEqual([run.sent, run.verified.ok, file.txHash, file.publication], [0, true, tx.hash, 2]);
+});
+
 test("the whole deployment: no manifest is promoted if its genesis pin changes during verify, with or without a journal", { timeout: 120_000 }, async (t) => {
   if (!whole) return t.skip("the whole deployment did not finish");
   for (const resume of [true, false]) {
@@ -988,6 +1067,54 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
   assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
 });
 
+test("missing transaction lookup after deployment: report sends and journal, then resume without resending", { timeout: 180_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const out = join(tmp, "missing-transaction");
+  const journal = join(out, "journal.json");
+  const w = watchFetch({ answers: { eth_getTransactionByHash: () => ({ result: null }) } });
+  try {
+    const e = await refused(deploy(options({ out, seed: false })), "RECEIPTS_UNREAD");
+    assert.equal(w.sends(), 73);
+    assert.match(e.message, /73 transactions/);
+    assert.ok(e.message.includes(journal), e.message);
+    assert.match(e.message, /--resume/);
+    assert.doesNotMatch(e.message, /nothing was sent/i);
+    const again = await refused(deploy(options({ out, resume: true, seed: false })), "RECEIPTS_UNREAD");
+    assert.match(again.message, /nothing was sent/);
+    assert.equal(w.sends(), 73);
+    assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+  } finally { w.restore(); }
+  const r = await deploy(options({ out, resume: true, seed: false }));
+  assert.deepEqual([r.verified.ok, r.sent, await nonce()], [true, 0, 73]);
+  const [tx] = JSON.parse(readFileSync(journal, "utf8")).steps.G1.transactions;
+  assert.equal(JSON.parse(readFileSync(r.manifest, "utf8")).contracts.LedgerIngress.txHash, tx.hash);
+});
+
+test("manifest provenance: a legacy transaction without RPC chainId is bound by its EIP-155 signature", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const out = join(tmp, "legacy");
+  // Hide the base fee for the first step only. The actual deployment signs and sends the legacy transaction.
+  const w = watchFetch({ answers: { eth_getBlockByNumber: async (c) => {
+    const block = await w.ask(c.method, c.params);
+    delete block.baseFeePerGas;
+    return { result: block };
+  } } });
+  try { await deploy(options({ out, stopAfter: "G1", seed: false })); } finally { w.restore(); }
+  const [tx] = JSON.parse(readFileSync(join(out, "journal.json"), "utf8")).steps.G1.transactions;
+  const result = await rpc("eth_getTransactionByHash", [tx.hash]);
+  assert.equal(result.type, "0x0");
+  delete result.chainId;
+  const replay = watchFetch({ answers: { eth_getTransactionByHash: (c) => c.params[0] === tx.hash ? { result } : undefined } });
+  try {
+    const r = await deploy(options({ out, resume: true, seed: false }));
+    assert.equal(r.verified.ok, true);
+    assert.equal(JSON.parse(readFileSync(r.manifest, "utf8")).contracts.LedgerIngress.txHash, tx.hash);
+    assert.equal(await nonce(), 73);
+  } finally { replay.restore(); }
+});
+
 test("amsterdam: a step whose execution part is over the cap is refused unsent; the proof step stops the run when it is not mined", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   // Compare with this release's G1 execution component, not a prior LedgerIngress build's measurement.
@@ -1341,6 +1468,19 @@ test("--replace edges: a transaction already in a block with its receipt lagging
     const g1 = JSON.parse(readFileSync(path, "utf8")).steps.G1;
     assert.deepEqual(g1.transactions.map((x) => [x.hash, x.state, x.status ?? null]), [[low, "mined", "reverted"], [ghost, "replaced", null]]);
     assert.equal(g1.replace, undefined);
+    // A real revert and a replaced attempt are not claims. A different receipt hash for that revert is a conflict.
+    const receipt = await rpc("eth_getTransactionReceipt", [low]);
+    const w = watchFetch({ answers: { eth_getTransactionReceipt: (c) => c.params[0] === low ? { result: { ...receipt, transactionHash: ghost } } : undefined } });
+    try {
+      const bad = await refused(deploy(options({ out, resume: true, seed: false })), "MANIFEST");
+      assert.match(bad.message, /G1/);
+      assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+    } finally { w.restore(); }
+    const resumed = await deploy(options({ out, resume: true, seed: false }));
+    assert.deepEqual([resumed.verified.ok, resumed.sent, await nonce()], [true, 0, 74]);
+    const attempts = JSON.parse(readFileSync(path, "utf8")).steps.G1.transactions;
+    assert.deepEqual(attempts.map((x) => x.status ?? x.state), ["reverted", "replaced", "success"]);
+    assert.equal(JSON.parse(readFileSync(resumed.manifest, "utf8")).contracts.LedgerIngress.txHash, attempts[2].hash);
   } finally {
     await rpc("anvil_dropAllTransactions", []);
     await rpc("evm_setAutomine", [true]);

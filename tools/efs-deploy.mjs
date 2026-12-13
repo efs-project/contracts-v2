@@ -106,7 +106,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatEther, getAddress, getContractAddress, keccak256, size, toHex } from "viem";
+import { decodeEventLog, decodeFunctionData, encodeFunctionData, formatEther, formatTransaction, getAddress, getContractAddress, keccak256, recoverTransactionAddress, serializeTransaction, size, toEventSelector, toHex, zeroHash } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
 import { FACTORIES, GAS_SCHEDULES, IMPLEMENTATION_SLOT, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
@@ -1517,6 +1517,7 @@ export async function deploy(options = {}) {
   const final = { manifest: join(o.out, MANIFEST), expected: join(o.out, EXPECTED) };
   const unverified = { manifest: join(o.out, UNVERIFIED_MANIFEST), expected: join(o.out, UNVERIFIED_EXPECTED) };
   const paths = { ...final, journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
+  const sendNote = sent === 0 ? "nothing was sent." : `this run sent ${sent} transaction${sent === 1 ? "" : "s"} (journal: ${journal.path}).`;
   let verified = { skipped: true };
   let outcome = "FAILURE";
   where.step = where.sent = null;
@@ -1536,29 +1537,46 @@ export async function deploy(options = {}) {
     // finalized block, for every rule that waits; depth 0 says the chain does not reorganise, so nothing waits and
     // the tag is not read: anvil answers it with its head less 64 blocks). Then every receipt of the journal is read
     // again, and each must still name the block the journal holds.
-    const heldAll = Object.values(journal.j.steps).flatMap(minedOf);
-    const g18 = journal.j.steps.G18?.transactions.find((t) => t.status === "success");
-    if (g18 && !heldAll.includes(g18)) fail("MANIFEST", "G18 is marked successful without a mined receipt and block pin; no manifest was written");
+    const attempts = manifestAttempts(journal.j, runSteps);
+    const heldAll = [...attempts.keys()];
+    const flat = [];
     let genesisPin = null;
     if (heldAll.length) {
       const lastTx = heldAll.reduce((a, t) => (t.blockNumber > a.blockNumber ? t : a));
       const tag = waits(fin) ? "finalized" : "latest";
-      const sentence = "Every step is on the chain; no manifest was written, and nothing was sent.";
+      const sentence = `Every step is on the chain; no manifest was written, and ${sendNote}`;
       if (waits(fin)) finalOrStop({ ...(await untilFinal({ rpc, txs: [lastTx], tag, waitMs: fin.waitMs, pollMs: o.pollMs })), tag }, { what: `the last transaction of the deployment (block ${lastTx.blockNumber})`, sentence });
       let seen = null;
       for (let i = 0; i < heldAll.length; i += READ_AGAIN) {
         const part = heldAll.slice(i, i + READ_AGAIN);
         for (let attempt = 0; ; attempt++) {
-          const { at, verdicts, receipts } = await readAgain(rpc, tag, part);
+          const { at, verdicts, receipts, blocks } = await readAgain(rpc, tag, part);
           const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
-          if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: "No manifest was written, and nothing was sent." });
+          if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: `No manifest was written, and ${sendNote}` });
           const unsure = verdicts.find((v) => v.state === "cannot say");
-          const lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
+          let lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
           if (lacks === null) {
-            // The journal's step label alone does not prove this was the creation transaction.
-            if (part.includes(g18)) genesisPin = creationReceipt(receipts[part.indexOf(g18)], g18, plan.addresses);
-            seen = at.number;
-            break;
+            // Keep the receipt batch bounded. Ask for just these signed calls, not whole blocks of transactions.
+            const claims = part.flatMap((tx, k) => {
+              const { id, step } = attempts.get(tx);
+              const receipt = receipts[k];
+              if (!sameHash(receipt.transactionHash, tx.hash) || receipt.status !== (tx.status === "success" ? "0x1" : "0x0")) {
+                fail("MANIFEST", `${id}: the receipt does not confirm ${tx.hash} as ${tx.status}; no manifest was written`);
+              }
+              return tx.status === "success" ? [{ step, tx, receipt, block: blocks[k] }] : [];
+            });
+            const calls = claims.length ? await rpc.batch(claims.map(({ tx }) => ["eth_getTransactionByHash", [tx.hash]]), { settled: true }) : [];
+            const missing = calls.findIndex((c) => c.error || !c.result);
+            if (missing < 0) {
+              for (const [k, claim] of claims.entries()) {
+                const { step, tx, receipt } = claim;
+                if (step.id === "G18") genesisPin = creationReceipt(receipt, tx, plan.addresses);
+                flat.push(await manifestRow(plan, pub, claim, calls[k].result));
+              }
+              seen = at.number;
+              break;
+            }
+            lacks = `the node did not return the transaction for ${claims[missing].step.id} (${claims[missing].tx.hash})`;
           }
           if (attempt >= GUARD_RETRIES) fail("RECEIPTS_UNREAD", `before the manifest, every receipt of the journal is read again and must name the block the journal holds; the node could not confirm that (asked ${attempt + 1} times): ${lacks}. ${sentence} Run again with --resume, or against another node of chain ${o.chainId}.`, EXIT.FAILURE, { lacks });
           await sleep((o.rehearsal ? 50 : 1500) * (attempt + 1));
@@ -1568,7 +1586,6 @@ export async function deploy(options = {}) {
       journal.save();
       log(`efs-deploy: ${heldAll.length} receipts read again: each names the block the journal holds; the last is in block ${lastTx.blockNumber}${waits(fin) ? `, and the finalized block is ${seen}` : ` (${ruleWords(fin)})`}`);
     }
-    const flat = journalRows(journal.j, plan);
     const accounts = await rpc.call("eth_accounts").catch((e) => { if (e.transport) throw e; return []; });
     const signer = { signerCapable: accounts.length > 0, accounts: accounts.length, signing: "local (eth_sendRawTransaction)", unsignedSend: "not probed" };
     const head = await rpc.call("eth_getBlockByNumber", ["latest", false]);
@@ -1581,7 +1598,10 @@ export async function deploy(options = {}) {
       // what the chain reported when this run started; a fixed base fee changes only by an upgrade of the chain
       ...(o.fixedBaseFee ? { baseFee: { fixed: fees.start.baseFee.toString() } } : {}),
     };
-    const deployment = await deploymentDocument({ plan, planHash: planDoc.planHash, pub, url: safeRpc(o.rpc).url, factoryMethod: "preexisting", journal: flat, account, signer, chain });
+    // runPlanSteps annotates the fixture's seed steps with send-time hashes and simulation results. Even on
+    // a fresh run, deploymentDocument must take those fields only from the checked receipts.
+    const steps = plan.steps.map(({ txHash, publication, ...step }) => step);
+    const deployment = await deploymentDocument({ plan: { ...plan, steps }, planHash: planDoc.planHash, pub, url: safeRpc(o.rpc).url, factoryMethod: "preexisting", journal: flat, account, signer, chain });
     // the fields that describe the fixture itself are replaced: the factory found here, the one actor, the grade
     deployment.factory = { address: factory.address, method: "preexisting", kind: factory.kind, selection: factory.selection, runtimeCodehash: factory.runtimeCodehash };
     deployment.actors = { owner: account.address, fixturePrincipal: account.address, fixturePrincipalId: plan.seed.principalId, declarationKey: account.address, deployer: account.address };
@@ -1607,7 +1627,7 @@ export async function deploy(options = {}) {
       log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}: its creation event is in that block, and block ${found.number - 1} has the factory's code and none at the proxy's address (${found.probes} blocks asked)` : `its block could not be proved from the chain: ${unproved}`}`);
     }
     if (!genesisPin || deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
-      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
+      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). No manifest was written, and ${sendNote} Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
     }
     const expected = expectedDocument(plan, deployment);
     const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-2.schema.json");
@@ -1633,8 +1653,8 @@ export async function deploy(options = {}) {
       // a step this journal did not send (one found on the chain) has no receipt to wait for, and this covers it
       if (v.ok && waits(fin) && v.block) {
         const out = await untilBlockFinal({ rpc, number: v.block.number, hash: v.block.hash, waitMs: fin.waitMs, pollMs: o.pollMs });
-        if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and nothing was sent. Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
-        finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: "Every step is on the chain and every check passed; no manifest was written, and nothing was sent." });
+        if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and ${sendNote} Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
+        finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: `Every step is on the chain and every check passed; no manifest was written, and ${sendNote}` });
         verified.final = { block: v.block.number, finalized: out.seen };
       }
       // Verification and finality can take minutes. Do not promote documents changed during that wait.
@@ -1741,7 +1761,7 @@ export async function readAgain(rpc, tag, txs) {
     if (b && !sameHash(b.hash, x.blockHash)) return { state: "gone", now: { blockNumber: x.blockNumber, blockHash: b.hash } };
     return { state: "cannot say", why: `the node shows no receipt for ${x.hash}, ${b ? `though it shows block ${x.blockNumber} with the journal's hash` : `and no block ${x.blockNumber}`}` };
   });
-  return { at: tagBlock(t), verdicts, receipts: txs.map((_, i) => rest[2 * i + 1].result) };
+  return { at: tagBlock(t), verdicts, blocks: txs.map((_, i) => rest[2 * i].result), receipts: txs.map((_, i) => rest[2 * i + 1].result) };
 }
 
 /** Bind G18 to the success in the final receipt batch, not another mined step copied into the journal. */
@@ -2046,14 +2066,114 @@ export async function creationBlock(rpc, address, head, { witness, event = UPGRA
   return { number: hi, hash: created.hash, probes: seen.size, logs: inBlock.length };
 }
 
-/** The journal as the fixture's flat list (one row per step: its successful transaction), for deploymentDocument. */
-function journalRows(j, plan) {
-  const rows = [];
-  for (const step of plan.steps) {
-    const tx = j.steps[step.id]?.transactions.find((t) => t.status === "success");
-    if (tx) rows.push({ id: step.id, label: step.label ?? step.contract, txHash: tx.hash, blockNumber: tx.blockNumber, blockHash: tx.blockHash, gasUsed: tx.gasUsed, publication: tx.publication });
+/** A pre-existing step need not have a transaction. Reread every mined attempt, even a reported revert:
+ *  only a confirmed revert may be left out. Keep the association by object identity through that reread. */
+function manifestAttempts(journal, steps) {
+  const planned = new Map(steps.filter((s) => s.kind !== "FACTORY").map((s) => [s.id, s]));
+  const attempts = new Map();
+  const hashes = new Set();
+  for (const [id, entry] of Object.entries(journal.steps)) {
+    let succeeded = false;
+    for (const tx of entry.transactions) {
+      if (tx.state !== "mined" && tx.status !== "success") continue;
+      if (tx.state !== "mined" || !["success", "reverted"].includes(tx.status) || !Number.isSafeInteger(tx.blockNumber) || tx.blockNumber < 0
+        || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash) || !/^0x[0-9a-f]{64}$/i.test(tx.hash)) {
+        fail("MANIFEST", `${id}: expected a mined outcome with a transaction hash and block pin; no manifest was written`);
+      }
+      if (tx.status === "success") {
+        if (!planned.has(id) || succeeded || hashes.has(tx.hash.toLowerCase())) {
+          fail("MANIFEST", `${id}: expected one unique success for a planned step; no manifest was written`);
+        }
+        succeeded = true;
+        hashes.add(tx.hash.toLowerCase());
+      }
+      attempts.set(tx, { id, step: planned.get(id) });
+    }
   }
-  return rows;
+  return attempts;
+}
+
+/** Check the signature over the actual input, not just the node's 'from'. The deployer signs EIP-155 legacy
+ *  or type 2. Legacy RPC replies can omit chainId: it is already committed in v. */
+async function signedByOwner(call, plan) {
+  const signed = formatTransaction(call);
+  if (signed.type === "eip1559") {
+    delete signed.gasPrice;
+    if (signed.yParity !== 0 && signed.yParity !== 1) return false;
+  } else if (signed.type === "legacy" || call.type === undefined) {
+    if (signed.v === undefined || signed.v < 35n || (signed.v - 35n) / 2n !== BigInt(plan.chainId)) return false;
+    signed.type = "legacy";
+    signed.chainId ??= plan.chainId;
+  } else return false;
+  if (signed.chainId !== plan.chainId || signed.value !== 0n || !signed.r || !signed.s) return false;
+  const raw = serializeTransaction({ ...signed, data: call.input }, signed);
+  return sameHash(keccak256(raw), call.hash) && sameHash(await recoverTransactionAddress({ serializedTransaction: raw }), plan.owner);
+}
+
+/** Only a unique event emitted by this ledger at the checked receipt position can describe its outcome. */
+function ledgerEvent(plan, receipt, name) {
+  const event = plan.local.abis.LedgerCore.find((x) => x.type === "event" && x.name === name);
+  const topic = toEventSelector(event);
+  const logs = receipt.logs.filter((l) => sameHash(l.address, plan.addresses.ledgerProxy) && sameHash(l.topics?.[0], topic));
+  const [l] = logs;
+  if (logs.length !== 1 || l.removed === true || !sameHash(l.transactionHash, receipt.transactionHash)
+    || !sameHash(l.blockHash, receipt.blockHash) || l.blockNumber !== receipt.blockNumber || l.transactionIndex !== receipt.transactionIndex) {
+    throw new Error(`expected one ledger ${name} event in the receipt`);
+  }
+  return decodeEventLog({ abi: [event], topics: l.topics, data: l.data }).args;
+}
+
+/** The native nonce and acceptance profile depend on state when the transaction ran. The successful, bound
+ *  call checked them then; rebuilding them from today's state (or the block before) is not equivalent. */
+async function seedPublication(plan, pub, step, tx, receipt, data) {
+  const abi = plan.local.abis.LedgerCore;
+  const { functionName, args } = decodeFunctionData({ abi, data });
+  const ctx = args[2];
+  if (functionName !== "execute" || ctx.deadline !== 0n || sameHash(ctx.expectedAcceptanceProfile, zeroHash)
+    || !sameHash(ctx.expectedExecutionSet, plan.activation.expectedExecutionSet)
+    || !sameHash(data, encodeFunctionData({ abi, functionName: "execute", args: [step.actions, step.bodies, ctx, "0x"] }))) {
+    throw new Error("not the planned, bound seed execution");
+  }
+  const published = ledgerEvent(plan, receipt, "Published");
+  const number = Number(published.publication);
+  // tx.publication is a simulation, not a receipt. Concurrent admissions can advance the number before mining.
+  if (!sameHash(published.principalId, plan.seed.principalId) || published.proofKind !== 1 || published.leafCount !== step.actions.length
+    || published.revision !== plan.activation.revision || !Number.isSafeInteger(number) || number < 1
+    || (tx.publication !== undefined && (!Number.isSafeInteger(tx.publication) || tx.publication < 1 || tx.publication > number))) {
+    throw new Error("the ledger publication contradicts the seed step");
+  }
+  // The ledger retains this assignment permanently. Its guarded head can distinguish an intervening admission
+  // from a substituted log without reconstructing pre-transaction state or asking for historical state.
+  const [recorded] = await pub.readContract({ address: plan.addresses.ledgerProxy, abi, functionName: "publicationAt", args: [plan.seed.principalId, ctx.nonce] });
+  if (recorded !== published.publication) throw new Error("the Published event differs from publicationAt for the signed nonce");
+  return number;
+}
+
+/** One deploymentDocument row from the final batch. This checks consistency at one RPC, not consensus. */
+async function manifestRow(plan, pub, { step, tx, receipt, block }, call) {
+  const to = step.kind === "CREATE2" ? plan.factory : step.to;
+  const pos = receipt.transactionIndex;
+  try {
+    if (!sameHash(call.hash, tx.hash)
+      || !sameHash(call.blockHash, tx.blockHash) || Number(call.blockNumber) !== tx.blockNumber
+      || !/^0x[0-9a-f]+$/i.test(pos) || call.transactionIndex !== pos || !sameHash(block.transactions?.[Number(pos)], tx.hash)
+      || !sameHash(receipt.from, plan.owner) || !sameHash(call.from, plan.owner) || Number(call.nonce) !== tx.nonce
+      || ![call.to, receipt.to, tx.to].every((a) => sameHash(a, to)) || !(await signedByOwner(call, plan))) {
+      throw new Error("receipt, block position or signed transaction does not match the planned sender and destination");
+    }
+    if (step.kind !== "EXECUTE" && !sameHash(call.input, step.data)) throw new Error("the signed input differs from the plan");
+    if (step.id === "G20" || step.id === "G20b") {
+      const activation = step.id === "G20" ? plan.genesisActivation : plan.activation;
+      const event = ledgerEvent(plan, receipt, "Activated");
+      if (event.revision !== activation.revision || !sameHash(event.executionSet, activation.expectedExecutionSet)
+        || event.activationBlock !== BigInt(tx.blockNumber)) throw new Error("the ledger activation differs from the plan");
+    }
+    const publication = step.kind === "EXECUTE" ? await seedPublication(plan, pub, step, tx, receipt, call.input) : undefined;
+    return { id: step.id, label: step.label ?? step.contract, txHash: receipt.transactionHash, blockNumber: tx.blockNumber, blockHash: receipt.blockHash, gasUsed: Number(receipt.gasUsed), publication };
+  } catch (e) {
+    if (guardFailure(null, e) || unreachable(e)) throw e;
+    fail("MANIFEST", `${step.id}: cannot attribute ${tx.hash}: ${String(e.shortMessage ?? e.message).slice(0, 200)}; no manifest was written`);
+  }
 }
 
 /** gas-table.json and gas-table.md: per step of this run, the transactions that were mined (a reverted one counts:
