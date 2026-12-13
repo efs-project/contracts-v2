@@ -74,6 +74,14 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**Dec 13 candidate.** See the pre-genesis note above. Pin the new release and both associated deployment
+examples together. Recompute the word and path examples; neither an old path ID nor an old address is a
+substitute for resolving the current deployment. The ABI and storage layout checks did not move. Both
+reference gas tables use the new release. The signed freeze canary and a chain ID change with custom
+Types remain unresolved (K-1 and K-2); do not rely on either operation.
+
+## Earlier consumer changes (historical)
+
 **The fold pin (2026-12-11; items 113 to 116).** A data, vectors, tools and docs pin on top of the emoji release
 below. **Nothing on chain changes**: no byte under `src/` moved, so every Type id, address, artifact, plan and
 target digest is the emoji release's. `release/release.json` changes only in the two vector hashes (and its

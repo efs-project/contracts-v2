@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The upgrade rehearsal: a Realm of the release before this one is moved to this checkout's release, on a local anvil.
+// The upgrade rehearsal: an older, populated Realm gets this checkout's index, then its kernel, on a local anvil.
 //
 //   1. The earlier release is taken from git at the commit pinned below (its tools and its committed artifacts), and
 //      deployed with its own deploy tool.
@@ -38,7 +38,7 @@ import { ROOT, CHILD_MARK } from "../folder-mark-vectors.mjs";
 import { PURPOSES, topics } from "../topic-vectors.mjs";
 
 /** The release this one upgrades from: the commit main carried when the places release was written, and the sha256
- *  of its release/release.json (the release Humanode Testnet 5 runs). */
+ *  of its release/release.json. This is an input to a local rehearsal, not a statement about any live network. */
 const EARLIER = { commit: "a288ce6ae264a1f80a1b995d2384bd598782f5a5", releaseDigest: "72fb8869c32928d3e7bc6082c5ebde02be35fb9dd7d4337eeb85d81e246cf64e" };
 const CHAIN_ID = 3133712;
 const ACCOUNT = privateKeyToAccount(FIXTURE_KEY);
@@ -222,7 +222,8 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   const chainNow = async () => [Number(await rpc("eth_getTransactionCount", [OWNER, "latest"])), Number(await rpc("eth_blockNumber"))];
   const untouched = await chainNow();
   const dry = await upgrade({ ...opts, dryRun: true });
-  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["digest", "place", "place-below", "scope-below", "position-authors", "role-places", "head-authors"], bitmap: [] }, []]);
+  // An index-only upgrade must flag both changed delegates while leaving the earlier kernel in service.
+  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["digest", "place", "place-below", "scope-below", "position-authors", "role-places", "head-authors"], bitmap: [] }, ["LedgerIngress", "LedgerControl"]]);
   assert.deepEqual(await chainNow(), untouched, "the dry run sent nothing");
   const r = await upgrade({ ...opts, out: join(tmp, "upgrade") });
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
@@ -305,4 +306,35 @@ test("from the activation on: the laws refuse each junk mark, an inherited one c
   assert.deepEqual(await authorsOf(now, library, poems.id), [1, 1]);
   const through = Number((await describe(now)).admissions);
   assert.equal(Number((await call(now.index.address, "RealmIndex", "progress"))[0]), through, "the generation folds every admission");
+});
+
+test("the kernel changes next, keeping the populated index, old Types, file and authors", { timeout: 120_000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { library, books, file, head } = made;
+  const opts = { rpc: url, chainId: CHAIN_ID, env, deployment: join(tmp, "upgrade", "efs-deployment.json"),
+    pollMs: 20, swap: "ingress", out: join(tmp, "kernel") };
+  const before = await describe(now);
+  const result = await upgrade(opts);
+  assert.deepEqual(result.notSwappedButDifferent, []);
+  assert.deepEqual(result.transactions.map((x) => x.id), ["ingress", "control", "ledger", "activate"]);
+  assert.equal(result.verified.ok, true, result.verified.failures.join("\n"));
+  const next = JSON.parse(readFileSync(result.manifest, "utf8"));
+  assert.deepEqual([next.ledger, next.registry, next.index, next.typeIds], [was.ledger, was.registry, now.index, was.typeIds]);
+  for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore"]) {
+    assert.notEqual(now.contracts[name].address, next.contracts[name].address, name);
+  }
+  const after = await describe(next);
+  assert.equal(Number(after.revision), Number(before.revision) + 1);
+  assert.equal(after.admissions, before.admissions);
+  const again = await upgrade(opts);
+  assert.deepEqual([again.sent, again.alreadyActivated, again.verified.ok], [0, true, true]);
+  const key = keys.binding(keys.principal(OWNER), keys.position(HEAD_PURPOSE, file, ZERO));
+  assert.equal((await call(next.ledger, "LedgerCore", "head", [key]))[6], head);
+  assert.deepEqual(await list(next, "place", FOLDER_PURPOSE, books), [1, 1]);
+  assert.deepEqual(await list(next, "place", PURPOSES.TAG, library), [1, 1]);
+  assert.deepEqual(await authorsOf(next, library, books), [2, 2]);
+  const change = [mark(library, books, { kind: ACTION.UNBIND, expected: 1n })];
+  await assert.rejects(rpc("eth_call", [{ from: second, to: now.ledger, data: await publication(now, second, change, ["0x"]) }, "latest"]));
+  await publish(next, second, change);
+  assert.deepEqual(await authorsOf(next, library, books), [2, 1]);
 });

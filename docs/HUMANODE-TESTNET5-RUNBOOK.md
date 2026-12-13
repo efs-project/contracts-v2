@@ -2,6 +2,11 @@
 
 For James. You run this yourself, with your own key. No agent runs it and no agent sees the key.
 
+> **Dec 13 · local candidate only. No go-ahead to deploy.** Use the exact reviewed contracts commit
+> and matching SDK and client, not a moving branch. The only deployment documents committed under
+> `release/` are local chain 31337 examples. Neither these examples nor Anvil runs numbered 14853 are public deployments.
+> The word and path Type IDs changed. Recompute paths, settings and seed targets for the chosen deployment.
+
 What you get at the end: EFS v2 (its `shanghai` target, `artifacts/shanghai/`) on Humanode Testnet 5, with a root
 folder and the four sample files bound in it, checked against the chain, and one file to hand to the SDK and client
 sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bin` in chunks on this chain,
@@ -12,14 +17,17 @@ sessions. The four files show how EFS keeps a file: `readme.txt` inline, `big.bi
 - **Time: 45 minutes to an hour, with the terminal left open.** Step 5 alone is 30 to 45 minutes. The tool now
   waits until each transaction's block is final before it sends the next one: about 12 to 18 seconds for each of
   the 78 transactions, 16 to 23 minutes of the run that the earlier releases did not spend.
-- **Balance: about 183,600 eHMND for a whole Testnet 5 run**, of the 200,000 lent. The deploy tool asks for 108,716
-  (it spends about 86,973), the two library seeds take 51,901 and 22,155, and the test vote contracts about 870
-  ([the cost map](TESTNET5-COST-MAP.md) keeps this line current). The deploy alone will not start with less than
-  108,716. So the loan covers one run that can stop and resume, not two.
+- **Balance: about 108,859 eHMND for the deployment alone** at the rehearsal fee (about 87,087 spent).
+  Without the four samples: 86,230 required, about 68,983 spent. These are alternatives, not two runs.
+  Price the client seed and test poll separately on the chosen build. The tool's safety margin stays
+  in the account; don't count it as spending. See [the cost map](TESTNET5-COST-MAP.md).
 
 The wait for final has not yet met the real chain: it was rehearsed on local chains, which have none, and against a
 test node that reports a finalized block. The optional transfer of step 3 (about 15 HMND) is how you see Humanode's
-real timing before step 4 spends about 2,991 HMND.
+real timing before step 4 spends about 3,004 HMND.
+
+**Current numbers** are from the Dec 13 local runs in “What was rehearsed” and the table
+`deploy/gas-shanghai.json`. The following three dated paragraphs describe older builds.
 
 > **Status (2026-12-09, main `e51cfe9`).** This is one build from main: the chain profile
 > `chains/humanode-testnet5.json` (`--chain humanode-testnet5`) supplies the chain id, the target, the fee schedule,
@@ -49,7 +57,7 @@ It takes 45 minutes to an hour, most of it waiting. Each command below is comple
 
 | You need | Detail |
 |---|---|
-| Test HMND on the deploying account | The tool will not start with less than **108,716 HMND**. It expects to spend about **86,973 HMND**; the rest is its safety margin and stays in the account. |
+| Test HMND on the deploying account | At the rehearsal fee allow **108,859 HMND** with samples. Check the actual dry run before funding; the amount depends on the fee and remaining steps. |
 | The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
 | A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
 
@@ -59,8 +67,9 @@ Humanode's runtime and changed three times in autumn 2026. The dry run in step 3
 Amounts are in HMND; the tools print bare numbers or eHMND for the same unit.
 
 If you have less HMND: add `--no-seed` to every command below. That deploys EFS with the root folder but without
-the four sample files. It needs 86,090 HMND and spends about 68,872 (73 transactions; the figure is the whole run less its five sample-file steps). The folder and its files can be added
-later through the client, a file at a time.
+the four sample files. At the rehearsal fee, round the dry-run balance up to 86,230 HMND.
+The 73 transactions cost about 68,983 HMND. The seeded Directory is not the ownerless shared root
+place; a browser of the latter will not automatically list Directory entries.
 
 The account that deploys becomes the owner of this EFS: it holds the upgrade controller and it signed the thirteen
 Type declarations. For a test network any account of yours will do. Do not use an account that holds anything you
@@ -93,13 +102,14 @@ was tested with that version.
 pnpm install --frozen-lockfile
 ```
 
-Check that you have the build this runbook was tested with:
+Check `git rev-parse HEAD` against the approved release commit and `git status --short` for a
+clean tree. Stop on any mismatch or missing approval. Check the release file as well:
 
 ```bash
 shasum -a 256 release/release.json
 ```
 
-It must print `72fb8869c32928d3e7bc6082c5ebde02be35fb9dd7d4337eeb85d81e246cf64e` and the file name. If it prints
+It must print `e43e11f995a0dc8d3851881b7ab55e19372430cfd39b71dd75d0038ba2098e07` and the file name. If it prints
 anything else, stop and tell the contracts dev: the contracts changed after this runbook was written.
 
 You do not need Foundry. The tool deploys the compiled contracts of the profile's target that are committed in
@@ -142,7 +152,7 @@ Read these lines before going on:
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
 | `efs-deploy: plan 0x…` | `79 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 78 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
-| `efs-deploy: estimate 121,639,862 gas for 78 of 78 steps` | the expected cost (86,973) and the balance required (108,716), in HMND |
+| `efs-deploy: estimate 121,799,763 gas for 78 of 78 steps` | at 715,000 gwei, expected cost 87,086.83 and balance required 108,858.54 HMND; without samples 96,480,142 gas for 73 steps |
 | 79 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
 
@@ -160,7 +170,7 @@ reports and a tip of 0.
 Whether to run this is James's call; the deploy does not need it. It sends ONE transfer of 0 HMND from your account
 to itself (21,000 gas, about 15 HMND at 715,000 gwei) through the same code the deployment sends with, waits until
 that block is final, and writes a small file. It shows that this tool's kind of transaction is accepted by
-Humanode, and how long a transaction takes to be mined and to become final, before step 4 spends about 2,991 HMND.
+Humanode, and how long a transaction takes to be mined and to become final, before step 4 spends about 3,004 HMND.
 
 ```bash
 node tools/efs-deploy.mjs smoke-send --rpc https://explorer-rpc-http.testnet5.stages.humanode.io --chain humanode-testnet5 \
@@ -180,7 +190,7 @@ specific to Testnet 5. Every way it can stop says whether a transaction went out
 ## 4. Send the first transaction only
 
 This is a cheap proof that your account can send on Testnet 5 before the rest is paid for. It deploys one contract
-(about 4.2 million gas, about 2,991 HMND) and stops.
+(about 4.2 million gas, about 3,004 HMND) and stops.
 
 The long flag `--i-understand-this-is-a-live-network` is what allows sending. From here on, transactions are real.
 
@@ -191,7 +201,7 @@ node tools/efs-deploy.mjs --rpc https://explorer-rpc-http.testnet5.stages.humano
   --out deploy-out/testnet5 --i-understand-this-is-a-live-network --stop-after G1
 ```
 
-It should print one step line, `efs-deploy: G1  LedgerIngress  ok  4,183,075 gas …`, then a line
+The local run printed `efs-deploy: G1  LedgerIngress  ok  4,201,845 gas …`. Expect a step line, then a line
 `efs-deploy: G1  final after … s (finalized block …)`, then `efs-deploy: stopped after G1 as asked`. That is
 success.
 
@@ -221,16 +231,17 @@ efs-deploy: 78 transactions, … gas, … at 715,000 gwei a gas …
 efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
 ```
 
-The file `deploy-out/testnet5/efs-deployment.json` is written only after every check passed (735 checks). If that
-file exists, the deployment is complete and verified.
+Expect 735 checks with samples, 654 without. An existing file alone proves nothing; require a successful
+run for this release and a second verified read of the intended deployment.
 
 ## 6. Read it back
 
-Run the command of step 5 again, exactly as it is. Everything is already on the chain, so it sends nothing. It
+Only after a successful final step 5, run the same command again. **This is a send-capable resume,
+not a read-only command.** An incomplete run can send missing steps. Expect zero new sends. It
 reads the deployment back from the chain, checks it again and writes `efs-deployment.json` again. Every address and
 id in the file stays the same; only the block it was checked at (`chain.atBlock`) moves, and the base fee if
-Humanode changed it. It should end with the same `verify: OK` line and exit without an error. You can run this at
-any later time as a health check; it costs nothing.
+Humanode changed it. It should end with the same `verify: OK` line and exit without an error.
+Stop on a different chain, release, owner, plan, deployment or unexplained send.
 
 ## 7. Hand it over
 
@@ -240,9 +251,9 @@ Tell the PM session that the deployment is done and give it this path:
 ~/Code/EFS/contracts-v2-humanode/deploy-out/testnet5/efs-deployment.json
 ```
 
-That one file is what the SDK and the client read: the chain, every contract address, the realm id, the block the
-ledger was created in, the Type ids, the readers and the sample files. Nothing secret is in `deploy-out/`: no key,
-and of the RPC only its address. `gas-table.md` beside it says what each step cost.
+Supply the SHA-256 of that **second** deployment file, the network and contracts commit, verified block,
+release digest and verification result. Check the file for private RPC URLs before sharing it; keep the
+journal private. `gas-table.md` beside it says what each step cost.
 
 ## 8. The one-person-one-vote poll on Testnet 5
 
@@ -328,7 +339,7 @@ was sent, and it estimated 1,216,429 gas, 869.75 HMND.
 
 The run keeps a journal in `deploy-out/testnet5/journal.json`: every transaction is written there before it is sent.
 So a stopped run is never started over. **Run the command of step 5 again, with `--resume`.** It finds what is
-already on the chain and sends only what is missing; nothing is ever sent twice.
+already on the chain and resumes missing steps. Stop and reconcile if the last transaction's state is unclear.
 
 Never delete `deploy-out/testnet5/` and never drop `--resume` after step 4.
 
@@ -415,6 +426,14 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   here are the measured gas at 715,000 gwei, not HMND that a rehearsal paid.
 
 ## What was rehearsed
+
+**2026-12-13, candidate `e43e11f9…8e07`.** Local Anvil 1.8.3, Shanghai 14853, preloaded factory,
+60M block, 30M planning cap; no public sends. The full table measured 78 transactions / 121,799,763 gas;
+without sample files, 73 / 96,480,142. Both passed initial and repeated verification with zero new sends
+on the second pass. Independent local dry runs with those references matched both totals. A second full
+run stopped at G1, then G13, then finished (1 + 36 + 41); the final resume sent zero. The fee estimates
+apply the initial 715,000 gwei to every gas unit, not Anvil's declining effective base fees. Neither finality
+on the real chain nor this candidate's lost-journal or process-kill behaviour was demonstrated by these runs.
 
 On 2026-12-12, on the node guard release (branch head `ba69626`, release digest `7ae85124…1f93`), on local chains
 shaped like Testnet 5 (Shanghai rules, chain id 14853, 60,000,000 gas a block, 715,000 gwei). A local chain has no
@@ -643,7 +662,7 @@ deploy command can still add (the sample files after a `--no-seed` run) has to b
   then this tool with `--rpc http://127.0.0.1:<port>`, `--chain humanode-testnet5`, `--artifacts artifacts/shanghai`
   and the other flags of step 5 without the long one. The tool details are in `tools/RELEASE.md`, "The network deployer". A local run differs from the
   steps above in three ways:
-  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the 108,716 a full run asks for.
+  - `--balance 10000000`: anvil gives each test account 10,000 by default, below the balance a full run asks for.
   - `--artifacts artifacts/shanghai`: on a local chain with a profile the tool reads the profile target's build
     (`out/shanghai`) unless told, and stops with `ARTIFACTS: … does not exist`, exit 5, without Foundry. On a network
     it reads the committed `artifacts/shanghai/` by itself and refuses any other folder, and any set built for

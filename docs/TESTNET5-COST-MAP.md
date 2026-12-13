@@ -1,5 +1,25 @@
 # Testnet 5: what each contract costs and how each one changes
 
+## Dec 13 candidate · local measurement, not a funding instruction
+
+Release `e43e11f9…8e07`. Loopback Shanghai, chain id 14853, preloaded factory, initial 715,000 gwei.
+Estimates use that constant price, not the sum of locally varying receipt fees. The full table is
+[`deploy/gas-shanghai.json`](../deploy/gas-shanghai.json). Both alternatives were also dry-run against
+this reference; the required balance is 125% at the fee ceiling, rounded **up** here to whole eHMND.
+
+| Alternative | Transactions | Receipt gas | At that price (eHMND) | Balance (eHMND) |
+|---|---:|---:|---:|---:|
+| Include sample files | 78 | 121,799,763 | 87,086.83 | 108,859 |
+| Omit the samples | 73 | 96,480,142 | 68,983.30 | 86,230 |
+
+The five sample publications alone account for 25,319,621 gas. The largest full step used 12,592,747
+gas; without samples the largest was 6,512,958. The seeded Directory is distinct from the shared root
+place. Do not assume the browser needs these samples. Confirm the selected client seed works on the
+chosen variant. Reprice the separate app content and test poll before budgeting; the older estimates
+below are not a measurement of this release. Live timing, code already present and fees may differ.
+
+## Historical measurements and component breakdown · Dec 8–12
+
 For the PM and James, 2026-12-08. James has 200,000 eHMND on loan and returns what is left after the Dec 15
 sprint. This note says what the deploy spends, what a later change to each contract costs, and where to save.
 
@@ -31,7 +51,7 @@ section 1 are measured. One earlier figure was wrong and is corrected: a new `Le
 > new name record about 18% dearer. The emoji word rule moved no write of an ASCII word by more than 84 gas; a word
 > with wide characters is planned at the rule's own constants, which rose (tools/RELEASE.md).
 >
-> **What a whole Testnet 5 run must hold (kept current on each release; this line: 2026-12-12, the node guard
+> **Earlier Testnet 5 budget (2026-12-12, the node guard
 > release, whose deploy costs to the gas what the fold pin's and `cc2411b`'s do).** About **183,600 eHMND** of the 200,000 lent: the deploy 108,716 (what the
 > tool asks for; it spends about 86,973), the two library seeds 51,901 and 22,155 (the client's figures for its
 > seed at this pin, as the integration owner gave them on 2026-12-11; this repository does not measure them), and
@@ -41,7 +61,7 @@ section 1 are measured. One earlier figure was wrong and is corrected: a new `Le
 > (2026-12-11); the largest step of the run is 12,592,277 gas (the first half of `big.bin`) and the largest
 > without the sample files 6,512,958 (`TopicWordRule`).
 
-## The short version
+## The short version (historical port build)
 
 - The whole deploy is 115.2M gas, **82,380 HMND**. Core is 39,663, the readers and gateway 22,971, the sample
   folder 19,746.
