@@ -470,6 +470,14 @@ activation that is already live is only checked. `--out` keeps a journal (`upgra
 run (`efs-upgrade.json`) and the new manifest. Exit codes: 0 ok, 1 a check failed or the chain is not what the
 manifest says, 2 usage, 3 `--out` holds another upgrade's journal, 5 any other failure.
 
+**An activation can succeed even when verification fails.** A concurrent publication can advance
+the counters between the two reads. Preserve the journal and a copy of the failed report before
+retrying: the next run checks from its own starting state and overwrites the report. Check the
+current revision, execution set, activation row and intervening publications; stop on any unexplained
+difference. For an already-live target the tool verifies the replacement runtimes, including the
+deployer's children, without sending anything. `upgrades[].index.builtThrough` is the admission high
+at activation, not the moving frontier of later writes. None of this clears the network hold.
+
 **Rehearse first, on a local anvil.** Deploy there with `efs-deploy.mjs`, then swap the same code at another address
 with `--salt`, which is how a swap is rehearsed before any fix exists:
 

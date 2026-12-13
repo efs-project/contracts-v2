@@ -499,7 +499,13 @@ export async function upgrade(opts) {
 
   // ---- where the chain stands: before the activation, or already after it -----------------------------------------------
   const activated = liveRevision === newRevision && same(before.executionSet, set.expectedExecutionSet);
-  if (!activated) {
+  if (activated) {
+    // Recovery is read-only. The recorded component hashes do not check the bytes the
+    // endpoint serves today, in particular the children created by IndexDeployer.step.
+    for (const c of [...units, ...(ix?.creates ?? [])]) {
+      if (!same(await codeAt(c.address), c.runtime)) fail("CODE_MISMATCH", `${c.contract}: the revision is already live but ${c.address} does not hold the expected runtime. Nothing was sent.`, EXIT.MISMATCH);
+    }
+  } else {
     if (liveRevision !== manifestRevision || !same(before.executionSet, dep.activation.executionSet)) {
       fail("STATE_MISMATCH", `the manifest describes revision ${manifestRevision} (execution set ${dep.activation.executionSet}); the chain is at revision ${liveRevision} (${before.executionSet}). The manifest is not the Realm's live state: use the manifest of the last upgrade. Nothing was sent.`, EXIT.MISMATCH);
     }
@@ -694,7 +700,7 @@ export async function upgrade(opts) {
   };
 
   // ---- create, then activate ----------------------------------------------------------------------------------------------
-  for (const u of units) {
+  for (const u of activated ? [] : units) {
     if ((await codeAt(u.address)) === "0x") {
       await send(u.unit, `create ${u.contract}`, factory, u.data, u);
       const made = await codeAt(u.address);
@@ -828,7 +834,8 @@ export async function upgrade(opts) {
   manifest.upgrades = [...(dep.upgrades ?? []), {
     revision: newRevision, executionSet: set.expectedExecutionSet, fromRevision: manifestRevision, fromExecutionSet: dep.activation.executionSet,
     swapped: units.map((u) => ({ contract: u.contract, address: u.address, replaces: u.replaces })), releaseDigest, txHash: tx.activate?.hash ?? null, blockNumber: manifest.activation.blockNumber,
-    ...(ix ? { index: { address: ix.generation, replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]), builtThrough: Number(after.admissions) } } : {}),
+    // Later publications advance progress but do not change the build captured by this revision.
+    ...(ix ? { index: { address: ix.generation, replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]), builtThrough: Number(after.revisionAdmissionHigh) } } : {}),
   }];
   // the manifest keeps its own schema version (a deployment written before targets stays efs-deployment/1)
   const manifestSchema = `efs-deployment-${String(manifest.schema).split("/")[1]}.schema.json`;

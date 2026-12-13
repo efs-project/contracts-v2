@@ -499,5 +499,32 @@ test("a new index generation with a fresh posting store: the deployer's steps, t
   assert.equal(BigInt((await sendPublication(dep, p)).status), 1n);
   const after = await describe(dep);
   for (const family of ["place", "position-authors", "by-type", "scope"]) assert.deepEqual(await coverage(dep, family), [3, 1, Number(after.admissions)], family);
+  // An ordinary publication can land before the operator's second read-back. It advanced
+  // the live frontier, not the historical boundary at which this generation took over.
+  const retry = () => upgrade(options({ swap: "index", salt: salt(7), out, testFreshStores: ["posting"], buildFacts: 16 }));
+  const sentBefore = await nonce();
+  const again = await retry();
+  assert.deepEqual([again.ok, again.alreadyActivated, again.sent], [true, true, 0]);
+  const recovered = JSON.parse(readFileSync(again.manifest, "utf8"));
+  assert.equal(Number(after.revisionAdmissionHigh), history);
+  assert.equal(Number(after.admissions), history + 1);
+  assert.equal(recovered.upgrades.at(-1).index.builtThrough, history);
+  assert.deepEqual(recovered, dep);
+  // A bad runtime reply for a step-created component must not receive a fresh OK.
+  // Exercise this on the disposable chain with the real RPC and restore each snapshot.
+  for (const name of ["PostingStore", "IndexReads", "RealmIndex"]) {
+    const snap = await rpc("evm_snapshot");
+    try {
+      const address = dep.contracts[name].address;
+      const runtime = await rpc("eth_getCode", [address, "latest"]);
+      await rpc("anvil_setCode", [address, runtime + "00"]);
+      const err = await refused(retry(), "CODE_MISMATCH");
+      assert.ok(err.message.includes(name), err.message);
+      assert.equal(await nonce(), sentBefore);
+      assert.deepEqual(JSON.parse(readFileSync(again.manifest, "utf8")), dep);
+    } finally {
+      assert.equal(await rpc("evm_revert", [snap]), true);
+    }
+  }
   manifest = r.manifest;
 });
