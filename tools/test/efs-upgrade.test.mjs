@@ -413,6 +413,8 @@ test("a checked override attributes the exact manifest bytes beside its artifact
   const preview = JSON.parse(dry.stdout);
   assert.deepEqual([preview.ok, preview.artifactsMode, preview.sent, preview.releaseDigest], [true, "release", 0, expected]);
   assert.doesNotMatch(dry.stderr, /WARNING:.*not checked against/);
+  const indexPreview = JSON.parse((await upgradeCommand(t, { artifacts, out, swap: "index", dryRun: true })).stdout);
+  assert.deepEqual([indexPreview.ok, indexPreview.swap.index, indexPreview.sent, indexPreview.releaseDigest], [true, true, 0, expected]);
   assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before);
 
   const snap = await rpc("evm_snapshot");
@@ -457,14 +459,17 @@ test("an upgrade refuses artifact hashes that differ from the captured release",
   const original = releaseBytes();
   writeFileSync(release, original);
 
-  for (const [field, what] of [["runtimeHash", "runtime"], ["initcodeHash", "creation code"]]) {
-    await t.test(what, async (t) => {
+  for (const [unit, field, what] of [
+    ["TypeRegistry", "runtimeHash", "runtime"], ["TypeRegistry", "initcodeHash", "creation code"],
+    ["RealmGenesis", "runtimeHash", "runtime"], ["RealmGenesis", "initcodeHash", "creation code"],
+  ]) {
+    await t.test(`${unit} ${what}`, async (t) => {
       const next = JSON.parse(original);
-      next.targets.prague.contracts.TypeRegistry[field] = ZERO;
+      next.targets.prague.contracts[unit][field] = ZERO;
       const changed = Buffer.from(JSON.stringify(next));
       const before = [await nonce(), await rpc("eth_blockNumber")];
       const snap = await rpc("evm_snapshot");
-      const out = join(alt, `refused-${field}`);
+      const out = join(alt, `refused-${unit}-${field}`);
       // Simulate two versions of the selected file at the read boundary, not a race on the real filesystem.
       const read = fs.readFileSync;
       let first = true;
@@ -477,10 +482,10 @@ test("an upgrade refuses artifact hashes that differ from the captured release",
       syncBuiltinESMExports();
       try {
         await upgrade(options({ artifacts, out, swap: "registry", salt: salt(19) })).then(
-          (result) => assert.fail(`sent ${result.sent} transaction(s) with release digest ${result.releaseDigest}, despite a ${what} mismatch`),
+          (result) => assert.fail(`sent ${result.sent} transaction(s) with release digest ${result.releaseDigest}, despite a ${unit} ${what} mismatch`),
           (error) => {
             assert.equal(error.code, "ARTIFACTS", error.message);
-            assert.match(error.message, new RegExp(`TypeRegistry: ${what} differs from captured release/release\\.json`));
+            assert.match(error.message, new RegExp(`${unit}: ${what} differs from captured release/release\\.json`));
           },
         );
         assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before, "no transactions sent on a manifest mismatch");

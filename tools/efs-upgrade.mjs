@@ -48,7 +48,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concat, createPublicClient, custom, decodeErrorResult, decodeEventLog, decodeFunctionResult, defineChain, encodeAbiParameters, encodeEventTopics, encodeFunctionData, formatEther, formatTransaction, getAddress, getContractAddress, keccak256, pad, recoverTransactionAddress, serializeTransaction, size, stringToHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData as artifactDeployData, executionSet, filesDirectoryBody, keys, releaseUnitsOf, repoFile, root as REPO_ROOT, runtimeOf as artifactRuntimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
+import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData as artifactDeployData, executionSet as artifactExecutionSet, filesDirectoryBody, keys, releaseUnitsOf, repoFile, root as REPO_ROOT, runtimeOf as artifactRuntimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
 import { chainById } from "./chains.mjs";
 import { EIP7825_CAP, LIVE_FLAG, committedArtifacts, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, referenceOf, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
 import { TARGETS, artifactTargetOf, artifactsDirOf, pairKey } from "./targets.mjs";
@@ -402,9 +402,14 @@ export async function upgrade(opts) {
     return a;
   };
   // The deploy-plan helpers consume the same cached unit synchronously; keep their layout and encoding rules.
-  const checkFirst = (f) => (name, ...args) => { art(name); return f(name, ...args); };
+  const checkFirst = (f, names) => (...args) => {
+    for (const name of names ?? [args[0]]) art(name);
+    return f(...args);
+  };
   const deployData = checkFirst(artifactDeployData);
   const runtimeOf = checkFirst(artifactRuntimeOf);
+  // executionSet reads the activation components from RealmController and the limits tuple from RealmGenesis.
+  const executionSet = checkFirst(artifactExecutionSet, ["RealmController", "RealmGenesis"]);
 
   const chain = defineChain({ id: chainId, name: `efs-upgrade-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [o.rpc] } } });
   const pub = createPublicClient({ chain, transport: custom({ request: ({ method, params }) => rpc.call(method, params) }), pollingInterval: pollMs });
@@ -530,6 +535,8 @@ export async function upgrade(opts) {
     }
     const livePosting = getAddress(await read(liveIndex, "RealmIndex", "postingStore"));
     const liveBitmap = getAddress(await read(liveIndex, "RealmIndex", "bitmapStore"));
+    // The shared generation helper uses IndexReads' manifest ABI and RealmIndex's immutable layout.
+    const generationOf = (parts, reads) => checkFirst(parts.generation, ["IndexReads", "RealmIndex"])(reads);
     const create2Unit = async (unit, name, args, immutables, unitSalt, replaces) => {
       const initcode = deployData(name, args);
       const address = getContractAddress({ opcode: "CREATE2", from: factory, salt: unitSalt, bytecode: initcode });
@@ -563,7 +570,7 @@ export async function upgrade(opts) {
       const bitmap = await stored(liveBitmap);
       const parts = indexParts({ ledger, decoder: decoder.address, posting, bitmap, ids, validator, liveCopy });
       const readsUnit = await create2Unit("reads", "IndexReads", parts.readsArgs, parts.readsImmutables, salt, liveReads);
-      const generation = parts.generation(readsUnit);
+      const generation = generationOf(parts, readsUnit);
       const indexUnit = await create2Unit("index", "RealmIndex", generation.args, generation.immutables, salt, liveIndex);
       units.push(...[validator, decoder].filter(changed), readsUnit, indexUnit);
       ix = { generation: indexUnit.address, codehash: indexUnit.runtimeCodehash, manifestHash: generation.manifestHash, reads: readsUnit, posting, bitmap, fresh, why, parts, replaces: liveIndex, deployer: null, creates: [] };
@@ -595,7 +602,7 @@ export async function upgrade(opts) {
       const readsAddress = at(nonce++);
       const readsRuntime = runtimeOf("IndexReads", parts.readsImmutables(readsAddress));
       const reads = { contract: "IndexReads", address: readsAddress, runtime: readsRuntime, runtimeCodehash: keccak256(readsRuntime) };
-      const generation = parts.generation(reads);
+      const generation = generationOf(parts, reads);
       const generationRuntime = runtimeOf("RealmIndex", generation.immutables(generationAddress));
       units.push(...[validator, decoder].filter(changed), deployer);
       ix = {
