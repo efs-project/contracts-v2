@@ -466,24 +466,73 @@ test("the same signed activation can succeed once after a send refusal", { timeo
   }
 });
 
+async function queueTransfers(count, tip) {
+  const other = privateKeyToAccount(generatePrivateKey());
+  await rpc("anvil_setBalance", [other.address, toHex(10n ** 18n)]);
+  let hash;
+  for (let nonce = 0; nonce < count; nonce++) {
+    const raw = await other.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: OWNER, value: 0n, nonce, gas: 21_000n, maxFeePerGas: 1_000_000_000n + tip, maxPriorityFeePerGas: tip });
+    hash = await rpc("eth_sendRawTransaction", [raw]);
+  }
+  return hash;
+}
+
 test("a later transaction uses the preceding receipt to check its own gas", { timeout: 120_000 }, async (t) => {
   if (planError) return t.skip(planError);
   const snap = await rpc("evm_snapshot");
   try {
     await rpc("evm_setAutomine", [false]);
-    const other = privateKeyToAccount(generatePrivateKey());
-    await rpc("anvil_setBalance", [other.address, toHex(10n ** 18n)]);
-    const raw = await other.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: OWNER, value: 0n, nonce: 0, gas: 21_000n, maxFeePerGas: 100_000_000_000n, maxPriorityFeePerGas: 50_000_000_000n });
-    const prior = await rpc("eth_sendRawTransaction", [raw]);
+    const prior = await queueTransfers(2, 50_000_000_000n);
     const run = () => upgrade(options({ swap: "none", out: join(tmp, "shared-block") }));
     const result = await withReplies(async ({ method }) => {
       if (method === "eth_sendRawTransaction") await rpc("evm_mine");
     }, run);
     const receipt = await rpc("eth_getTransactionReceipt", [result.transactions[0].hash]);
-    assert.deepEqual([result.ok, receipt.transactionIndex, result.gasUsed], [true, "0x1", Number(receipt.cumulativeGasUsed) - 21_000]);
+    assert.deepEqual([result.ok, receipt.transactionIndex, result.gasUsed], [true, "0x2", Number(receipt.cumulativeGasUsed) - 42_000]);
     await refused(withReplies(({ method, params }, reply) => {
       if (method === "eth_getTransactionReceipt" && params[0] === prior) reply.result.cumulativeGasUsed = "0x1";
     }, run), "ACTIVATION_EVIDENCE");
+    await refused(withReplies(({ method, params }, reply) => {
+      if (method === "eth_getTransactionReceipt" && params[0] === prior) reply.result.gasUsed = toHex(21_001);
+    }, run), "ACTIVATION_EVIDENCE");
+  } finally {
+    await rpc("evm_setAutomine", [true]);
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
+});
+
+test("a dropped verification reply preserves the broadcast and a nonfinal activation leaves gas for the next transfer", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(planError);
+  const snap = await rpc("evm_snapshot");
+  try {
+    await rpc("evm_setAutomine", [false]);
+    const out = join(tmp, "nonfinal");
+    const run = () => upgrade(options({ swap: "none", out, priorityFee: 2_000_000_000 }));
+    const was = await nonce();
+    const transfer = await queueTransfers(1, 0n);
+    const error = await refused(withReplies(async ({ method, params }) => {
+      if (method === "eth_sendRawTransaction") await rpc("evm_mine");
+      if (method === "eth_getBlockByNumber" && params[1]) throw new Error("lost block response");
+    }, run), "NODE_UNREACHABLE");
+    const path = join(out, "upgrade-journal.json");
+    const [entry] = JSON.parse(readFileSync(path, "utf8")).transactions;
+    const receipt = await rpc("eth_getTransactionReceipt", [entry.hash]);
+    const tail = await rpc("eth_getTransactionReceipt", [transfer]);
+    assert.deepEqual([entry.status, receipt.transactionIndex, tail.transactionIndex, tail.blockHash, Number(tail.gasUsed)], ["sent", "0x0", "0x1", receipt.blockHash, 21_000]);
+    await t.test("transport failure identifies the broadcast and journal", () => {
+      assert.match(error.message, /verif.*after broadcast/i);
+      assert.ok(error.message.includes(entry.hash) && error.message.includes(path), error.message);
+      assert.doesNotMatch(error.message, /nothing was sent/i);
+    });
+    await refused(withReplies(({ method, params }, reply) => {
+      if (method === "eth_getTransactionReceipt" && params[0] === entry.hash) {
+        reply.result.gasUsed = reply.result.cumulativeGasUsed = toHex(BigInt(receipt.gasUsed) + 1n);
+      }
+    }, run), "ACTIVATION_EVIDENCE");
+    assert.ok(!existsSync(join(out, "efs-deployment.json")));
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).transactions, [entry]);
+    const result = await run();
+    assert.deepEqual([result.ok, result.sent, await nonce(), result.gasUsed], [true, 0, was + 1, Number(receipt.gasUsed)]);
   } finally {
     await rpc("evm_setAutomine", [true]);
     assert.equal(await rpc("evm_revert", [snap]), true);

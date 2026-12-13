@@ -129,13 +129,18 @@ function quantity(x) {
   return BigInt(x);
 }
 
+// The same transfer floor as efs-deploy.lowerBound, including for the transactions
+// outside the two receipts we inspect. With no transactions left, no gas can remain.
+const TX_FLOOR = 21_000n;
+const fitsRemainder = (gas, count) => count === 0 ? gas === 0n : gas >= TX_FLOOR * BigInt(count);
+
 /** The cumulative delta gives this transaction's gas. The signed fee terms give its price. */
 function activationCost(block, index, tx, receipt, prior) {
   const total = quantity(block.gasUsed);
   const cumulative = quantity(receipt.cumulativeGasUsed);
   const gas = quantity(receipt.gasUsed);
-  if (gas < 21_000n || gas > quantity(tx.gas) || gas > BigInt(Number.MAX_SAFE_INTEGER) || prior + gas !== cumulative ||
-      (index === block.transactions.length - 1 ? cumulative !== total : cumulative >= total)) noEvidence("receipt gas disagrees with the cumulative delta or block total");
+  if (gas < TX_FLOOR || gas > quantity(tx.gas) || gas > BigInt(Number.MAX_SAFE_INTEGER) || prior + gas !== cumulative ||
+      !fitsRemainder(total - cumulative, block.transactions.length - index - 1)) noEvidence("receipt gas disagrees with the cumulative delta or block total");
   const price = quantity(tx.gasPrice);
   if (tx.type === "0x2") {
     const base = quantity(block.baseFeePerGas);
@@ -190,7 +195,7 @@ async function activationEvidence({ rpc, chainId, ledger, controller, owner, act
     if (!here(previous, index - 1) || !same(previous.transactionHash, prev.hash)) noEvidence("missing or inconsistent preceding receipt");
     prior = quantity(previous.cumulativeGasUsed);
     const used = quantity(previous.gasUsed);
-    if (used < 21_000n || (index === 1 ? prior !== used : prior <= used)) noEvidence("inconsistent preceding cumulative gas");
+    if (used < TX_FLOOR || !fitsRemainder(prior - used, index - 1)) noEvidence("inconsistent preceding cumulative gas");
   }
   const mined = { blockNumber, ...activationCost(block, index, tx, r, prior) };
   const claims = transactions.filter((t) => same(t.hash, tx.hash) || claimsActivation(t));
@@ -349,7 +354,8 @@ export async function upgrade(opts) {
   };
   if (!loopbackHost) networkRules("is not a loopback address", "Nothing was fetched or sent.");
   const rpc = rpcClient(o.rpc, { allow: new Set(o.dryRun ? READ_METHODS : [...READ_METHODS, "eth_sendRawTransaction"]), timeoutMs: 60_000 });
-  const reach = async (f) => { try { return await f(); } catch (e) { if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer (${e.cause?.code ?? e.message}). Nothing was sent by this call.`); throw e; } };
+  let transportContext = "Nothing was sent by this call.";
+  const reach = async (f) => { try { return await f(); } catch (e) { if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer (${e.cause?.code ?? e.message}). ${transportContext}`); throw e; } };
   const client = NETWORK_HOLD ? await rehearsalClient(o.rpc, rpc) : await reach(() => rpc.call("web3_clientVersion").catch((e) => { if (e.transport) throw e; return null; }));
   const rehearsal = loopbackHost && isDevNode(client);
   const whyNetwork = rehearsal ? null : !loopbackHost ? "is not a loopback address"
@@ -805,6 +811,7 @@ export async function upgrade(opts) {
       fail("SEND_REFUSED", `${what}: the node refused the transaction (${entry.error}). Nothing of it is on the chain.`);
     }
     sent++;
+    transportContext = `Verification failed after broadcast of ${what} (${hash}). Preserve ${journalPath} and retry with the same arguments.`;
     const r = await receiptOf(hash, what);
     // Leave an activation at "sent" until its revision and receipt agree.
     if (id === "activate") {

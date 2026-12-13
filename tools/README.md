@@ -494,7 +494,8 @@ not finality or an independent node's agreement.
 
 A matching `sent` entry becomes `success` with the receipt's gas and effective price, once.
 The tool checks cumulative gas against the block total and, if needed, the immediately
-preceding receipt. For EIP-1559 it checks the price against the signed fee cap and tip and
+preceding receipt. The rehearsal assumes at least 21,000 gas per other transaction in the
+block. For EIP-1559 it checks the price against the signed fee cap and tip and
 the block's base fee. A refused submission followed by a byte-identical retry remains in
 the journal as an uncharged attempt; a refusal alone cannot account for a mined activation.
 Even a recorded success is checked again. An empty journal still recovers the public activation
