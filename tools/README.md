@@ -455,13 +455,19 @@ release adds or changes are deployed and listed on their own; this command does 
 
 **How it works.** It reads the Realm's current manifest (`efs-deployment.json` from `efs-deploy.mjs`, or from the last
 upgrade) and checks the chain against it. It creates each new contract through the deployment's CREATE2 factory, from
-this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (including
+the selected artifacts, then sends one activation with the next revision. It then reads the chain back (including
 one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
 `--out`. Every activation changes the Realm's execution set, so the SDK and the client need that new manifest: a
 publication bound to the old execution set is refused afterwards. Before sending and again on the
 new revision the tool checks the ledger's index signing commitment against the activation's index
 address, runtime hash and manifest hash. It writes the new value in `index.indexObligations`,
 including on recovery, rather than copying the field from the predecessor.
+
+The upgrade's `releaseDigest` hashes the exact `release/release.json` bytes for the selected artifact source, only
+when the artifact target agrees with the deployment and the source's units are checked against that manifest. For an
+unchecked rehearsal (including a Forge build, snapshot, or release-layout copy without a matching manifest), the tool
+warns and records `null`. This does not change the deployment's genesis digest or earlier upgrade entries, and a match
+is not independent approval.
 
 Gas limits and fees follow `efs-deploy.mjs`, under the fee schedule the manifest records (`amsterdam` for a Sepolia
 deployment). On amsterdam the 2^24 cap bounds execution gas only, so a new contract's gas limit is above it (most of a

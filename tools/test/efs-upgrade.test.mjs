@@ -23,15 +23,17 @@
 //
 //   node --test tools/test/efs-upgrade.test.mjs
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { promisify } from "node:util";
 import { decodeFunctionResult, encodeFunctionData, keccak256, pad, stringToHex, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { ACTION, PURPOSE, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, validate } from "../deploy-plan.mjs";
+import { ACTION, PURPOSE, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, root, validate } from "../deploy-plan.mjs";
 import { deploy } from "../efs-deploy.mjs";
 import { LIVE_FLAG } from "../efs-deploy.mjs";
 import { NETWORK_HOLD, SWAPPABLE, UPGRADE_NETWORKS, swapClosure, upgrade } from "../efs-upgrade.mjs";
@@ -322,6 +324,7 @@ test("a dry run sends nothing and needs no key; live code is nothing to swap; a 
   const before = [await nonce(), Number(await rpc("eth_blockNumber"))];
   const dry = await upgrade(options({ env: {}, swap: "ingress", salt: salt(1), dryRun: true }));
   assert.deepEqual([dry.ok, dry.dryRun, dry.sent, dry.fromRevision, dry.toRevision], [true, true, 0, 2, 3]);
+  if (dry.artifactsMode !== "release") assert.equal(dry.releaseDigest, null, `${dry.artifactsMode} artifacts are not checked against a release`);
   assert.deepEqual(dry.swap, { asked: ["ingress"], units: ["LedgerIngress", "LedgerControl", "LedgerCore"], added: ["LedgerControl", "LedgerCore"], index: false });
   // anvil takes a state override, so every step has the node's own estimate before any contract exists
   assert.deepEqual(dry.estimate.steps.map((s) => [s.id, s.basis, s.gas > 0]), [["ingress", "eth_estimateGas", true], ["control", "eth_estimateGas", true], ["ledger", "eth_estimateGas", true], ["activate", "eth_estimateGas", true]]);
@@ -337,6 +340,109 @@ test("a dry run sends nothing and needs no key; live code is nothing to swap; a 
   await refused(upgrade(options({ swap: "none", out: join(tmp, "deploy") })), "BAD_OPTION"); // --out is the manifest's own directory
   await refused(upgrade(options({ swap: "none", chainId: CHAIN_ID + 1, out: join(tmp, "chain") })), "BAD_OPTION");
   assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], before, "none of this sent anything");
+});
+
+const committedPrague = join(root, "artifacts", "prague");
+const releaseBytes = () => readFileSync(join(root, "release/release.json"));
+const digest = (bytes) => `0x${createHash("sha256").update(bytes).digest("hex")}`;
+const readJSON = (path) => JSON.parse(readFileSync(path, "utf8"));
+async function upgradeCommand(t, { deployment = manifest, artifacts, out, swap = "registry", dryRun = false }) {
+  const args = [join(root, "tools/efs-upgrade.mjs"), "--json", "--rpc", url, "--chain-id", String(CHAIN_ID), "--poll-ms", "20",
+    "--deployment", deployment, "--artifacts", artifacts, "--swap", swap, "--salt", salt(19), "--out", out];
+  if (dryRun) args.push("--dry-run");
+  return promisify(execFile)(process.execPath, args, {
+    cwd: root, timeout: 60_000, signal: t.signal, env: { ...process.env, EFS_DEPLOY_KEY: dryRun ? "" : FIXTURE_KEY },
+  });
+}
+
+test("an unchecked release-layout override has no upgrade digest", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const snap = await rpc("evm_snapshot");
+  try {
+    const genesis = readJSON(manifest);
+    const expected = digest(releaseBytes());
+    assert.equal(genesis.releaseDigest, expected);
+    const canonicalOut = join(tmp, "canonical-release");
+    const control = JSON.parse((await upgradeCommand(t, { artifacts: committedPrague, swap: "none", out: canonicalOut })).stdout);
+    assert.deepEqual([control.ok, control.verified.ok, control.sent, control.artifactsMode], [true, true, 1, "release"]);
+    const checked = readJSON(control.manifest);
+    assert.deepEqual([control.releaseDigest, readJSON(control.record).releaseDigest, checked.upgrades.at(-1).releaseDigest], Array(3).fill(expected));
+    assert.equal(checked.releaseDigest, genesis.releaseDigest);
+
+    const artifacts = join(tmp, "unchecked-release/artifacts/prague");
+    cpSync(committedPrague, artifacts, { recursive: true });
+    const out = join(tmp, "unchecked-upgrade");
+    const chosen = { deployment: control.manifest, artifacts, out };
+    const before = [await nonce(), await rpc("eth_blockNumber")];
+    const dry = await upgradeCommand(t, { ...chosen, dryRun: true });
+    const preview = JSON.parse(dry.stdout);
+    assert.deepEqual([preview.ok, preview.artifactsMode, preview.sent, preview.releaseDigest], [true, "release", 0, null]);
+    assert.match(dry.stderr, /WARNING:.*not checked against.*releaseDigest.*null/);
+    assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before, "dry run sent nothing");
+    assert.equal(existsSync(out), false, "dry run wrote nothing");
+
+    const run = await upgradeCommand(t, chosen);
+    const result = JSON.parse(run.stdout);
+    const upgraded = readJSON(result.manifest);
+    assert.deepEqual([result.ok, result.verified.ok, result.sent], [true, true, 2]);
+    assert.deepEqual([result.releaseDigest, readJSON(result.record).releaseDigest, upgraded.upgrades.at(-1).releaseDigest], [null, null, null]);
+    assert.match(run.stderr, /WARNING:.*not checked against.*releaseDigest.*null/);
+    assert.equal(upgraded.releaseDigest, genesis.releaseDigest);
+    assert.deepEqual(upgraded.upgrades.slice(0, -1), checked.upgrades);
+  } finally {
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
+});
+
+test("a checked override attributes the exact manifest bytes beside its artifacts", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const alt = join(tmp, "alternate-release");
+  const artifacts = join(alt, "artifacts/prague");
+  cpSync(committedPrague, artifacts, { recursive: true });
+  const bytes = Buffer.concat([releaseBytes(), Buffer.from(" \n")]);
+  mkdirSync(join(alt, "release"));
+  writeFileSync(join(alt, "release/release.json"), bytes);
+  const expected = digest(bytes);
+  assert.notEqual(expected, digest(releaseBytes()));
+
+  const out = join(tmp, "alternate-upgrade");
+  const before = [await nonce(), await rpc("eth_blockNumber")];
+  const dry = await upgradeCommand(t, { artifacts, out, dryRun: true });
+  const preview = JSON.parse(dry.stdout);
+  assert.deepEqual([preview.ok, preview.artifactsMode, preview.sent, preview.releaseDigest], [true, "release", 0, expected]);
+  assert.doesNotMatch(dry.stderr, /WARNING:.*not checked against/);
+  assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before);
+
+  const snap = await rpc("evm_snapshot");
+  try {
+    const result = JSON.parse((await upgradeCommand(t, { artifacts, out })).stdout);
+    const upgraded = readJSON(result.manifest);
+    assert.deepEqual([result.ok, result.verified.ok, result.sent], [true, true, 2]);
+    assert.deepEqual([result.releaseDigest, readJSON(result.record).releaseDigest, upgraded.upgrades.at(-1).releaseDigest], Array(3).fill(expected));
+    assert.equal(upgraded.releaseDigest, readJSON(manifest).releaseDigest);
+  } finally {
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
+
+  // A rehearsal can accept an unknown target, but conflicting target declarations cannot support attribution.
+  const indexPath = join(artifacts, "index.json");
+  const index = readFileSync(indexPath);
+  writeFileSync(indexPath, JSON.stringify({ ...JSON.parse(index), target: "shanghai" }));
+  const ambiguous = await upgradeCommand(t, { artifacts, out, dryRun: true });
+  assert.equal(JSON.parse(ambiguous.stdout).releaseDigest, null, "the directory and index disagree about the target");
+  writeFileSync(indexPath, index);
+
+  const path = join(artifacts, "TypeRegistry.json");
+  const changed = readJSON(path);
+  changed.deployedBytecode += "00";
+  writeFileSync(path, JSON.stringify(changed));
+  const refusedOut = join(tmp, "mismatch-upgrade");
+  await assert.rejects(upgradeCommand(t, { artifacts, out: refusedOut }), (e) => {
+    assert.match(e.stderr, /TypeRegistry\.json: runtime differs from release\/release\.json/);
+    return true;
+  });
+  assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before, "a release mismatch sent nothing");
+  assert.equal(existsSync(refusedOut), false, "no upgrade journal on a release mismatch");
 });
 
 // Change just one RPC reply after the disposable node has processed the request.

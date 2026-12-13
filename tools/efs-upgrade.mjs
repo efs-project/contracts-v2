@@ -379,9 +379,10 @@ export async function upgrade(opts) {
   let source;
   try { source = useArtifacts(artifactsDir); } catch (e) { fail("ARTIFACTS", `the artifacts cannot be read: ${e.message}`); }
   if (!rehearsal && !(source.mode === "release" && source.checkedAgainstRelease && source.repoRoot === REPO_ROOT)) fail("ARTIFACTS", `${source.dir} was read as ${source.mode} artifacts${source.checkedAgainstRelease ? "" : " not checked against release/release.json"}; an upgrade on a network needs this checkout's committed artifacts/. Nothing was sent.`);
-  const releasePath = join(REPO_ROOT, "release/release.json");
-  // the release digest as a deployment manifest records it: sha256 of release/release.json
-  const releaseDigest = existsSync(releasePath) ? `0x${createHash("sha256").update(readFileSync(releasePath)).digest("hex")}` : null;
+  // Capture the selected release's exact bytes at source selection, before any asynchronous work can intervene.
+  const releaseDigest = artifactTarget === target && source.checkedAgainstRelease
+    ? `0x${createHash("sha256").update(readFileSync(join(source.repoRoot, "release/release.json"))).digest("hex")}` : null;
+  if (releaseDigest === null) log(`efs-upgrade: WARNING: ${source.mode} artifacts at ${source.dir} are not checked against release/release.json for this target; the upgrade's releaseDigest is null.`);
 
   const chain = defineChain({ id: chainId, name: `efs-upgrade-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [o.rpc] } } });
   const pub = createPublicClient({ chain, transport: custom({ request: ({ method, params }) => rpc.call(method, params) }), pollingInterval: pollMs });
