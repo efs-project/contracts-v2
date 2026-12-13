@@ -263,6 +263,9 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   assert.deepEqual([now.ledger, now.registry, now.proxies, now.contracts.LedgerCore, now.typeIds], [was.ledger, was.registry, was.proxies, was.contracts.LedgerCore, was.typeIds]);
   const d = await describe(now);
   assert.deepEqual([d.index, Number(d.revision), Number(d.admissions)], [now.index.address, was.activation.revision + 1, made.admissions]);
+  assert.deepEqual(await call(now.index.reads.address, "IndexReads", "topicTypes"), [made.t5.topic, made.t5.word]);
+  assert.equal(now.index.indexObligations, d.indexObligations);
+  assert.notEqual(now.index.indexObligations, was.index.indexObligations);
 });
 
 test("read back: what was written is there, and the lists built from history hold the marks made before the upgrade", { timeout: 120_000 }, async (t) => {
@@ -338,6 +341,8 @@ test("the kernel changes next, keeping the populated index, old Types, file and 
   }
   const after = await describe(next);
   assert.equal(Number(after.revision), Number(before.revision) + 1);
+  assert.equal(next.index.indexObligations, after.indexObligations);
+  assert.equal(after.indexObligations, before.indexObligations);
   assert.equal(after.admissions, before.admissions);
   const again = await upgrade(opts);
   assert.deepEqual([again.sent, again.alreadyActivated, again.verified.ok], [0, true, true]);

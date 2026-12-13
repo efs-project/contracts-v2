@@ -265,6 +265,34 @@ test("a deployment file whose index or index manifest hash is not the chain's is
   assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], before, "the signer's nonce did not move: nothing was sent");
 });
 
+async function refuseEditedTopic(name, opts) {
+  const doc = JSON.parse(readFileSync(manifest, "utf8"));
+  const dir = mkdtempSync(join(tmp, "edited-topic-"));
+  const deployment = join(dir, "deployment.json");
+  const out = join(dir, "out");
+  // Keep the address, manifest hash and execution set intact. Substitute a different registered Type.
+  doc.typeIds[name] = doc.typeIds["text/1"];
+  writeFileSync(deployment, JSON.stringify(doc));
+  const before = [await nonce(), await rpc("eth_blockNumber")];
+  const e = await refused(upgrade({ ...opts, deployment, out }), "STALE_DEPLOYMENT");
+  assert.ok(e.message.includes(name), e.message);
+  assert.equal(e.exitCode, 1);
+  assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before);
+  assert.ok(!existsSync(out), "refuse before creating the journal");
+}
+
+for (const name of ["topic/1", "topic-word/1"]) {
+  test(`a new index refuses an edited ${name} before any creation`, { timeout: 120_000 }, async (t) => {
+    if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+    const snap = await rpc("evm_snapshot");
+    try {
+      await refuseEditedTopic(name, options({ swap: "index", salt: salt(8) }));
+    } finally {
+      assert.equal(await rpc("evm_revert", [snap]), true);
+    }
+  });
+}
+
 test("the gas limit rule: a step that cannot fit one transaction is refused before anything is sent; amsterdam's reservoir", { timeout: 120_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const before = [await nonce(), Number(await rpc("eth_blockNumber"))];
@@ -439,6 +467,9 @@ test("a new index generation over the same stores: two contracts, one build call
   assert.deepEqual([dep.contracts.LedgerCore, dep.proxies], [was.contracts.LedgerCore, was.proxies], "the kernel does not move");
   const d = await describe(dep);
   assert.deepEqual([d.index, Number(d.indexGeneration), d.indexManifestHash], [dep.index.address, dep.index.generation, dep.index.manifestHash]);
+  assert.deepEqual(await call(dep.index.reads.address, "IndexReads", "topicTypes"), [was.typeIds["topic/1"], was.typeIds["topic-word/1"]]);
+  assert.equal(dep.index.indexObligations, d.indexObligations);
+  assert.notEqual(dep.index.indexObligations, was.index.indexObligations);
   // the same command again: it plans from the same manifest, finds the chain one revision on and sends nothing
   const again = await upgrade(options({ swap: "index", salt: salt(6), out }));
   assert.deepEqual([again.ok, again.sent, again.alreadyActivated], [true, 0, true]);
@@ -501,7 +532,8 @@ test("a new index generation with a fresh posting store: the deployer's steps, t
   for (const family of ["place", "position-authors", "by-type", "scope"]) assert.deepEqual(await coverage(dep, family), [3, 1, Number(after.admissions)], family);
   // An ordinary publication can land before the operator's second read-back. It advanced
   // the live frontier, not the historical boundary at which this generation took over.
-  const retry = () => upgrade(options({ swap: "index", salt: salt(7), out, testFreshStores: ["posting"], buildFacts: 16 }));
+  const retryOpts = options({ swap: "index", salt: salt(7), out, testFreshStores: ["posting"], buildFacts: 16 });
+  const retry = () => upgrade(retryOpts);
   const sentBefore = await nonce();
   const again = await retry();
   assert.deepEqual([again.ok, again.alreadyActivated, again.sent], [true, true, 0]);
@@ -510,6 +542,33 @@ test("a new index generation with a fresh posting store: the deployer's steps, t
   assert.equal(Number(after.admissions), history + 1);
   assert.equal(recovered.upgrades.at(-1).index.builtThrough, history);
   assert.deepEqual(recovered, dep);
+  assert.equal(recovered.index.indexObligations, after.indexObligations);
+  await t.test("recovery also checks the previous reader's topic IDs", () => refuseEditedTopic("topic-word/1", retryOpts));
+  // Changing just the stored obligation must fail verification, even though the execution set matches.
+  const snap = await rpc("evm_snapshot");
+  try {
+    const realm = JSON.parse(readFileSync(new URL("../../vectors/layout.json", import.meta.url))).namespaces["efs.ledger.realm"];
+    const slot = BigInt(realm.root) + BigInt(realm.fields.find((f) => f.name === "indexObligations").slot);
+    await rpc("anvil_setStorageAt", [dep.ledger, toHex(slot), was.index.indexObligations]);
+    assert.equal((await describe(dep)).indexObligations, was.index.indexObligations);
+    const badOut = join(tmp, "bad-obligations");
+    const bad = await upgrade({ ...retryOpts, out: badOut });
+    assert.deepEqual([bad.ok, bad.sent, bad.manifest], [false, 0, null]);
+    assert.ok(!existsSync(join(badOut, "efs-deployment.json")));
+    assert.ok(bad.verified.failures.some((f) => f.includes("indexObligations")), bad.verified.failures.join("\n"));
+    // For a subsequent activation this is the predecessor, not an already-live target.
+    // The tool must not silently overwrite inconsistent signing state, even on a dry run.
+    for (const dryRun of [true, false]) {
+      const nextOut = join(tmp, `bad-parent-${dryRun}`);
+      const next = options({ deployment: again.manifest, swap: "none", dryRun, out: nextOut });
+      const err = await refused(upgrade(next), "STATE_MISMATCH");
+      assert.match(err.message, /indexObligations/);
+      assert.ok(!existsSync(join(nextOut, "efs-deployment.json")));
+    }
+    assert.equal(await nonce(), sentBefore);
+  } finally {
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
   // A bad runtime reply for a step-created component must not receive a fresh OK.
   // Exercise this on the disposable chain with the real RPC and restore each snapshot.
   for (const name of ["PostingStore", "IndexReads", "RealmIndex"]) {

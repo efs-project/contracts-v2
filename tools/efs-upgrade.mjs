@@ -61,6 +61,11 @@ const usage = (code, message) => fail(code, message, EXIT.USAGE);
 const n = (x) => BigInt(x).toLocaleString("en-US");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+// LedgerControl derives this signing commitment from the activated index, even for a retained store.
+const obligationsOf = ({ index, indexCodehash, indexManifestHash }) => keccak256(encodeAbiParameters(
+  [{ type: "address" }, { type: "bytes32" }, { type: "bytes32" }],
+  [index, indexCodehash, indexManifestHash],
+));
 const eth = (wei) => `${formatEther(BigInt(wei))} ETH`;
 
 /** The units this command can replace, in creation order, with the contract each one is. */
@@ -398,6 +403,12 @@ export async function upgrade(opts) {
     const theirs = await read(liveReads, "IndexReads", "manifest");
     const liveCopy = encodeAbiParameters([...manifestOut, { type: "address" }, { type: "bytes32" }], [...theirs, liveReads, await chainHash(liveReads)]);
     if (!same(keccak256(liveCopy), dep.index.manifestHash)) fail("STATE_MISMATCH", `the manifest of the index ${liveIndex}, read from its reads contract ${liveReads}, hashes to ${keccak256(liveCopy)}; --deployment records ${dep.index.manifestHash}. Nothing was sent.`, EXIT.MISMATCH);
+    // The hash above pins the previous reader's runtime, including its immutable topic Types.
+    // Changing either would reinterpret ancestors, even if the replacement rebuilt every store.
+    const [topic, word] = await read(liveReads, "IndexReads", "topicTypes");
+    for (const [t, pinned] of [[T.TOPIC, topic], [T.TOPIC_WORD, word]]) {
+      if (!same(ids[t], pinned)) fail("STALE_DEPLOYMENT", `--deployment names ${ids[t]} for ${TYPE_NAMES[t]}, but the index at revision ${manifestRevision} uses ${pinned}. Nothing was sent.`, EXIT.MISMATCH);
+    }
     const livePosting = getAddress(await read(liveIndex, "RealmIndex", "postingStore"));
     const liveBitmap = getAddress(await read(liveIndex, "RealmIndex", "bitmapStore"));
     const create2Unit = async (unit, name, args, immutables, unitSalt, replaces) => {
@@ -509,6 +520,7 @@ export async function upgrade(opts) {
     if (liveRevision !== manifestRevision || !same(before.executionSet, dep.activation.executionSet)) {
       fail("STATE_MISMATCH", `the manifest describes revision ${manifestRevision} (execution set ${dep.activation.executionSet}); the chain is at revision ${liveRevision} (${before.executionSet}). The manifest is not the Realm's live state: use the manifest of the last upgrade. Nothing was sent.`, EXIT.MISMATCH);
     }
+    if (!same(before.indexObligations, obligationsOf(liveSet.components))) fail("STATE_MISMATCH", "the live ledger's indexObligations disagree with its activation. Nothing was sent.", EXIT.MISMATCH);
     for (const unit of ORDER) if (!same(onChain[unit], live[unit])) fail("STATE_MISMATCH", `${SWAPPABLE[unit]}: the manifest names ${live[unit]}, the chain has ${onChain[unit]}. Nothing was sent.`, EXIT.MISMATCH);
     if (Number(before.phase) !== 0) fail("NOT_IDLE", "the ledger is not idle (a publication or a build is running). Nothing was sent.");
   }
@@ -763,6 +775,8 @@ export async function upgrade(opts) {
   eq("registry activeRevision", Number(await read(registry, "TypeRegistry", "activeRevision")), newRevision);
   eq("registry implementation()", await read(registry, "TypeRegistry", "implementation"), next.registry);
   eq("registry ledger()", await read(registry, "TypeRegistry", "ledger"), ledger);
+  const indexObligations = obligationsOf(set.components);
+  eq("indexObligations", after.indexObligations, indexObligations);
   // what an activation must not move
   // the index: the new generation, one generation on, caught up with every admission; or untouched
   if (ix) {
@@ -829,6 +843,7 @@ export async function upgrade(opts) {
       replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]),
     };
   }
+  manifest.index.indexObligations = indexObligations;
   Object.assign(manifest.proxies.ledger, { implementation: next.ledger, expectedImplementation: next.ledger });
   Object.assign(manifest.proxies.registry, { implementation: next.registry, expectedImplementation: next.registry });
   manifest.upgrades = [...(dep.upgrades ?? []), {

@@ -439,10 +439,13 @@ release adds or changes are deployed and listed on their own; this command does 
 
 **How it works.** It reads the Realm's current manifest (`efs-deployment.json` from `efs-deploy.mjs`, or from the last
 upgrade) and checks the chain against it. It creates each new contract through the deployment's CREATE2 factory, from
-this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (46 checks, 50 with
-`--swap index`, the last of them one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
+this checkout's artifacts, then sends one activation with the next revision. It then reads the chain back (including
+one simulated publication under the new execution set, never sent) and writes a new `efs-deployment.json` to
 `--out`. Every activation changes the Realm's execution set, so the SDK and the client need that new manifest: a
-publication built for the old execution set is refused afterwards.
+publication bound to the old execution set is refused afterwards. Before sending and again on the
+new revision the tool checks the ledger's index signing commitment against the activation's index
+address, runtime hash and manifest hash. It writes the new value in `index.indexObligations`,
+including on recovery, rather than copying the field from the predecessor.
 
 Gas limits and fees follow `efs-deploy.mjs`, under the fee schedule the manifest records (`amsterdam` for a Sepolia
 deployment). On amsterdam the 2^24 cap bounds execution gas only, so a new contract's gas limit is above it (most of a
@@ -458,8 +461,11 @@ sent. Off a local anvil, `--priority-fee WEI` is required (1 gwei suits Sepolia)
   manifest's `index.address` and `index.manifestHash` are compared with the index and the index manifest hash the
   kernel pinned in the revision row of the manifest's revision (`LedgerReads.revisionAt`). A difference is refused
   with both values shown, so a stale file never pays for creations and a deployer run before a build that stalls;
-- a manifest that is not the Realm's live state (an older manifest after an upgrade, or one that was edited), and a
-  chain whose live parts are not the ones the manifest names;
+- for an index swap, a `topic/1` or `topic-word/1` ID different from the predecessor's pinned
+  `IndexReads.topicTypes()`. This includes a rebuild from history. It does not authenticate all
+  other Type declarations; start with the verified deployment file;
+- a mismatched revision or execution set (except recovery of the intended activation), or live
+  implementation addresses that do not match;
 - a key that is not the controller's owner, and on a network one of the public anvil/hardhat keys;
 - code that is already live ("nothing to swap": a fix changes the code, and with it the address);
 - a change of storage layout or of the hot ABI (those need more than this command);
