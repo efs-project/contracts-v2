@@ -124,7 +124,30 @@ const art = (name) => artifact(name, { file: UNITS[name] ?? name });
 const noEvidence = (why) => fail("ACTIVATION_EVIDENCE", `Cannot verify the activation: ${why}. Preserve the journal and check the revision and receipt before retrying.`, EXIT.MISMATCH);
 const claimsActivation = (t) => t.id === "activate" && !["reverted", "refused"].includes(t.status);
 
-/** One expanded block, one receipt, no history scan. The journal can identify a send, never prove it succeeded. */
+function quantity(x) {
+  if (typeof x !== "string" || !/^0x(0|[1-9a-f][0-9a-f]*)$/i.test(x)) noEvidence("missing or malformed gas or fee quantity");
+  return BigInt(x);
+}
+
+/** The cumulative delta gives this transaction's gas. The signed fee terms give its price. */
+function activationCost(block, index, tx, receipt, prior) {
+  const total = quantity(block.gasUsed);
+  const cumulative = quantity(receipt.cumulativeGasUsed);
+  const gas = quantity(receipt.gasUsed);
+  if (gas < 21_000n || gas > quantity(tx.gas) || gas > BigInt(Number.MAX_SAFE_INTEGER) || prior + gas !== cumulative ||
+      (index === block.transactions.length - 1 ? cumulative !== total : cumulative >= total)) noEvidence("receipt gas disagrees with the cumulative delta or block total");
+  const price = quantity(tx.gasPrice);
+  if (tx.type === "0x2") {
+    const base = quantity(block.baseFeePerGas);
+    const tip = quantity(tx.maxPriorityFeePerGas);
+    const cap = quantity(tx.maxFeePerGas);
+    if (cap < base || tip > cap || price !== (base + tip < cap ? base + tip : cap)) noEvidence("gas price disagrees with the signed fee terms and block base fee");
+  }
+  if (quantity(receipt.effectiveGasPrice) !== price) noEvidence("receipt price differs from the transaction");
+  return { gasUsed: Number(gas), effectiveGasPrice: price.toString() };
+}
+
+/** One expanded block and at most two receipts. The journal can identify a send, never prove it succeeded. */
 async function activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions, receipt }) {
   const blockNumber = Number(after.revisionBlock);
   const height = toHex(after.revisionBlock);
@@ -134,8 +157,8 @@ async function activationEvidence({ rpc, chainId, ledger, controller, owner, act
   const candidates = block.transactions.filter((t) => same(t?.to, controller) && same(t.from, owner) && same(t.input, activateData) && t.value === "0x0");
   if (candidates.length !== 1) noEvidence(`expected one direct owner activation in block ${height}, found ${candidates.length}`);
   const [tx] = candidates;
-  const position = toHex(block.transactions.indexOf(tx));
-  const here = (x) => x?.blockNumber === height && same(x.blockHash, block.hash) && x.transactionIndex === position;
+  const index = block.transactions.indexOf(tx);
+  const here = (x, i = index) => x?.blockNumber === height && same(x.blockHash, block.hash) && x.transactionIndex === toHex(i);
   if (!here(tx) || !hash32(tx.hash) || !["0x0", "0x2"].includes(tx.type) || tx.chainId !== toHex(chainId)) noEvidence("wrong transaction position, hash, type or chain");
   let raw, signer;
   try {
@@ -159,16 +182,30 @@ async function activationEvidence({ rpc, chainId, ledger, controller, owner, act
   try { ({ args } = decodeEventLog({ abi, topics: event.topics, data: event.data })); } catch { noEvidence("malformed Activated log"); }
   if (args.revision !== after.revision || !same(args.executionSet, after.executionSet) || args.activationBlock !== after.revisionBlock || args.admissionHigh !== after.revisionAdmissionHigh) noEvidence("Activated differs from the ledger revision");
 
-  const quantity = (x) => typeof x === "string" && /^0x(0|[1-9a-f][0-9a-f]*)$/i.test(x);
-  const gasUsed = Number(r.gasUsed);
-  if (!quantity(r.gasUsed) || !Number.isSafeInteger(gasUsed) || gasUsed <= 0 || gasUsed > Number(tx.gas) || !quantity(r.effectiveGasPrice) || !same(r.effectiveGasPrice, tx.gasPrice)) noEvidence("missing or inconsistent receipt gas or price");
-  const mined = { blockNumber, gasUsed, effectiveGasPrice: BigInt(r.effectiveGasPrice).toString() };
+  let prior = 0n;
+  if (index > 0) {
+    const prev = block.transactions[index - 1];
+    if (!here(prev, index - 1) || !hash32(prev.hash) || same(prev.hash, tx.hash)) noEvidence("inconsistent preceding transaction");
+    const previous = await rpc.call("eth_getTransactionReceipt", [prev.hash]);
+    if (!here(previous, index - 1) || !same(previous.transactionHash, prev.hash)) noEvidence("missing or inconsistent preceding receipt");
+    prior = quantity(previous.cumulativeGasUsed);
+    const used = quantity(previous.gasUsed);
+    if (used < 21_000n || (index === 1 ? prior !== used : prior <= used)) noEvidence("inconsistent preceding cumulative gas");
+  }
+  const mined = { blockNumber, ...activationCost(block, index, tx, r, prior) };
   const claims = transactions.filter((t) => same(t.hash, tx.hash) || claimsActivation(t));
-  const [entry] = claims;
-  if (entry && (claims.length !== 1 || entry.id !== "activate" || !["sent", "success"].includes(entry.status) ||
-      typeof entry.hash !== "string" || !same(entry.hash, tx.hash) || entry.nonce !== Number(tx.nonce) ||
-      entry.gasLimit !== BigInt(tx.gas).toString() || entry.maxFeePerGas !== BigInt(tx.maxFeePerGas ?? tx.gasPrice).toString() ||
-      Object.entries(mined).some(([k, v]) => (entry.status === "success" || k in entry) && entry[k] !== v))) noEvidence("journal contradicts the mined activation");
+  // A refused broadcast can precede a byte-identical retry. Keep those attempts
+  // for diagnosis, but require exactly one final sent/success row to bill.
+  const entry = claims.at(-1);
+  for (const attempt of claims) {
+    if (attempt.id !== "activate" || typeof attempt.hash !== "string" || !same(attempt.hash, tx.hash) ||
+        attempt.nonce !== Number(tx.nonce) || attempt.gasLimit !== BigInt(tx.gas).toString() ||
+        attempt.maxFeePerGas !== BigInt(tx.maxFeePerGas ?? tx.gasPrice).toString()) noEvidence("journal contradicts the signed activation");
+    if (attempt !== entry) {
+      if (attempt.status !== "refused" || Object.keys(mined).some((k) => k in attempt)) noEvidence("conflicting activation attempts");
+    } else if (!["sent", "success"].includes(entry.status) ||
+        Object.entries(mined).some(([k, v]) => (entry.status === "success" || k in entry) && entry[k] !== v)) noEvidence("journal contradicts the mined activation");
+  }
   return { txHash: tx.hash, blockNumber, entry, receipt: r };
 }
 

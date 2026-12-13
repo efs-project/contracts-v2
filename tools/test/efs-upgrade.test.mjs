@@ -346,7 +346,7 @@ async function withReplies(change, run) {
     const response = await real(endpoint, init);
     const request = JSON.parse(init.body);
     const reply = await response.json();
-    change(request, reply);
+    await change(request, reply);
     return Response.json(reply);
   };
   try { return await run(); } finally { globalThis.fetch = real; }
@@ -393,6 +393,9 @@ test("recover a mined activation after losing the send reply, only on matching c
     await t.test("a success cannot inflate its gas", () => refusal([creation, { ...success, gasUsed: gasUsed + 1 }]));
     await t.test("a sent entry cannot misstate its fee cap", () => refusal([creation, { ...activation, maxFeePerGas: "0" }]));
     await t.test("a duplicate success cannot collect twice", () => refusal([creation, success, success]));
+    const declined = { ...activation, status: "refused", error: "declined" };
+    await t.test("a refusal alone cannot explain a mined activation", () => refusal([creation, declined]));
+    await t.test("a refusal cannot itself claim gas", () => refusal([creation, { ...declined, gasUsed }, success]));
     await t.test("a success under another id cannot collect the activation fee", () => refusal([creation, { ...success, id: "ledger" }]));
     for (const [name, edit] of [
       ["missing receipt", () => null],
@@ -406,8 +409,15 @@ test("recover a mined activation after losing the send reply, only on matching c
         return r;
       }],
       ["missing fee", (r) => ({ ...r, effectiveGasPrice: null })],
+      ["gas below cumulative delta", (r) => ({ ...r, gasUsed: toHex(gasUsed - 1) })],
+      ["cumulative gas below block total", (r) => ({ ...r, gasUsed: "0x1", cumulativeGasUsed: "0x1" })],
     ]) await t.test(name, () => refusal(original.transactions, ({ method }, reply) => {
       if (method === "eth_getTransactionReceipt") reply.result = edit(reply.result);
+    }));
+    await t.test("matching unsigned prices cannot override the signed fee and block base", () => refusal(original.transactions, ({ method, params }, reply) => {
+      const price = toHex(BigInt(effectiveGasPrice) + 1n);
+      if (method === "eth_getBlockByNumber" && params[0] === receipt.blockNumber && params[1]) reply.result.transactions[0].gasPrice = price;
+      if (method === "eth_getTransactionReceipt") reply.result.effectiveGasPrice = price;
     }));
     for (const [name, change] of [["value", { value: "0x1" }], ["sender", { from: receipt.to }], ["input", { input: "0x" }], ["signature", { r: ZERO }]]) {
       await t.test(`lost journal: wrong ${name}`, () => refusal(null, ({ method, params }, reply) => {
@@ -424,6 +434,60 @@ test("recover a mined activation after losing the send reply, only on matching c
       assert.deepEqual([r.gasUsed, r.feeWei], [creation.gasUsed + gasUsed, paid.toString()]);
     }
   } finally { assert.equal(await rpc("evm_revert", [snap]), true); }
+});
+
+test("the same signed activation can succeed once after a send refusal", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(planError);
+  const snap = await rpc("evm_snapshot");
+  const run = () => upgrade(options({ swap: "none", out: join(tmp, "refusal-retry") }));
+  const real = globalThis.fetch;
+  const was = await nonce();
+  try {
+    // Refuse before the node sees the broadcast; the nonce and fee quote cannot move.
+    globalThis.fetch = async (endpoint, init) => {
+      const { method, id } = JSON.parse(init.body);
+      return method === "eth_sendRawTransaction"
+        ? Response.json({ jsonrpc: "2.0", id, error: { code: -32000, message: "temporarily refused" } })
+        : real(endpoint, init);
+    };
+    await refused(run(), "SEND_REFUSED");
+    globalThis.fetch = real;
+    assert.equal(await nonce(), was);
+    for (const sent of [1, 0]) {
+      const r = await run();
+      const [declined, mined] = r.transactions;
+      assert.deepEqual([r.ok, r.sent, await nonce()], [true, sent, was + 1]);
+      assert.deepEqual([declined.hash, declined.status, declined.feeWei, mined.status], [mined.hash, "refused", null, "success"]);
+      assert.deepEqual([r.gasUsed, r.feeWei], [mined.gasUsed, mined.feeWei]);
+    }
+  } finally {
+    globalThis.fetch = real;
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
+});
+
+test("a later transaction uses the preceding receipt to check its own gas", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(planError);
+  const snap = await rpc("evm_snapshot");
+  try {
+    await rpc("evm_setAutomine", [false]);
+    const other = privateKeyToAccount(generatePrivateKey());
+    await rpc("anvil_setBalance", [other.address, toHex(10n ** 18n)]);
+    const raw = await other.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: OWNER, value: 0n, nonce: 0, gas: 21_000n, maxFeePerGas: 100_000_000_000n, maxPriorityFeePerGas: 50_000_000_000n });
+    const prior = await rpc("eth_sendRawTransaction", [raw]);
+    const run = () => upgrade(options({ swap: "none", out: join(tmp, "shared-block") }));
+    const result = await withReplies(async ({ method }) => {
+      if (method === "eth_sendRawTransaction") await rpc("evm_mine");
+    }, run);
+    const receipt = await rpc("eth_getTransactionReceipt", [result.transactions[0].hash]);
+    assert.deepEqual([result.ok, receipt.transactionIndex, result.gasUsed], [true, "0x1", Number(receipt.cumulativeGasUsed) - 21_000]);
+    await refused(withReplies(({ method, params }, reply) => {
+      if (method === "eth_getTransactionReceipt" && params[0] === prior) reply.result.cumulativeGasUsed = "0x1";
+    }, run), "ACTIVATION_EVIDENCE");
+  } finally {
+    await rpc("evm_setAutomine", [true]);
+    assert.equal(await rpc("evm_revert", [snap]), true);
+  }
 });
 
 for (const [fault, fields] of [["no log", { logs: [] }], ["false revert", { status: "0x0" }]]) {
