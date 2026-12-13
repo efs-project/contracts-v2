@@ -578,6 +578,12 @@ test("manifest provenance: only unique successes for the planned steps, even on 
     ["activation", swap("G20", "G20b"), "G20"],
     ["seed", swap("G22.root", "G22.file"), "G22.root"],
     ["missing-pin", (s) => { delete s.G20.transactions[0].blockHash; }, "G20"],
+    ["inverted", (s) => { s.G1.transactions[0].status = "reverted"; }, "G1"],
+    ["missing-status", (s) => { delete s.G1.transactions[0].status; }, "G1"],
+    ["missing-height", (s) => {
+      s.G1.transactions[0].status = "reverted";
+      delete s.G1.transactions[0].blockNumber;
+    }, "G1"],
     ["duplicate", (s) => s.G1.transactions.push(s.G1.transactions[0]), "G1"],
     ["publication", (s) => { s["G22.root"].transactions[0].publication = 2; }, "G22.root"],
   ]) {
@@ -1061,6 +1067,30 @@ test("--no-seed: the root folder without the sample files, verified", { timeout:
   assert.ok(dep.seed.transactions.filter((x) => x.id !== "G22.root").every((x) => x.txHash === null));
 });
 
+test("missing transaction lookup after deployment: report sends and journal, then resume without resending", { timeout: 180_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  await chain({ arachnid: true });
+  const out = join(tmp, "missing-transaction");
+  const journal = join(out, "journal.json");
+  const w = watchFetch({ answers: { eth_getTransactionByHash: () => ({ result: null }) } });
+  try {
+    const e = await refused(deploy(options({ out, seed: false })), "RECEIPTS_UNREAD");
+    assert.equal(w.sends(), 73);
+    assert.match(e.message, /73 transactions/);
+    assert.ok(e.message.includes(journal), e.message);
+    assert.match(e.message, /--resume/);
+    assert.doesNotMatch(e.message, /nothing was sent/i);
+    const again = await refused(deploy(options({ out, resume: true, seed: false })), "RECEIPTS_UNREAD");
+    assert.match(again.message, /nothing was sent/);
+    assert.equal(w.sends(), 73);
+    assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+  } finally { w.restore(); }
+  const r = await deploy(options({ out, resume: true, seed: false }));
+  assert.deepEqual([r.verified.ok, r.sent, await nonce()], [true, 0, 73]);
+  const [tx] = JSON.parse(readFileSync(journal, "utf8")).steps.G1.transactions;
+  assert.equal(JSON.parse(readFileSync(r.manifest, "utf8")).contracts.LedgerIngress.txHash, tx.hash);
+});
+
 test("manifest provenance: a legacy transaction without RPC chainId is bound by its EIP-155 signature", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   await chain({ arachnid: true });
@@ -1438,6 +1468,19 @@ test("--replace edges: a transaction already in a block with its receipt lagging
     const g1 = JSON.parse(readFileSync(path, "utf8")).steps.G1;
     assert.deepEqual(g1.transactions.map((x) => [x.hash, x.state, x.status ?? null]), [[low, "mined", "reverted"], [ghost, "replaced", null]]);
     assert.equal(g1.replace, undefined);
+    // A real revert and a replaced attempt are not claims. A different receipt hash for that revert is a conflict.
+    const receipt = await rpc("eth_getTransactionReceipt", [low]);
+    const w = watchFetch({ answers: { eth_getTransactionReceipt: (c) => c.params[0] === low ? { result: { ...receipt, transactionHash: ghost } } : undefined } });
+    try {
+      const bad = await refused(deploy(options({ out, resume: true, seed: false })), "MANIFEST");
+      assert.match(bad.message, /G1/);
+      assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+    } finally { w.restore(); }
+    const resumed = await deploy(options({ out, resume: true, seed: false }));
+    assert.deepEqual([resumed.verified.ok, resumed.sent, await nonce()], [true, 0, 74]);
+    const attempts = JSON.parse(readFileSync(path, "utf8")).steps.G1.transactions;
+    assert.deepEqual(attempts.map((x) => x.status ?? x.state), ["reverted", "replaced", "success"]);
+    assert.equal(JSON.parse(readFileSync(resumed.manifest, "utf8")).contracts.LedgerIngress.txHash, attempts[2].hash);
   } finally {
     await rpc("anvil_dropAllTransactions", []);
     await rpc("evm_setAutomine", [true]);

@@ -1517,6 +1517,7 @@ export async function deploy(options = {}) {
   const final = { manifest: join(o.out, MANIFEST), expected: join(o.out, EXPECTED) };
   const unverified = { manifest: join(o.out, UNVERIFIED_MANIFEST), expected: join(o.out, UNVERIFIED_EXPECTED) };
   const paths = { ...final, journal: journal.path, plan: join(o.out, "plan.json"), verify: join(o.out, "verify.json") };
+  const sendNote = sent === 0 ? "nothing was sent." : `this run sent ${sent} transaction${sent === 1 ? "" : "s"} (journal: ${journal.path}).`;
   let verified = { skipped: true };
   let outcome = "FAILURE";
   where.step = where.sent = null;
@@ -1536,14 +1537,14 @@ export async function deploy(options = {}) {
     // finalized block, for every rule that waits; depth 0 says the chain does not reorganise, so nothing waits and
     // the tag is not read: anvil answers it with its head less 64 blocks). Then every receipt of the journal is read
     // again, and each must still name the block the journal holds.
-    const heldAll = Object.values(journal.j.steps).flatMap(minedOf);
-    const successes = manifestSuccesses(journal.j, runSteps);
+    const attempts = manifestAttempts(journal.j, runSteps);
+    const heldAll = [...attempts.keys()];
     const flat = [];
     let genesisPin = null;
     if (heldAll.length) {
       const lastTx = heldAll.reduce((a, t) => (t.blockNumber > a.blockNumber ? t : a));
       const tag = waits(fin) ? "finalized" : "latest";
-      const sentence = "Every step is on the chain; no manifest was written, and nothing was sent.";
+      const sentence = `Every step is on the chain; no manifest was written, and ${sendNote}`;
       if (waits(fin)) finalOrStop({ ...(await untilFinal({ rpc, txs: [lastTx], tag, waitMs: fin.waitMs, pollMs: o.pollMs })), tag }, { what: `the last transaction of the deployment (block ${lastTx.blockNumber})`, sentence });
       let seen = null;
       for (let i = 0; i < heldAll.length; i += READ_AGAIN) {
@@ -1551,12 +1552,19 @@ export async function deploy(options = {}) {
         for (let attempt = 0; ; attempt++) {
           const { at, verdicts, receipts, blocks } = await readAgain(rpc, tag, part);
           const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
-          if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: "No manifest was written, and nothing was sent." });
+          if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: `No manifest was written, and ${sendNote}` });
           const unsure = verdicts.find((v) => v.state === "cannot say");
           let lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
           if (lacks === null) {
             // Keep the receipt batch bounded. Ask for just these signed calls, not whole blocks of transactions.
-            const claims = part.flatMap((tx, k) => successes.has(tx) ? [{ step: successes.get(tx), tx, receipt: receipts[k], block: blocks[k] }] : []);
+            const claims = part.flatMap((tx, k) => {
+              const { id, step } = attempts.get(tx);
+              const receipt = receipts[k];
+              if (!sameHash(receipt.transactionHash, tx.hash) || receipt.status !== (tx.status === "success" ? "0x1" : "0x0")) {
+                fail("MANIFEST", `${id}: the receipt does not confirm ${tx.hash} as ${tx.status}; no manifest was written`);
+              }
+              return tx.status === "success" ? [{ step, tx, receipt, block: blocks[k] }] : [];
+            });
             const calls = claims.length ? await rpc.batch(claims.map(({ tx }) => ["eth_getTransactionByHash", [tx.hash]]), { settled: true }) : [];
             const missing = calls.findIndex((c) => c.error || !c.result);
             if (missing < 0) {
@@ -1619,7 +1627,7 @@ export async function deploy(options = {}) {
       log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}: its creation event is in that block, and block ${found.number - 1} has the factory's code and none at the proxy's address (${found.probes} blocks asked)` : `its block could not be proved from the chain: ${unproved}`}`);
     }
     if (!genesisPin || deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
-      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
+      fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). No manifest was written, and ${sendNote} Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
     }
     const expected = expectedDocument(plan, deployment);
     const schemaErrors = validate(JSON.parse(toJSON(deployment)), "efs-deployment-2.schema.json");
@@ -1645,8 +1653,8 @@ export async function deploy(options = {}) {
       // a step this journal did not send (one found on the chain) has no receipt to wait for, and this covers it
       if (v.ok && waits(fin) && v.block) {
         const out = await untilBlockFinal({ rpc, number: v.block.number, hash: v.block.hash, waitMs: fin.waitMs, pollMs: o.pollMs });
-        if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and nothing was sent. Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
-        finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: "Every step is on the chain and every check passed; no manifest was written, and nothing was sent." });
+        if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and ${sendNote} Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
+        finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: `Every step is on the chain and every check passed; no manifest was written, and ${sendNote}` });
         verified.final = { block: v.block.number, finalized: out.seen };
       }
       // Verification and finality can take minutes. Do not promote documents changed during that wait.
@@ -2058,24 +2066,31 @@ export async function creationBlock(rpc, address, head, { witness, event = UPGRA
   return { number: hi, hash: created.hash, probes: seen.size, logs: inBlock.length };
 }
 
-/** A pre-existing step need not have a transaction. A claimed success, on the other hand, must participate in
- *  the final reread, exactly once. Keep the association by object identity through that reread. */
-function manifestSuccesses(journal, steps) {
+/** A pre-existing step need not have a transaction. Reread every mined attempt, even a reported revert:
+ *  only a confirmed revert may be left out. Keep the association by object identity through that reread. */
+function manifestAttempts(journal, steps) {
   const planned = new Map(steps.filter((s) => s.kind !== "FACTORY").map((s) => [s.id, s]));
-  const successes = new Map();
+  const attempts = new Map();
   const hashes = new Set();
   for (const [id, entry] of Object.entries(journal.steps)) {
-    const claims = entry.transactions.filter((t) => t.status === "success");
-    if (!claims.length) continue;
-    const [tx] = claims;
-    if (!planned.has(id) || claims.length !== 1 || !minedOf(entry).includes(tx) || tx.blockNumber < 0
-      || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash) || !/^0x[0-9a-f]{64}$/i.test(tx.hash) || hashes.has(tx.hash.toLowerCase())) {
-      fail("MANIFEST", `${id}: expected one unique mined success with a transaction hash and block pin for a planned step; no manifest was written`);
+    let succeeded = false;
+    for (const tx of entry.transactions) {
+      if (tx.state !== "mined" && tx.status !== "success") continue;
+      if (tx.state !== "mined" || !["success", "reverted"].includes(tx.status) || !Number.isSafeInteger(tx.blockNumber) || tx.blockNumber < 0
+        || !/^0x[0-9a-f]{64}$/i.test(tx.blockHash) || !/^0x[0-9a-f]{64}$/i.test(tx.hash)) {
+        fail("MANIFEST", `${id}: expected a mined outcome with a transaction hash and block pin; no manifest was written`);
+      }
+      if (tx.status === "success") {
+        if (!planned.has(id) || succeeded || hashes.has(tx.hash.toLowerCase())) {
+          fail("MANIFEST", `${id}: expected one unique success for a planned step; no manifest was written`);
+        }
+        succeeded = true;
+        hashes.add(tx.hash.toLowerCase());
+      }
+      attempts.set(tx, { id, step: planned.get(id) });
     }
-    hashes.add(tx.hash.toLowerCase());
-    successes.set(tx, planned.get(id));
   }
-  return successes;
+  return attempts;
 }
 
 /** Check the signature over the actual input, not just the node's 'from'. The deployer signs EIP-155 legacy
@@ -2139,7 +2154,7 @@ async function manifestRow(plan, pub, { step, tx, receipt, block }, call) {
   const to = step.kind === "CREATE2" ? plan.factory : step.to;
   const pos = receipt.transactionIndex;
   try {
-    if (Number(receipt.status) !== 1 || !sameHash(receipt.transactionHash, tx.hash) || !sameHash(call.hash, tx.hash)
+    if (!sameHash(call.hash, tx.hash)
       || !sameHash(call.blockHash, tx.blockHash) || Number(call.blockNumber) !== tx.blockNumber
       || !/^0x[0-9a-f]+$/i.test(pos) || call.transactionIndex !== pos || !sameHash(block.transactions?.[Number(pos)], tx.hash)
       || !sameHash(receipt.from, plan.owner) || !sameHash(call.from, plan.owner) || Number(call.nonce) !== tx.nonce
