@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, FACTORY_RUNTIME_CODEHASH, FIXTURE_KEY, buildPlan, planDocument, root as REPO, validate } from "../deploy-plan.mjs";
 import { loadChain } from "../chains.mjs";
-import { GUARD_RETRIES, UNPINNED } from "../efs-fixture.mjs";
+import { GUARD_RETRIES, UNPINNED, clients, verifyChain } from "../efs-fixture.mjs";
 import { UPGRADED_TOPIC, absenceProbe } from "../efs-deploy.mjs";
 import { EIP7825_CAP, LIVE_FLAG, bump, childEnv, deploy, callCapProbe, estimateCapOf, estimateCapProbe, findFactory, gasLimitFor, isDevNode, networkRefusal, probeOpcodes, probeTarget, opcodeProbe, isLoopback, isThrottled, isPublicDevAccount, safeRpc, shownRpc, waitReceipt } from "../efs-deploy.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
@@ -430,6 +430,101 @@ test("a whole deployment through Arachnid's proxy: verified, a valid manifest, a
   }
 });
 
+test("the whole deployment: verify refuses schema-valid substitutions in the documents consumers read", { timeout: 120_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  const docDir = join(tmp, "readback");
+  cpSync(join(tmp, "whole"), docDir, { recursive: true });
+  const get = (file) => JSON.parse(readFileSync(join(docDir, file), "utf8"));
+  const dep = get("efs-deployment.json");
+  const expected = get("expected.json");
+  const plan = get("plan.json");
+  const g18 = get("journal.json").steps.G18.transactions[0];
+  const check = async (edit) => {
+    const docs = structuredClone({ dep, expected, plan });
+    edit(docs);
+    for (const [file, body, schema] of [["efs-deployment", docs.dep, "efs-deployment-2"], ["expected", docs.expected, "efs-fixture-expected-2"], ["plan", docs.plan, "efs-deploy-plan-1"]]) {
+      assert.deepEqual(validate(body, `${schema}.schema.json`), []);
+      writeFileSync(join(docDir, `${file}.json`), JSON.stringify(body));
+    }
+    return verifyChain({
+      name: "readback", docDir, url, chainId: CHAIN_ID, realmSalt: SALT, rules: dep.chain, signerCapable: true, strictBlockGasLimit: false,
+      planFile: join(docDir, "plan.json"), evidenceGrade: "local-rehearsal",
+      genesisPin: { blockNumber: g18.blockNumber, blockHash: g18.blockHash, txHash: g18.hash },
+      rpcOptions: { key: null }, probeTxGasCap: false,
+    });
+  };
+  // Whitespace and object key order are immaterial. The explicit plan may not quietly become an unrelated default.
+  const good = await check((d) => { d.plan = Object.fromEntries(Object.entries(d.plan).reverse()); });
+  assert.equal(good.ok, true, good.failures.join("\n"));
+  const zero = `0x${"00".repeat(32)}`;
+  await t.test("reader routes, code hashes and the entire directory", async () => {
+    const bad = await check(({ dep: d }) => {
+      d.readers.filesPageReader.address = d.readers.lensReader.address;
+      d.readers.topicLookupReader.runtimeCodehash = zero;
+      d.readers.listed.push(d.readers.listed[0]);
+      d.contracts.LedgerIngress.address = d.ledger;
+      d.contracts.LedgerCore.runtimeCodehash = zero;
+      d.proxies.ledger.implementation = d.ledger;
+    });
+    for (const field of ["filesPageReader", "topicLookupReader", "listed", "LedgerIngress", "LedgerCore", "proxies"]) {
+      assert.ok(bad.failures.some((f) => f.includes(field)), `missed ${field}: ${bad.failures}`);
+    }
+  });
+  await t.test("actors, roles, Realm, execution, index, limits and Type profile", async () => {
+    const bad = await check(({ dep: d }) => {
+      d.actors.declarationKey = d.controller.owner = d.privilegedRoles.controllerOwner = d.ledger;
+      d.defaultLensPrincipals = [zero];
+      d.realmOrigin = zero;
+      d.activation.set.capabilities = d.activation.capabilities = 0;
+      d.index.families.pop();
+      d.limits.maxBody++;
+      d.profile[0].typeId = zero;
+      d.chain.pair = null;
+      d.releaseDigest = null;
+    });
+    for (const field of ["declarationKey", "controller", "privilegedRoles", "defaultLensPrincipals", "realmOrigin", "activation", "index", "limits", "profile", "pair", "releaseDigest"]) {
+      assert.ok(bad.failures.some((f) => f.includes(field)), `missed ${field}: ${bad.failures}`);
+    }
+  });
+  await t.test("G18 pin even if the document calls itself a fixture", async () => {
+    const bad = await check(({ dep: d }) => {
+      d.evidenceGrade = "local-fixture";
+      d.genesis.blockHash = zero;
+      d.genesis.blockNumber++;
+      d.genesis.txHash = null;
+    });
+    for (const field of ["evidenceGrade", "genesis.blockNumber", "genesis.blockHash", "genesis.txHash"]) {
+      assert.ok(bad.failures.some((f) => f.includes(field)), `missed ${field}: ${bad.failures}`);
+    }
+  });
+  await t.test("an edited plan retaining its hash and a shortened list of expected checks", async () => {
+    const bad = await check(({ plan: p, expected: e }) => {
+      p.owner = dep.ledger;
+      e.heads.pop();
+    });
+    for (const file of ["plan.json", "expected.json"]) assert.ok(bad.failures.some((f) => f.includes(file)), `missed ${file}: ${bad.failures}`);
+  });
+  await t.test("the numeric activation block and deployment-time block limit", async () => {
+    const bad = await check(({ dep: d }) => {
+      d.activation.blockNumber = [d.activation.blockNumber];
+      d.chain.blockGasLimit++;
+    });
+    assert.ok(bad.failures.some((f) => f.includes("blockNumber")), bad.failures.join("\n"));
+    assert.ok(bad.failures.some((f) => f.includes("blockGasLimit")), bad.failures.join("\n"));
+  });
+  await t.test("a pending owner at the pin, even though the controller owner has not changed", async () => {
+    const snap = await rpc("evm_snapshot");
+    try {
+      const { pub, wallet } = clients(url, CHAIN_ID);
+      const abi = (await buildPlan()).local.abis.RealmController;
+      const hash = await wallet.writeContract({ address: dep.controller.address, abi, functionName: "transferOwnership", args: [dep.ledger] });
+      assert.equal((await pub.waitForTransactionReceipt({ hash, timeout: 10_000 })).status, "success");
+      const bad = await check(() => {});
+      assert.ok(bad.failures.some((f) => f.includes("pendingOwner")), bad.failures.join("\n"));
+    } finally { assert.equal(await rpc("evm_revert", [snap]), true); }
+  });
+});
+
 /** A fetch that records every JSON-RPC envelope sent to the local anvil, and can answer a call itself: `answers` has
  *  a function per method, of the call and its envelope, that returns {result} or {error}, or nothing for the anvil's
  *  own answer. Transactions go through. `ask` asks the anvil directly, unrecorded. */
@@ -455,6 +550,47 @@ function watchFetch({ answers = {} } = {}) {
 }
 /** Where each method that reads a block's state names its block. */
 const STATE_READS = { eth_call: 1, eth_estimateGas: 1, eth_getCode: 1, eth_getBalance: 1, eth_getTransactionCount: 1, eth_getStorageAt: 2, eth_getBlockByNumber: 0, debug_traceCall: 1 };
+
+test("the whole deployment: G18 must be a confirmed creation receipt, not just a success in the journal", { timeout: 120_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  for (const flaw of ["misassigned", "incomplete"]) {
+    const out = join(tmp, flaw);
+    cpSync(join(tmp, "whole"), out, { recursive: true });
+    const path = join(out, "journal.json");
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    if (flaw === "misassigned") j.steps.G18.transactions = j.steps.G17.transactions;
+    else delete j.steps.G18.transactions[0].blockHash;
+    writeFileSync(path, JSON.stringify(j));
+    const e = await refused(deploy(options({ out, resume: true, txGasCap: 16_777_216, fixedBaseFee: true })), "MANIFEST");
+    assert.match(e.message, /G18/);
+    assert.equal(await nonce(), 78);
+  }
+});
+
+test("the whole deployment: no manifest is promoted if its genesis pin changes during verify, with or without a journal", { timeout: 120_000 }, async (t) => {
+  if (!whole) return t.skip("the whole deployment did not finish");
+  for (const resume of [true, false]) {
+    const out = join(tmp, resume ? "readback-receipt" : "readback-creation");
+    if (resume) cpSync(join(tmp, "whole"), out, { recursive: true });
+    const staged = join(out, "efs-deployment.unverified.json");
+    let changed = false;
+    const w = watchFetch({ answers: { eth_chainId: () => {
+      if (changed || !existsSync(staged)) return;
+      const d = JSON.parse(readFileSync(staged, "utf8"));
+      d.genesis.blockHash = `0x${"00".repeat(32)}`;
+      writeFileSync(staged, JSON.stringify(d));
+      changed = true;
+    } } });
+    try {
+      await refused(deploy(options({ out, resume, txGasCap: 16_777_216, fixedBaseFee: true })), "VERIFY_FAILED");
+      assert.ok(changed);
+      assert.equal(w.sends(), 0);
+      assert.equal(existsSync(join(out, "efs-deployment.json")), false);
+      assert.equal(existsSync(join(out, "expected.json")), false);
+      assert.equal(JSON.parse(readFileSync(join(out, "verify.json"), "utf8")).ok, false);
+    } finally { w.restore(); }
+  }
+});
 
 test("the node guard on the whole deployment: every state read is guarded; a node without the block, a changed block and a node behind are refused", { timeout: 300_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);

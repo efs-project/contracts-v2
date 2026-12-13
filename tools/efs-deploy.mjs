@@ -1537,6 +1537,9 @@ export async function deploy(options = {}) {
     // the tag is not read: anvil answers it with its head less 64 blocks). Then every receipt of the journal is read
     // again, and each must still name the block the journal holds.
     const heldAll = Object.values(journal.j.steps).flatMap(minedOf);
+    const g18 = journal.j.steps.G18?.transactions.find((t) => t.status === "success");
+    if (g18 && !heldAll.includes(g18)) fail("MANIFEST", "G18 is marked successful without a mined receipt and block pin; no manifest was written");
+    let genesisPin = null;
     if (heldAll.length) {
       const lastTx = heldAll.reduce((a, t) => (t.blockNumber > a.blockNumber ? t : a));
       const tag = waits(fin) ? "finalized" : "latest";
@@ -1546,12 +1549,17 @@ export async function deploy(options = {}) {
       for (let i = 0; i < heldAll.length; i += READ_AGAIN) {
         const part = heldAll.slice(i, i + READ_AGAIN);
         for (let attempt = 0; ; attempt++) {
-          const { at, verdicts } = await readAgain(rpc, tag, part);
+          const { at, verdicts, receipts } = await readAgain(rpc, tag, part);
           const bad = verdicts.findIndex((v) => v.state === "moved" || v.state === "gone");
           if (bad >= 0) finalOrStop({ state: "reorganised", tx: part[bad], verdict: verdicts[bad], seen: at.number }, { what: "before the manifest, every receipt was read again", sentence: "No manifest was written, and nothing was sent." });
           const unsure = verdicts.find((v) => v.state === "cannot say");
           const lacks = unsure ? unsure.why : at.number === null ? `eth_getBlockByNumber("${tag}"): ${at.error}` : waits(fin) && at.number < lastTx.blockNumber ? `the node's finalized block is ${at.number}, below the last receipt's block ${lastTx.blockNumber}, which it had reached a moment before` : null;
-          if (lacks === null) { seen = at.number; break; }
+          if (lacks === null) {
+            // The journal's step label alone does not prove this was the creation transaction.
+            if (part.includes(g18)) genesisPin = creationReceipt(receipts[part.indexOf(g18)], g18, plan.addresses);
+            seen = at.number;
+            break;
+          }
           if (attempt >= GUARD_RETRIES) fail("RECEIPTS_UNREAD", `before the manifest, every receipt of the journal is read again and must name the block the journal holds; the node could not confirm that (asked ${attempt + 1} times): ${lacks}. ${sentence} Run again with --resume, or against another node of chain ${o.chainId}.`, EXIT.FAILURE, { lacks });
           await sleep((o.rehearsal ? 50 : 1500) * (attempt + 1));
         }
@@ -1586,16 +1594,19 @@ export async function deploy(options = {}) {
       deployment.activation.blockNumber = Number(d.revisionBlock);
     }
     let unproved = null;
-    if (deployment.genesis.blockNumber === null) {
+    if (!genesisPin) {
       // the genesis call (G18) is not in this journal: the first block in which the ledger proxy it creates holds
       // code, proved from the chain (creationBlock: no empty answer is believed without the factory's code beside it)
       const why = [];
       const found = await creationBlock(rpc, plan.addresses.ledgerProxy, Number(head.number), { witness: { address: factory.address, runtimeCodehash: factory.pinnedRuntimeCodehash }, why });
-      if (found) Object.assign(deployment.genesis, { blockNumber: found.number, blockHash: found.hash });
+      if (found) {
+        genesisPin = { blockNumber: found.number, blockHash: found.hash, txHash: null };
+        Object.assign(deployment.genesis, genesisPin);
+      }
       else unproved = why.at(-1) ?? null;
       log(`efs-deploy: the genesis call (G18) is not in this journal; ${found ? `the ledger proxy ${plan.addresses.ledgerProxy} first holds code in block ${found.number}: its creation event is in that block, and block ${found.number - 1} has the factory's code and none at the proxy's address (${found.probes} blocks asked)` : `its block could not be proved from the chain: ${unproved}`}`);
     }
-    if (deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
+    if (!genesisPin || deployment.genesis.blockNumber === null || deployment.activation.blockNumber === null) {
       fail("MANIFEST", `the ${deployment.genesis.blockNumber === null ? "genesis" : "activation"} block is not known: this journal has no receipt for it, and the node could not ${unproved ? `prove it (${unproved})` : "say"} (a node that lags, or one that keeps no state for older blocks). Nothing was sent and no manifest was written. Run again with --resume once the node has caught up, or against a node that serves recent state.`, EXIT.FAILURE, unproved ? { unproved } : undefined);
     }
     const expected = expectedDocument(plan, deployment);
@@ -1609,7 +1620,8 @@ export async function deploy(options = {}) {
       const t0 = Date.now();
       const v = await verifyChain({
         name: `chain ${o.chainId}`, url: o.rpc, chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, planOptions, docDir: o.out,
-        docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: { hardfork: o.hardfork, feeSchedule: o.feeSchedule, txGasCap: o.txGasCap, txGasCapEnforced: o.txGasCap !== null },
+        docName: UNVERIFIED_MANIFEST, expectedName: UNVERIFIED_EXPECTED, signerCapable: signer.signerCapable, rules: chain,
+        genesisPin, evidenceGrade: o.rehearsal ? "local-rehearsal" : "network-deployment",
         probeTxGasCap: false, strictBlockGasLimit: o.rehearsal, gasModelPair: pair, planFile: paths.plan, seed: o.seed,
         rpcOptions: { allow: new Set(READ_METHODS), timeoutMs: rpcOptions.timeoutMs }, label: "efs-deploy verify", log,
         // the block the checks are made at may not be below the last block this run holds a receipt from
@@ -1624,6 +1636,13 @@ export async function deploy(options = {}) {
         if (out.state === "changed") fail("REORG", `the checks read block ${v.block.number} with the hash ${v.block.hash}, and before that block was final the chain had another there (${out.now}): what they read is not part of the chain. No manifest was written, and nothing was sent. Run again with --resume.`, EXIT.FAILURE, { block: v.block.number, was: v.block.hash, now: out.now });
         finalOrStop({ ...out, tag: "finalized" }, { what: `block ${v.block.number}, which the verify checks read`, sentence: "Every step is on the chain and every check passed; no manifest was written, and nothing was sent." });
         verified.final = { block: v.block.number, finalized: out.seen };
+      }
+      // Verification and finality can take minutes. Do not promote documents changed during that wait.
+      if (v.ok && [[unverified.manifest, deployment], [unverified.expected, expected], [paths.plan, planDoc]]
+        .some(([file, body]) => !existsSync(file) || readFileSync(file, "utf8") !== toJSON(body))) {
+        verified.ok = v.ok = false;
+        v.failures.push("documents changed during verification; run again with --resume");
+        writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
       }
       if (v.ok) {
         renameSync(unverified.manifest, final.manifest);
@@ -1722,7 +1741,18 @@ export async function readAgain(rpc, tag, txs) {
     if (b && !sameHash(b.hash, x.blockHash)) return { state: "gone", now: { blockNumber: x.blockNumber, blockHash: b.hash } };
     return { state: "cannot say", why: `the node shows no receipt for ${x.hash}, ${b ? `though it shows block ${x.blockNumber} with the journal's hash` : `and no block ${x.blockNumber}`}` };
   });
-  return { at: tagBlock(t), verdicts };
+  return { at: tagBlock(t), verdicts, receipts: txs.map((_, i) => rest[2 * i + 1].result) };
+}
+
+/** Bind G18 to the success in the final receipt batch, not another mined step copied into the journal. */
+function creationReceipt(r, tx, { genesis, ledgerProxy }) {
+  const created = Array.isArray(r.logs) && r.logs.some((l) => l && l.removed !== true && sameHash(l.address, ledgerProxy)
+    && sameHash(l.topics?.[0], UPGRADED_TOPIC) && sameHash(l.transactionHash, tx.hash)
+    && Number(l.blockNumber) === tx.blockNumber && sameHash(l.blockHash, tx.blockHash));
+  if (Number(r.status) !== 1 || !sameHash(r.transactionHash, tx.hash) || !sameHash(r.to, genesis) || !created) {
+    fail("MANIFEST", `G18: the receipt for ${tx.hash} does not prove the creation of ledger proxy ${ledgerProxy} by ${genesis}; no manifest was written`);
+  }
+  return { blockNumber: Number(r.blockNumber), blockHash: r.blockHash, txHash: r.transactionHash };
 }
 
 /**

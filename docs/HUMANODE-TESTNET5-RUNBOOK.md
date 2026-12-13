@@ -232,8 +232,11 @@ efs-deploy: 78 transactions, … gas, … at 715,000 gwei a gas …
 efs-deploy: manifest …/deploy-out/testnet5/efs-deployment.json; gas table …/deploy-out/testnet5/gas-table.md
 ```
 
-Expect 735 checks with samples, 654 without. An existing file alone proves nothing; require a successful
-run for this release and a second verified read of the intended deployment.
+The current local Shanghai rehearsal passed 917 checks with samples, 836 without, including a
+comparison of the consumer-facing fields to the reconstructed plan. The network path additionally
+compares the saved block gas limit to its deployment snapshot. Older counts below describe older tools.
+Do not accept a file or check count alone. Require a successful run for this release and a second
+verified read of the intended deployment.
 
 ## 6. Read it back
 
@@ -243,6 +246,12 @@ reads the deployment back from the chain, checks it again and writes `efs-deploy
 id in the file stays the same; only the block it was checked at (`chain.atBlock`) moves, and the base fee if
 Humanode changed it. It should end with the same `verify: OK` line and exit without an error.
 Stop on a different chain, release, owner, plan, deployment or unexplained send.
+
+Do this **before opening the deployment for writes**. The verifier checks the exact initial seed.
+Even an unrelated visitor publication can change the record, publication, admission and index counts.
+Preserve the verified directory and checksums; never use a send-capable resume in that directory as
+a live health check. Revalidation can invalidate a previous manifest. A changed count is a reason to
+investigate what happened since the verified block, not to erase the chain.
 
 ## 7. Hand it over
 
