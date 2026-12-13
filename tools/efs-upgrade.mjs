@@ -46,7 +46,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { concat, createPublicClient, custom, decodeErrorResult, decodeFunctionResult, defineChain, encodeAbiParameters, encodeFunctionData, formatEther, getAddress, getContractAddress, keccak256, pad, size, stringToHex } from "viem";
+import { concat, createPublicClient, custom, decodeErrorResult, decodeEventLog, decodeFunctionResult, defineChain, encodeAbiParameters, encodeEventTopics, encodeFunctionData, formatEther, formatTransaction, getAddress, getContractAddress, keccak256, pad, recoverTransactionAddress, serializeTransaction, size, stringToHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
 import { chainById } from "./chains.mjs";
@@ -120,6 +120,58 @@ function revive(param, value) {
 }
 
 const art = (name) => artifact(name, { file: UNITS[name] ?? name });
+
+const noEvidence = (why) => fail("ACTIVATION_EVIDENCE", `Cannot verify the activation: ${why}. Preserve the journal and check the revision and receipt before retrying.`, EXIT.MISMATCH);
+const claimsActivation = (t) => t.id === "activate" && !["reverted", "refused"].includes(t.status);
+
+/** One expanded block, one receipt, no history scan. The journal can identify a send, never prove it succeeded. */
+async function activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions, receipt }) {
+  const blockNumber = Number(after.revisionBlock);
+  const height = toHex(after.revisionBlock);
+  const block = await rpc.call("eth_getBlockByNumber", [height, true]);
+  const hash32 = (x) => typeof x === "string" && /^0x[0-9a-f]{64}$/i.test(x) && !same(x, ZERO);
+  if (!Number.isSafeInteger(blockNumber) || block?.number !== height || !hash32(block.hash) || !Array.isArray(block.transactions)) noEvidence(`missing or inconsistent block ${height}`);
+  const candidates = block.transactions.filter((t) => same(t?.to, controller) && same(t.from, owner) && same(t.input, activateData) && t.value === "0x0");
+  if (candidates.length !== 1) noEvidence(`expected one direct owner activation in block ${height}, found ${candidates.length}`);
+  const [tx] = candidates;
+  const position = toHex(block.transactions.indexOf(tx));
+  const here = (x) => x?.blockNumber === height && same(x.blockHash, block.hash) && x.transactionIndex === position;
+  if (!here(tx) || !hash32(tx.hash) || !["0x0", "0x2"].includes(tx.type) || tx.chainId !== toHex(chainId)) noEvidence("wrong transaction position, hash, type or chain");
+  let raw, signer;
+  try {
+    const signed = formatTransaction(tx);
+    if (signed.type === "eip1559") delete signed.gasPrice; // mined price, not part of the signed envelope
+    raw = serializeTransaction({ ...signed, data: tx.input }, signed);
+    signer = await recoverTransactionAddress({ serializedTransaction: raw });
+  } catch { noEvidence("invalid signed transaction"); }
+  if (!same(keccak256(raw), tx.hash) || !same(signer, owner)) noEvidence("transaction hash or signature mismatch");
+
+  const r = receipt ?? await rpc.call("eth_getTransactionReceipt", [tx.hash]);
+  const belongs = (x) => here(x) && same(x.transactionHash, tx.hash);
+  if (!belongs(r) || r.status !== "0x1" || !same(r.from, owner) || !same(r.to, controller)) noEvidence(`missing or inconsistent receipt for ${tx.hash}`);
+  const abi = art("LedgerControl").abi;
+  const [topic] = encodeEventTopics({ abi, eventName: "Activated" });
+  const events = Array.isArray(r.logs) ? r.logs.filter((l) => same(l?.address, ledger) && same(l.topics?.[0], topic)) : [];
+  const [event] = events;
+  // Two indexed arguments; the three data words end with the uint16 flags.
+  if (events.length !== 1 || !belongs(event) || event.removed !== false || event.topics.length !== 3 || !/^0x[0-9a-f]{128}0{60}[0-9a-f]{4}$/i.test(event.data)) noEvidence("missing or inconsistent ledger Activated log");
+  let args;
+  try { ({ args } = decodeEventLog({ abi, topics: event.topics, data: event.data })); } catch { noEvidence("malformed Activated log"); }
+  if (args.revision !== after.revision || !same(args.executionSet, after.executionSet) || args.activationBlock !== after.revisionBlock || args.admissionHigh !== after.revisionAdmissionHigh) noEvidence("Activated differs from the ledger revision");
+
+  const quantity = (x) => typeof x === "string" && /^0x(0|[1-9a-f][0-9a-f]*)$/i.test(x);
+  const gasUsed = Number(r.gasUsed);
+  if (!quantity(r.gasUsed) || !Number.isSafeInteger(gasUsed) || gasUsed <= 0 || gasUsed > Number(tx.gas) || !quantity(r.effectiveGasPrice) || !same(r.effectiveGasPrice, tx.gasPrice)) noEvidence("missing or inconsistent receipt gas or price");
+  const mined = { blockNumber, gasUsed, effectiveGasPrice: BigInt(r.effectiveGasPrice).toString() };
+  const claims = transactions.filter((t) => same(t.hash, tx.hash) || claimsActivation(t));
+  const [entry] = claims;
+  if (entry && (claims.length !== 1 || entry.id !== "activate" || !["sent", "success"].includes(entry.status) ||
+      typeof entry.hash !== "string" || !same(entry.hash, tx.hash) || entry.nonce !== Number(tx.nonce) ||
+      entry.gasLimit !== BigInt(tx.gas).toString() || entry.maxFeePerGas !== BigInt(tx.maxFeePerGas ?? tx.gasPrice).toString() ||
+      Object.entries(mined).some(([k, v]) => (entry.status === "success" || k in entry) && entry[k] !== v))) noEvidence("journal contradicts the mined activation");
+  return { txHash: tx.hash, blockNumber, entry, receipt: r };
+}
+
 /** The name and arguments of a revert, from every ABI that could have raised it. */
 function revertName(data) {
   if (typeof data !== "string" || data.length < 10) return null;
@@ -655,7 +707,8 @@ export async function upgrade(opts) {
     journal = old;
   }
   const save = () => writeFileSync(journalPath, toJSON(journal));
-  save();
+  if (!activated && journal.transactions.some(claimsActivation)) noEvidence("a journaled activation is not live; will not resend it");
+  if (!existsSync(journalPath)) save();
   // nothing of this account may be waiting: a transaction an earlier run sent is given time to be mined first
   const counts = async () => [Number(await reach(() => rpc.call("eth_getTransactionCount", [sender, "latest"]))), Number(await reach(() => rpc.call("eth_getTransactionCount", [sender, "pending"])))];
   for (const t0 = Date.now(); ;) {
@@ -676,6 +729,19 @@ export async function upgrade(opts) {
   // A private class distinguishes our pre-sign sizing refusal from any later failure (even a
   // caller's log callback throwing an error with the same code after a mined transaction).
   class StepGasCap extends FixtureError {}
+  const recordReceipt = async (entry, r) => {
+    const { what, hash, gasLimit: gas } = entry;
+    Object.assign(entry, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : fee.expected.toString() });
+    // on a reservoir schedule: the state gas it drew, from the node's state diff where it serves one (best effort)
+    if (reservoir) {
+      const drawn = await reach(() => stateGasOf(rpc, hash, schedule));
+      if (drawn) Object.assign(entry, { stateGas: drawn.stateGas, executionGas: entry.gasUsed - drawn.stateGas });
+    }
+    save();
+    if (entry.status !== "success") fail("TX_REVERTED", `${what}: ${hash} was mined and reverted (block ${entry.blockNumber}, ${n(entry.gasUsed)} gas). The Realm is unchanged by it.`);
+    log(`efs-upgrade: ${what}: ${hash}, block ${entry.blockNumber}, ${n(entry.gasUsed)} gas (limit ${n(gas)}${entry.stateGas !== undefined ? `; state ${n(entry.stateGas)}, execution ${n(entry.executionGas)}` : ""})`);
+    return entry;
+  };
   const send = async (id, what, to, data, u = null) => {
     const call = { from: sender, to, data };
     const est = await estimate(call);
@@ -703,16 +769,12 @@ export async function upgrade(opts) {
     }
     sent++;
     const r = await receiptOf(hash, what);
-    Object.assign(entry, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : fee.expected.toString() });
-    // on a reservoir schedule: the state gas it drew, from the node's state diff where it serves one (best effort)
-    if (reservoir) {
-      const drawn = await reach(() => stateGasOf(rpc, hash, schedule));
-      if (drawn) Object.assign(entry, { stateGas: drawn.stateGas, executionGas: entry.gasUsed - drawn.stateGas });
+    // Leave an activation at "sent" until its revision and receipt agree.
+    if (id === "activate") {
+      if (r.status !== "0x0") return r;
+      if (!same(r.transactionHash, hash) || !same((await describe()).executionSet, before.executionSet)) noEvidence("reported revert disagrees with the send or the ledger");
     }
-    save();
-    if (entry.status !== "success") fail("TX_REVERTED", `${what}: ${hash} was mined and reverted (block ${entry.blockNumber}, ${n(entry.gasUsed)} gas). The Realm is unchanged by it.`);
-    log(`efs-upgrade: ${what}: ${hash}, block ${entry.blockNumber}, ${n(entry.gasUsed)} gas (limit ${n(gas)}${entry.stateGas !== undefined ? `; state ${n(entry.stateGas)}, execution ${n(entry.executionGas)}` : ""})`);
-    return entry;
+    return recordReceipt(entry, r);
   };
 
   // ---- create, then activate ----------------------------------------------------------------------------------------------
@@ -764,11 +826,14 @@ export async function upgrade(opts) {
   }
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
   if (o.testStopBeforeActivate && rehearsal && !activated) fail("TEST_STOP", "stopped before the activation (the tests' switch)");
-  if (!activated) await send("activate", `activate revision ${newRevision}`, controller, activateData);
-  else log(`efs-upgrade: revision ${newRevision} is already live`);
+  const receipt = activated ? null : await send("activate", `activate revision ${newRevision}`, controller, activateData);
+  if (activated) log(`efs-upgrade: revision ${newRevision} is already live`);
 
   // ---- check what the chain has now ---------------------------------------------------------------------------------------
   const after = await describe();
+  if (Number(after.revision) !== newRevision || !same(after.executionSet, set.expectedExecutionSet) || !same(after.controller, controller) || !same(after.controllerOwner, owner)) noEvidence("the intended revision, controller or owner is not live");
+  const activation = await reach(() => activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions: journal.transactions, receipt }));
+  if (activation.entry?.status === "sent") await recordReceipt(activation.entry, activation.receipt);
   const failures = [];
   let checks = 0;
   const eq = (what, got, want) => { checks++; if (!same(typeof got === "bigint" ? got.toString() : got, typeof want === "bigint" ? want.toString() : want)) failures.push(`${what}: chain ${got} != expected ${want}`); };
@@ -849,7 +914,7 @@ export async function upgrade(opts) {
     return { ok: false, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, ...paths };
   }
   const manifest = structuredClone(dep);
-  manifest.activation = { ...dep.activation, revision: newRevision, executionSet: set.expectedExecutionSet, txHash: tx.activate?.hash ?? null, blockNumber: tx.activate?.blockNumber ?? Number(after.revisionBlock), set: setJson };
+  manifest.activation = { ...dep.activation, revision: newRevision, executionSet: set.expectedExecutionSet, txHash: activation.txHash, blockNumber: activation.blockNumber, set: setJson };
   for (const u of units) manifest.contracts[u.contract] = { address: u.address, runtimeCodehash: u.runtimeCodehash, initcodeHash: u.initcodeHash, step: `upgrade-r${newRevision}`, salt: u.salt, replaces: u.replaces, txHash: tx[u.unit]?.hash ?? null, blockNumber: tx[u.unit]?.blockNumber ?? null };
   if (ix) {
     const step = `upgrade-r${newRevision}`;
@@ -865,7 +930,7 @@ export async function upgrade(opts) {
   Object.assign(manifest.proxies.registry, { implementation: next.registry, expectedImplementation: next.registry });
   manifest.upgrades = [...(dep.upgrades ?? []), {
     revision: newRevision, executionSet: set.expectedExecutionSet, fromRevision: manifestRevision, fromExecutionSet: dep.activation.executionSet,
-    swapped: units.map((u) => ({ contract: u.contract, address: u.address, replaces: u.replaces })), releaseDigest, txHash: tx.activate?.hash ?? null, blockNumber: manifest.activation.blockNumber,
+    swapped: units.map((u) => ({ contract: u.contract, address: u.address, replaces: u.replaces })), releaseDigest, txHash: activation.txHash, blockNumber: activation.blockNumber,
     // Later publications advance progress but do not change the build captured by this revision.
     ...(ix ? { index: { address: ix.generation, replaces: ix.replaces, freshStores: Object.keys(ix.fresh).filter((k) => ix.fresh[k]), builtThrough: Number(after.revisionAdmissionHigh) } } : {}),
   }];

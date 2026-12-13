@@ -339,6 +339,112 @@ test("a dry run sends nothing and needs no key; live code is nothing to swap; a 
   assert.deepEqual([await nonce(), Number(await rpc("eth_blockNumber"))], before, "none of this sent anything");
 });
 
+// Change just one RPC reply after the disposable node has processed the request.
+async function withReplies(change, run) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (endpoint, init) => {
+    const response = await real(endpoint, init);
+    const request = JSON.parse(init.body);
+    const reply = await response.json();
+    change(request, reply);
+    return Response.json(reply);
+  };
+  try { return await run(); } finally { globalThis.fetch = real; }
+}
+
+test("recover a mined activation after losing the send reply, only on matching chain evidence", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(planError);
+  const snap = await rpc("evm_snapshot");
+  try {
+    const opts = options({ swap: "registry", salt: salt(12), out: join(tmp, "lost-reply") });
+    const retry = () => upgrade(opts);
+    const journalPath = join(opts.out, "upgrade-journal.json");
+    const journal = () => JSON.parse(readFileSync(journalPath, "utf8"));
+    const before = await nonce();
+    let sends = 0;
+    await refused(withReplies(({ method }) => {
+      if (method === "eth_sendRawTransaction" && ++sends === 2) throw new Error("lost activation response");
+    }, retry), "NODE_UNREACHABLE");
+    const original = journal();
+    const [creation, activation] = original.transactions;
+    let receipt;
+    for (let i = 0; i < 100 && !receipt; i++) {
+      receipt = await rpc("eth_getTransactionReceipt", [activation.hash]);
+      if (!receipt) await sleep(20);
+    }
+    assert.equal(receipt?.status, "0x1");
+    assert.deepEqual([creation.status, activation.status, await nonce()], ["success", "sent", before + 2]);
+    const blockNumber = Number(receipt.blockNumber);
+    const gasUsed = Number(receipt.gasUsed);
+    const effectiveGasPrice = BigInt(receipt.effectiveGasPrice).toString();
+    const success = { ...activation, status: "success", blockNumber, gasUsed, effectiveGasPrice };
+    const refusal = async (transactions, change = () => {}) => {
+      const out = mkdtempSync(join(tmp, "bad-evidence-"));
+      const path = join(out, "upgrade-journal.json");
+      if (transactions) writeFileSync(path, JSON.stringify({ ...original, transactions }));
+      await refused(withReplies(change, () => upgrade({ ...opts, out })), "ACTIVATION_EVIDENCE");
+      assert.equal(await nonce(), before + 2);
+      assert.ok(!existsSync(join(out, "efs-deployment.json")));
+      assert.ok(!existsSync(join(out, "efs-upgrade.json")));
+      if (transactions) assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).transactions, transactions);
+    };
+    await t.test("a different successful transaction cannot stand in for the activation", () =>
+      refusal([creation, { ...creation, id: "activate" }]));
+    await t.test("a success cannot inflate its gas", () => refusal([creation, { ...success, gasUsed: gasUsed + 1 }]));
+    await t.test("a sent entry cannot misstate its fee cap", () => refusal([creation, { ...activation, maxFeePerGas: "0" }]));
+    await t.test("a duplicate success cannot collect twice", () => refusal([creation, success, success]));
+    await t.test("a success under another id cannot collect the activation fee", () => refusal([creation, { ...success, id: "ledger" }]));
+    for (const [name, edit] of [
+      ["missing receipt", () => null],
+      ["wrong transaction", (r) => ({ ...r, transactionHash: creation.hash })],
+      ["wrong block", (r) => ({ ...r, blockHash: ZERO })],
+      ["wrong position", (r) => ({ ...r, transactionIndex: "0x1" })],
+      ["missing activation event", (r) => ({ ...r, logs: [] })],
+      ["wrong admission high", (r) => {
+        const event = r.logs.find((log) => log.topics[2] === original.toExecutionSet);
+        event.data = event.data.slice(0, 66) + "0".repeat(64) + event.data.slice(130);
+        return r;
+      }],
+      ["missing fee", (r) => ({ ...r, effectiveGasPrice: null })],
+    ]) await t.test(name, () => refusal(original.transactions, ({ method }, reply) => {
+      if (method === "eth_getTransactionReceipt") reply.result = edit(reply.result);
+    }));
+    for (const [name, change] of [["value", { value: "0x1" }], ["sender", { from: receipt.to }], ["input", { input: "0x" }], ["signature", { r: ZERO }]]) {
+      await t.test(`lost journal: wrong ${name}`, () => refusal(null, ({ method, params }, reply) => {
+        if (method === "eth_getBlockByNumber" && params[0] === receipt.blockNumber && params[1]) Object.assign(reply.result.transactions[0], change);
+      }));
+    }
+    const paid = BigInt(creation.gasUsed) * BigInt(creation.effectiveGasPrice) + BigInt(gasUsed) * BigInt(effectiveGasPrice);
+    for (let i = 0; i < 2; i++) {
+      const r = await retry();
+      assert.deepEqual([r.ok, r.sent, r.alreadyActivated, await nonce()], [true, 0, true, before + 2]);
+      const dep = JSON.parse(readFileSync(r.manifest, "utf8"));
+      for (const row of [dep.activation, dep.upgrades.at(-1)]) assert.deepEqual([row.txHash, row.blockNumber], [activation.hash, blockNumber]);
+      assert.deepEqual(journal().transactions, [creation, success]);
+      assert.deepEqual([r.gasUsed, r.feeWei], [creation.gasUsed + gasUsed, paid.toString()]);
+    }
+  } finally { assert.equal(await rpc("evm_revert", [snap]), true); }
+});
+
+for (const [fault, fields] of [["no log", { logs: [] }], ["false revert", { status: "0x0" }]]) {
+  test(`a bad first activation receipt (${fault}) stays unresolved and cannot trigger a resend`, { timeout: 120_000 }, async (t) => {
+    if (planError) return t.skip(planError);
+    const snap = await rpc("evm_snapshot");
+    const out = join(tmp, `bad-first-${fault}`);
+    const run = () => upgrade(options({ swap: "none", out }));
+    try {
+      await refused(withReplies(({ method }, reply) => {
+        if (method === "eth_getTransactionReceipt" && reply.result) Object.assign(reply.result, fields);
+      }, run), "ACTIVATION_EVIDENCE");
+      assert.equal(JSON.parse(readFileSync(join(out, "upgrade-journal.json"), "utf8")).transactions[0].status, "sent");
+      assert.ok(!existsSync(join(out, "efs-deployment.json")));
+    } finally { assert.equal(await rpc("evm_revert", [snap]), true); }
+    const was = await nonce();
+    await refused(run(), "ACTIVATION_EVIDENCE");
+    assert.equal(await nonce(), was);
+  });
+}
+
 test("an activation that replaces nothing; the same command again sends nothing; an old manifest is refused", { timeout: 120_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const old = manifest;
@@ -360,7 +466,12 @@ test("an activation that replaces nothing; the same command again sends nothing;
   // the same with an empty --out (the journal is lost): the activation's block comes from the chain
   const lost = await upgrade(options({ swap: "none", out: join(tmp, "r3-lost") }));
   assert.deepEqual([lost.ok, lost.sent], [true, 0]);
-  assert.equal(JSON.parse(readFileSync(lost.manifest, "utf8")).activation.blockNumber, dep.activation.blockNumber);
+  await t.test("no journal: still recover the public hash, not the expense", () => {
+    const recovered = JSON.parse(readFileSync(lost.manifest, "utf8"));
+    assert.deepEqual([recovered.activation.txHash, recovered.upgrades.at(-1).txHash], [dep.activation.txHash, dep.activation.txHash]);
+    assert.equal(recovered.activation.blockNumber, dep.activation.blockNumber);
+    assert.deepEqual([lost.transactions, lost.gasUsed, lost.feeWei], [[], 0, "0"]);
+  });
   // the old manifest with another request: it is no longer the Realm's live state
   const before = await nonce();
   const e = await refused(upgrade(options({ swap: "ledger", salt: salt(2), out: join(tmp, "stale") })), "STATE_MISMATCH");

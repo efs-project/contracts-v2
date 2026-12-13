@@ -484,6 +484,23 @@ activation that is already live is only checked. `--out` keeps a journal (`upgra
 run (`efs-upgrade.json`) and the new manifest. Exit codes: 0 ok, 1 a check failed or the chain is not what the
 manifest says, 2 usage, 3 `--out` holds another upgrade's journal, 5 any other failure.
 
+**Lost activation reply.** Keep the original deployment, arguments and journal. If the node lost
+the reply after mining, rerun against the same chain. The tool reads the one block named by
+`describe().revisionBlock` with full transactions. It requires a single direct, zero-value call
+from the owner to the controller with the exact `activate` input, checks its signed hash and
+sender, and matches its position and successful receipt to the ledger's `Activated` event
+(revision, execution set, block and admission high). This checks consistency at that endpoint,
+not finality or an independent node's agreement.
+
+A matching `sent` entry becomes `success` with the receipt's gas and effective price, once.
+Even a recorded success is checked again. An empty journal still recovers the public activation
+hash and block in the manifest, but the report counts only this journal's successful transactions:
+zero there does **not** mean the upgrade was free. A missing or inconsistent receipt, ambiguous
+call, unsupported signing path or conflicting journal stops recovery without a new manifest.
+If the journal shows an unresolved send but the intended revision is not live, the tool will
+not resend it. Check the transaction and chain state before proceeding; do not discard the
+journal to bypass this check.
+
 **An activation can succeed even when verification fails.** A concurrent publication can advance
 the counters between the two reads. Preserve the journal and a copy of the failed report before
 retrying: the next run checks from its own starting state and overwrites the report. Check the
