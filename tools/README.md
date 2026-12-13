@@ -463,8 +463,8 @@ new revision the tool checks the ledger's index signing commitment against the a
 address, runtime hash and manifest hash. It writes the new value in `index.indexObligations`,
 including on recovery, rather than copying the field from the predecessor.
 
-The upgrade's `releaseDigest` hashes the exact `release/release.json` bytes for the selected artifact source, only
-when the artifact target agrees with the deployment and the source's units are checked against that manifest. For an
+The upgrade's `releaseDigest` hashes the exact `release/release.json` bytes captured for the selected artifact source,
+only when the artifact target agrees with the deployment and the units used match that same captured manifest. For an
 unchecked rehearsal (including a Forge build, snapshot, or release-layout copy without a matching manifest), the tool
 warns and records `null`. This does not change the deployment's genesis digest or earlier upgrade entries, and a match
 is not independent approval.

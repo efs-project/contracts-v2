@@ -48,7 +48,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concat, createPublicClient, custom, decodeErrorResult, decodeEventLog, decodeFunctionResult, defineChain, encodeAbiParameters, encodeEventTopics, encodeFunctionData, formatEther, formatTransaction, getAddress, getContractAddress, keccak256, pad, recoverTransactionAddress, serializeTransaction, size, stringToHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData, executionSet, filesDirectoryBody, keys, repoFile, root as REPO_ROOT, runtimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
+import { ACTION, BITMAP_FAMILIES, DEFAULT_ARTIFACTS, GAS_SCHEDULES, HOT_ABI_ID, IMPLEMENTATION_SLOT, POSTING_FAMILIES, T, TYPE_NAMES, UNITS, WORK_MODEL, artifact, familyId, familySlots, indexParts, validatorArgs, deployData as artifactDeployData, executionSet, filesDirectoryBody, keys, releaseUnitsOf, repoFile, root as REPO_ROOT, runtimeOf as artifactRuntimeOf, toJSON, useArtifacts, validate } from "./deploy-plan.mjs";
 import { chainById } from "./chains.mjs";
 import { EIP7825_CAP, LIVE_FLAG, committedArtifacts, estimateCapOf, feeLine, feeReader, gasLimitFor, isDevNode, isLoopback, isPublicDevAccount, readKey, readReference, referenceOf, shownRpc, simulatedStateGas, stateGasOf, staticStateGas } from "./efs-deploy.mjs";
 import { TARGETS, artifactTargetOf, artifactsDirOf, pairKey } from "./targets.mjs";
@@ -119,8 +119,6 @@ function revive(param, value) {
   return value;
 }
 
-const art = (name) => artifact(name, { file: UNITS[name] ?? name });
-
 const noEvidence = (why) => fail("ACTIVATION_EVIDENCE", `Cannot verify the activation: ${why}. Preserve the journal and check the revision and receipt before retrying.`, EXIT.MISMATCH);
 const claimsActivation = (t) => t.id === "activate" && !["reverted", "refused"].includes(t.status);
 
@@ -153,7 +151,7 @@ function activationCost(block, index, tx, receipt, prior) {
 }
 
 /** One expanded block and at most two receipts. The journal can identify a send, never prove it succeeded. */
-async function activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions, receipt }) {
+async function activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions, receipt, abi }) {
   const blockNumber = Number(after.revisionBlock);
   const height = toHex(after.revisionBlock);
   const block = await rpc.call("eth_getBlockByNumber", [height, true]);
@@ -177,7 +175,6 @@ async function activationEvidence({ rpc, chainId, ledger, controller, owner, act
   const r = receipt ?? await rpc.call("eth_getTransactionReceipt", [tx.hash]);
   const belongs = (x) => here(x) && same(x.transactionHash, tx.hash);
   if (!belongs(r) || r.status !== "0x1" || !same(r.from, owner) || !same(r.to, controller)) noEvidence(`missing or inconsistent receipt for ${tx.hash}`);
-  const abi = art("LedgerControl").abi;
   const [topic] = encodeEventTopics({ abi, eventName: "Activated" });
   const events = Array.isArray(r.logs) ? r.logs.filter((l) => same(l?.address, ledger) && same(l.topics?.[0], topic)) : [];
   const [event] = events;
@@ -215,7 +212,7 @@ async function activationEvidence({ rpc, chainId, ledger, controller, owner, act
 }
 
 /** The name and arguments of a revert, from every ABI that could have raised it. */
-function revertName(data) {
+function revertName(data, art) {
   if (typeof data !== "string" || data.length < 10) return null;
   for (const name of ["RealmController", "LedgerControl", "LedgerCore", "TypeRegistry", "LedgerIngress", "LedgerApply", "RealmIndex"]) {
     try {
@@ -379,10 +376,35 @@ export async function upgrade(opts) {
   let source;
   try { source = useArtifacts(artifactsDir); } catch (e) { fail("ARTIFACTS", `the artifacts cannot be read: ${e.message}`); }
   if (!rehearsal && !(source.mode === "release" && source.checkedAgainstRelease && source.repoRoot === REPO_ROOT)) fail("ARTIFACTS", `${source.dir} was read as ${source.mode} artifacts${source.checkedAgainstRelease ? "" : " not checked against release/release.json"}; an upgrade on a network needs this checkout's committed artifacts/. Nothing was sent.`);
-  // Capture the selected release's exact bytes at source selection, before any asynchronous work can intervene.
-  const releaseDigest = artifactTarget === target && source.checkedAgainstRelease
-    ? `0x${createHash("sha256").update(readFileSync(join(source.repoRoot, "release/release.json"))).digest("hex")}` : null;
+  // The loader may have seen a different file. Use the same captured bytes for the digest and this run's checks.
+  let releaseDigest = null;
+  let releaseUnits = null;
+  if (artifactTarget === target && source.checkedAgainstRelease) {
+    let bytes;
+    try {
+      bytes = readFileSync(join(source.repoRoot, "release/release.json"));
+      releaseUnits = releaseUnitsOf(JSON.parse(bytes.toString("utf8")), target);
+    } catch (e) { fail("ARTIFACTS", `the selected release/release.json cannot be read: ${e.message}. Nothing was sent.`); }
+    if (!releaseUnits) fail("ARTIFACTS", `the captured release/release.json has no units for target ${target}. Nothing was sent.`);
+    releaseDigest = `0x${createHash("sha256").update(bytes).digest("hex")}`;
+  }
   if (releaseDigest === null) log(`efs-upgrade: WARNING: ${source.mode} artifacts at ${source.dir} are not checked against release/release.json for this target; the upgrade's releaseDigest is null.`);
+  const checked = new WeakSet();
+  const art = (name) => {
+    const a = artifact(name, { file: UNITS[name] ?? name });
+    if (releaseUnits && !checked.has(a)) {
+      const unit = releaseUnits[name];
+      if (!unit) fail("ARTIFACTS", `${name}: captured release/release.json has no such unit. Nothing was sent.`);
+      if (keccak256(a.runtime) !== unit.runtimeHash) fail("ARTIFACTS", `${name}: runtime differs from captured release/release.json. Nothing was sent.`);
+      if (keccak256(a.bytecode) !== unit.initcodeHash) fail("ARTIFACTS", `${name}: creation code differs from captured release/release.json. Nothing was sent.`);
+      checked.add(a);
+    }
+    return a;
+  };
+  // The deploy-plan helpers consume the same cached unit synchronously; keep their layout and encoding rules.
+  const checkFirst = (f) => (name, ...args) => { art(name); return f(name, ...args); };
+  const deployData = checkFirst(artifactDeployData);
+  const runtimeOf = checkFirst(artifactRuntimeOf);
 
   const chain = defineChain({ id: chainId, name: `efs-upgrade-${chainId}`, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [o.rpc] } } });
   const pub = createPublicClient({ chain, transport: custom({ request: ({ method, params }) => rpc.call(method, params) }), pollingInterval: pollMs });
@@ -641,7 +663,7 @@ export async function upgrade(opts) {
   const estimate = async (call, overrides) => {
     try { return { gas: Number(BigInt(await rpc.call("eth_estimateGas", overrides ? [call, "latest", overrides] : [call, "latest"]))), error: null, cap: null }; } catch (e) {
       if (e.transport) fail("NODE_UNREACHABLE", `the node at ${shownRpc(o.rpc)} did not answer eth_estimateGas (${e.cause?.code ?? e.message}).`);
-      return { gas: null, error: e.rpc?.data ? revertName(typeof e.rpc.data === "string" ? e.rpc.data : e.rpc.data?.data) : e.rpc?.message ?? e.message, cap: estimateCapOf(e) };
+      return { gas: null, error: e.rpc?.data ? revertName(typeof e.rpc.data === "string" ? e.rpc.data : e.rpc.data?.data, art) : e.rpc?.message ?? e.message, cap: estimateCapOf(e) };
     }
   };
   // the state gas of one step on a reservoir schedule: the node's simulation where it serves debug_traceCall, else a
@@ -877,7 +899,7 @@ export async function upgrade(opts) {
   // ---- check what the chain has now ---------------------------------------------------------------------------------------
   const after = await describe();
   if (Number(after.revision) !== newRevision || !same(after.executionSet, set.expectedExecutionSet) || !same(after.controller, controller) || !same(after.controllerOwner, owner)) noEvidence("the intended revision, controller or owner is not live");
-  const activation = await reach(() => activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions: journal.transactions, receipt }));
+  const activation = await reach(() => activationEvidence({ rpc, chainId, ledger, controller, owner, activateData, after, transactions: journal.transactions, receipt, abi: art("LedgerControl").abi }));
   if (activation.entry?.status === "sent") await recordReceipt(activation.entry, activation.receipt);
   const failures = [];
   let checks = 0;

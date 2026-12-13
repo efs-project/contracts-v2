@@ -26,7 +26,8 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -398,7 +399,8 @@ test("a checked override attributes the exact manifest bytes beside its artifact
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
   const alt = join(tmp, "alternate-release");
   const artifacts = join(alt, "artifacts/prague");
-  cpSync(committedPrague, artifacts, { recursive: true });
+  // The registry upgrade does not need a gateway artifact even when the manifest lists it.
+  cpSync(committedPrague, artifacts, { recursive: true, filter: (path) => !path.endsWith("/EfsWeb3Gateway.json") });
   const bytes = Buffer.concat([releaseBytes(), Buffer.from(" \n")]);
   mkdirSync(join(alt, "release"));
   writeFileSync(join(alt, "release/release.json"), bytes);
@@ -443,6 +445,53 @@ test("a checked override attributes the exact manifest bytes beside its artifact
   });
   assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before, "a release mismatch sent nothing");
   assert.equal(existsSync(refusedOut), false, "no upgrade journal on a release mismatch");
+});
+
+test("an upgrade refuses artifact hashes that differ from the captured release", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const alt = join(tmp, "release-guard");
+  const artifacts = join(alt, "artifacts/prague");
+  const release = join(alt, "release/release.json");
+  cpSync(committedPrague, artifacts, { recursive: true });
+  mkdirSync(join(alt, "release"));
+  const original = releaseBytes();
+  writeFileSync(release, original);
+
+  for (const [field, what] of [["runtimeHash", "runtime"], ["initcodeHash", "creation code"]]) {
+    await t.test(what, async (t) => {
+      const next = JSON.parse(original);
+      next.targets.prague.contracts.TypeRegistry[field] = ZERO;
+      const changed = Buffer.from(JSON.stringify(next));
+      const before = [await nonce(), await rpc("eth_blockNumber")];
+      const snap = await rpc("evm_snapshot");
+      const out = join(alt, `refused-${field}`);
+      // Simulate two versions of the selected file at the read boundary, not a race on the real filesystem.
+      const read = fs.readFileSync;
+      let first = true;
+      const substitute = t.mock.method(fs, "readFileSync", (path, encoding) => {
+        if (path !== release) return read(path, encoding);
+        const bytes = first ? original : changed;
+        first = false;
+        return encoding ? bytes.toString(encoding) : bytes;
+      });
+      syncBuiltinESMExports();
+      try {
+        await upgrade(options({ artifacts, out, swap: "registry", salt: salt(19) })).then(
+          (result) => assert.fail(`sent ${result.sent} transaction(s) with release digest ${result.releaseDigest}, despite a ${what} mismatch`),
+          (error) => {
+            assert.equal(error.code, "ARTIFACTS", error.message);
+            assert.match(error.message, new RegExp(`TypeRegistry: ${what} differs from captured release/release\\.json`));
+          },
+        );
+        assert.deepEqual([await nonce(), await rpc("eth_blockNumber")], before, "no transactions sent on a manifest mismatch");
+        assert.equal(existsSync(out), false, "no journal on a manifest mismatch");
+      } finally {
+        substitute.mock.restore();
+        syncBuiltinESMExports();
+        assert.equal(await rpc("evm_revert", [snap]), true);
+      }
+    });
+  }
 });
 
 // Change just one RPC reply after the disposable node has processed the request.
