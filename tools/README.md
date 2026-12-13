@@ -300,6 +300,14 @@ sent until the registry takes its factory as a constructor value, and Humanode m
 reuses the fixture's code (`runPlanSteps`, `deploymentDocument`, `verifyChain` in `efs-fixture.mjs`). Rehearse on a
 local anvil before any network; nothing in this repository authorizes a deployment.
 
+**Transaction references.** Before writing the manifest, including on `--resume`, the deployer checks each
+journal success against the signed call, its receipt and its position in the block. A missing transaction on
+a step already complete before the run stays unattributed; the deployer does not send again to fill it in.
+Conflicting evidence stops the manifest. The journal's seed publication number is a simulation: another
+admission can move the number forward before mining. The manifest uses the ledger's `Published` event,
+checked against `publicationAt` for that principal and nonce. These are consistency checks against one
+endpoint, not independent proof of consensus.
+
 ## Build targets and the release
 
 Two build targets, one source (docs/design/compat-targets.md): `prague` (the default profile, `out/`) and `shanghai`
