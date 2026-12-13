@@ -399,7 +399,7 @@ the generation for the Realm's own Types and decides store by store what happens
   `position-authors`). The store cannot be carried: old entries of the new kind would be missing from lists that
   say they are complete. An `IndexDeployer` creates the fresh store, the reads contract and the generation, one per
   transaction (`IndexDeployer.step`), and `build` then folds every publication since the first into the fresh
-  store, one transaction per walk of at most `--build-facts` facts (default 64, halved when a walk cannot fit one transaction). The Realm keeps working on the
+  store, one transaction per walk of at most `--build-facts` facts (1–65535, default 64). The Realm keeps working on the
   old index meanwhile; the activation is sent once the generation has caught up.
 
 The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
@@ -428,7 +428,15 @@ one creation each for that reason: in one call, the three creations of a fresh p
 the generation used 14,760,113 gas on prague, 92.4% of the 15,978,300 the tools allow. As steps (measured on a local
 prague chain, 2026-12-11): the posting store 2,059,376, the reads contract 7,923,816, the generation 5,356,575, so the
 dearest step is under half of what one transaction may use. The tool's own test fails when a step passes three
-quarters of it. The rehearsal below logs what each step uses. A walk that would not fit is retried with half the facts.
+quarters of it. The rehearsal below logs what each step uses.
+
+A walk folds **whole publications**. If our gas limit check rejects a fresh-store walk before signing, the tool
+checks the next publication against the generation's progress. It can try a smaller walk sized to that publication,
+then restores the requested budget. This is a budget, not a lock: another builder can advance the frontier.
+It never raises either cap or treats an RPC, wallet or receipt failure as a reason to split. `E_BUILD(6)` means
+the next publication needs more facts than the walk permits. If that publication alone exceeds the gas budget,
+stop: a smaller page cannot repair it. Keep the incumbent index and check the [replay bounds](../docs/INDEX-BUILD.md#33-bounded-steps)
+before planning a compatible carry or a different generation.
 
 The deployer comes from the committed artifacts like every other contract (`IndexDeployer` is a release unit), so on a
 network the fresh-store case uses only this checkout's `artifacts/<target>/`.

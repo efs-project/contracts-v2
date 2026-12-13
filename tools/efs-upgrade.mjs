@@ -123,7 +123,7 @@ const art = (name) => artifact(name, { file: UNITS[name] ?? name });
 /** The name and arguments of a revert, from every ABI that could have raised it. */
 function revertName(data) {
   if (typeof data !== "string" || data.length < 10) return null;
-  for (const name of ["RealmController", "LedgerControl", "LedgerCore", "TypeRegistry", "LedgerIngress", "LedgerApply"]) {
+  for (const name of ["RealmController", "LedgerControl", "LedgerCore", "TypeRegistry", "LedgerIngress", "LedgerApply", "RealmIndex"]) {
     try {
       const e = decodeErrorResult({ abi: art(name).abi, data });
       return `${e.errorName}(${(e.args ?? []).map(String).join(", ")})`;
@@ -207,7 +207,8 @@ export async function upgrade(opts) {
   const feeMultiplier = number(o.feeMultiplier, "--fee-multiplier", DEFAULTS.feeMultiplier, 1);
   const receiptTimeout = number(o.receiptTimeout, "--receipt-timeout", DEFAULTS.receiptTimeout, 1) * 1000;
   const pollMs = number(o.pollMs, "--poll-ms", DEFAULTS.pollMs, 1);
-  const buildFacts = Math.floor(number(o.buildFacts, "--build-facts", DEFAULTS.buildFacts, 1));
+  const buildFacts = number(o.buildFacts, "--build-facts", DEFAULTS.buildFacts, 1);
+  if (!Number.isInteger(buildFacts) || buildFacts > 65535) usage("BAD_OPTION", "--build-facts takes an integer from 1 to 65535");
   if (o.priorityFee !== undefined && o.priorityFee !== null && !/^\d+$/.test(String(o.priorityFee))) usage("BAD_OPTION", "--priority-fee takes wei, a whole number");
   const priorityFee = o.priorityFee === undefined || o.priorityFee === null ? null : BigInt(o.priorityFee);
   if (o.fixedBaseFee && priorityFee !== null) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
@@ -672,6 +673,9 @@ export async function upgrade(opts) {
     }
   };
   let sent = 0;
+  // A private class distinguishes our pre-sign sizing refusal from any later failure (even a
+  // caller's log callback throwing an error with the same code after a mined transaction).
+  class StepGasCap extends FixtureError {}
   const send = async (id, what, to, data, u = null) => {
     const call = { from: sender, to, data };
     const est = await estimate(call);
@@ -680,7 +684,7 @@ export async function upgrade(opts) {
     const st = await stateOf(u, call);
     const { block, fee: feeNow } = await reach(() => fees.now());
     const limit = gasLimitFor({ reservoir, cap: txGasCap, blockGasLimit: block.gasLimit, estimate: est.gas, margin: gasMargin, state: st?.stateGas ?? null });
-    if (!limit.ok) fail("GAS_CAP", `${what} was not sent: ${limit.detail}${reservoir ? "" : ` (--tx-gas-cap ${n(txGasCap)}: ${txGasCapSource})`}; block gas limit ${n(block.gasLimit)}. It cannot fit one transaction.`);
+    if (!limit.ok) throw new StepGasCap("GAS_CAP", `${what} was not sent: ${limit.detail}${reservoir ? "" : ` (--tx-gas-cap ${n(txGasCap)}: ${txGasCapSource})`}; block gas limit ${n(block.gasLimit)}. It cannot fit one transaction.`);
     const gas = limit.gas;
     const have = BigInt(await reach(() => rpc.call("eth_getBalance", [sender, "latest"])));
     if (have < gas * feeNow.ceiling) fail("BALANCE", `${what} was not sent: a transaction of ${n(gas)} gas offering ${feeNow.ceiling} wei a gas needs ${eth(gas * feeNow.ceiling)}; the owner holds ${eth(have)}. Fund ${owner} and run the same command again.`);
@@ -728,21 +732,34 @@ export async function upgrade(opts) {
       const made = await codeAt(c.address);
       if (!same(made, c.runtime)) fail("CODE_MISMATCH", `${c.contract}: the code the deployer created at ${c.address} is not the code these artifacts give (${keccak256(made)} against ${c.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
     }
-    const frontier = async () => (await read(ix.generation, "RealmIndex", "progress"))[0];
-    let facts = buildFacts;
+    const frontier = () => read(ix.generation, "RealmIndex", "progress");
     for (let walk = 1; !(await built()); walk++) {
-      const from = await frontier();
-      const data = encodeFunctionData({ abi: art("RealmIndex").abi, functionName: "build", args: [ZERO, BigInt(facts)] });
+      const [from, last, gapped] = await frontier();
+      const step = (facts) => send(`build-${walk}`, `build the generation (walk ${walk}, from admission ${from}, at most ${facts} facts)`, ix.generation,
+        encodeFunctionData({ abi: art("RealmIndex").abi, functionName: "build", args: [ZERO, BigInt(facts)] }));
       try {
-        await send(`build-${walk}`, `build the generation (walk ${walk}, from admission ${from}, at most ${facts} facts)`, ix.generation, data);
+        await step(buildFacts);
       } catch (e) {
-        // a walk that cannot fit one transaction is tried again with half the facts; one fact at a time is the least
-        if (e.code !== "GAS_CAP" || facts === 1) throw e;
-        facts = Math.max(1, Math.floor(facts / 2));
-        log(`efs-upgrade: a walk of that size cannot fit one transaction: trying ${facts} facts`);
-        continue;
+        // Only a local pre-sign limit refusal is safe to split. A walk with fresh stores must consume
+        // entire publications: arbitrary halving can split the first one, or strand the one after it.
+        if (!(e instanceof StepGasCap) || !ix.deployer || gapped) throw e;
+        const publication = last + 1n;
+        const [status, row] = await read(reads, "LedgerReads", "evidence", [ledger, publication]);
+        const facts = Number(row.leafCount);
+        const [current, previous, gap] = await frontier();
+        if (Number(status) !== PRESENT || row.firstAdmission !== from + 1n || current !== from || previous !== last || gap) throw e;
+        if (!Number.isInteger(facts) || facts < 1 || facts > before.limits.maxActions || facts > buildFacts) throw e;
+        const stop = (reason) => fail("GAS_CAP", `Cannot split publication ${publication} (${facts} facts, starts at ${row.firstAdmission}). Activation was not sent by this run. ${reason.message}`);
+        if (facts === buildFacts) stop(e);
+        log(`efs-upgrade: trying a budget of ${facts} facts (next observed publication: ${publication}) after an over-budget estimate`);
+        try {
+          await step(facts);
+        } catch (retry) {
+          if (retry instanceof StepGasCap && (await frontier())[0] === from) stop(retry);
+          throw retry;
+        }
       }
-      if (!(await built()) && (await frontier()) === from) fail("BUILD_STALLED", `the build of ${ix.generation} did not move past admission ${from} and the generation is not ready (its carried check may be failing: IndexReads.carriedCheck). The activation was not sent; the Realm is unchanged.`);
+      if (!(await built()) && (await frontier())[0] === from) fail("BUILD_STALLED", `the build of ${ix.generation} did not move past admission ${from} and the generation is not ready (its carried check may be failing: IndexReads.carriedCheck). The activation was not sent; the Realm is unchanged.`);
     }
   }
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
@@ -878,8 +895,8 @@ const USAGE = `usage: node tools/efs-upgrade.mjs --deployment FILE --rpc URL --c
                         LedgerCore. The registry stands alone. index: a new index generation (the laws, the lists):
                         it carries a store of the live index when that index keeps every family the same way, and
                         builds a fresh store from the whole history otherwise
-  --build-facts N       the most facts one walk of the build folds (default 64); halved when a walk cannot fit one
-                        transaction
+  --build-facts N       most facts per walk (1-65535, default 64). A publication cannot be split. On an over-budget
+                        gas estimate, a fresh build tries the size of the next whole publication if smaller.
   --out DIR             where the journal, efs-upgrade.json and the new efs-deployment.json go (not the directory of
                         --deployment)
   --key-file PATH       the owner's key (mode 600, outside the repository); else the EFS_DEPLOY_KEY variable. Never

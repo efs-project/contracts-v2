@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { decodeFunctionResult, encodeFunctionData, keccak256, pad, stringToHex, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { ACTION, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, validate } from "../deploy-plan.mjs";
+import { ACTION, PURPOSE, DEFAULTS, FACTORIES, FACTORY_RUNTIME, FIXTURE_KEY, artifact, buildPlan, filesDirectoryBody, keys, validate } from "../deploy-plan.mjs";
 import { deploy } from "../efs-deploy.mjs";
 import { LIVE_FLAG } from "../efs-deploy.mjs";
 import { NETWORK_HOLD, SWAPPABLE, UPGRADE_NETWORKS, swapClosure, upgrade } from "../efs-upgrade.mjs";
@@ -435,15 +435,81 @@ test("a new TypeRegistry", { timeout: 120_000 }, async (t) => {
 
 const describe = (dep) => call(dep.readers.ledgerReads, "LedgerReads", "describe", [dep.ledger]);
 /** Sends one publication built by `publication`, and returns its receipt. */
-async function sendPublication(dep, p) {
+async function sendPublication(dep, p, gas = 3_000_000n) {
   const fee = BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).baseFeePerGas) * 2n;
-  const raw = await ACCOUNT.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: dep.ledger, data: p.data, value: 0n, gas: 3_000_000n, nonce: await nonce(), maxFeePerGas: fee, maxPriorityFeePerGas: 0n });
+  const raw = await ACCOUNT.signTransaction({ chainId: CHAIN_ID, type: "eip1559", to: dep.ledger, data: p.data, value: 0n, gas, nonce: await nonce(), maxFeePerGas: fee, maxPriorityFeePerGas: 0n });
   const hash = await rpc("eth_sendRawTransaction", [raw]);
   for (let i = 0; i < 100; i++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) return rc; await sleep(20); }
   throw new Error("no receipt");
 }
 /** The index family `name` of the generation `dep.index.address`: [coverage, from, through] (3 is COMPLETE). */
 const coverage = async (dep, name) => (await call(dep.index.address, "IndexReads", "coverage", [keccak256(stringToHex(`efs/family/${name}/1`)), ZERO])).slice(0, 3).map(Number);
+
+test("a fresh build splits only between publications and restores the walk budget", { timeout: 180_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const dep = JSON.parse(readFileSync(manifest, "utf8"));
+  const principal = keys.principal(OWNER);
+  // Align the next pair at a 64-fact boundary. Two batches of first negatives together exceed
+  // the rehearsal budget. Either may be bigger than half a walk, but each fits on its own.
+  async function write(actions) {
+    const [nonce] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
+    const expectedAcceptanceProfile = await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]);
+    const ctx = { nonce, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile };
+    const data = encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, actions.map(() => "0x"), ctx, "0x"] });
+    const receipt = await sendPublication(dep, { data }, 30_000_000n);
+    assert.equal(receipt.status, "0x1");
+  }
+  const blank = { typeId: ZERO, bodyHashOrRecordId: ZERO, purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO };
+  const before = await rpc("evm_snapshot");
+  try {
+    const padding = Number((64n - (await describe(dep)).admissions % 64n) % 64n);
+    if (padding) await write(Array.from({ length: padding }, (_, i) => ({ ...blank, kind: ACTION.CREATE, saltOrStrength: salt(500 + i) })));
+    const boundary = (await describe(dep)).admissions;
+    for (const buildFacts of [0, 1.5, 65536]) await refused(upgrade(options({ swap: "index", buildFacts, dryRun: true })), "BAD_OPTION");
+    for (const first of [37, 22, 64]) {
+      const snap = await rpc("evm_snapshot");
+      try {
+        const actions = Array.from({ length: 64 }, (_, i) => ({ ...blank, kind: ACTION.UNBIND, purpose: PURPOSE.TAG, subject: salt(0xe5f200), role: salt(0x70001 + i) }));
+        await write(actions.slice(0, first));
+        if (first !== 64) await write(actions.slice(first));
+        const opt = options({ swap: "index", salt: salt(100 + first), testFreshStores: ["posting", "bitmap"], txGasCap: 9_500_000, out: join(tmp, `whole-${first}`) });
+        const planned = await upgrade({ ...opt, dryRun: true });
+        if (first === 64) {
+          const e = await refused(upgrade(opt), "GAS_CAP");
+          assert.match(e.message, /publication \d+ \(64 facts/);
+          const noSend = await nonce();
+          // A larger fact budget takes the fallback path, but cannot buy more gas.
+          const second = await refused(upgrade({ ...opt, buildFacts: 65 }), "GAS_CAP");
+          assert.match(second.message, /publication \d+ \(64 facts/);
+          const undersized = await refused(upgrade({ ...opt, buildFacts: 32 }), "WOULD_REVERT");
+          assert.equal(await nonce(), noSend);
+          assert.match(undersized.message, /E_BUILD\(6\)/);
+          assert.equal((await describe(dep)).index, dep.index.address);
+          assert.equal((await call(planned.index.generation, "RealmIndex", "progress"))[0], boundary);
+          continue;
+        }
+        if (first === 37) {
+          // Even a callback reporting GAS_CAP after a mined build must not enter the fallback.
+          const stop = Object.assign(new Error("post-receipt"), { code: "GAS_CAP" });
+          const log = (s) => { if (s.includes("build the generation (walk 1,") && s.includes(", block ")) throw stop; };
+          assert.equal(await refused(upgrade({ ...opt, log }), "GAS_CAP"), stop);
+          assert.equal((await call(planned.index.generation, "RealmIndex", "progress"))[0], boundary);
+        }
+        const done = await upgrade(opt);
+        assert.ok(done.ok && done.verified.ok);
+        const walks = done.transactions.filter((tx) => tx.id.startsWith("build-"));
+        assert.deepEqual(walks.slice(-2).map((tx) => Number(/at most (\d+) facts/.exec(tx.what)[1])), [first, 64]);
+        assert.ok(walks.every((tx) => Number(tx.gasLimit) <= opt.txGasCap));
+        assert.equal((await call(planned.index.generation, "RealmIndex", "progress"))[0], boundary + 64n);
+        assert.equal((await upgrade(opt)).sent, 0);
+      } finally {
+        assert.equal(await rpc("evm_revert", [snap]), true);
+      }
+    }
+  } finally {
+    assert.equal(await rpc("evm_revert", [before]), true);
+  }
+});
 
 test("a new index generation over the same stores: two contracts, one build call, the activation; the stores are carried and the next publication folds into them", { timeout: 180_000 }, async (t) => {
   if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);

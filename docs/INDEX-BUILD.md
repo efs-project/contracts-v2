@@ -360,7 +360,8 @@ which the family-20 head read depends on.
 
 `maxFacts` becomes a **budget**, not replay's guard: the call folds whole publications, in order, while the leaves
 folded so far plus the next publication's leaf count stay within `maxFacts`. It folds at least one, and reverts if
-the first does not fit (so `maxFacts >= 64` always makes progress). It returns the new frontier.
+the first does not fit. With the present leaf limit, `maxFacts >= 64` avoids that particular refusal
+(`E_BUILD(6)`); it cannot prevent a gas failure. A successful walk returns the new frontier.
 
 Each publication goes the way replay goes today: `STATICCALL` the pinned decoder for the payload, then `CALL` this
 contract (`buildFold`, `msg.sender == this` only), which folds the built families with the live fold code.
@@ -379,20 +380,29 @@ live path runs the split code too. The next publication's leaf count is read fro
 (`extsload(publicationsEvidenceSlot(n))`, `leafCount` in word 0) before it is decoded: one extra `extsload` call to the
 ledger per publication (a cold slot the decoder then reads warm, so it adds about a call's overhead, not a cold read).
 `maxFacts = 0` with a pending publication reverts 6; with nothing pending any budget returns the frontier. Measured
-(test 7, `test/index/BuildWalk.t.sol::test_heaviest_publications_build_in_one_call`): every admitted shape's
-largest publication builds in one call well under 2^24 on both schedules (§8 test 11 has the figures). The walk
-needs one admitted publication's build to fit one transaction; for the heaviest admitted publication today that is
-9.76M of the 16.7M a 2^24 transaction leaves the call (depth-64 first tags, prague). A generation whose folds are
+(test 7, `test/index/BuildWalk.t.sol::test_heaviest_publications_build_in_one_call`): the planner-sized examples
+build in one call well under 2^24 on both schedules (§8 test 11 has the figures). The walk
+needs one publication's build to fit one transaction; for the depth-64 first tags in this test that is
+about 9.77M of the 16.7M a 2^24 transaction leaves the call (prague). A generation whose folds are
 heavier than those of the generation that admitted the history (more lists, or a full replay with extra families)
 must measure this again, and leaf-granular resume is the remedy, which can ship in that generation's own code.
 
-Leaf granularity (resuming inside a publication) is not proposed. It would be needed only if one publication's
-build cost could exceed one transaction's gas. **Done (step 4, measured, §8 test 11):** for the example generation
+**Measured envelope (step 4, §8 test 11):** for the example generation
 (a list added later) and for a full replay, the heaviest publication of every shape the planning rule admits builds in
 one cold call under 2^24 on both schedules; the least headroom is a full replay of 64 lone negatives on prague
-(12,416,008 of the 16,755,216 the call has: 4.34M to spare). So **a build need not resume inside a publication** for
-any history the kernel admits today. A generation whose fold is heavier than generation 1's must measure this again
-(`test/index/BuildGas.t.sol::test_heaviest_admitted_publications` is the test to copy).
+(12,416,008 of the 16,755,216 the call has: 4.34M to spare). These are planning examples, **not a bound on kernel
+history**. A direct writer need not use this planner.
+
+Counterexample (local Shanghai, 2026-12-13, release at `7ac9150`): at a 30M transaction limit a single publication
+of eleven first TAG statements at a pre-existing depth-68 Topic used 29,064,919 gas. With fresh stores caught up
+to the preceding publication, both `build(0, 11)` and `replayNextPublication(11)` reverted at the same limit,
+without moving progress. Live ingress calls the index once per effect. Replay decodes and folds the whole
+publication in one call, including all ancestor walks. This is not a measurement on a public network.
+
+Before relying on a rebuild, check direct writes and actual retained history at the target budget, not only
+`test/index/BuildGas.t.sol::test_heaviest_admitted_publications`. Fewer facts cannot split a single publication.
+If it cannot fit, keep the current generation active. Where compatible, carry the store instead of rebuilding it.
+Otherwise a replacement generation needs a cheaper fold or resumable work without exposing partial coverage.
 
 ### 3.4 Where progress lives
 
@@ -1470,7 +1480,7 @@ headroom under the 16,755,216 a 2^24 transaction leaves the call):
 | create-file recipes, largest admitted | 50 / 60 | 2,124,228 (14.63M) | 2,348,883 + 1,175,040 (14.41M) | 4,580,625 (12.17M) | 4,594,622 + 10,673,280 (12.16M) |
 | 64 lone negatives | 64 / 64 | 2,557,616 (14.20M) | 2,562,516 (14.19M) | 12,416,008 (4.34M) | 9,462,308 + 27,809,280 (7.29M) |
 
-On prague each call was also run with exactly 16,755,216 gas, and succeeded. Every row fits; leaf-granular resume is not
+On prague each call was also run with exactly 16,755,216 gas, and succeeded. For these rows leaf-granular resume is not
 needed (§3.3, §9 q1). The step-2 preview (`BuildWalk.t.sol::test_heaviest_publications_build_in_one_call`, generation
 1's code over fresh stores) measured the FR rows' shapes with the same method; it stays as it is.
 
@@ -1503,7 +1513,7 @@ needed (§3.3, §9 q1). The step-2 preview (`BuildWalk.t.sol::test_heaviest_publ
     its backfill is cleared by the live hook; a pre-declaration scope that no publication touches is backfilled to
     COMPLETE. For a fresh store built from history: the same two orders give the bits a genesis-live family gives.
 11. **Gas.** Measure the build per publication and per leaf on both schedules (this replaces §6's estimates), and
-    the heaviest admitted publication (64 deep first tags; 64 lone negatives) replayed within 2^24. **Done (step 4).**
+    replay of the tested shapes (three first tags at depth 64; 64 lone negatives) within 2^24. **Done (step 4).**
 12. **Fold hooks** of carried units are not called during a build; a new unit's fold hook is.
 
 ---
@@ -1511,7 +1521,7 @@ needed (§3.3, §9 q1). The step-2 preview (`BuildWalk.t.sol::test_heaviest_publ
 ## 9. Open questions for the reviewers
 
 1. **Step size.** Publication-granular steps with `maxFacts` as a leaf budget, or leaf-granular resume?
-   *Recommend publication-granular; add leaf resume only if test 11 shows one publication's build over 2^24.*
+   *Keep publication-granular only within a demonstrated replay budget. Include direct writes; see §3.3.*
 2. **One walk or one per family.** *Recommend one walk for all built families (`familyId == 0`): decoding
    dominates the cost (§6.2), so walking twice doubles it.*
 3. **Closing the gap.** Batch transaction, transition, or a new controller entry point that builds and activates?
