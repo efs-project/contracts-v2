@@ -210,17 +210,21 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         uint256 carried
     ) private {
         Progress storage p = _gen().progress;
-        uint64 expected = p.lastProcessed + 1;
+        uint256 done = p.lastProcessed;
         uint256 refIndex;
         for (uint256 i; i < effects.length; ++i) {
             Effect calldata e = effects[i];
-            if (e.admission != expected) revert E_ORDER(expected, e.admission);
+            uint256 refEnd;
+            unchecked {
+                ++done; // from a uint48
+                refEnd = refIndex + e.refCount; // at most 255 a leaf
+            }
+            if (e.admission != done) revert E_ORDER(uint64(done), e.admission);
             if (e.publication != publication) revert E_STAGED(publication, e.publication);
-            _fold(e, refs[refIndex:refIndex + e.refCount], carried);
-            refIndex += e.refCount;
-            ++expected;
+            _fold(e, refs[refIndex:refEnd], carried);
+            refIndex = refEnd;
         }
-        p.lastProcessed = uint48(expected - 1);
+        p.lastProcessed = uint48(done);
         p.lastPublication = uint48(publication);
         _foldHooks(effects, refs, publication, carried);
     }
@@ -275,12 +279,13 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         GenStorage storage g = _gen();
         bytes32 next = g.walkAt;
         if (next == 0) next = _parentAsOf(ILedgerHot(LEDGER), e);
-        if (next == 0) return left;
+        else g.walkAt = 0;
+        if (uint256(next) < 2) return left; // no ancestor, or every level is already filed
         (uint64 filing,) = _filing(_pk(0, 20, 0, e.position), e.bindingOrdinal, tk == T_FIRST_BIND);
         Appends memory b = _appends(16);
         (left, next) = _walk(e, b, filing, next, left);
         _flush(b);
-        g.walkAt = left == 0 ? next : bytes32(0);
+        if (left == 0) g.walkAt = next;
         return left;
     }
 
@@ -616,20 +621,20 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         else if (yes) filing = ordinal | UNCOUNTED;
     }
 
-    /// Walks the proper ancestors of a tag's subject: a `topic/1` record's parent is its body word 0, a `topic-word/1`
-    /// record is a root and ends the walk, anything else (an address-shaped home) has no ancestors. No depth cap: the
-    /// walk is bounded by gas alone. One batched ledger read per level (the record's Type word and its body word 0).
+    /// Walks the proper ancestors of a tag's subject, from `next` up, at most `left` levels: a `topic/1` record's parent
+    /// is its body word 0, a `topic-word/1` record is a root and ends the walk, anything else (an address-shaped home)
+    /// has no ancestors. One batched ledger read per level (the record's Type word and its body word 0). There is no
+    /// depth cap. Live, the whole walk is one call's work: it starts at the subject, which files nothing for itself, and
+    /// `left` never runs out. From history (`_walkSome`) it starts at the subject's parent, or where the last build call
+    /// stopped. Returns the levels not used and the next ancestor, 1 when there is none.
     /// The as-of rule (docs INDEX-BUILD §4.3): the walk reads what the live fold read at the statement's admission,
     /// whatever validator is installed. Live, that is free: the kernel applies a publication's leaves one at a time and
     /// calls the index after each, so the fold of this leaf sees records registered by earlier leaves and earlier
-    /// publications and none registered later. From history the same reads see today's records, so the history path
-    /// reads the subject's level with its first admission (record cell word 1) in the same batch, and treats the
-    /// subject as a topic only if that admission is nonzero and strictly below the statement's; a subject registered
-    /// later is no topic for this statement. No validator law is a source of facts here (`FilesFinalValidator` code 9
-    /// refuses such a tag live, but a build may fold history that was never judged under it). Ancestors need no check:
-    /// the kernel's reference law (`LedgerIngress._resolveRefs`, `E_REF`) admits a `topic/1` record only after its
-    /// parent (body word 0), and record cells and bodies are write-once, so every ancestor of a subject registered
-    /// before the statement was registered before it too. The live path runs exactly the code it ran before.
+    /// publications and none registered later. From history the subject's own level is `_parentAsOf`, which judges it as
+    /// of the statement. Ancestors need no check: the kernel's reference law (`LedgerIngress._resolveRefs`, `E_REF`)
+    /// admits a `topic/1` record only after its parent (body word 0), and record cells and bodies are write-once, so
+    /// every ancestor of a subject registered before the statement was registered before it too, and the path up from it
+    /// is the same whenever it is read. So a walk that stops and goes on in a later call meets the same ancestors.
     /// `filing` is the `place-below` entry (the binding ordinal, tagged UNCOUNTED unless the position is fresh), or 0
     /// when the statement files nothing there (a later author's first no).
     function _walk(Effect calldata e, Appends memory b, uint64 filing, bytes32 next, uint256 left)
@@ -639,7 +644,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     {
         ILedgerHot hot = ILedgerHot(LEDGER);
         bytes32[] memory slots = new bytes32[](2);
-        for (; left != 0 && uint256(next) != 1; --left) {
+        while (left != 0) {
             slots[0] = bytes32(Layout.recordsCellsSlot(next));
             slots[1] = bytes32(Layout.recordsBodyWordsSlot(next, 0));
             bytes32[] memory w = hot.extsloadBatch(slots);
@@ -648,9 +653,13 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
             if (next != e.subject && (w[0] == TOPIC_T || w[0] == WORD_T)) {
                 _below(e, b, filing, next);
             }
-            next = w[0] == TOPIC_T ? w[1] : bytes32(uint256(1));
+            unchecked {
+                --left; // the loop runs only while it is above 0
+            }
+            if (w[0] != TOPIC_T) return (left, bytes32(uint256(1)));
+            next = w[1];
         }
-        return (left, next);
+        return (0, next);
     }
 
     /// The roll-up entries of one tag at one proper ancestor.
@@ -664,9 +673,12 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         if (filing != 0) _add(b, F_PLACE_BELOW, _pk(Purpose.TAG, 7, 0, cur), filing);
     }
 
-    /// The history path's subject level of `_walk`: the subject's Type word, body word 0 and first admission in one
-    /// batch; the subject's parent when the subject is a `topic/1` record first admitted strictly before the statement,
-    /// else 0 (no proper ancestor to walk, as of the admission).
+    /// The history path's subject level: the subject's Type word, body word 0 and first admission (record cell word 1)
+    /// in one batch; the subject's parent when the subject is a `topic/1` record first admitted strictly before the
+    /// statement, else 0 (no proper ancestor to walk, as of the admission). Live the same reads see no later record;
+    /// from history they see today's, so a subject registered later is no topic for this statement. No validator law is
+    /// a source of facts here (`FilesFinalValidator` code 9 refuses such a tag live, but a build may fold history that
+    /// was never judged under it).
     function _parentAsOf(ILedgerHot hot, Effect calldata e) private view returns (bytes32) {
         bytes32[] memory s = new bytes32[](3);
         s[0] = bytes32(Layout.recordsCellsSlot(e.subject));

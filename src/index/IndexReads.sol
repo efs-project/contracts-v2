@@ -481,7 +481,9 @@ contract IndexReads {
     /// building, or behind). A generation that is not the live index vouches for a family in a carried store only
     /// through its carried check (docs INDEX-BUILD §3.5): when the check fails, such a family is PARTIAL from 1
     /// through 0 (it claims nothing, as `replayReadiness` does), whatever the frontier. A family in a fresh store
-    /// was folded by the generation itself, so the check does not touch it. A generation that has folded live
+    /// was folded by the generation itself, so the check does not touch it; while the build stands inside a
+    /// publication (`gapped`) its lists already hold part of that publication, so it too is PARTIAL from 1 through 0
+    /// (§3.3). A generation that has folded live
     /// (`liveStarted`, from its own progress word in the same call that reads the frontier) answers exactly as before
     /// the check existed, with no further read: the live index folds every admission into its own stores, and a
     /// replaced generation reports its stale frontier as it always did. Only a generation that has never folded live

@@ -74,6 +74,23 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**The resumable index build (2026-12-15; issue 27; docs/INDEX-BUILD.md §3, docs/design/rebuild-in-steps.md).** Against
+`7eeadf7`. A new index generation fills its fresh stores with `buildUnits(uint32 maxUnits)`, which may stop inside a
+publication; it replaces `build(bytes32,uint16)` and `replayNextPublication(uint16)`, and `IIndexReplayDecoder.payload`
+takes the position to start from and the units left. So `RealmIndex`, `IndexReads`, `IndexReplayDecoder` and
+`LedgerControl` (a comment) have new sources, and the first three new runtimes, hashes and default-configuration
+addresses. `release.json` has a new `shared.indexProfiles.build`: how a build keeps its position, which the upgrade
+command checks before it sends anything.
+
+- **Who must act.** Whoever drives a build: call `buildUnits`, and use the upgrade command of the same checkout as the
+  artifacts. `E_REPLAY` 1, 3, 5 and 6 and `E_BUILD` 8 are gone (the decoder's `E_REPLAY` codes stay), and `E_BUILD` 6
+  now means a budget of 0 while a publication is pending.
+- **Who need not.** Readers and writers: the hot ABI, the ledger's storage layout and `LAYOUT_ID` (only the generation's
+  own progress storage gains a word), every Type ID, Record ID and signature, and
+  every read's shape are the same. While a build is stopped inside a publication, its fresh lists answer PARTIAL from 1
+  through 0; no live index is ever in that state.
+- **Nothing on any chain changes** until an owner activates a new generation.
+
 **Dec 13 candidate.** See the pre-genesis note above. Pin the new release and both associated deployment
 examples together. Recompute the word and path examples; neither an old path ID nor an old address is a
 substitute for resolving the current deployment. The ABI and storage layout checks did not move. Both

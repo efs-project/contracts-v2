@@ -9,8 +9,8 @@
 // `--swap index` replaces the index generation: the laws (FilesFinalValidator) and the lists. The new generation is
 // built for the Realm's Types. It carries a store of the live index when the live index's manifest declares every
 // family the new generation keeps there with the same id, from admission 1, under the same recipe; then its two
-// contracts are created through the factory and one `build` call moves its frontier. Otherwise the store is fresh:
-// an IndexDeployer creates it, the reads contract and the generation, one per transaction, and `build` folds the whole history
+// contracts are created through the factory and one `buildUnits` call moves its frontier. Otherwise the store is fresh:
+// an IndexDeployer creates it, the reads contract and the generation, one per transaction, and `buildUnits` folds the whole history
 // into it, one transaction per walk, before the activation (docs/INDEX-BUILD.md §3.5; docs/design/upgrade-map.md).
 // The chain makes the same choice: a generation that carries a store it may not carry never becomes ready.
 //
@@ -93,7 +93,36 @@ const READ_METHODS = [
   "eth_chainId", "eth_blockNumber", "eth_getBlockByNumber", "eth_getCode", "eth_getBalance", "eth_getTransactionCount", "eth_getStorageAt", "eth_call", "eth_estimateGas", "eth_gasPrice",
   "eth_maxPriorityFeePerGas", "eth_getTransactionReceipt", "web3_clientVersion", "debug_traceCall", "debug_traceTransaction",
 ];
-const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000, buildFacts: 64 };
+const DEFAULTS = { gasMargin: 1.25, feeMultiplier: 2, receiptTimeout: 180, pollMs: 1000, buildUnits: 64 };
+
+/** The most units one `buildUnits(uint32)` call takes. */
+const MAX_BUILD_UNITS = 2 ** 32 - 1;
+
+/** The one resumable build this command can drive (src/index/IndexProfiles.sol BUILD, release.json
+ *  shared.indexProfiles.build): the call, what a unit is, and where a generation keeps its position. The index has no
+ *  getter for the position inside a publication, so it is read from storage, by this decoder. A generation that counts
+ *  other units or keeps its position another way has another profile and another selector, and is refused: before
+ *  anything is sent when its artifact has no such call, and at every read when its storage does not agree with what it
+ *  answers itself. The slots are vectors/layout.json's `efs.index.gen` (checked by tools/test/efs-upgrade.test.mjs). */
+export const BUILD_PROFILE = {
+  name: "efs/index-build/2:buildUnits:leaf-or-ancestor:resumable:progress@0:walk@2",
+  signature: "buildUnits(uint32)",
+  progressSlot: "0xb5c0d2a68acfe73ade1091b3f74f29317622b434abd8d361aeac70e6ad780e00",
+  walkSlot: "0xb5c0d2a68acfe73ade1091b3f74f29317622b434abd8d361aeac70e6ad780e02",
+};
+BUILD_PROFILE.id = keccak256(stringToHex(BUILD_PROFILE.name));
+
+/** The position of a build from its two words: the last whole publication and its last admission, and, when the build
+ *  stands inside the next one, the last admission folded (`partThrough`, else 0) and the next ancestor of the action
+ *  after it (`walkAt`, else 0). Null when the words cannot be such a position. */
+export function decodeBuildPosition(progressWord, walkWord) {
+  const word = BigInt(progressWord);
+  const field = (offset, bytes) => (word >> BigInt(8 * offset)) & ((1n << BigInt(8 * bytes)) - 1n);
+  const p = { lastProcessed: field(0, 6), lastPublication: field(6, 6), liveStarted: field(12, 1), stage: field(13, 1), partThrough: field(14, 6), walkAt: BigInt(walkWord) };
+  const sound = word >> 160n === 0n && p.liveStarted <= 1n && p.stage >= 1n && p.stage <= 4n && p.lastPublication <= p.lastProcessed
+    && (p.partThrough === 0n ? p.walkAt === 0n : p.partThrough >= p.lastProcessed);
+  return sound ? p : null;
+}
 
 /** What `--swap` asks for, and what follows from it. */
 export function swapClosure(list) {
@@ -242,9 +271,9 @@ function staleIndexCheck(dep, revision, [status, row]) {
 
 /** The steps of a plan that have no gas figure (neither the node's estimate nor the gas reference), each with why. The
  *  total gas, the cost and the balance the run asks for leave them out; the output says so by name. */
-function notPricedOf(rows, buildFacts) {
+function notPricedOf(rows, buildUnits) {
   const why = {
-    build: `each walk reads the new generation and its stores, which exist only after the earlier steps, and how many walks of at most ${buildFacts} facts the history needs shows only as the build goes`,
+    build: `each walk reads the new generation and its stores, which exist only after the earlier steps, and how many walks of at most ${buildUnits} units the history needs shows only as the build goes`,
     activate: "the activation is refused until the new generation is built, so the node cannot estimate it before the build, and the gas reference has no figure for it",
   };
   const step = "IndexDeployer.step calls the deployer, which an earlier step of this run creates: the node cannot estimate a call into code that is not on the chain yet";
@@ -298,8 +327,8 @@ export async function upgrade(opts) {
   const feeMultiplier = number(o.feeMultiplier, "--fee-multiplier", DEFAULTS.feeMultiplier, 1);
   const receiptTimeout = number(o.receiptTimeout, "--receipt-timeout", DEFAULTS.receiptTimeout, 1) * 1000;
   const pollMs = number(o.pollMs, "--poll-ms", DEFAULTS.pollMs, 1);
-  const buildFacts = number(o.buildFacts, "--build-facts", DEFAULTS.buildFacts, 1);
-  if (!Number.isInteger(buildFacts) || buildFacts > 65535) usage("BAD_OPTION", "--build-facts takes an integer from 1 to 65535");
+  const buildUnits = number(o.buildUnits, "--build-units", DEFAULTS.buildUnits, 1);
+  if (!Number.isInteger(buildUnits) || buildUnits > MAX_BUILD_UNITS) usage("BAD_OPTION", `--build-units takes an integer from 1 to ${MAX_BUILD_UNITS}`);
   if (o.priorityFee !== undefined && o.priorityFee !== null && !/^\d+$/.test(String(o.priorityFee))) usage("BAD_OPTION", "--priority-fee takes wei, a whole number");
   const priorityFee = o.priorityFee === undefined || o.priorityFee === null ? null : BigInt(o.priorityFee);
   if (o.fixedBaseFee && priorityFee !== null) usage("BAD_OPTION", "--fixed-base-fee sends with no tip; it cannot be combined with --priority-fee");
@@ -379,11 +408,14 @@ export async function upgrade(opts) {
   // The loader may have seen a different file. Use the same captured bytes for the digest and this run's checks.
   let releaseDigest = null;
   let releaseUnits = null;
+  let releaseBuild = null;
   if (artifactTarget === target && source.checkedAgainstRelease) {
     let bytes;
     try {
       bytes = readFileSync(join(source.repoRoot, "release/release.json"));
-      releaseUnits = releaseUnitsOf(JSON.parse(bytes.toString("utf8")), target);
+      const release = JSON.parse(bytes.toString("utf8"));
+      releaseUnits = releaseUnitsOf(release, target);
+      releaseBuild = release.shared?.indexProfiles?.build ?? null;
     } catch (e) { fail("ARTIFACTS", `the selected release/release.json cannot be read: ${e.message}. Nothing was sent.`); }
     if (!releaseUnits) fail("ARTIFACTS", `the captured release/release.json has no units for target ${target}. Nothing was sent.`);
     releaseDigest = `0x${createHash("sha256").update(bytes).digest("hex")}`;
@@ -508,10 +540,14 @@ export async function upgrade(opts) {
   // §3.5), and gets a fresh store otherwise. Carrying both stores, its two contracts are plain CREATE2. With a fresh
   // store they are created with it by one IndexDeployer, one creation per transaction (IndexDeployer.step;
   // docs/DESIGN.md §10.1: created in one call they were 92.4% of what one transaction may use), and the generation then
-  // folds the whole history into the fresh store (`build`), one transaction per walk, before it can be activated.
+  // folds the whole history into the fresh store (`buildUnits`), one transaction per walk, before it can be activated.
   // Everything is planned from the manifest's index, so the same command after the activation plans the same thing.
   let ix = null;
   if (swap.index) {
+    // this command drives one kind of build (BUILD_PROFILE): another kind is refused before anything is sent
+    const calls = art("RealmIndex").abi.filter((x) => x.type === "function").map((x) => `${x.name}(${x.inputs.map((i) => i.type).join(",")})`);
+    if (!calls.includes(BUILD_PROFILE.signature)) fail("BUILD_PROFILE", `the artifacts' RealmIndex has no ${BUILD_PROFILE.signature}: its build is not ${BUILD_PROFILE.name}, the one this command can drive. Use the upgrade command of the checkout those artifacts come from. Nothing was sent.`, EXIT.MISMATCH);
+    if (releaseDigest !== null && !same(releaseBuild, BUILD_PROFILE.id)) fail("BUILD_PROFILE", `release/release.json names the index build ${releaseBuild ?? "(none)"}, and this command drives ${BUILD_PROFILE.id} (${BUILD_PROFILE.name}). Nothing was sent.`, EXIT.MISMATCH);
     const ids = TYPE_NAMES.map((t) => dep.typeIds?.[t]);
     const missing = TYPE_NAMES.filter((_, i) => !ids[i]);
     if (missing.length) fail("STATE_MISMATCH", `--deployment names no Type id for ${missing.join(", ")}: this release's index is built for those Types. Nothing was sent.`, EXIT.MISMATCH);
@@ -705,7 +741,7 @@ export async function upgrade(opts) {
       const there = (await codeAt(c.address)) !== "0x";
       rows.push({ id: c.id, what: `IndexDeployer.step: ${c.contract}`, address: ix.deployer, gas: there ? 0 : null, basis: there ? "already created" : "estimated when it is sent" });
     }
-    rows.push({ id: "build", what: ix.deployer ? "build from history" : "build (moves the frontier)", address: ix.generation, gas: indexReady ? 0 : null, basis: indexReady ? "already built" : `estimated when it is sent: walks of at most ${buildFacts} facts (--build-facts)` });
+    rows.push({ id: "build", what: ix.deployer ? "build from history" : "build (moves the frontier)", address: ix.generation, gas: indexReady ? 0 : null, basis: indexReady ? "already built" : `estimated when it is sent: walks of at most ${buildUnits} units (--build-units)` });
   }
   if (activated) rows.push({ id: "activate", what: `activate revision ${newRevision}`, address: controller, gas: 0, basis: "already live" });
   else {
@@ -725,7 +761,7 @@ export async function upgrade(opts) {
     else overCap.push({ id: r.id, what: r.what, detail: limit.detail });
   }
   const totalGas = rows.reduce((s, r) => s + (r.gas ?? 0), 0);
-  const notPriced = notPricedOf(rows, buildFacts);
+  const notPriced = notPricedOf(rows, buildUnits);
   const expectedWei = BigInt(totalGas) * fee.expected;
   // the balance the run asks for: the estimate × the margin at the most a transaction offers, and at least what each
   // transaction's funds check needs at its turn (its gas limit × maxFeePerGas, after the steps before it were paid)
@@ -802,6 +838,9 @@ export async function upgrade(opts) {
   // A private class distinguishes our pre-sign sizing refusal from any later failure (even a
   // caller's log callback throwing an error with the same code after a mined transaction).
   class StepGasCap extends FixtureError {}
+  // the other two ends a build step may go on from, once the chain says why (the loop below); never anything else
+  class StepWouldRevert extends FixtureError {}
+  class StepReverted extends FixtureError {}
   const recordReceipt = async (entry, r) => {
     const { what, hash, gasLimit: gas } = entry;
     Object.assign(entry, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : fee.expected.toString() });
@@ -811,15 +850,15 @@ export async function upgrade(opts) {
       if (drawn) Object.assign(entry, { stateGas: drawn.stateGas, executionGas: entry.gasUsed - drawn.stateGas });
     }
     save();
-    if (entry.status !== "success") fail("TX_REVERTED", `${what}: ${hash} was mined and reverted (block ${entry.blockNumber}, ${n(entry.gasUsed)} gas). The Realm is unchanged by it.`);
+    if (entry.status !== "success") throw new StepReverted("TX_REVERTED", `${what}: ${hash} was mined and reverted (block ${entry.blockNumber}, ${n(entry.gasUsed)} gas). The Realm is unchanged by it.`);
     log(`efs-upgrade: ${what}: ${hash}, block ${entry.blockNumber}, ${n(entry.gasUsed)} gas (limit ${n(gas)}${entry.stateGas !== undefined ? `; state ${n(entry.stateGas)}, execution ${n(entry.executionGas)}` : ""})`);
     return entry;
   };
   const send = async (id, what, to, data, u = null) => {
     const call = { from: sender, to, data };
     const est = await estimate(call);
-    if (est.gas === null && est.cap !== null) fail("ESTIMATE_CAP", `${what} was not sent: the node refuses to estimate it (${est.error}): it caps eth_estimateGas below what this step needs. Run the same command again against an endpoint of chain ${chainId} without the cap.${sent ? ` ${sent} transaction(s) of this run were mined before it; the run goes on from what the chain has.` : ""}`);
-    if (est.gas === null) fail("WOULD_REVERT", `${what} would revert: ${est.error}. It was not sent.${sent ? ` ${sent} transaction(s) of this run were mined before it; run the same command again once the cause is removed.` : ""}`);
+    if (est.gas === null && est.cap !== null) throw new StepGasCap("ESTIMATE_CAP", `${what} was not sent: the node refuses to estimate it (${est.error}): it caps eth_estimateGas below what this step needs. Run the same command again against an endpoint of chain ${chainId} without the cap.${sent ? ` ${sent} transaction(s) of this run were mined before it; the run goes on from what the chain has.` : ""}`);
+    if (est.gas === null) throw new StepWouldRevert("WOULD_REVERT", `${what} would revert: ${est.error}. It was not sent.${sent ? ` ${sent} transaction(s) of this run were mined before it; run the same command again once the cause is removed.` : ""}`);
     const st = await stateOf(u, call);
     const { block, fee: feeNow } = await reach(() => fees.now());
     const limit = gasLimitFor({ reservoir, cap: txGasCap, blockGasLimit: block.gasLimit, estimate: est.gas, margin: gasMargin, state: st?.stateGas ?? null });
@@ -868,39 +907,68 @@ export async function upgrade(opts) {
       const made = await codeAt(c.address);
       if (!same(made, c.runtime)) fail("CODE_MISMATCH", `${c.contract}: the code the deployer created at ${c.address} is not the code these artifacts give (${keccak256(made)} against ${c.runtimeCodehash}). The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
     }
-    const frontier = () => read(ix.generation, "RealmIndex", "progress");
-    for (let walk = 1; !(await built()); walk++) {
-      const [from, last, gapped] = await frontier();
-      const step = (facts) => send(`build-${walk}`, `build the generation (walk ${walk}, from admission ${from}, at most ${facts} facts)`, ix.generation,
-        encodeFunctionData({ abi: art("RealmIndex").abi, functionName: "build", args: [ZERO, BigInt(facts)] }));
-      try {
-        await step(buildFacts);
-      } catch (e) {
-        // Only a local pre-sign limit refusal is safe to split. A walk with fresh stores must consume
-        // entire publications: arbitrary halving can split the first one, or strand the one after it.
-        if (!(e instanceof StepGasCap) || !ix.deployer || gapped) throw e;
-        const publication = last + 1n;
-        const [status, row] = await read(reads, "LedgerReads", "evidence", [ledger, publication]);
-        const facts = Number(row.leafCount);
-        const [current, previous, gap] = await frontier();
-        if (Number(status) !== PRESENT || row.firstAdmission !== from + 1n || current !== from || previous !== last || gap) throw e;
-        if (!Number.isInteger(facts) || facts < 1 || facts > before.limits.maxActions || facts > buildFacts) throw e;
-        const stop = (reason) => fail("GAS_CAP", `Cannot split publication ${publication} (${facts} facts, starts at ${row.firstAdmission}). Activation was not sent by this run. ${reason.message}`);
-        if (facts === buildFacts) stop(e);
-        log(`efs-upgrade: trying a budget of ${facts} facts (next observed publication: ${publication}) after an over-budget estimate`);
+  }
+  // The position of the build, both words and the generation's own answer from one block: a public RPC may serve each
+  // request from another node, and a build anybody may continue moves between two requests.
+  const position = async () => {
+    const block = await reach(() => rpc.call("eth_blockNumber"));
+    const word = (slot) => reach(() => rpc.call("eth_getStorageAt", [ix.generation, slot, block]));
+    const [progress, walk] = [await word(BUILD_PROFILE.progressSlot), await word(BUILD_PROFILE.walkSlot)];
+    const [processed, publication, gapped] = await reach(() => pub.readContract({ address: ix.generation, abi: art("RealmIndex").abi, functionName: "progress", blockNumber: BigInt(block) }));
+    const p = decodeBuildPosition(progress, walk);
+    if (!p || p.lastProcessed !== processed || p.lastPublication !== publication || (p.partThrough !== 0n) !== gapped) fail("BUILD_PROFILE", `the generation at ${ix.generation} does not keep its build position as ${BUILD_PROFILE.name} does (storage ${progress}, ${walk}; progress() answers ${processed}, ${publication}, ${gapped}, at block ${Number(block)}). This command cannot follow its build. The activation was not sent; the Realm is unchanged.`, EXIT.MISMATCH);
+    return p;
+  };
+  const samePosition = (a, b) => a.lastProcessed === b.lastProcessed && a.partThrough === b.partThrough && a.walkAt === b.walkAt;
+  const where = (p) => (p.partThrough === 0n ? `after admission ${p.lastProcessed}` : `inside publication ${p.lastPublication + 1n}, after admission ${p.partThrough}${p.walkAt === 0n ? "" : ", part way up a topic"}`);
+  let walk = 0;
+  let budget = buildUnits;
+  const buildToReady = async () => {
+    while (!(await built())) {
+      const from = await position();
+      const history = (await describe()).admissions;
+      walk++;
+      let entry = null;
+      while (entry === null) {
         try {
-          await step(facts);
-        } catch (retry) {
-          if (retry instanceof StepGasCap && (await frontier())[0] === from) stop(retry);
-          throw retry;
+          entry = await send(`build-${walk}`, `build the generation (walk ${walk}, ${where(from)}, at most ${budget} unit${budget === 1 ? "" : "s"})`, ix.generation, encodeFunctionData({ abi: art("RealmIndex").abi, functionName: "buildUnits", args: [budget] }));
+        } catch (e) {
+          // Anybody may continue the build, and publications go on landing: a walk estimated against one state and
+          // mined against another may need more gas than it was given. It reverted whole, so nothing is lost; the next
+          // walk is estimated from where the build stands now. With neither changed, the revert is about the build.
+          if (e instanceof StepReverted && (!samePosition(from, await position()) || (await describe()).admissions !== history)) {
+            log(`efs-upgrade: the history or the build moved while walk ${walk} was on its way; going on ${where(await position())}`);
+            break;
+          }
+          // Too large for one transaction, or for the node's own estimate: refused before it was signed, so half the
+          // units are safe to try. A build that only moves its frontier (every store carried) does the same work for any
+          // number of units, and any other error is about the build itself: neither is tried again.
+          if (!(e instanceof StepGasCap) || !ix.deployer) throw e;
+          if (budget === 1) throw new StepGasCap(e.code, `One unit of the build, ${where(from)}, does not fit. The activation was not sent; the Realm is unchanged. ${e.message}`);
+          budget = Math.floor(budget / 2);
+          log(`efs-upgrade: walk ${walk} does not fit; trying ${budget} unit${budget === 1 ? "" : "s"}`);
         }
       }
-      if (!(await built()) && (await frontier())[0] === from) fail("BUILD_STALLED", `the build of ${ix.generation} did not move past admission ${from} and the generation is not ready (its carried check may be failing: IndexReads.carriedCheck). The activation was not sent; the Realm is unchanged.`);
+      if (entry !== null && !(await built()) && samePosition(from, await position())) fail("BUILD_STALLED", `the build of ${ix.generation} did not move from ${where(from)} and the generation is not ready (its carried check may be failing: IndexReads.carriedCheck). The activation was not sent; the Realm is unchanged.`);
+      // a walk that took under half the cap leaves room for twice the units
+      if (entry !== null && budget < buildUnits && BigInt(entry.executionGas ?? entry.gasUsed) * 2n < BigInt(txGasCap)) budget = Math.min(buildUnits, budget * 2);
     }
-  }
+  };
+  if (ix && !activated) await buildToReady();
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
   if (o.testStopBeforeActivate && rehearsal && !activated) fail("TEST_STOP", "stopped before the activation (the tests' switch)");
-  const receipt = activated ? null : await send("activate", `activate revision ${newRevision}`, controller, activateData);
+  // A publication may land between the last walk and the activation. The kernel then refuses the activation (the
+  // generation is behind), the generation says it is not ready, and the build goes on from there.
+  let receipt = null;
+  while (!activated && receipt === null) {
+    try {
+      receipt = await send("activate", `activate revision ${newRevision}`, controller, activateData);
+    } catch (e) {
+      if (!ix || !(e instanceof StepWouldRevert || e instanceof StepReverted) || (await built())) throw e;
+      log("efs-upgrade: a publication landed after the build was ready; building it before the activation");
+      await buildToReady();
+    }
+  }
   if (activated) log(`efs-upgrade: revision ${newRevision} is already live`);
 
   // ---- check what the chain has now ---------------------------------------------------------------------------------------
@@ -911,6 +979,8 @@ export async function upgrade(opts) {
   const failures = [];
   let checks = 0;
   const eq = (what, got, want) => { checks++; if (!same(typeof got === "bigint" ? got.toString() : got, typeof want === "bigint" ? want.toString() : want)) failures.push(`${what}: chain ${got} != expected ${want}`); };
+  /** For what other writers may move while this runs: it may have grown, and it may not have shrunk. */
+  const atLeast = (what, got, least) => { checks++; if (BigInt(got) < BigInt(least)) failures.push(`${what}: chain ${got} is less than ${least}`); };
   eq("revision", Number(after.revision), newRevision);
   eq("executionSet", after.executionSet, set.expectedExecutionSet);
   eq("ledger executionSet()", await read(ledger, "LedgerCore", "executionSet"), set.expectedExecutionSet);
@@ -941,12 +1011,14 @@ export async function upgrade(opts) {
     eq("indexManifestHash", after.indexManifestHash, ix.manifestHash);
     // the kernel's indexGeneration is the revision that activated the index (LedgerControl: indexGeneration = set.revision)
     eq("indexGeneration", Number(after.indexGeneration), newRevision);
-    eq("the generation's frontier", (await read(ix.generation, "RealmIndex", "progress"))[0], after.admissions);
+    atLeast("the generation's frontier", (await read(ix.generation, "RealmIndex", "progress"))[0], after.admissions);
     eq("the generation's reads contract", (await read(ix.generation, "RealmIndex", "readsContract"))[0], ix.reads.address);
     eq("the generation's posting store", await read(ix.generation, "RealmIndex", "postingStore"), ix.posting.address);
     eq("the generation's bitmap store", await read(ix.generation, "RealmIndex", "bitmapStore"), ix.bitmap.address);
   }
-  for (const k of [...(ix ? [] : ["index", "indexCodehash", "indexGeneration", "indexManifestHash"]), "realmId", "layoutId", "hotAbiId", "controller", "controllerCodehash", "controllerOwner", "steward", "registry", "capabilities", "acceptedChainId", "limitsProfileId", "domainSeparator", "catalogCount", "admissions", "records", "bindings", "publications"]) eq(`unchanged ${k}`, after[k], before[k]);
+  for (const k of [...(ix ? [] : ["index", "indexCodehash", "indexGeneration", "indexManifestHash"]), "realmId", "layoutId", "hotAbiId", "controller", "controllerCodehash", "controllerOwner", "steward", "registry", "capabilities", "acceptedChainId", "limitsProfileId", "domainSeparator"]) eq(`unchanged ${k}`, after[k], before[k]);
+  // the Realm is open while this runs: others may have written since it started, and nothing may have gone
+  for (const k of ["catalogCount", "admissions", "records", "bindings", "publications"]) atLeast(`${k} kept`, after[k], before[k]);
   eq("not frozen", after.frozen, false);
   eq("idle", Number(after.phase), 0);
   eq("controller owner", await read(controller, "RealmController", "owner"), owner);
@@ -965,7 +1037,7 @@ export async function upgrade(opts) {
       const data = encodeFunctionData({ abi: art("LedgerCore").abi, functionName: "execute", args: [actions, [body], ctx, "0x"] });
       const sim = await pub.call({ account: owner, to: ledger, data });
       [simulated] = decodeFunctionResult({ abi: art("LedgerCore").abi, functionName: "execute", data: sim.data });
-      eq("a simulated publication under the new execution set", Number(simulated), Number(after.publications) + 1);
+      atLeast("a simulated publication under the new execution set", simulated, after.publications + 1n);
     } catch (e) {
       checks++;
       failures.push(`a simulated publication under the new execution set: ${e.shortMessage ?? e.message}`);
@@ -1021,7 +1093,7 @@ export async function upgrade(opts) {
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
-const VALUES = ["deployment", "rpc", "chain-id", "target", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms", "build-facts"];
+const VALUES = ["deployment", "rpc", "chain-id", "target", "swap", "salt", "key-file", "artifacts", "out", "fee-schedule", "gas-margin", "fee-multiplier", "priority-fee", "tx-gas-cap", "receipt-timeout", "poll-ms", "build-units"];
 const FLAGS = ["dry-run", "json", LIVE_FLAG];
 /** A flag that may be followed by a value (the deploy tool's). */
 const OPTIONAL = ["fixed-base-fee"];
@@ -1034,8 +1106,9 @@ const USAGE = `usage: node tools/efs-upgrade.mjs --deployment FILE --rpc URL --c
                         LedgerCore. The registry stands alone. index: a new index generation (the laws, the lists):
                         it carries a store of the live index when that index keeps every family the same way, and
                         builds a fresh store from the whole history otherwise
-  --build-facts N       most facts per walk (1-65535, default 64). A publication cannot be split. On an over-budget
-                        gas estimate, a fresh build tries the size of the next whole publication if smaller.
+  --build-units N       most units per walk (1-${MAX_BUILD_UNITS}, default ${DEFAULTS.buildUnits}). A unit is one admitted action, or one
+                        ancestor of a tag's topic. A walk too large for one transaction is tried again at half the
+                        units, down to 1; the build goes on from where the last walk stopped
   --out DIR             where the journal, efs-upgrade.json and the new efs-deployment.json go (not the directory of
                         --deployment)
   --key-file PATH       the owner's key (mode 600, outside the repository); else the EFS_DEPLOY_KEY variable. Never
@@ -1099,7 +1172,7 @@ async function main() {
     delete process.env.EFS_DEPLOY_RPC;
     const result = await upgrade({
       env, rpc, deployment: o.deployment, chainId: o["chain-id"], swap: o.swap, target: o.target, salt: o.salt, keyFile: o["key-file"], artifacts: o.artifacts, out: o.out,
-      feeSchedule: o["fee-schedule"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], txGasCap: o["tx-gas-cap"], receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], buildFacts: o["build-facts"],
+      feeSchedule: o["fee-schedule"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], txGasCap: o["tx-gas-cap"], receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], buildUnits: o["build-units"],
       fixedBaseFee: o["fixed-base-fee"], dryRun: o["dry-run"], live: o[LIVE_FLAG], log,
     });
     if (json) process.stdout.write(`${JSON.stringify(result, (_, v) => (typeof v === "bigint" ? v.toString() : v))}\n`);

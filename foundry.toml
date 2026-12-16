@@ -19,6 +19,13 @@ via_ir = true
 bytecode_hash = "none"
 cbor_metadata = true
 fuzz = { runs = 32 }
+# A test setting only (no bytecode change; every profile inherits it): the gas of one whole test, not of a transaction.
+# The default is 2^30. The build suites fold a history unit by unit in one test (BuildBound, BuildHooks, BuildModel: up
+# to 7 * 10^9), and on amsterdam Foundry has no EIP-8037 reservoir, so it draws state gas from the test's own gas and
+# setUps that write many fresh slots exceed 2^30 too (TopicSliceCapTest's 70 authors, the batched tag suites). 10^11 is
+# the FOUNDRY_GAS_LIMIT the measuring tools already pass; measured rows are the same under both limits
+# (test/integration/GasModel.t.sol, identical logs).
+gas_limit = 100000000000
 # The three gas suites (test/integration/FloorSplit.t.sol, GasModel.t.sol, LoneNoGas.t.sol) are left out of a plain
 # `forge test`, on every profile (profiles inherit this key): they are about 94% of the suite's test time, and they
 # measure whole publications against the gas model and the index floor rather than judge behaviour. They run with
@@ -69,11 +76,6 @@ skip = ["test/compat/MemDifferential.t.sol", "test/compat/LockDifferential.t.sol
 [profile.amsterdam]
 evm_version = "amsterdam"
 experimental = true
-# A test setting only (no bytecode change): Foundry has no EIP-8037 reservoir, so it draws state gas from the test
-# call's own gas, and setUps that write many fresh slots (TopicSliceCapTest's 70 authors, the batched tag suites)
-# exceed the default 2^30 call gas there. 10^11 is the FOUNDRY_GAS_LIMIT the measuring tools already pass; measured
-# rows are the same under both limits (test/integration/GasModel.t.sol, identical logs).
-gas_limit = 100000000000
 
 # The consumer closure (design §5: src/interfaces/ outside internal/, and src/lib/Keys.sol through the probe in
 # test/closure/) at the pragma floor without via-IR; the default profile covers 0.8.37 with via-IR. Its own out/

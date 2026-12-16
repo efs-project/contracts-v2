@@ -1,30 +1,31 @@
 # Rebuilding an index in small steps
 
-**Status: PROPOSAL for review (issue #27). Nothing here is built.** The figures come from a throwaway prototype that
-is not in this branch. "Main" is `7eeadf7`.
+**Status: built (issue #27).** The rules are in [INDEX-BUILD.md](../INDEX-BUILD.md) §3.2–3.4; this note says why, what it
+costs and how it was checked. "Main" is `7eeadf7`, the code before this change.
 
 ## In plain words
 
 The ledger keeps every record for good. The index is the set of lists that makes those records quick to find, and it
-can be replaced. A replacement with empty lists has to read the whole history again and refill them. Today it must
+can be replaced. A replacement with empty lists has to read the whole history again and refill them. Until now it had to
 redo each past publication in one transaction. A large publication can cost more to redo than it cost to write, so it
-may not fit, and then that replacement can never be finished. No data is lost and the working index stays in use, but
-we could be stuck with an index we want to replace.
+might not fit, and then that replacement could never be finished. No data was lost and the working index stayed in use,
+but we could be stuck with an index we wanted to replace.
 
-I propose letting the rebuild stop in the middle of a publication and carry on in the next transaction. The largest
-single step I could construct costs about 0.57 million gas, whatever the size of the publication. The new index cannot
-be switched on, and says it is not ready, until every publication is complete.
+Now a rebuild can stop in the middle of a publication and carry on in the next transaction. The dearest single step
+costs under 0.75 million gas on Prague and Shanghai, and under 2 million with Amsterdam's charge for new storage,
+whatever the size of the publication. The new index cannot be switched on, and says it is not ready, until every
+publication is complete.
 
-What it costs: the next index contract grows by 792 bytes on Shanghai, which leaves it 2 bytes under our own size
-budget. Ordinary writes cost the same to within 0.03%. The ledger, its stored data, every ID and every signature stay
-as they are. The index running today does not change; the next one gets this.
+What it costs: the next index contract is 659 bytes larger on Shanghai, which leaves 135 under our own size
+budget. Ordinary writes cost slightly less than today. The ledger, its stored data, every ID and every signature
+stay as they are. The index running today does not change; the next one gets this.
 
-## What goes wrong today
+## What went wrong
 
-`RealmIndex.build` and `replayNextPublication` decode one whole publication and fold it in one call (`_replayOne`).
-Live, the ledger calls the index once per leaf (`LedgerIngress.dispatchIndex`), so memory is released after each leaf.
-In a rebuild all leaves share one call's memory, whose price grows with its square. First tags on a deep topic use the
-most, because each one files two list entries at every ancestor.
+`RealmIndex.build` and `replayNextPublication` decoded one whole publication and folded it in one call. Live, the ledger
+calls the index once per leaf (`LedgerIngress.dispatchIndex`), so memory is released after each leaf. In a rebuild all
+leaves shared one call's memory, whose price grows with its square. First tags on a deep topic use the most, because each
+one files two list entries at every ancestor.
 
 Reproduced on main, Shanghai target, one cold call each (Foundry, not mined transactions):
 
@@ -37,182 +38,170 @@ Reproduced on main, Shanghai target, one cold call each (Foundry, not mined tran
 
 The 68 × 11 case uses less than its limit and still fails: a transaction needs more gas available than it finally uses.
 
-## The proposal
+## What was built
 
-### One budget, counted in units
+**One entry point, `buildUnits(uint32 maxUnits)`,** in place of both. A unit is one leaf, or one ancestor level of a tag's
+topic walk. The call goes on from where the last one stopped, and any budget of 1 or more makes progress. Nothing keeps the
+old selectors alive: the meaning of the number changed, so a tool built for the old call must fail, not half-work.
 
-`build(0, maxFacts)` keeps its signature. `maxFacts` becomes a number of **units**: one for each leaf and one for each
-ancestor level of a tag's walk. The call works in history order until the units run out, then records where it stopped.
-Any budget of 1 or more makes progress. `E_BUILD(6)` remains for a budget of 0 with work pending.
+**The order inside a leaf.** The ancestor entries are filed first and everything else last. Whether a tag is the first at
+its position is read from the position's own list, and that list changes only in the leaf's last unit, so every step of the
+walk reads the same answer. The next ancestor cannot change between two steps either: the subject's parent is read as of
+the tag's admission, a parent link is written once, and the ledger admits a topic only after its parent.
 
-Within one leaf, the ancestor entries are filed first and everything else last. That order matters. Whether a tag is
-the first at its position is read from the position's own list, and that list changes only in the leaf's last step, so
-every step of the walk reads the same answer. No list gets two entries from one leaf's walk, so the order between
-lists changes nothing in the result.
+**Where the stop is kept.** Two words of the generation's own storage: `progress.partThrough`, the last admission folded
+inside an unfinished publication, and `walkAt`, the next ancestor. The ledger's `LAYOUT_ID` does not cover them and did not
+move.
 
-### Where the stop is kept
+**No getter for it.** An earlier version of this proposal had a small view of the stop, which left 2
+bytes under the budget. The upgrade tool reads the two words from storage instead, both at one block, through a decoder tied to a
+named build profile (`IndexProfiles.BUILD`, `shared.indexProfiles.build` in the release). It checks them against what the
+generation answers itself and refuses (`BUILD_PROFILE`) an index of any other profile, before sending anything when it can
+tell from the artifacts.
 
-In the generation's own storage (`efs.index.gen`):
+**Decoding only what the step needs.** The decoder takes a start and a maximum. Without this every step paid to decode the
+whole publication: 9,581,900 gas for one unit among 64 records of the largest Type.
 
-- `progress.partThrough`: the last admission folded inside an unfinished publication, or 0. It fits in the existing
-  progress word.
-- `walkAt`: the next ancestor to file, or a marker that the walk is done.
+## What a half-finished rebuild says
 
-The ledger's `LAYOUT_ID` does not cover this namespace (`tools/layout.mjs` hashes the ledger section only), so it does
-not move.
+**The first version of this note was wrong here, and the review caught it.** It said every list in a fresh store would
+answer PARTIAL from 1 through 0. The code I had only marked the progress as `gapped`, so a list answered PARTIAL through the
+last whole publication while it already held entries of the next one: a certified range that was not true. The test came
+first (`test/index/BuildStops.t.sol`, six failures, starting with the first leaf unfinished and nothing of its publication
+folded), then the rule in `IndexReads._coverage`:
 
-### Decoding only what the step needs
+- a list in a **fresh** store answers **PARTIAL (1, 0)** while a publication is unfinished: no certified range;
+- a list in a **carried** store goes on answering through the frontier, because the rebuild never writes it;
+- `progress()` stays on the last whole publication and answers `gapped`, readiness is false, and the ledger refuses an
+  activation on its own, because both completed counts are behind.
 
-`IndexReplayDecoder.payload` takes a start and a maximum, and decodes at most as many leaves as there are units left.
-Without this, every step pays to decode the whole publication. With 64 records of a Type that has the largest allowed
-descriptor (4,096 bytes), a one-unit step then cost 9,581,900 gas instead of 565,872.
+## The bound on one step
 
-### One entry point
-
-`replayNextPublication` goes. `build` on two fresh stores does the same work, and the bytes are needed.
-
-## Is there a bound?
-
-Yes, for this fold. One unit does a fixed amount of work at most:
+One unit does a fixed amount of work at most, whatever the history holds:
 
 | Part of a one-unit step | Why it is bounded |
 |---|---|
 | The gates and the carried check | Fixed by the manifest; does not depend on history |
 | Decoding one leaf | A fixed number of ledger reads, at most 8 references, one descriptor of at most 4,096 bytes |
-| One ancestor level | Two ledger words and at most two list entries |
-| The rest of a leaf | A fixed set of lists, at most 8 reference entries, and the generation's digest entries |
-| Finding a scope entry | A halving search over a 48-bit count: at most 48 probes |
+| One ancestor level | Two ledger words and two list entries |
+| The rest of a record's leaf | At most 12 list entries: 3 fixed, 8 references, 1 digest |
+| The rest of a statement's leaf | At most 6 list entries, two counters, one scope entry or one bit |
+| Finding a scope entry | A halving search over a 48-bit count: 48 probes |
 
-A list entry writes at most two storage slots. Measured, the most gas in any one-unit step:
+A list entry writes at most two storage slots, one of them new. `test/index/BuildBound.t.sol` sets all of these to their
+worst **together**, instead of looking for the dearest step in a history: it takes every kind of action under every purpose
+and transition, finds the lists that the next unit will touch, and writes them to the state in which touching them costs
+most (an entry that opens a new word; a scope list of 2^48 − 1 entries with the wanted one at the far end of the search;
+every slot cold). No real history could hold such lists. The figures:
 
-| Case | Shanghai | Prague | Amsterdam, regular gas |
-|---|---:|---:|---:|
-| First tags, any depth tried (8 to 300) | 405,059 | 396,417 | 334,516 |
-| 64 records, largest descriptor, 8 references each | 565,872 | 528,959 | 521,359 |
-| Bitmap store fresh, posting store carried | 511,562 | 502,873 | 477,273 |
-| Posting store fresh, bitmap store carried | 438,647 | 429,958 | 389,717 |
+| `buildUnits(1)`, the most it can take | Prague | Shanghai | Amsterdam, execution | Amsterdam, state |
+| --- | ---: | ---: | ---: | ---: |
+| a record (largest descriptor, 8 references, a digest) | 685,842 | 722,849 | 659,042 | 1,175,040 (12 new slots) |
+| a statement, or one ancestor | 658,651 | 667,340 | 660,399 | 783,360 (8 new slots) |
+| the least gas limit the dearest of them succeeds with | 686,176 | 723,201 | | |
 
-Amsterdam also charges state gas for new storage, which is counted apart. The last two rows and the matching case with
-both stores fresh reached 881,280 in one step. I did not record state gas for the other two rows.
+The transaction itself adds 21,000 gas and its calldata. The test holds these ceilings: 730,000 gas and 12 new slots.
 
-The bound does not cover three things:
+The bound is on this fold. A unit's hook costs what its author wrote (generation 1 has none). A later generation that files
+more per leaf must do fixed work per leaf, or count its own walks in units, and run this test again.
 
-1. **A hook.** A unit's fold hook runs whole, once per leaf, and its cost is its author's. Generation 1 has none.
-2. **A later generation's extra lists** (`_foldMore`). They must do fixed work per leaf or take units for a walk of
-   their own. `docs/INDEX-BUILD.md` would say so as a rule.
-3. **The number of steps.** It grows with history. Each step is bounded; the total bill is not.
+**What is not bounded is the number of steps.** It grows with history. A rebuild of deep tags costs more than writing
+them did, up to 1.4 times in the cases below, because each call pays again for the first touch of every ancestor. On a
+chain where strangers fill every block with such tags, a rebuild would need more gas per block than they use. The transition pause (§5.4 of INDEX-BUILD.md) closes the last gap; it cannot shorten the bulk.
 
-### What a refusal looks like
+## When something does not fit
 
-If even a one-unit step does not fit, the upgrade tool stops before signing it and names the publication, the leaf and
-the estimate. It sends no activation. The kernel refuses independently: an unfinished publication `n` leaves
-`completedPublication` at `n − 1` or lower, and `LedgerControl._checkIndex` refuses with `E_INDEX_NOT_READY(8)` unless
-it equals the ledger's count. The live index is not touched in either case.
+The tool starts at 64 units (`--build-units`). When an estimate does not fit, or the node says its own estimate cap is
+lower, it halves, down to one unit, and raises the number again later. A refusal by the contract is never retried. If one
+unit does not fit, it stops with `GAS_CAP` or `ESTIMATE_CAP`, names the publication and the admission, and sends no
+activation. The old index stays in service and the same command goes on later with more room.
 
-## What must stay true
-
-- **Never shown as complete.** `lastProcessed` and `lastPublication` move only when a publication's last leaf is
-  folded. While one is unfinished, `progress()` reports `gapped`, readiness is false, and coverage of a list in a fresh
-  store answers PARTIAL from 1 through 0. It claims nothing, because the lists already hold entries past the frontier.
-- **Counts and withdrawals.** The per-leaf fold is the code the live path runs. A withdrawal is one leaf and is never
-  split.
-- **Hook order.** Live, a leaf's hooks run right after that leaf. Today's rebuild runs them after the whole
-  publication, unit by unit, so with several units the order already differs from live. The proposal runs them after
-  each leaf, as live does. A hook must not read `progress()`: live it would see its own leaf, in a rebuild the last
-  whole publication.
-- **Writes between steps.** New publications may land while one is half folded. Every fact the fold reads is
-  write-once or read as of the leaf's admission (`docs/INDEX-BUILD.md` §4.3).
-- **Carried stores.** Which stores are fresh is judged on every call, as now. It cannot change inside a publication:
-  only a live index's write attaches a store, and the kernel refuses to make an index live over another generation's
-  fresh store once the Realm has admissions.
-- **The next live write.** Activation needs every publication complete, so the first live call always finds
-  `partThrough` at 0.
-- **Strangers.** `build` stays open to anyone. A stranger's call can only move the same work forward.
+A stranger may continue the build, and publications keep landing. The tool reads the position before each step, sends a
+step again when the build or the history moved under it, and builds a late publication before it activates.
 
 ## What it costs
 
 **Code size** (our budget is 19,660 bytes; the EVM's limit is 24,576):
 
-| `RealmIndex` runtime | Shanghai | Prague |
-|---|---:|---:|
-| Main | 18,866 | 18,829 |
-| Proposal, including a small view of the stop position | 19,658 | 19,621 |
-
-Two bytes is not a margin. If review adds a check, the view goes first: the tool can read the two words from storage
-instead. I have not measured what that frees.
-
-**Ordinary writes**, one cold `execute`, proposal against main:
-
-| Write | Shanghai main | Shanghai change | Prague main | Prague change |
+| Runtime | Prague, main | Prague | Shanghai, main | Shanghai |
 |---|---:|---:|---:|---:|
-| Publish one record | 564,867 | +148 | 535,993 | +136 |
-| One first tag, depth 1 | 817,889 | +118 | 788,975 | +94 |
-| One first tag, depth 8 | 1,198,663 | −337 | 1,168,643 | −361 |
-| One first tag, depth 64 | 4,757,289 | −3,989 | 4,718,409 | −4,001 |
-| Seven first tags, depth 8 | 4,717,674 | −2,983 | 4,639,690 | −2,995 |
+| `RealmIndex` | 18,829 | 19,488 | 18,866 | 19,525 |
 
-The small increase moved to +85 (publish) and +55 (tag) on Shanghai when I only renamed an internal function, so at
-least part of it is the compiler's order of function selectors. The acceptance line for the real change is **no shape
-dearer than main by more than 200 gas**, and the declared work model must still cover every shape.
+135 bytes are left. There is no view of the position inside a publication: the upgrade tool reads its two storage words
+at one pinned block and refuses an index of another build profile. The next thing the index must do needs room found
+first.
 
-**The rebuild itself**, Shanghai, all calls together:
+**Ordinary writes**, one cold `execute` against main. The acceptance line was "no shape
+dearer by more than 200 gas"; none is dearer at all. The loop that a live write shares with a rebuild had added up to
+0.1%, which took one planned publication on Shanghai below the 2% margin its gas floor keeps (`FloorPlan`). Four
+overflow checks on counters that cannot overflow paid for it.
 
-| Case | 128 units per call | Largest call | One unit per call |
-|---|---|---:|---|
-| 55 × 7 | 4 calls, 17,965,140 gas | 7,745,804 | 385 calls, 85,946,313 gas |
-| 68 × 11 | 6 calls, 35,638,515 gas | 8,613,321 | 748 calls, 165,263,671 gas |
-| 81 × 17 | 11 calls, 65,281,985 gas | 8,854,943 | 1,377 calls, 300,915,237 gas |
-| 78 × 20 | 13 calls, 70,581,766 gas | 8,950,003 | 1,560 calls, 338,814,162 gas |
+| Write | Prague, main | Change | Shanghai, main | Change |
+|---|---:|---:|---:|---:|
+| Publish one record | 535,993 | −353 | 564,867 | −365 |
+| Publish 64 records | 13,828,401 | −26,057 | 14,287,817 | −26,069 |
+| One first tag, depth 1 | 788,963 | −286 | 817,901 | −322 |
+| One first tag, depth 8 | 1,168,643 | −456 | 1,198,675 | −468 |
+| One first tag, depth 64 | 4,718,409 | −1,700 | 4,757,289 | −1,700 |
+| One first no, depth 8 | 917,161 | −456 | 947,193 | −468 |
+| 7 first tags, depth 8 | 4,639,690 | −3,654 | 4,717,674 | −3,666 |
+| 64 first tags, depth 8 | 37,755,829 | −34,035 | 38,289,357 | −34,047 |
 
-Tiny steps are the fallback, not the plan: the tool starts large and halves only when an estimate does not fit.
+**The rebuild itself**, at 128 units per call, with the dearest call against the 15,978,300 gas our tools allow in a 2^24
+transaction (`test/index/BuildDirect.t.sol`):
+
+Shanghai, both stores fresh (a fresh posting store alone costs at most 1.3% more; a fresh bitmap store alone takes one
+call of at most 1,503,020 gas):
+
+| Topic depth × first tags | Written with | Calls | Dearest call | All calls |
+|---|---:|---:|---:|---:|
+| 55 × 7 | 16,373,166 | 4 | 7,739,198 | 17,945,097 |
+| 68 × 11 | 29,075,010 | 6 | 8,606,803 | 35,600,403 |
+| 81 × 17 | 47,166,569 | 11 | 8,848,425 | 65,211,701 |
+| 78 × 20 | 50,739,611 | 13 | 8,943,485 | 70,501,716 |
+| 300 × 1 | 20,136,542 | 3 | 8,156,780 | 19,379,432 |
+| 8 × 20, a planner's, the control | 12,445,517 | 2 | 6,992,238 | 8,540,525 |
+
+The same publications as mined transactions on a local Prague chain, written at the limit named and rebuilt by the
+upgrade tool (`tools/test/efs-upgrade.test.mjs`). The tool's calls also fold the history that registers the topics, so
+there are more of them:
+
+| Topic depth × first tags | Written with (limit) | Build transactions | Dearest |
+|---|---:|---:|---:|
+| 55 × 7 | 16,176,138 (2^24) | 5 | 12,683,230 |
+| 68 × 11 | 28,790,198 (30 million) | 8 | 11,862,844 |
+| 81 × 17 | 46,736,632 (48 million) | 13 | 12,566,440 |
+| 78 × 20 | 50,257,896 (52 million) | 14 | 12,346,415 |
+| 8 × 20, the control | 12,185,002 (2^24) | 2 | 9,785,517 |
+
+## What checks it
+
+| Question | Test |
+|---|---|
+| Are the rebuilt lists right, by an account that shares no code with the fold? | `BuildModel`: lists computed from the actions sent and the family table of DESIGN §10.2 (`test/harness/ListModel.sol`), compared entry by entry with the live lists and with each choice of fresh and carried stores; random histories with withdrawals, restores, releases, late registrations and shared ancestors; every possible stop; publications landing between stops; no slot written outside those lists; and the next live writes after activation |
+| Would it notice a mistake? | I planted five, one at a time: a restore that raises no count, a resume that starts the walk again, a walk position kept after its leaf, a topic registered later treated as a topic, a stop that is forgotten. Each was caught |
+| What does it claim at each stop? | `BuildStops` |
+| Do hooks run once, in the live order? | `BuildHooks`: two units' hooks, each call compared with the live index's, at 1, 3 and unlimited units |
+| What can one step cost? | `BuildBound` |
+| Do a direct writer's publications fit now? | `BuildDirect`, and as mined transactions through the upgrade tool in `tools/test/efs-upgrade.test.mjs`, with a planner's publication beside them |
+| Does the tool recover? | The same file: halving, one unit that does not fit, a node's estimate cap, a refusal that must not be retried, a second caller, a publication before the activation, an index of another profile |
 
 ## Rejected
 
-**A fresh call per tag, still one transaction per publication.** This is the repair tried in the December 13
-engineering review: it recovered all seven failing cases there, with a runtime of 19,457 bytes on Shanghai. I did not
-rerun it. It removes the memory cost, but the whole publication must still fit one transaction. Its own figure for
-68 × 11 is 26,717,771 gas. A chain that later caps a transaction at 2^24 gas (EIP-7825) could never rebuild that
-publication, and a later index with more lists meets the same wall sooner. The proposal costs 201 bytes more and
-removes the wall.
+**A fresh call per tag, still one transaction per publication.** This is the repair tried in the December 13 engineering
+review: it recovered all seven failing cases there, with a runtime of 19,457 bytes on Shanghai. I did not rerun it. It
+removes the memory cost, but the whole publication must still fit one transaction. Its own figure for 68 × 11 is 26,717,771
+gas. A chain that later caps a transaction at 2^24 gas (EIP-7825) could never rebuild that publication, and a later index
+with more lists meets the same wall sooner.
 
-**Stopping only between leaves.** Simpler, but a single tag has no depth limit. One tag at depth 300 took 19,737,315
-gas to rebuild on main, which is over 2^24 by itself.
+**Stopping only between leaves.** Simpler, but a single tag has no depth limit. One tag at depth 300 took 19,737,315 gas to
+rebuild on main, which is over 2^24 by itself.
 
-**Stopping when gas runs low.** The result would depend on the gas supplied, so an estimate would find the smallest
-amount that does something, not the amount that does the work. A counted budget gives the same result every time.
+**Stopping when gas runs low.** The result would depend on the gas supplied, so an estimate would find the smallest amount
+that does something, not the amount that does the work. A counted budget gives the same result every time.
 
-**Limiting topic depth or publication size, or charging writers more.** That puts a permanent cost on every writer to
-solve an operator's problem.
+**Limiting topic depth or publication size, or charging writers more.** That puts a permanent cost on every writer to solve
+an operator's problem.
 
-**Only ever carrying old stores forward.** Carrying stays the cheaper route where it applies. It cannot help when the
-rule for a list changes, which is when a fresh store is needed.
-
-## How each item in issue #27 will be proven
-
-| Checklist item | Proof in the implementation PR |
-|---|---|
-| Direct-writer regression and a planner control | The four direct-writer shapes above and the planner's largest publications, as mined transactions on a local chain, with main's failure recorded beside the new result |
-| Fresh against carried stores, same budget and profile | All four store combinations on Shanghai and Prague, with equal transaction limits |
-| An independent fold | A new checker in JavaScript that computes the lists from the ledger's rows without the Solidity fold, then compares counts, live counts, entries and order |
-| Withdrawals, ordering, hooks, next live write | The existing history suites run one unit at a time, a two-unit hook test that records the order live and rebuilt, and a live write after activation |
-| A partial publication is never shown as complete | After every stop: readiness false, coverage claims nothing, activation refused with reason 8. Random budgets, with live writes landing between steps |
-| Recovery or refusal before activation | The upgrade tool walks down to one unit, then refuses by name with the live index unchanged. Interrupted and restarted runs send nothing twice |
-| Budgets, sizes and write gas reported | Both targets and the Amsterdam schedule, against main, with the 200 gas line above |
-
-The upgrade tool needs one more change. It decides that a build has stalled when `lastProcessed` does not move, which
-is normal inside a large publication. It must read the stop position too.
-
-## What the prototype has shown so far
-
-- With random budgets, all three store layouts and live writes landing between steps, the rebuilt lists equalled the
-  live ones in 24 runs on Shanghai. Activation was refused at every stop inside a publication, and the next live write
-  folded. This compares against the live fold, **not** an independent one.
-- The index suites and one topic-list history suite on Shanghai, adapted to the new shape: 169 passed and 16 failed.
-  The failures I read are tests of what this changes on purpose: the removed entry point, `E_BUILD(6)` for a budget
-  smaller than a publication, and a budget of 64 finishing a whole publication.
-- Not done: mined transactions, an independent fold, the upgrade tool, and the full test suite.
-
-## Does this need a joint design?
-
-I don't think so. It adds no permanent bytes, IDs, signatures or authority, and no meaningful cost for writers. It
-changes the index generation and its decoder, which are replaced together in an index upgrade.
+**Only ever carrying old stores forward.** Carrying stays the cheaper route where it applies. It cannot help when the rule
+for a list changes, which is when a fresh store is needed.

@@ -21,7 +21,7 @@ import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 ///         carried: "add one list later"), and FR, generation 1's code over two fresh stores (a full replay: the heal
 ///         path). Both are caught up before each measurement.
 ///
-///         Every figure is one `build(0, maxFacts)` call measured as a transaction of its own would run it: the
+///         Every figure is one `buildUnits(maxUnits)` call measured as a transaction of its own would run it: the
 ///         publications to build are admitted live, the state is snapshotted, every account a build touches (the
 ///         kernel's five, the registry and its implementation, the descriptor store, generation 1's index, reads and
 ///         stores, the Files validator, the rule instances, and both building generations with their reads, decoders
@@ -36,7 +36,7 @@ import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 ///         `retain` and `release` answered by `vm.mockCall` (the CALL is still made; its storage is not), subtracted.
 contract BuildGasTest is HeadAuthorsBase {
     uint256 internal constant TX_CAP = 1 << 24;
-    /// What a 2^24 transaction leaves a `build(bytes32, uint16)` call (21,000 base, ≤ 1,088 of calldata).
+    /// What a 2^24 transaction leaves a `buildUnits(uint32)` call (21,000 base, ≤ 576 of calldata).
     uint256 internal constant BUILD_CALL_GAS = TX_CAP - 21_000 - 1_000;
     uint256 internal constant M = 9;
     uint256 internal constant POOL = 9;

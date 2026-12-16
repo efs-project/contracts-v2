@@ -22,6 +22,10 @@ fact as of the admission it folds and takes no fact from a validator's law. **St
 and 2 differ from this proposal, and the entries of steps 3a, 3b and 4 (step 4 has an open finding against the
 release's amsterdam floor prices: §10 item 29).
 
+**Since 2026-12-15 a build can stop inside a publication** (`buildUnits`, §3.2–3.4, which describe the code as it is). Where
+a later paragraph says `build(0, maxFacts)`, `build` or `replayNextPublication`, read `buildUnits(maxUnits)`: those two
+entry points are gone (§10, "The resumable build").
+
 Figures are marked **measured** (with the file they come from) or **estimated** (with how). The cost figures of §6
 were measured for this document in step 4 (`test/index/BuildGas.t.sol`); the rest were measured by the suites each
 paragraph names.
@@ -323,101 +327,104 @@ routing, `_carriedCheck` over every store).
 
 ### 3.2 The build entry point
 
-Keep the selector `build(bytes32 familyId, uint16 maxFacts) returns (uint64 through)` (`IRealmIndex.sol:32`):
+`buildUnits(uint32 maxUnits) returns (uint64 through)` (`IRealmIndex`). One walk builds every fresh store of the
+generation together, so history is decoded once. It replaced `build(bytes32,uint16)` and `replayNextPublication(uint16)`
+on 2026-12-15 (§10, "The resumable build"); both selectors are gone, with `E_REPLAY` 1, 3, 5, 6 and `E_BUILD` 8.
 
-- **`familyId` must be 0**: one walk builds every built family of the generation together, so history is decoded
-  once. A nonzero id reverts (reserved for a later per-family build, which no case here needs).
-- **Permissionless.** The build writes only the generation's own fresh stores, which nobody treats as canonical
-  until activation. It takes no input that can change what it writes: the history decides. A stranger who calls it
-  pays gas to move the Realm forward.
-- **Idle-gated.** `ledger.phase() == IDLE`, as the stores themselves require for rule 3 (`StoreBase.sol:59-61`).
-  A publication is one transaction, so every other transaction starts idle; the gate refuses only a call made from
-  inside a publication (a fold or final hook), as `replayStage == 4` does for replay (`RealmIndex.sol:540-544`).
-- **Refused once switched on**: if `ledger.index() == this` or `liveStarted != 0`. After activation the stores
-  would refuse anyway (the generation is `ledger.index()`, so an idle write is `MODE_BACKFILL`), but the explicit
-  check names the reason.
-- **Refused unless every fresh store is fresh**: `INITIAL_WRITER == this` and not attached, as `_fresh` checks
-  today, but over the fresh stores only.
+- **Permissionless.** The build writes only the generation's own fresh stores, which nobody treats as canonical until
+  activation. It takes no input that can change what it writes: the history decides, and the budget decides only where a
+  call stops. A stranger who calls it pays gas to move the Realm forward.
+- **Idle-gated.** `ledger.phase() == IDLE`, as the stores themselves require for rule 3 (`StoreBase`). A publication is
+  one transaction, so every other transaction starts idle; the gate refuses only a call from inside a publication (a fold
+  or final hook), and `replayStage == 4` one from inside a build.
 
-**Landed (step 2),** in `RealmIndex.build`, in this order: a nonzero `familyId` (`E_BUILD(8)`); live, or ever folded
-live (1); not idle, or a replay or build call of this generation in flight (3); a store that names this generation as
-`INITIAL_WRITER` but is attached (2: neither fresh nor carried; only a live write attaches, so some live index wrote
-a store this generation never vouched for, which kernel reason 13 also refuses); the carried check (7). Then the
-carried mask: bit `CARRIED_POSTING` or `CARRIED_BITMAP` for each store that is not fresh (`_carried`). With both
-bits set nothing is walked and the frontier moves to `counts()` (step 1). Otherwise: no decoder (5), and the walk of
-§3.3 folds only the families of the fresh stores. Fresh and carried are judged at every call, so a store that a live
-write attached between calls stops the next call with 2. Under the kernel's checks that can happen only before any
-build write: an index that names another generation's fresh store passes check 12 only on a Realm with no admissions,
-where the store must be unwritten (`test/index/BuildWalkRefusals.t.sol::testAFreshStoreAttachedByALiveWriteRefusesTheBuild`).
-`replayNextPublication` keeps its selector and behavior (both stores fresh, `maxFacts` a guard of one publication,
-`E_REPLAY` codes unchanged) and shares the decode-and-fold internals with `build` (`_replayOne`, `replayFold`).
+Refused, in this order: live, or ever folded live (`E_BUILD(1)`); not idle, or a build call of this generation in flight
+(3); a store that names this generation as `INITIAL_WRITER` but is attached (2: only a live write attaches, so some live
+index wrote a store this generation never vouched for, which kernel reason 13 also refuses); the carried check fails (7,
+§3.5). Then the carried mask: one bit for each store that is not fresh (`_carried`). With every store carried nothing is
+walked and the frontier moves to `counts()`, whatever the budget. Otherwise: no decoder (5); a budget of 0 with a
+publication pending (6); and the walk of §3.3, which folds only the families of the fresh stores.
 
-### 3.3 Bounded steps
+Fresh and carried are judged at every call. The set cannot change inside a publication: only a live index's write attaches
+a store, and an index that names another generation's fresh store passes the kernel's check 12 only on a Realm with no
+admissions (`test/index/BuildWalkRefusals.t.sol::testAFreshStoreAttachedByALiveWriteRefusesTheBuild`).
 
-The step is **one publication**, as in replay: a publication has at most 64 leaves (`LedgerControl.sol:152-157`),
-its leaves fold in order, and every earlier effect is flushed before the next folds (`RealmIndex.sol:433-434`),
-which the family-20 head read depends on.
+### 3.3 Units, and stopping inside a publication
 
-`maxFacts` becomes a **budget**, not replay's guard: the call folds whole publications, in order, while the leaves
-folded so far plus the next publication's leaf count stay within `maxFacts`. It folds at least one, and reverts if
-the first does not fit. With the present leaf limit, `maxFacts >= 64` avoids that particular refusal
-(`E_BUILD(6)`); it cannot prevent a gas failure. A successful walk returns the new frontier.
+The budget counts **units**: one for each leaf (one admitted action), and one for each proper ancestor of a first tag's
+topic, when the posting store is fresh. The call works in history order until the units run out, and any budget of 1 or
+more moves it. The next call, whoever sends it, goes on from there.
 
-Each publication goes the way replay goes today: `STATICCALL` the pinned decoder for the payload, then `CALL` this
-contract (`buildFold`, `msg.sender == this` only), which folds the built families with the live fold code.
-Folding inside a self-call keeps the effects in calldata, as the live fold expects.
+**Within a leaf** the ancestors' roll-up entries (`scope-below`, `place-below`) are filed first, then everything else in
+one unit. What the ancestors file depends on one list: whether the tag is its position's first statement is read from
+`position-authors`, which the leaf itself appends to only in its last unit. So every call of one walk reads the same
+answer. **Why every next ancestor is fixed:** the subject's parent is read as of the tag's admission (`_parentAsOf`: a
+subject registered at or after the tag is no topic for it); a record's parent is its body word 0, which is written once;
+and the kernel admits a `topic/1` record only after its parent (`E_REF`), so the whole path above a subject registered
+before the tag was there before it too. No later publication can change it. No list gets two entries from one leaf's walk
+(a path has no repeated record), so the order between the lists changes nothing in the result.
 
-**Landed (step 2).** As proposed, with one change of name: the self-call is `replayFold`, shared with replay, not a
-new `buildFold`. The carried mask rides as one word after the ABI payload (`_replayOne` appends it; the ABI decoder
-ignores trailing calldata; `replayFold` reads `msg.data`'s last word), so it is chosen by this code and never by a
-caller (`replayFold` refuses any caller but the generation itself, `E_WRITER`). The fold is the live fold: `onAdmission`
-and `replayFold` both run `_foldPublication`, which runs `_fold` with mask 0 live and in an all-fresh build or replay,
-and with the carried store's bit in a build that heals one store; `_fold` then skips `_foldRecord` and
-`_foldWithdraw` (posting only) and the half of `_foldBind` that writes the carried store. The bind fold was split
-into its two halves for this (`_foldScope` writes the bitmap store, the rest the posting store); the halves touch
-different stores and read nothing of each other's (§4.3), so the order between them changes neither store, and the
-live path runs the split code too. The next publication's leaf count is read from its evidence cell
-(`extsload(publicationsEvidenceSlot(n))`, `leafCount` in word 0) before it is decoded: one extra `extsload` call to the
-ledger per publication (a cold slot the decoder then reads warm, so it adds about a call's overhead, not a cold read).
-`maxFacts = 0` with a pending publication reverts 6; with nothing pending any budget returns the frontier. Measured
-(test 7, `test/index/BuildWalk.t.sol::test_heaviest_publications_build_in_one_call`): the planner-sized examples
-build in one call well under 2^24 on both schedules (§8 test 11 has the figures). The walk
-needs one publication's build to fit one transaction; for the depth-64 first tags in this test that is
-about 9.77M of the 16.7M a 2^24 transaction leaves the call (prague). A generation whose folds are
-heavier than those of the generation that admitted the history (more lists, or a full replay with extra families)
-must measure this again, and leaf-granular resume is the remedy, which can ship in that generation's own code.
+**The self-call.** `_replayOne` asks the pinned decoder (`STATICCALL`) for the leaves after the last one folded, at most
+as many as there are units left, and calls this contract's `replayFold` with them, so the fold has its effects in calldata
+as it has live. The units left and the carried mask ride as one word after the ABI payload, so this code chooses them and
+no caller can (`replayFold` refuses any caller but the generation, `E_WRITER`). The fold of a leaf is the live fold.
+Decoding only what the budget can use matters: a one-unit call that decoded 64 records of the largest Type took 9,581,900
+gas in the prototype.
 
-**Measured envelope (step 4, §8 test 11):** for the example generation
-(a list added later) and for a full replay, the heaviest publication of every shape the planning rule admits builds in
-one cold call under 2^24 on both schedules; the least headroom is a full replay of 64 lone negatives on prague
-(12,416,008 of the 16,755,216 the call has: 4.34M to spare). These are planning examples, **not a bound on kernel
-history**. A direct writer need not use this planner.
+**Fold hooks** run once for each leaf folded whole, right after it, unit by unit, as they do live; stopping and going on
+runs none (`test/index/BuildHooks.t.sol`). Before 2026-12-15 a build ran them after the whole publication. A hook must not
+read `progress()`: live it would see its own leaf, in a build the last whole publication.
 
-Counterexample (local Shanghai, 2026-12-13, release at `7ac9150`): at a 30M transaction limit a single publication
-of eleven first TAG statements at a pre-existing depth-68 Topic used 29,064,919 gas. With fresh stores caught up
-to the preceding publication, both `build(0, 11)` and `replayNextPublication(11)` reverted at the same limit,
-without moving progress. Live ingress calls the index once per effect. Replay decodes and folds the whole
-publication in one call, including all ancestor walks. This is not a measurement on a public network.
+**What a stop says.** `progress()` stays on the last whole publication and answers `gapped`; readiness is false;
+activation is refused (kernel reason 8: both frontiers are behind); and a list of a **fresh** store answers
+**PARTIAL (1, 0)**, no certified range at all, since it already holds part of the next publication. This starts at the
+first unfinished leaf, with nothing of its publication folded. A list of a **carried** store was never touched by the
+build and goes on answering from the frontier. (`test/index/BuildStops.t.sol` reads every stop.)
 
-Before relying on a rebuild, check direct writes and actual retained history at the target budget, not only
-`test/index/BuildGas.t.sol::test_heaviest_admitted_publications`. Fewer facts cannot split a single publication.
-If it cannot fit, keep the current generation active. Where compatible, carry the store instead of rebuilding it.
-Otherwise a replacement generation needs a cheaper fold or resumable work without exposing partial coverage.
+### 3.4 Where progress lives, and what one unit can cost
 
-### 3.4 Where progress lives
+In the generation's own storage (`efs.index.gen`), which only its code writes. The kernel's `LAYOUT_ID` hashes the ledger
+namespaces and does not cover it.
 
-In the generation's own storage (`efs.index.gen`), which only its code writes (`GenerationStorage.sol:5`):
-`progress.lastProcessed` and `progress.lastPublication` are the build frontier: every built family is complete
-through it. `replayStage` keeps its meaning (FRESH, BUILDING, CAUGHT_UP, IN_FLIGHT). `buildFrontier[family]` stays
-unused while all built families share one walk.
+- `progress.lastProcessed`, `progress.lastPublication` (word 0): the frontier. They move only over whole publications.
+- `progress.partThrough` (word 0): the last admission folded while a publication is unfinished, else 0. Before the first
+  leaf of that publication is folded it equals `lastProcessed`.
+- `walkAt` (word 2): inside one leaf's topic walk, the next ancestor to file; 1 when every one is filed and the rest of the
+  leaf is not; else 0.
+- `replayStage`: 1 FRESH, 2 BUILDING, 3 CAUGHT_UP, 4 IN_FLIGHT. `buildFrontier` (word 1) is unused.
 
-When the generation goes live, the same word becomes the live progress, so `onAdmission`'s contiguity check
-(`expected = lastProcessed + 1`, `RealmIndex.sol:165`) is right from the first live call, exactly as after a replay.
+There is no getter for a stop: the contract has no room to spare for one. The two words, and what a unit is, are named by
+`IndexProfiles.BUILD` (`release.json` `shared.indexProfiles.build`); `tools/efs-upgrade.mjs` drives only that profile,
+reads both words at one block, checks them against `progress()`, and refuses a generation that does not agree. When the
+generation goes live `partThrough` is 0 (activation needs every publication whole) and the word is the live progress.
 
-**Landed (step 2).** As proposed. `build` sets `replayStage` to 4 (IN_FLIGHT) for the walk and to 3 (CAUGHT_UP) or 2
-(BUILDING, the value replay calls REPLAYING) after it; `lastProcessed` and `lastPublication` move in `_foldPublication`
-after each folded publication, so an interrupted series of calls resumes exactly where the last call stopped, and a
-reverted call (budget too small, a decoder or store error) moves nothing. `buildFrontier` is still unused.
+**The bound on one unit.** A unit does a fixed amount of work at most, whatever the history holds:
+
+| part | at most |
+| --- | --- |
+| the gates and the carried check | fixed by the manifest |
+| decoding one leaf | a fixed number of ledger reads, 8 references, one descriptor of 4,096 bytes |
+| one ancestor | two ledger words, two list entries |
+| the rest of a record's leaf | 12 entries: by type, by author, unique, 8 references, one digest (no Type of generation 1 has more than one digest spec) |
+| the rest of a statement's leaf | 6 entries, two counters, and one scope entry or one bit |
+| finding a scope entry | a halving search in a list of at most 2^48 − 1 entries: 48 probes |
+
+An entry writes at most two slots, one of them new. `test/index/BuildBound.t.sol` puts every one of these at its worst at
+the same time, in states no history can reach as well as those it can (lists and scopes written to their longest, every
+slot cold), over every kind, transition and purpose, for each choice of fresh stores. The most one `buildUnits(1)` call
+took:
+
+| `buildUnits(1)`, the most it can take | Prague | Shanghai | Amsterdam, execution | Amsterdam, state |
+| --- | ---: | ---: | ---: | ---: |
+| a record (largest descriptor, 8 references, a digest) | 685,842 | 722,849 | 659,042 | 1,175,040 (12 new slots) |
+| a statement, or one ancestor | 658,651 | 667,340 | 660,399 | 783,360 (8 new slots) |
+| the least gas limit the dearest of them succeeds with | 686,176 | 723,201 | | |
+
+The transaction itself adds 21,000 gas and its calldata. The test fails above 730,000 gas or 12 new slots.
+
+It is a bound on this fold. A unit's fold hook costs what its author wrote (generation 1 has none), and a later generation
+that files more per leaf (`_foldMore`) must do fixed work per leaf or count its own walks in units, and measure this
+again. The number of calls is not bounded: it grows with the history.
 
 ### 3.5 Carried families: the proof that replaces "we never folded them"
 
@@ -531,7 +538,7 @@ exactly as before step 2, with no ledger read and no check, so the live index's 
 | never live, building or behind (frontier < admissions), check passes | PARTIAL (1, frontier) | PARTIAL (1, frontier) |
 | never live, caught up, check passes | COMPLETE (1, admissions) | COMPLETE (1, admissions) |
 | never live, check fails | PARTIAL (1, frontier) (or COMPLETE when caught up): it folded these itself | **PARTIAL (1, 0)**: it claims nothing, as readiness does |
-| any | gapped: PARTIAL (1, frontier) | same |
+| never live, stopped inside a publication (`gapped`) | **PARTIAL (1, 0)**: the list already holds part of that publication (2026-12-15) | PARTIAL (1, frontier), or (1, 0) when the check fails |
 
 A family that is not maintained, or not declared, is UNKNOWN (0, 0) as before. "Carried" here includes a store that
 names the caller as `INITIAL_WRITER` but is attached, and such a store also fails the check (below). Readiness is
@@ -928,7 +935,8 @@ immutables. If a live index ever did write a fresh store, the store would attach
 
 - the family's manifest entry has `fromAdmission == 1` (`LedgerControl.sol:323`);
 - its coverage is COMPLETE: `from == 1`, `through == lastProcessed == counts().admissions`, not gapped
-  (`IndexReads.sol:231-241`); before that it reports PARTIAL with `through` = the build frontier (design §10.7);
+  (`IndexReads._coverage`); before that it reports PARTIAL with `through` = the build frontier (design §10.7), or 0 while
+  the build stands inside a publication and the family's store is fresh (§3.3);
 - its store is pinned by codehash, scanned plain, lists the family, and has contiguous writer ranges
   (`LedgerControl.sol:324-330`); a fresh store's list is `[(generation, 1, open)]`, or empty if history held no
   entry for it.
@@ -1521,7 +1529,8 @@ needed (§3.3, §9 q1). The step-2 preview (`BuildWalk.t.sol::test_heaviest_publ
 ## 9. Open questions for the reviewers
 
 1. **Step size.** Publication-granular steps with `maxFacts` as a leaf budget, or leaf-granular resume?
-   *Keep publication-granular only within a demonstrated replay budget. Include direct writes; see §3.3.*
+   *Settled 2026-12-15: smaller than a leaf, one unit per leaf and per ancestor (§3.3), because one tag alone can exceed a
+   transaction.*
 2. **One walk or one per family.** *Recommend one walk for all built families (`familyId == 0`): decoding
    dominates the cost (§6.2), so walking twice doubles it.*
 3. **Closing the gap.** Batch transaction, transition, or a new controller entry point that builds and activates?
@@ -2110,3 +2119,18 @@ tested together on both schedules and regenerated once (tools/RELEASE.md items 4
     20-file segment: 9,674,178 → 9,684,204 on prague, 9,472,978 → 9,483,004 of execution on amsterdam. §6.2's
     million-file totals are kept as the record the ruling was made on; with these units they would rise by about 0.3B
     gas on each schedule (+0.06%, computed).
+
+### The resumable build (2026-12-15, issue 27)
+
+49. **A build can stop inside a publication and go on.** `buildUnits(uint32 maxUnits)` replaces `build` and
+    `replayNextPublication` (§3.2–3.4). Until then a call had to fold a whole publication, and one could cost more to fold
+    again than it cost to write: live the ledger calls the index once per leaf, while a build folded every leaf in one
+    call's memory, whose price grows with its square. A direct writer's eleven first tags at a topic 68 levels deep fitted
+    a 30M transaction, and no build of them did. The old generation stayed in service, so nothing was lost, but the new one
+    could never be finished. [The design note](design/rebuild-in-steps.md) has the reasons, the figures and what was
+    rejected.
+50. **What proves the result.** `test/index/BuildModel.t.sol` compares every list, entry, count and live count with an
+    account computed from the actions sent and the family table of design §10.2 (`test/harness/ListModel.sol`, which shares
+    no code with the fold), over random histories with withdrawals, restores, late registrations and publications landing
+    between calls, for each choice of fresh stores, and after the next live writes. `BuildStops` reads the coverage at every
+    stop, `BuildHooks` the hook order, `BuildBound` the dearest unit.

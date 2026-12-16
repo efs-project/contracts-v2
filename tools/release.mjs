@@ -557,7 +557,7 @@ const part = {
     statusVocabularyId: constants.status.id,
     storeAbiIds: { posting: storeId("efs/posting-store/2"), bitmap: storeId("efs/bitmap-store/2") },
     abiIdRule: "keccak(name ‖ for each function sorted by selector: selector ‖ keccak(canonical output tuple)) (tools/abi-id.mjs)",
-    indexProfiles: { physical: keccak256(Buffer.from("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head")), callback: keccak256(Buffer.from("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs")) },
+    indexProfiles: { physical: keccak256(Buffer.from("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head")), callback: keccak256(Buffer.from("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs")), build: keccak256(Buffer.from("efs/index-build/2:buildUnits:leaf-or-ancestor:resumable:progress@0:walk@2")) },
     declarationKey: plan.declarationKey,
     privilegedRoles: { controllerOwner: plan.owner, proxyAdminsOwner: "the Realm's RealmController", steward: null, note: "the fixture key owns the controller; administrator power is total before freeze (SECURITY.md)" },
   },

@@ -401,13 +401,13 @@ the generation for the Realm's own Types and decides store by store what happens
 - **Carried.** The live index keeps every list of the store the same way the new generation does: the same family,
   from the first admission, under the same recipe (what the generation's code files under it;
   [INDEX-BUILD.md](../docs/INDEX-BUILD.md) §3.5). Then the new generation writes on in the same store. With both
-  stores carried the run is two creations, one `build` call that moves the generation's frontier, and the
+  stores carried the run is two creations, one `buildUnits` call that moves the generation's frontier, and the
   activation. This is the case for a release that changes only laws.
 - **Fresh, built from history.** Some list is kept another way (the places release files marks in `place` and
   `position-authors`). The store cannot be carried: old entries of the new kind would be missing from lists that
   say they are complete. An `IndexDeployer` creates the fresh store, the reads contract and the generation, one per
-  transaction (`IndexDeployer.step`), and `build` then folds every publication since the first into the fresh
-  store, one transaction per walk of at most `--build-facts` facts (1–65535, default 64). The Realm keeps working on the
+  transaction (`IndexDeployer.step`), and `buildUnits` then folds every publication since the first into the fresh
+  store, one transaction per walk of at most `--build-units` units (1 to 2^32 − 1, default 64). The Realm keeps working on the
   old index meanwhile; the activation is sent once the generation has caught up.
 
 The command prints which case each store is, and why. The chain makes the same choice on its own: a generation that
@@ -429,7 +429,7 @@ step says `efs-upgrade: NOT PRICED: <id> (<what>): <why>. It is estimated when i
 `why` for each) and `estimate.totalExcludes` (their ids; empty when every step is priced). Each of them is estimated
 when it is sent; a run that stops for funds, or for any other reason, goes on from where it stopped when the same
 command is run again. A real run then
-logs every transaction (`build the generation (walk N, from admission A, at most F facts)` for each walk) and the
+logs every transaction (`build the generation (walk N, after admission A, at most U units)` for each walk) and the
 summary's `index` field (`fresh`, `notCarried`, `deployer`, the new stores) and the journal's `transactions` (`id`,
 `gasUsed`, `status`) say what was done. Every step is held to the single-transaction rule. The deployer's steps are
 one creation each for that reason: in one call, the three creations of a fresh posting store, the reads contract and
@@ -438,13 +438,22 @@ prague chain, 2026-12-11): the posting store 2,059,376, the reads contract 7,923
 dearest step is under half of what one transaction may use. The tool's own test fails when a step passes three
 quarters of it. The rehearsal below logs what each step uses.
 
-A walk folds **whole publications**. If our gas limit check rejects a fresh-store walk before signing, the tool
-checks the next publication against the generation's progress. It can try a smaller walk sized to that publication,
-then restores the requested budget. This is a budget, not a lock: another builder can advance the frontier.
-It never raises either cap or treats an RPC, wallet or receipt failure as a reason to split. `E_BUILD(6)` means
-the next publication needs more facts than the walk permits. If that publication alone exceeds the gas budget,
-stop: a smaller page cannot repair it. Keep the incumbent index and check the [replay bounds](../docs/INDEX-BUILD.md#33-bounded-steps)
-before planning a compatible carry or a different generation.
+The budget counts **units**: one for each admitted action, and one for each ancestor of a tag's topic. A walk may stop
+inside a publication, and the next one goes on from there, so a publication too large to fold in one transaction is
+folded in several ([INDEX-BUILD.md](../docs/INDEX-BUILD.md) §3.3). When a walk does not fit (our gas limit check refuses
+it before signing, or the node answers that the estimate is above its own cap), the tool tries half the units, down to
+one, and raises the number again after a walk that took under half the cap. It never raises a cap, and it treats no other
+answer as a reason to split: a refusal of the contract stops the run. If one unit does not fit, the run stops and names
+the place: `GAS_CAP` or `ESTIMATE_CAP`, "One unit of the build, inside publication P, after admission A, does not fit".
+No activation is sent and the old index stays in service.
+
+Anybody may continue a build, and publications go on landing while it runs. The tool reads the position again before
+each walk; a walk that reverts because the build or the history moved under it is sent again from the new position; and
+when a publication lands after the last walk, the tool builds it before it sends the activation.
+
+The index has no getter for a position inside a publication. The tool reads the two storage words that hold it, at one
+block, and checks them against what the generation answers. The release names the one kind of build this command can read
+(`shared.indexProfiles.build`); artifacts or a generation of another kind are refused (`BUILD_PROFILE`).
 
 The deployer comes from the committed artifacts like every other contract (`IndexDeployer` is a release unit), so on a
 network the fresh-store case uses only this checkout's `artifacts/<target>/`.

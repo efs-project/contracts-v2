@@ -231,7 +231,7 @@ test("the earlier release: its index keeps the two lists under the first recipe,
 
 test("the upgrade: a fresh posting store built from history, the bitmap store carried; the kernel does not move", { timeout: 300_000 }, async (t) => {
   if (skip) return t.skip(skip);
-  const opts = { rpc: url, chainId: CHAIN_ID, env, deployment: join(tmp, "deploy", "efs-deployment.json"), pollMs: 20, swap: "index", buildFacts: 32 };
+  const opts = { rpc: url, chainId: CHAIN_ID, env, deployment: join(tmp, "deploy", "efs-deployment.json"), pollMs: 20, swap: "index", buildUnits: 32 };
   const chainNow = async () => [Number(await rpc("eth_getTransactionCount", [OWNER, "latest"])), Number(await rpc("eth_blockNumber"))];
   const untouched = await chainNow();
   const dry = await upgrade({ ...opts, dryRun: true });
@@ -242,15 +242,15 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
   const ids = r.transactions.map((x) => x.id);
   // the bitmap store is carried, so the deployer has no step for it
-  assert.deepEqual([ids.slice(0, 5), ids.at(-1), r.transactions.every((x) => x.status === "success")], [["validator", "deployer", "step-posting", "step-reads", "step-generation"], "activate", true]);
+  assert.deepEqual([ids.slice(0, 6), ids.at(-1), r.transactions.every((x) => x.status === "success")], [["validator", "decoder", "deployer", "step-posting", "step-reads", "step-generation"], "activate", true]);
   // the single-transaction rule: every transaction, the deployer's run and each walk included, fits one transaction
   // with the tools' headroom (an estimate × 21 at most 2^24 × 20)
   for (const x of r.transactions) assert.ok(x.gasUsed < 15_978_300 && Number(x.gasLimit) <= 2 ** 24, `${x.id} used ${x.gasUsed} gas (limit ${x.gasLimit})`);
-  // the build is split: a walk of at most 32 facts cannot fold this history in one transaction
+  // the build is split: a walk of at most 32 units cannot fold this history in one transaction
   const walks = r.transactions.filter((x) => x.id.startsWith("build-"));
   assert.ok(walks.length >= 2, `${walks.length} walk(s)`);
   // each walk's admissions: from its starting frontier to the next walk's, the last one to the end of history
-  const from = walks.map((x) => Number(x.what.match(/from admission (\d+)/)[1]));
+  const from = walks.map((x) => Number(x.what.match(/after admission (\d+)/)[1]));
   const walked = walks.map((x, i) => ({ gas: x.gasUsed, admissions: (from[i + 1] ?? made.admissions) - from[i] }));
   assert.equal(walked.reduce((a, w) => a + w.admissions, 0), made.admissions, "the walks fold every admission once");
   t.diagnostic(`the upgrade: ${r.gasUsed} gas in ${r.transactions.length} transactions: ${r.transactions.map((x) => `${x.id} ${x.gasUsed}`).join(", ")}`);

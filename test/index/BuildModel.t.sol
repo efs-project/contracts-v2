@@ -13,16 +13,12 @@ import {Action, ActionKind, Purpose} from "../../src/interfaces/Actions.sol";
 import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
 
-/// @notice Rebuilt lists against an account of their own (`ListModel`: the family table applied to the actions sent),
-///         list by list and slot by slot, for every choice of fresh and carried stores, with random histories, random
-///         stops and publications admitted while a build is stopped. Realm V of `BuildAsOf`: the topic lists are live and
-///         no law refuses a statement, so a subject may be tagged before it is registered, in the same publication or
-///         long before. Every publication carries several actions of one author, of every kind; a topic path is
-///         registered one record at a time between them; places and ancestors are shared by every author.
-contract BuildModelTest is BuildAsOfBase, ListModel {
+/// The histories, the builds over them and the comparison, for `BuildModelTest` and `BuildBound.t.sol`.
+abstract contract BuildModelBase is BuildAsOfBase, ListModel {
     uint256 internal constant TOPICS = 9;
 
     struct Candidate {
+        IndexDeployer deployer;
         IGeneration1 ix;
         IPostingStore posting;
         IBitmapStore bitmap;
@@ -48,7 +44,7 @@ contract BuildModelTest is BuildAsOfBase, ListModel {
     uint256 internal seed;
     uint256[18] internal drawn; // how often each shape was sent, so that a run that exercised nothing cannot pass
 
-    function setUp() public override {
+    function setUp() public virtual override {
         super.setUp();
         shapes[typeIds[T_CHILD]] = Shape(1, 0);
         shapes[typeIds[T_CONTENT]] = Shape(1, 5);
@@ -115,7 +111,11 @@ contract BuildModelTest is BuildAsOfBase, ListModel {
         }
     }
 
-    function _admitted(address author, Action[] memory a, bytes[] memory b) internal override {
+    function _admitted(address author, Action[] memory a, bytes[] memory b)
+        internal
+        virtual
+        override
+    {
         _journal(_pid(author), a, b);
     }
 
@@ -277,6 +277,7 @@ contract BuildModelTest is BuildAsOfBase, ListModel {
         );
         builds.push(
             Candidate(
+                d,
                 ix,
                 IPostingStore(d.postingStore()),
                 IBitmapStore(d.bitmapStore()),
@@ -303,6 +304,19 @@ contract BuildModelTest is BuildAsOfBase, ListModel {
         }
     }
 
+    function _assertEverythingOf(Candidate memory c) internal returns (uint256, uint256) {
+        _evaluate();
+        return _assertModel(c.posting, c.bitmap, c.name);
+    }
+}
+
+/// @notice Rebuilt lists against an account of their own (`ListModel`: the family table applied to the actions sent),
+///         list by list and slot by slot, for every choice of fresh and carried stores, with random histories, random
+///         stops and publications admitted while a build is stopped. Realm V of `BuildAsOf`: the topic lists are live and
+///         no law refuses a statement, so a subject may be tagged before it is registered, in the same publication or
+///         long before. Every publication carries several actions of one author, of every kind; a topic path is
+///         registered one record at a time between them; places and ancestors are shared by every author.
+contract BuildModelTest is BuildModelBase {
     /// forge-config: default.fuzz.runs = 8
     /// forge-config: ci.fuzz.runs = 40
     function testFuzz_every_list_is_what_the_actions_say(uint256 s) public {
@@ -381,10 +395,5 @@ contract BuildModelTest is BuildAsOfBase, ListModel {
             _assertEverythingOf(c);
             vm.revertToState(snap);
         }
-    }
-
-    function _assertEverythingOf(Candidate memory c) internal returns (uint256, uint256) {
-        _evaluate();
-        return _assertModel(c.posting, c.bitmap, c.name);
     }
 }

@@ -184,7 +184,7 @@ These enter validity and gas that a writer pays. They are inside the execution s
 | read-set guard: accounts, positions, heads | `src/core/LedgerIngress.sol:268-271` | 64, 128, 256 | revert `E_READSET_SHAPE`. Worst case 256 × 2 × 2,100 = about 1.08M gas per guarded write (computed). Shares `maxReadCount` with #5 and #6. |
 | actions per publication | `src/core/LedgerControl.sol:156-158` | at most 64, hard | replay depends on it |
 | record body | `src/core/LedgerIngress.sol:587` | `maxBody` 8,192 B | shares the value with #3 and #4; meant to be raised on cheaper chains (`src/profiles/FilesProfile.sol:34`) |
-| index replay and build budgets | `src/index/RealmIndex.sol:659-660`, `:769` | `maxFacts` at most 64; the caller's | state-changing; already caller-chosen where it can be |
+| index build budget | `RealmIndex.buildUnits` | `maxUnits`, the caller's, any value above 0 | state-changing; caller-chosen |
 | references per record | `src/index/IndexReplayDecoder.sol:41` | 8 | identity-bearing |
 
 ## Silent cuts found

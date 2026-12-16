@@ -29,8 +29,8 @@ import {E_BUILD, E_INDEX_NOT_READY, E_TRANSITION} from "../../src/interfaces/Err
 /// @notice The helpers of the build suites (`BuildWalk`, `BuildStops`, `BuildBound`) on the real Files Realm.
 abstract contract BuildWalkBase is TopicListsHistory {
     uint256 internal constant TX_CAP = 1 << 24;
-    /// The execution gas a 2^24 transaction leaves a `build(bytes32, uint16)` call: the 21,000 base and a calldata
-    /// allowance of 1,000 (the call's 68 bytes cost at most 1,088 at 16 a byte; zero bytes cost 4).
+    /// The execution gas a 2^24 transaction leaves a `buildUnits(uint32)` call: the 21,000 base and a calldata
+    /// allowance of 1,000 (the call's 36 bytes cost at most 576 at 16 a byte).
     uint256 internal constant BUILD_CALL_GAS = TX_CAP - 21_000 - 1_000;
     uint8 internal constant BOTH_FRESH = 0;
     uint8 internal constant HEAL_BITMAP = 1; // posting carried, bitmap fresh
@@ -174,9 +174,8 @@ abstract contract BuildWalkBase is TopicListsHistory {
     }
 }
 
-/// @notice Docs INDEX-BUILD step 2 on the real Files Realm: `build(0, maxFacts)` walks history into a generation's
-///         fresh stores, whole publications at a time under a leaf budget, folding only the families of its fresh
-///         stores. Over the mixed history of `TopicListsHistory` (it moves every counter of §4.2):
+/// @notice Docs INDEX-BUILD step 2 on the real Files Realm: `buildUnits(maxUnits)` walks history into a generation's
+///         fresh stores under a budget of units (docs §3.3), folding only the families of its fresh stores. Over the mixed history of `TopicListsHistory` (it moves every counter of §4.2):
 ///
 ///         - both stores fresh: the built stores equal the replayed ones and the live ones, list by list (§8 test 1);
 ///         - one store fresh (posting carried, bitmap fresh; posting fresh, bitmap carried): the rebuilt store equals

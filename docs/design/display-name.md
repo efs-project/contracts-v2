@@ -194,7 +194,7 @@ for the founder's walkthrough with these figures.
 
 **Why 64 actions.** The 64 is a Realm limit (`limits.maxActions`), and the kernel refuses a limit above 64
 (`LedgerControl._checkLimits`, `E_RESERVED` field 32). The reason is written there: a publication must be
-replayable whole by a later index generation (`RealmIndex.replayNextPublication`, `maxFacts ≤ 64`; one batch read
+replayable whole by a later index generation (`RealmIndex.buildUnits`; one batch read
 of two slots a leaf), so a limit above it would admit publications no later generation could replay. It is a
 replay bound and not a send bound, so it holds on amsterdam too, where gas no longer binds first; whether replay
 itself could take more than 64 leaves in one call on any schedule has not been measured.
