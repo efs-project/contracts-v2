@@ -254,7 +254,8 @@ one-way door moved; `test/unit/Layout.t.sol` pins the id and proves typed writes
 ## Release tools (`deploy-plan.mjs`, `efs-fixture.mjs`, `fixture-registry.mjs`, `artifacts-snapshot.mjs`, `release.mjs`, `gas-report.mjs`)
 
 The deployment and release surface the SDK consumes (design §13), documented step by step in
-[RELEASE.md](RELEASE.md). In short: `pnpm release` writes `release/release.json`, `release/errors.json` and
+[RELEASE.md](RELEASE.md). In short: `pnpm release` writes `release/release.json`, `release/errors.json`,
+`release/type-declarations.json` (the standard Types' public declarations, for another operator to reuse) and
 `artifacts/<target>/` from the identity build of each target; `pnpm plan` computes `deploy/<target>/plan.json`
 offline (every address, initcode hash and post-check). The layout and the regeneration procedure are in "Build
 targets and the release" below. `pnpm fixture:up -- --json` starts a **named instance**: it leases a free port in the machine-wide
@@ -358,7 +359,9 @@ For both targets, in this order. Each step reads what the one before wrote; none
    build --ast`.
 3. `pnpm layout`, `pnpm abi:snapshot` (unchanged unless the sources changed; the release refuses differing ABIs).
 4. `pnpm gas:model` (all three pairs; a partial run refuses to write): `gas/model.json` (`efs-gas-model/4`).
-5. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`, `artifacts/<t>/`,
+5. `pnpm release`: `release/release.json` (`efs-contracts-release/2`), `release/errors.json`,
+   `release/type-declarations.json` (refused when its digest is not the one pinned in `tools/type-declarations.mjs`:
+   the standard Types changed, and that line is changed on purpose or not at all), `artifacts/<t>/`,
    `deploy/<t>/plan.json` and the vectors, among them `test/vectors/floor-plan.json` (`efs/vectors/floor-plan/2`).
 6. `pnpm fixture:up -- --write-release` on the default configuration, once per target (`--artifacts out` for prague,
    `--artifacts out/shanghai` for shanghai), then `pnpm fixture:down -- --name N`: rewrites

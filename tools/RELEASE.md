@@ -52,7 +52,7 @@ this order.
 
 **The snapshot rule.** `release/`, `artifacts/` and `deploy/<t>/plan.json` are regenerated in the same push as any source
 change (steps 1–3). `node tools/release.mjs --check 1` (`pnpm release:check`) writes nothing and fails when a committed
-document is not the one the current build produces: `release/errors.json`, `artifacts/<t>/*.json` and
+document is not the one the current build produces: `release/errors.json`, `release/type-declarations.json`, `artifacts/<t>/*.json` and
 `deploy/<t>/plan.json` byte for byte, and `release/release.json` without the facts of the machine and the moment
 (`source`, `machine`, the toolchain's foundry and node versions) for every target that is built (`--target <t>`
 checks one). CI runs it after the suites. With
@@ -3662,7 +3662,7 @@ node tools/efs-fixture.mjs up      [--name N] [--port P | --port-range LO-HI] [-
                                    [--realm-salt 0x… | --fresh] [--ttl 900 | --ttl 0 | --keep] [--no-unlocked]
                                    [--hardfork osaka|prague]
                                    [--state-dir DIR] [--artifacts DIR] [--plan FILE] [--no-verify] [--keep-on-fail]
-                                   [--write-release] [--json]
+                                   [--type-declarations FILE] [--write-release] [--json]
 node tools/efs-fixture.mjs verify  [--name N] [--documents DIR | --release] [--json]
 node tools/efs-fixture.mjs status  [--name N] [--json]          # without a name: the same as list
 node tools/efs-fixture.mjs list    [--kind chain|gateway|ui] [--json]
@@ -3684,6 +3684,7 @@ every command: --home DIR (the registry; default below)
 | `--state-dir DIR` | Where the instance's pid, log, journal and documents go (default `<home>/instances/<name>/`). Only the files listed below are written or removed there. |
 | `--artifacts DIR` | The artifact source (default `$EFS_ARTIFACTS_DIR`, else `out/`): a Foundry build, a snapshot (`tools/artifacts-snapshot.mjs`) or a committed `artifacts/` directory. See "Artifact sources". |
 | `--plan FILE` | A `deploy/plan.json` the computed plan must equal (its chain id and salt become the defaults); exit 1 when the `planHash` differs. |
+| `--type-declarations FILE` | Reuse a published set of the standard Types instead of signing them with the fixture key ("The same standard Types on another deployment"). The exact file is kept in the state directory; `verify` and `reset` use that copy. Not with `--write-release`. A `--plan` made with a set needs the same file: named, or beside the plan as `type-declarations.json`. |
 | `--no-verify` | Skip the in-`up` verify (see "Readiness"). |
 | `--keep-on-fail` | When the in-`up` verify fails, keep the instance (lease state `failed`) for inspection instead of tearing it down. |
 | `--write-release` | Also write the committed sample `release/efs-deployment.json` and `release/expected.json`. Only on the default configuration (chain 31337, the default salt) and this checkout's artifacts, else exit 2. This is the only way anything under `release/` is written by the fixture. |
@@ -3912,8 +3913,9 @@ viem local account and submitted with `eth_sendRawTransaction`; the fixture's RP
   `up --json` at once, one of them `--no-unlocked --fresh --chain-id 3133702`; three names, ports and anvils; each
   verified in `up` and again; `list`; `down`; no lease, claim, state directory or process left). The concurrency test
   skips, with the reason, when the plan cannot be built from the current artifacts. `vendored-tree.test.mjs` (no anvil)
-  copies the three fixture tools with `schemas/`, `artifacts/`, `release/` and `deploy/` into an empty directory with
-  no `out/` and reproduces the committed plan hash there: the tree a consumer's CI vendors. `fixture-gas-cap.test.mjs`
+  copies the fixture tools (`efs-fixture`, `fixture-registry`, `deploy-plan`, `targets`, `chains` and
+  `type-declarations`) with `schemas/`, `artifacts/`, `release/`, `deploy/`, `compat/` and `chains/` into an empty
+  directory with no `out/` and reproduces the committed plan hash there: the tree a consumer's CI vendors. `fixture-gas-cap.test.mjs`
   is described under "The chain's rules".
 
 ### The ABI ids (hot interface and stores)
@@ -4330,18 +4332,65 @@ each schedule (2^24 of execution sent, one more refused), the execution-cap refu
 that stops mining, and a node without `debug_traceCall` (refused before the first send with no reference; with the
 reference, a big call sized from its measured split and a stale creation row from its static bound).
 
+## The same standard Types on another deployment (`--type-declarations`)
+
+A Type's id contains the address that declared it. By default a plan's owner signs its own thirteen Types, so two
+operators get two sets of ids, and the same text or topic has a different id on each. `release/type-declarations.json`
+(`efs-type-declarations/1`) holds this release's signed public declarations. A deployment that is given the file has
+this release's Type ids, and needs no secret of ours. The design and its reasons:
+[docs/design/shared-type-declarations.md](../docs/design/shared-type-declarations.md).
+
+```sh
+node tools/deploy-plan.mjs --type-declarations release/type-declarations.json --out my-plan.json
+node tools/efs-fixture.mjs up --type-declarations release/type-declarations.json
+node tools/efs-deploy.mjs … --type-declarations release/type-declarations.json --out DIR
+```
+
+The operator is still the owner, the controller and the author of the seed. The file is checked whole, against this
+source and these compiled rules, before a key, an RPC or the factory is touched. It is used whole or not at all.
+
+| Refusal (exit 2) | Meaning |
+|---|---|
+| `DECLARATION_FILE` | The file cannot be read. |
+| `DECLARATION_SHAPE` | It is not the published form: a field, a length, the order or the canonical bytes. |
+| `DECLARATION_RULE` | Its rules are not this build's. Use the release the file came with. |
+| `DECLARATION_DESCRIPTOR` | A descriptor or its references are not what this source gives for that key. |
+| `DECLARATION_TYPE_ID` | A stated id does not follow from its own parts. |
+| `DECLARATION_SIGNATURE` | The registry would refuse the signature. |
+| `DECLARATION_INPUT` | A resumed, repeated or verified run does not have the exact file it began with. |
+
+**Whose set it is.** The tools say "this release's standard set" only when the file's SHA-256 is the one pinned in
+`tools/type-declarations.mjs` (`RELEASE_DECLARATIONS_SHA256`). Any other complete set is accepted when you name it, and
+is called another set.
+
+**What to keep for a future operator.** Keep `--out`: `type-declarations.json` (the exact input), `plan.json`,
+`journal.json` and `efs-deployment.json`. The manifest's `typeDeclarations.planned` is the input's digest.
+`typeDeclarations.installed` is what the chain holds for each Type. They can differ without harm: anyone may register a
+Type first, and another valid signature by the same key gives another stored blob for the same id. `asPlanned` is then
+false, `verify` reports it as a note, and `txHash` is null where this deployment sent no registration. A fixture's
+manifest has this block only when the option was used.
+
+**If you vendor the tools.** `tools/deploy-plan.mjs` and `tools/efs-fixture.mjs` now import
+`tools/type-declarations.mjs`. A consumer that copies either one copies that file too, whether or not it uses the
+option.
+
+**What a match does not prove.** The same Type or record id on two deployments does not say who published something,
+or that either publisher agreed with the other. Each chain records its own author. This release's set is signed with the
+public fixture key, so its signatures do not show who declared the Types either.
+
 ## Files
 
 | Path | What it is |
 |---|---|
 | `tools/deploy-plan.mjs` | Library and CLI. Computes the whole §8.2 plan offline from `out/`: every CREATE2 address from its initcode, `RealmGenesis` and its nonce-1/2/3 creations, the ProxyAdmins (`CREATE(proxy, 1)`) and every runtime codehash, with immutables filled at their offsets. It also holds a JS twin of `src/profiles/FilesTypes.sol` (descriptors, Type ids, EIP-712 declaration signatures), the index manifest hash, `limitsProfileId`, `domainSeparator`, the execution set, the seed actions and a small schema validator. |
 | `tools/efs-fixture.mjs` | `up` / `verify` / `status` / `list` / `down` / `reset` / `gc` (above); also a library (`up`, `verify`, `down`, `reset`, `status`, `list`, `gc`). |
+| `tools/type-declarations.mjs` | The Type declarations file: its form, its checks, the pinned digest of the release's set, the kept input, and the judgement of an installed Type. Pure: no key, no RPC. |
 | `tools/fixture-registry.mjs` | The machine-wide registry and lease library (above); Node built-ins only. |
 | `tools/efs-deploy.mjs` | The network deployer (above): the plan against a JSON-RPC endpoint, journaled and resumable; also a library (`deploy`). |
 | `tools/efs-upgrade.mjs` | Replaces core parts of a deployed Realm (LedgerIngress, LedgerApply, LedgerControl, LedgerCore, TypeRegistry) through one `RealmController.activate`, from its manifest, and writes the new manifest; on a network only Sepolia. `tools/README.md` "efs-upgrade.mjs". |
 | `tools/artifacts-snapshot.mjs` | A self-contained snapshot of the release units' artifacts and sources (above). |
 | `tools/test/*.test.mjs` | The tooling tests (`pnpm test:tools`). |
-| `tools/release.mjs` | Writes `release/release.json`, `release/errors.json` and `artifacts/`. |
+| `tools/release.mjs` | Writes `release/release.json`, `release/errors.json`, `release/type-declarations.json` and `artifacts/`. |
 | `tools/gas-report.mjs` | Writes `gas/report.json`. |
 | `script/Genesis.s.sol` | Simulation only, never broadcast. `profile(address key)` deploys the thirteen rules, `RefuseAllPolicy` and `FilesFinalValidator` (six Type ids: name, directory, root, child, topic, topic-word) through the factory in forge's EVM and returns `FilesTypes`' and `TopicTypes`' descriptors and ids. `release.mjs` requires the JS twin to match it byte for byte. |
 | `deploy/plan.json` | `efs-deploy-plan/1`: 80 steps (F0, G1–G20 with thirteen G10 rules and G11 blobs, G20b the activation of revision 2 with the guard capability, R0–R4, thirteen G21 registrations, R5a and R5 the `web3://` gateway's content server and entry point, R6–R11 the three topic readers and their listings, and the seven seed publications G22.root, G22.folder, G22.file, G22.big.0–1, G22.remote, G22.swarm), each with kind, contract, address, initcode hash, constructor arguments, runtime codehash, calldata hash and post-check, plus the predicted addresses, realm ids, the live activation set (`activation`, revision 2) and the genesis one (`genesisActivation`), each with `expectedExecutionSet`, the index manifest, the thirteen Type ids and descriptors, the seed and `planHash`. |
@@ -4349,6 +4398,7 @@ reference, a big call sized from its measured split and a stale creation row fro
 | `test/vectors/media.json` | `efs/vectors/media/1`, written by `tools/release.mjs` (or alone by `node tools/media-vectors.mjs`) and compared byte for byte by `release:check`: `files-content/1` and `files-external/1` bodies with their inputs, release Type ids and record ids, and about forty media strings with the grammar's code and each rule's refusal code (`docs/LARGE-FILES.md` "Media types"). `test/profiles/FilesMediaType.t.sol` asserts it against the rules, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
 | `test/vectors/locators.json` | `efs/vectors/locators/1`, written by `tools/release.mjs` (or alone by `node tools/locator-vectors.mjs`) and compared byte for byte by `release:check`: 152 locators with `FilesExternalContentRule`'s refusal code, one of three classes (`accepted`, `refused`, `never-publish`: admitted on chain and never written by an SDK, each with the `reason` token of the rule that says so, the key-shape rule of an encrypted Swarm reference first), the key-shape rule's verdict `keyShaped` (computed by `tools/locator-key-shape.mjs`) and, when accepted, the `efs/locators/1` spelling an SDK writes; 16 media spellings with the chain's code and the canonical form; and the `files-external/1` body, Type id and record id of the canonical Swarm, IPFS and Arweave locations and of the seed's `docs/kite.txt` (`docs/LARGE-FILES.md` "One spelling per location"). `test/profiles/FilesLocatorVectors.t.sol` asserts it against the real rule, `EfsFiles`, `Keys` and `script/Genesis.s.sol`'s Type ids. |
 | `test/vectors/topics.json` | `efs/vectors/topics/1`, written by `tools/release.mjs` (or alone by `node tools/topic-vectors.mjs`) and compared byte for byte by `release:check`: the `topic-word/1` and `text/1` verdicts with their codes, the refused code point table (`TopicProfile.REFUSED`), path ids for 1, 2, 3 and 64 words, `PROPERTY` keys, the purposes and the `EfsTopics` builder encodings, for the release Type ids. `test/profiles/TopicVectors.t.sol` asserts every vector. |
+| `release/type-declarations.json` | `efs-type-declarations/1`: the thirteen standard Types' public declarations, the same bytes from every target; digest pinned in `tools/type-declarations.mjs` (above). |
 | `release/errors.json` | `efs-errors/1`: 107 file-level errors from `src/`, each with selector, signature, args, source, retry class (the first word of the trailing comment; required, the generator refuses an error without one) and meaning (the rest of that comment, else the `///` lines above the error). Every selector in `test/snapshots/abi/Errors.json` is reproduced. |
 | `artifacts/<Unit>.json` | `efs-artifact/1` per deployable unit: ABI, method identifiers, creation and runtime bytecode, named immutable offsets. `LedgerCore.json`'s ABI is the union of the kernel ABI with the events and errors of `LedgerApply`, `LedgerIngress` and `LedgerControl`. Interface ABIs are not copied: `abi.interfaces` points at `test/snapshots/abi/` (tools/abi-snapshot.mjs), and storage layouts at `test/snapshots/layout/`. |
 | `release/efs-deployment.json` | `efs-deployment/1` (design §13). It records the release digest, plan hash, chain id, `realmId`/`realmOrigin`/`realmSalt`, the factory and how it was deployed, the genesis address, nonces and tx/block, the live activation (`activation`: revision 2, execution set, tx, full set) and the genesis one (`genesisActivation`: revision 1, execution set, tx, capabilities), the layout and hot-ABI ids, the profile id, limits and `limitsProfileId`, the domain separator and `noticePrincipal`. It covers the controller (owner, pending owner, frozen); both proxies (live implementation slot, ERC-1967 admin, `ProxyAdmin.owner()`, the `_admin` immutable offsets, the initializer calldata); every contract with address, runtime hash, step and tx; the index (generation, manifest, obligations, stores, families, units, digest specs, work model); the Type ids and profile rows; privileged roles; the readers (`LedgerReads`, `LedgerViews`, `ReaderDirectory`, and `LensReader`/`FilesPageReader`/`TopicPageReader`/`TopicLookupReader` with address, runtime codehash, kind, bound ledger, facets, layout and, for the page reader, the three Type ids (for the topic lookup reader, the two topic Type ids), plus the directory's listing rows as read back from chain); the seed (version and the three transactions with their actions and bodies); `root {directoryRecordId, principalId}` (a folder is a record, never a subject); `defaultLensPrincipals`; the actors; an RPC hint; and the evidence grade `local-fixture`. |
@@ -4394,7 +4444,9 @@ build is absent). Exit 1 on any mismatch; a tampered `expected.json` was tested 
    checks the committed documents against the Solidity struct and the compiled ABI without a chain.
 8. **The thirteen Types.** The catalog equals the offline id set. For each Type, `typeInfo` mandatory, ruleId, shape and
    blob; `descriptorBytes` equals the JS descriptor; `refTypes`; `declaration` (key and installed); and the published
-   id.
+   id. The installed blob is also judged by itself: its address from its code, and its signature over the id recomputed
+   from the installed parts. On a chain that is not the closed fixture the catalog may hold other Types, each expected
+   id is looked up by itself, and a blob under another valid signature by the same key is a note, not a failure.
 9. **The seed.** Sixteen record headers, nine heads (state, revision, target), the four file subjects created,
    each folder (the root and `docs/`) a 64-byte `files-directory/1` record whose word 0 is the fixture principal and
    which is not a subject, the fixture principal's nonce of 7 (one per publication), the root scope (1 entry, 1 live) and the `docs/` scope (4, 4).
