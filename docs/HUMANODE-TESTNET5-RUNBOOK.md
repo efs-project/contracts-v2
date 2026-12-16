@@ -18,8 +18,8 @@ The gateway's seeded Directory is not the shared path root. Omitting samples doe
 - **Time: 45 minutes to an hour, with the terminal left open.** Step 5 alone is 30 to 45 minutes. The tool now
   waits until each transaction's block is final before it sends the next one: about 12 to 18 seconds for each of
   the 78 transactions, 16 to 23 minutes of the run that the earlier releases did not spend.
-- **Balance: about 108,859 eHMND for the deployment alone** at the rehearsal fee (about 87,087 spent).
-  Without the four samples: 86,230 required, about 68,983 spent. These are alternatives, not two runs.
+- **Balance: about 109,648 eHMND for the deployment alone** at the rehearsal fee (about 87,718 spent).
+  Without the four samples: 87,029 required, about 69,623 spent. These are alternatives, not two runs.
   Price the client seed and test poll separately on the chosen build. The tool's safety margin stays
   in the account; don't count it as spending. See [the cost map](TESTNET5-COST-MAP.md).
 
@@ -58,7 +58,7 @@ It takes 45 minutes to an hour, most of it waiting. Each command below is comple
 
 | You need | Detail |
 |---|---|
-| Test HMND on the deploying account | At the rehearsal fee allow **108,859 HMND** with samples. Check the actual dry run before funding; the amount depends on the fee and remaining steps. |
+| Test HMND on the deploying account | At the rehearsal fee allow **109,648 HMND** with samples. Check the actual dry run before funding; the amount depends on the fee and remaining steps. |
 | The account's private key | 64 hex digits. It goes in a file that only you can read (step 2). |
 | A terminal on this Mac | Node 24.21.0 and pnpm 12.6.0, which this Mac already has. |
 
@@ -110,10 +110,11 @@ clean tree. Stop on any mismatch or missing approval. Check the release file as 
 shasum -a 256 release/release.json
 ```
 
-It must print `d390bb440e4395f211ddae847b496ceda9859c61d93d7c049be05ed5d4d9b74c` and the file name. If it prints
-anything else, stop and tell the contracts dev: the contracts changed after this runbook was written. (Until 2026-12-15
-it was `e43e11f9…8e07`. The release file now also names the public Type declarations, `release/type-declarations.json`;
-no contract, address, plan or gas figure moved.)
+It must print `1a349d71071455d183d54aa7afc8c1aa120344e29bc8aea3a6f2cc56ec6dc441` and the file name. If it prints
+anything else, stop and tell the contracts dev: the contracts changed after this runbook was written. (It was
+`e43e11f9…8e07` until 2026-12-15, then `d390bb44…b74c`, which moved no contract. Since 2026-12-16 the index can be rebuilt
+in small steps: the index, its reads contract and the history decoder are new code, at new addresses, and the whole deploy
+uses 882,671 gas more.)
 
 You do not need Foundry. The tool deploys the compiled contracts of the profile's target that are committed in
 `artifacts/shanghai/`, and checks each one against `release/release.json` (`targets.shanghai`) as it reads it. It
@@ -155,7 +156,7 @@ Read these lines before going on:
 | `efs-deploy: owner and signer 0x…` | **your** account's address, and its balance |
 | `efs-deploy: plan 0x…` | `79 steps` (F0 is the Arachnid factory, already on the chain and never sent), the ledger address and realm id this deployment will have, and at the end `this run: 78 steps` |
 | `efs-deploy: fee fixed base fee …` | the base fee (715,000 gwei on 2026-12-06), tip 0 |
-| `efs-deploy: estimate 121,799,763 gas for 78 of 78 steps` | at 715,000 gwei, expected cost 87,086.83 and balance required 108,858.54 HMND; without samples 96,480,142 gas for 73 steps |
+| `efs-deploy: estimate 122,682,434 gas for 78 of 78 steps` | at 715,000 gwei, expected cost 87,717.94 and balance required 109,647.43 HMND; without samples 97,374,659 gas for 73 steps |
 | 79 indented rows, `F0` first | one row a step: its address and its expected gas. `F0` shows no gas, because it is never sent. |
 | last line | `efs-deploy: dry run: nothing was sent` |
 
@@ -438,6 +439,10 @@ These could not be tested without sending to Testnet 5, and nobody has sent yet:
   here are the measured gas at 715,000 gwei, not HMND that a rehearsal paid.
 
 ## What was rehearsed
+
+**2026-12-16, release `1a349d71…c441`.** The whole deployment once on a local anvil with Shanghai rules: 78 transactions,
+122,682,434 gas, 919 checks, all passing. No public sends. The figure without samples (97,374,659 gas for 73) is that total
+less the five sample steps; it was not run by itself. The stop-and-resume runs below were not repeated.
 
 **2026-12-13, candidate `e43e11f9…8e07`.** Local Anvil 1.8.3, Shanghai 14853, preloaded factory,
 60M block, 30M planning cap; no public sends. The full table measured 78 transactions / 121,799,763 gas;

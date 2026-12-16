@@ -91,6 +91,8 @@ anything.
   the same. While a build is stopped inside a publication, its fresh lists answer PARTIAL from 1 through 0; no live
   index is ever in that state.
 - **Nothing on any chain changes** until an owner activates a new generation.
+- **Cost.** A first deployment uses 882,671 gas more on Shanghai (122,682,434) and 5,887,802 more on Amsterdam
+  (731,616,641). Release digest `0x1a349d71…c441`, was `0xd390bb44…b74c`.
 
 **The shared Type declarations (2026-12-15; issue 28; docs/design/shared-type-declarations.md).** Against `7eeadf7`.
 **Nothing on chain changes**: no source under `src/` moved, so every Type ID, address, artifact, plan byte and gas

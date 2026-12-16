@@ -126,13 +126,17 @@ step again when the build or the history moved under it, and builds a late publi
 | Runtime | Prague, main | Prague | Shanghai, main | Shanghai |
 |---|---:|---:|---:|---:|
 | `RealmIndex` | 18,829 | 19,488 | 18,866 | 19,525 |
+| `IndexReplayDecoder`, which can now decode part of a publication | 5,578 | 8,983 | 5,611 | 9,015 |
 
-135 bytes are left. There is no view of the position inside a publication: the upgrade tool reads its two storage words
-at one pinned block and refuses an index of another build profile. The next thing the index must do needs room found
-first.
+135 bytes are left in `RealmIndex`. There is no view of the position inside a publication: the upgrade tool reads its two
+storage words at one pinned block and refuses an index of another build profile. The next thing the index must do needs
+room found first.
+
+**The first deployment of a Realm** uses 882,671 gas more on Shanghai (122,682,434 in all, 0.7%), most of it for the
+larger decoder.
 
 **Ordinary writes**, one cold `execute` against main. The acceptance line was "no shape
-dearer by more than 200 gas"; none is dearer at all. The loop that a live write shares with a rebuild had added up to
+dearer by more than 200 gas"; none of the eight below is dearer at all. The loop that a live write shares with a rebuild had added up to
 0.1%, which took one planned publication on Shanghai below the 2% margin its gas floor keeps (`FloorPlan`). Four
 overflow checks on counters that cannot overflow paid for it.
 

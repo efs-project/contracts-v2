@@ -1,5 +1,16 @@
 # Testnet 5: what each contract costs and how each one changes
 
+## Release of 2026-12-16 · local measurement, not a funding instruction
+
+Release `1a349d71…c441`, measured as the Dec 13 candidate below was. The index that can be rebuilt in small steps adds
+882,671 gas to the deploy, most of it for a larger history decoder (step G7, 2,006,270 gas, was 1,268,823). The figures
+without samples are the total less the five sample steps.
+
+| Alternative | Transactions | Receipt gas | At 715,000 gwei (eHMND) | Balance (eHMND) |
+|---|---:|---:|---:|---:|
+| Include sample files | 78 | 122,682,434 | 87,717.94 | 109,648 |
+| Omit the samples | 73 | 97,374,659 | 69,622.88 | 87,029 |
+
 ## Dec 13 candidate · local measurement, not a funding instruction
 
 Release `e43e11f9…8e07` (and the same gas, step by step, on `d390bb44…b74c` of 2026-12-15). Loopback Shanghai, chain id 14853, preloaded factory, initial 715,000 gwei.
