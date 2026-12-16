@@ -201,9 +201,9 @@ contract GenWriter is GenerationStorage {
     function setProgress(
         uint48 lp,
         uint48 lpub,
-        uint8 g,
         uint8 ls,
         uint8 rs,
+        uint48 part,
         bytes32 fam,
         uint48 through,
         uint8 st
@@ -211,7 +211,7 @@ contract GenWriter is GenerationStorage {
         Progress storage p = _gen().progress;
         p.lastProcessed = lp;
         p.lastPublication = lpub;
-        p.gapped = g;
+        p.partThrough = part;
         p.liveStarted = ls;
         p.replayStage = rs;
         _gen().buildFrontier[fam] = BuildFrontier(through, st);
@@ -618,21 +618,21 @@ contract LayoutTest is Test {
     function testFuzzGeneration(
         uint48 lp,
         uint48 lpub,
-        uint8 g,
         uint8 ls,
         uint8 rs,
+        uint48 part,
         bytes32 fam,
         uint48 through,
         uint8 st
     ) public {
-        G.setProgress(lp, lpub, g, ls, rs, fam, through, st);
-        (uint48 lp2, uint48 lpub2, uint8 g2, uint8 ls2, uint8 rs2) =
-            Layout.unpackGenStorage(raw(address(G), uint256(Layout.INDEX_GEN_ROOT)));
+        G.setProgress(lp, lpub, ls, rs, part, fam, through, st);
+        (uint48 lp2, uint48 lpub2, uint8 ls2, uint8 rs2, uint48 part2) =
+            Layout.unpackGenStorageWord0(raw(address(G), uint256(Layout.INDEX_GEN_ROOT)));
         assertEq(lp2, lp);
         assertEq(lpub2, lpub);
-        assertEq(g2, g);
         assertEq(ls2, ls);
         assertEq(rs2, rs);
+        assertEq(part2, part);
         (uint48 through2, uint8 st2) =
             Layout.unpackBuildFrontier(raw(address(G), Layout.genBuildFrontierSlot(fam)));
         assertEq(through2, through);

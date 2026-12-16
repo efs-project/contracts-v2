@@ -62,7 +62,7 @@ contract ProvedRefCountTest is TopicListsHistory {
         (,,, uint64 publications) = r.hot.counts();
         h = new bytes32[](publications);
         for (uint64 n = 1; n <= publications; ++n) {
-            h[n - 1] = keccak256(dec.payload(address(r.ledger), n));
+            h[n - 1] = keccak256(dec.payload(address(r.ledger), n, 0, type(uint256).max));
         }
     }
 
@@ -108,7 +108,7 @@ contract ProvedRefCountTest is TopicListsHistory {
         bytes32[] memory afterLie = _decodeAll(dec);
         assertEq(keccak256(abi.encode(afterLie)), keccak256(abi.encode(before)), "same payloads");
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
         vm.clearMockedCalls();
     }
 
@@ -160,12 +160,12 @@ contract ProvedRefCountTest is TopicListsHistory {
         _mockDescriptor(typeIds[T_TOPIC], "");
         (uint64 before,,) = ix.progress();
         vm.expectRevert(_notProved());
-        ix.build(bytes32(0), 64);
+        ix.buildUnits(64);
         (uint64 afterRefusal,,) = ix.progress();
         assertEq(afterRefusal, before, "the frontier did not move");
         vm.clearMockedCalls();
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
     }
 
     // ---- (4) a registry whose descriptorBytes reverts ----------------------------------------------------------
@@ -183,7 +183,7 @@ contract ProvedRefCountTest is TopicListsHistory {
         probe.refCountOf(_registry(), typeIds[T_NAME]);
         (uint64 before,,) = ix.progress();
         vm.expectRevert(gone);
-        ix.build(bytes32(0), 64);
+        ix.buildUnits(64);
         (uint64 afterRefusal,,) = ix.progress();
         assertEq(afterRefusal, before);
         vm.clearMockedCalls();

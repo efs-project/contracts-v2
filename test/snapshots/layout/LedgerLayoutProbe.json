@@ -609,13 +609,13 @@
         }
       ]
     },
-    "t_struct(Limits)817_storage": {
+    "t_struct(Limits)821_storage": {
       "encoding": "inplace",
       "label": "struct Limits",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 784,
+          "astId": 788,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxActions",
           "offset": 0,
@@ -623,7 +623,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 786,
+          "astId": 790,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBody",
           "offset": 2,
@@ -631,7 +631,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 788,
+          "astId": 792,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxRefs",
           "offset": 6,
@@ -639,7 +639,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 790,
+          "astId": 794,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadSetPrincipals",
           "offset": 7,
@@ -647,7 +647,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 792,
+          "astId": 796,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadSetPositions",
           "offset": 9,
@@ -655,7 +655,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 794,
+          "astId": 798,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxWitness",
           "offset": 10,
@@ -663,7 +663,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 796,
+          "astId": 800,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxTransitionBlocks",
           "offset": 12,
@@ -671,7 +671,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 798,
+          "astId": 802,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "inlineWordMax",
           "offset": 16,
@@ -679,7 +679,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 800,
+          "astId": 804,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "witnessRetention",
           "offset": 18,
@@ -687,7 +687,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 802,
+          "astId": 806,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBindsPerPublication",
           "offset": 19,
@@ -695,7 +695,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 804,
+          "astId": 808,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxBodyBytesPerPublication",
           "offset": 21,
@@ -703,7 +703,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 806,
+          "astId": 810,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxFreshSlotsPerPublication",
           "offset": 25,
@@ -711,7 +711,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 808,
+          "astId": 812,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadIds",
           "offset": 29,
@@ -719,7 +719,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 810,
+          "astId": 814,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "maxReadCount",
           "offset": 0,
@@ -727,7 +727,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 812,
+          "astId": 816,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "floorFreshGas",
           "offset": 2,
@@ -735,7 +735,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 814,
+          "astId": 818,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "floorRewriteGas",
           "offset": 6,
@@ -743,7 +743,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 816,
+          "astId": 820,
           "contract": "test/harness/LayoutProbe.sol:LedgerLayoutProbe",
           "label": "kernelTail",
           "offset": 10,
@@ -1015,7 +1015,7 @@
           "label": "limits",
           "offset": 0,
           "slot": "13",
-          "type": "t_struct(Limits)817_storage"
+          "type": "t_struct(Limits)821_storage"
         },
         {
           "astId": 102,
@@ -1388,7 +1388,7 @@
           "label": "limits",
           "offset": 0,
           "slot": "22",
-          "type": "t_struct(Limits)817_storage"
+          "type": "t_struct(Limits)821_storage"
         },
         {
           "astId": 463,

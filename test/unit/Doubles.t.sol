@@ -905,15 +905,9 @@ contract DoublesTest is Test {
         assertEq(profile, 0, "the configured tuple's profile, not the default");
 
         vm.expectRevert(
-            abi.encodeWithSelector(
-                MockUnsupported.selector, IRealmIndex.replayNextPublication.selector
-            )
+            abi.encodeWithSelector(MockUnsupported.selector, IRealmIndex.buildUnits.selector)
         );
-        idx.replayNextPublication(1);
-        vm.expectRevert(
-            abi.encodeWithSelector(MockUnsupported.selector, IRealmIndex.build.selector)
-        );
-        idx.build(0, 1);
+        idx.buildUnits(1);
         vm.expectRevert(
             abi.encodeWithSelector(MockUnsupported.selector, IRealmIndex.backfill.selector)
         );

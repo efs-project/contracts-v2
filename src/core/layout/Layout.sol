@@ -992,14 +992,15 @@ library Layout {
         state = uint8(x >> 144);
     }
 
-    // ---- efs.index.gen — GenStorage, 2 slot(s)
+    // ---- efs.index.gen — GenStorage, 3 slot(s)
     bytes32 internal constant INDEX_GEN_ROOT =
         0xb5c0d2a68acfe73ade1091b3f74f29317622b434abd8d361aeac70e6ad780e00;
     uint256 internal constant INDEX_GEN_PROGRESS_LASTPROCESSED_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint48 @ byte 0
     uint256 internal constant INDEX_GEN_PROGRESS_LASTPUBLICATION_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint48 @ byte 6
-    uint256 internal constant INDEX_GEN_PROGRESS_GAPPED_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint8 @ byte 12
-    uint256 internal constant INDEX_GEN_PROGRESS_LIVESTARTED_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint8 @ byte 13
-    uint256 internal constant INDEX_GEN_PROGRESS_REPLAYSTAGE_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint8 @ byte 14
+    uint256 internal constant INDEX_GEN_PROGRESS_LIVESTARTED_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint8 @ byte 12
+    uint256 internal constant INDEX_GEN_PROGRESS_REPLAYSTAGE_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint8 @ byte 13
+    uint256 internal constant INDEX_GEN_PROGRESS_PARTTHROUGH_SLOT = uint256(INDEX_GEN_ROOT) + 0; // uint48 @ byte 14
+    uint256 internal constant INDEX_GEN_WALKAT_SLOT = uint256(INDEX_GEN_ROOT) + 2; // bytes32 @ byte 0
 
     // buildFrontier[bytes32] -> BuildFrontier (32 bytes)
     function genBuildFrontierSlot(bytes32 k0) internal pure returns (uint256 s) {
@@ -1007,24 +1008,24 @@ library Layout {
         s = uint256(keccak256(abi.encode(k0, s)));
     }
 
-    // slot +0 of GenStorage: progress.lastProcessed at bit 0 | progress.lastPublication at bit 48 | progress.gapped at bit 96 | progress.liveStarted at bit 104 | progress.replayStage at bit 112
-    function unpackGenStorage(bytes32 w)
+    // slot +0 of GenStorage: progress.lastProcessed at bit 0 | progress.lastPublication at bit 48 | progress.liveStarted at bit 96 | progress.replayStage at bit 104 | progress.partThrough at bit 112
+    function unpackGenStorageWord0(bytes32 w)
         internal
         pure
         returns (
             uint48 progress_lastProcessed,
             uint48 progress_lastPublication,
-            uint8 progress_gapped,
             uint8 progress_liveStarted,
-            uint8 progress_replayStage
+            uint8 progress_replayStage,
+            uint48 progress_partThrough
         )
     {
         uint256 x = uint256(w);
         progress_lastProcessed = uint48(x);
         progress_lastPublication = uint48(x >> 48);
-        progress_gapped = uint8(x >> 96);
-        progress_liveStarted = uint8(x >> 104);
-        progress_replayStage = uint8(x >> 112);
+        progress_liveStarted = uint8(x >> 96);
+        progress_replayStage = uint8(x >> 104);
+        progress_partThrough = uint48(x >> 112);
     }
 
     // slot +0 of BuildFrontier: through at bit 0 | state at bit 48

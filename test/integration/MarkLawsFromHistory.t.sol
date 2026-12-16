@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {TopicListsHistory} from "./TopicListsHistory.sol";
 import {IGeneration1, IndexDeploy} from "../harness/IndexDeploy.sol";
 import {ManifestCopy} from "../harness/ManifestCopy.sol";
@@ -112,10 +113,10 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
         _unjudged();
         (IndexDeployer d, IGeneration1 ix) = _lawGeneration();
         if (replay) {
-            while (ix.replayNextPublication(64) != 0) {}
+            BuildSteps.all(ix, 1);
         } else {
             (uint64 admissions,,,) = r.hot.counts();
-            while (ix.build(bytes32(0), 64) != admissions) {}
+            while (ix.buildUnits(64) != admissions) {}
         }
         this.activateNow(address(ix));
         bs = IBitmapStore(d.bitmapStore());
@@ -299,7 +300,7 @@ contract MarkLawsFromHistoryTest is TopicListsHistory {
     function _built() internal returns (IndexDeployer d, IGeneration1 ix) {
         (d, ix) = _lawGeneration();
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
     }
 
     /// The same history through the live fold and through a build gives the same lists, entry for entry and head

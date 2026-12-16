@@ -142,7 +142,7 @@ contract BuildGasTest is HeadAuthorsBase {
         }
         _coolAll();
         uint256 g0 = gasleft();
-        ix.build(bytes32(0), type(uint16).max);
+        ix.buildUnits(type(uint32).max);
         c.delta = g0 - gasleft();
         Vm.Gas memory f = vm.lastFrameGas();
         c.gas = f.gasTotalUsed;
@@ -522,7 +522,7 @@ contract BuildGasTest is HeadAuthorsBase {
             if (!_amsterdam()) {
                 uint256 s2 = vm.snapshotState();
                 _coolAll();
-                try g[i].build{gas: BUILD_CALL_GAS}(bytes32(0), type(uint16).max) {
+                try g[i].buildUnits{gas: BUILD_CALL_GAS}(type(uint32).max) {
                     assertTrue(fit, "a capped call that fits was measured as fitting");
                 } catch {
                     assertFalse(fit, "a capped call that fails was measured as not fitting");

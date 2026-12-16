@@ -16,6 +16,11 @@ library IndexProfiles {
     /// The callback shape the generation folds (design §10.3).
     bytes32 internal constant CALLBACK =
         keccak256("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs");
+    /// How a generation is built from history: the entry point, what its budget counts, and the two words an operator
+    /// reads to see where a build stopped (`GenerationStorage`: the progress word and `walkAt`). Not in the manifest:
+    /// no ledger check or reader depends on it. The release names it and the upgrade tool refuses any other.
+    bytes32 internal constant BUILD =
+        keccak256("efs/index-build/2:buildUnits:leaf-or-ancestor:resumable:progress@0:walk@2");
     /// `/2`: the manifest hash also folds the reads contract's address and codehash (design §10.1).
     bytes32 internal constant MANIFEST_HEADER = keccak256("efs/index-manifest/2");
     /// `FamilyEntry.fromAdmission` of a family the generation does not maintain.

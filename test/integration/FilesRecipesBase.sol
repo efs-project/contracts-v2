@@ -138,7 +138,12 @@ abstract contract FilesRecipesBase is FilesFixture {
         if (author != address(this)) vm.prank(author, author);
         (publication,) = r.ledger.execute(a, b, c, "");
         LockCheck.assertClear(address(r.ledger));
+        _admitted(author, a, b);
     }
+
+    /// Runs after every publication `_execAs` admitted, with exactly what was sent (`test/harness/ListModel.sol` keeps
+    /// its own journal of a Realm from it; a no-op for every other suite).
+    function _admitted(address author, Action[] memory a, bytes[] memory b) internal virtual {}
 
     /// Runs after the expectations are read and before the measured `execute` (`GasModel.t.sol` cools the state
     /// and may prank the caller here; a no-op for the recipe suites).

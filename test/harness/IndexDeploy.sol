@@ -13,9 +13,12 @@ import {Effect} from "../../src/interfaces/Index.sol";
 /// its reads contract, through the fallback) and the generation's own getters.
 interface IGeneration1 is IRealmIndex, IIndexReads {
     function decoder() external view returns (address);
-    function replayFold(uint64 publication, Effect[] calldata effects, bytes32[] calldata refs)
-        external
-        returns (uint64);
+    function replayFold(
+        uint64 publication,
+        uint64 last,
+        Effect[] calldata effects,
+        bytes32[] calldata refs
+    ) external returns (uint256);
     function PHYSICAL_PROFILE() external view returns (bytes32);
     function CALLBACK_PROFILE() external view returns (bytes32);
     function MANIFEST_HEADER() external view returns (bytes32);

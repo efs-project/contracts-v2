@@ -44,7 +44,6 @@ import {
     E_BUILD,
     E_NOT_IDLE,
     E_PUBLICATION_ACTIVE,
-    E_REPLAY,
     E_WRITER
 } from "../../src/interfaces/Errors.sol";
 
@@ -102,7 +101,7 @@ contract ReenteringIndex is BaseIndexDouble {
 ///         with a real callback: the `RealmController` activation family (`activate`, `freeze`, `migrate`,
 ///         `acceptOwnershipAndActivate`, transitions, `activatePolicy`, `declareRoleExpectation`,
 ///         `activateWrapper`), the ledger's and the registry's own gates behind it (called as the controller),
-///         a candidate generation's `replayNextPublication`/`build`/`backfill`, its fresh stores written as a
+///         a candidate generation's `buildUnits`/`backfill`, its fresh stores written as a
 ///         stranger and as their INITIAL_WRITER, and the write lane. Every attempt is refused by the transient
 ///         lock read through `phase()` and nothing it could have changed moves. Re-entry into the ledger's
 ///         `activate`/`beginTransition`/`abortTransition`/`execute` with the test contract as controller is
@@ -289,17 +288,17 @@ contract ReentrancyTest is Test, IRelay {
         expected[10] = _add(k.proxy, abi.encodeCall(ILedgerControl.freeze, (terminal)), c, active);
         expected[11] =
             _add(address(registry), abi.encodeCall(ITypeRegistry.activate, (2)), c, active);
-        // a candidate generation: replay and build are idle-gated (build's familyId must be 0, or it refuses with
-        // code 8 before the gate); backfill is not implemented and refuses unconditionally
+        // a candidate generation: the build is idle-gated, whatever its budget; backfill is not implemented and refuses
+        // unconditionally
         expected[12] = _add(
             cand,
-            abi.encodeCall(IRealmIndex.replayNextPublication, (64)),
+            abi.encodeCall(IRealmIndex.buildUnits, (0)),
             address(0),
-            abi.encodeWithSelector(E_REPLAY.selector, uint8(3))
+            abi.encodeWithSelector(E_BUILD.selector, uint8(3))
         );
         expected[13] = _add(
             cand,
-            abi.encodeCall(IRealmIndex.build, (bytes32(0), 64)),
+            abi.encodeCall(IRealmIndex.buildUnits, (64)),
             address(0),
             abi.encodeWithSelector(E_BUILD.selector, uint8(3))
         );
@@ -368,6 +367,6 @@ contract ReentrancyTest is Test, IRelay {
         (address[] memory w,,) = candidatePosting.writers();
         assertEq(w.length, 0, "no build range was opened");
         // after the publication the same calls are reachable again (the lock was the only refusal)
-        assertEq(candidate.replayNextPublication(64), 1, "replay runs once idle");
+        assertEq(candidate.buildUnits(1), 1, "the build runs once idle");
     }
 }

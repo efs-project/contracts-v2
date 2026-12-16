@@ -108,7 +108,7 @@ contract HeadAuthorsHooksTest is HeadAuthorsBase {
         assertFalse(rd.ready, label);
         assertEq(rd.completedAdmission, 0, label);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        ix.build(bytes32(0), 64);
+        ix.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(8)));
         this.activateNow(address(ix));
     }
@@ -117,7 +117,7 @@ contract HeadAuthorsHooksTest is HeadAuthorsBase {
     function _expectCarriedBuilds(IGeneration1 ix, string memory label) internal {
         assertTrue(IHeadAuthorsGeneration(address(ix)).carriedCheck(), label);
         (uint64 admissions,) = _counts();
-        assertEq(ix.build(bytes32(0), 64), admissions, label);
+        assertEq(ix.buildUnits(64), admissions, label);
         this.activateNow(address(ix));
         assertEq(r.hot.index(), address(ix), label);
     }

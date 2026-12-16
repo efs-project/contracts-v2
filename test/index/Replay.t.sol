@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
@@ -36,7 +37,7 @@ import {TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
 import {DigestSpec, Effect, Readiness, Unit} from "../../src/interfaces/Index.sol";
 import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
-import {AlreadyAdmitted, E_REPLAY} from "../../src/interfaces/Errors.sol";
+import {AlreadyAdmitted, E_BUILD, E_REPLAY} from "../../src/interfaces/Errors.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {IRealmIndex} from "../../src/interfaces/IRealmIndex.sol";
 
@@ -50,7 +51,7 @@ contract ReenteringHook is IIndexHook {
     bytes public lastError;
 
     function fold(Effect calldata, bytes32[] calldata, uint64) external returns (bytes4) {
-        try IRealmIndex(msg.sender).replayNextPublication(64) {
+        try IRealmIndex(msg.sender).buildUnits(64) {
             reentered = true;
         } catch (bytes memory err) {
             lastError = err;
@@ -219,9 +220,8 @@ contract ReplayTest is Test {
     }
 
     function _replayAll(IGeneration1 ix) internal returns (uint256 publications) {
-        while (ix.replayNextPublication(64) != 0) {
-            ++publications;
-        }
+        BuildSteps.all(ix, 1);
+        (, publications,) = ix.progress();
     }
 
     function _keys() internal view returns (PostingKey[] memory keys) {
@@ -316,7 +316,7 @@ contract ReplayTest is Test {
         assertTrue(r.ready);
         assertEq(r.completedAdmission, 11);
         assertEq(r.completedPublication, 8);
-        assertEq(ix.replayNextPublication(64), 0, "caught up");
+        assertEq(ix.buildUnits(64), 11, "caught up: the frontier, nothing folded");
 
         // activation installs the replayed generation (readiness re-derived by the ledger)
         registry.setActiveRevision(2);
@@ -347,8 +347,8 @@ contract ReplayTest is Test {
         assertEq(processed, 12);
         assertEq(publication, 9);
         // once live, the generation never replays again
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(1)));
-        ix.replayNextPublication(64);
+        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
+        ix.buildUnits(64);
         // the old generation's stores are untouched by the new write
         (c,,,) = g.posting.postingHead(PostingKey.wrap(Keys.byTypeList(TYPE_OK)));
         assertEq(c, 3);
@@ -370,28 +370,37 @@ contract ReplayTest is Test {
 
     function testReplayRefusals() public {
         _history();
-        // the live generation has no decoder and is not fresh
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(5)));
-        g.index.replayNextPublication(64);
+        // the live generation
+        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
+        g.index.buildUnits(64);
         (, IGeneration1 ix) = _gen2();
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(6)));
-        ix.replayNextPublication(0);
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(6)));
-        ix.replayNextPublication(65);
-        // a cap below a publication's leaf count refuses that publication whole
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(6)));
-        ix.replayNextPublication(2);
-        assertEq(ix.replayNextPublication(3), 3, "publication 1 has three leaves");
+        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
+        ix.buildUnits(0);
+        // publication 1 has three leaves: the frontier moves only when the third is folded
+        assertEq(ix.buildUnits(1), 0);
+        _assertNothingCertified(ix);
+        assertEq(ix.buildUnits(1), 0);
+        _assertNothingCertified(ix);
+        assertEq(ix.buildUnits(1), 3);
         // the fold is this contract's own entry: a stranger cannot inject effects
         Effect[] memory effects = new Effect[](0);
         bytes32[] memory refs = new bytes32[](0);
         vm.expectRevert();
-        ix.replayFold(2, effects, refs);
+        ix.replayFold(2, 4, effects, refs);
         // a publication is replayed exactly once, in order
-        assertEq(ix.replayNextPublication(64), 1);
+        assertEq(ix.buildUnits(1), 4);
         (uint64 processed, uint64 publication,) = ix.progress();
         assertEq(processed, 4);
         assertEq(publication, 2);
+    }
+
+    /// Inside publication 1 the frontier is 0 and no fresh list certifies anything.
+    function _assertNothingCertified(IGeneration1 ix) internal view {
+        (uint64 processed, uint64 publication, bool gapped) = ix.progress();
+        assertEq(abi.encode(processed, publication, gapped), abi.encode(uint64(0), uint64(0), true));
+        (Coverage c, uint64 from, uint64 through,) =
+            ix.coverage(FamilyId.wrap(Keys.familyId("by-type")), ScopeKey.wrap(0));
+        assertEq(abi.encode(c, from, through), abi.encode(Coverage.PARTIAL, uint64(1), uint64(0)));
     }
 
     function testDecoderMatchesTheLiveStream() public {
@@ -688,7 +697,7 @@ contract ReplayTest is Test {
         (, IGeneration1 ix) = _gen2With(units);
         assertEq(_replayAll(ix), 8);
         assertFalse(hook.reentered(), "the nested replay was refused");
-        assertEq(bytes4(hook.lastError()), E_REPLAY.selector);
+        assertEq(bytes4(hook.lastError()), E_BUILD.selector);
         (uint64 processed, uint64 publication,) = ix.progress();
         assertEq(processed, 11);
         assertEq(publication, 8);

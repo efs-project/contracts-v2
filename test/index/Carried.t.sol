@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {Test} from "forge-std/Test.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {ManifestCopy} from "../harness/ManifestCopy.sol";
@@ -35,7 +36,7 @@ import {DigestSpec, Effect, Readiness, Unit, WorkModel} from "../../src/interfac
 import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
 import {IRealmIndex} from "../../src/interfaces/IRealmIndex.sol";
-import {E_BUILD, E_INDEX_NOT_READY, E_REPLAY} from "../../src/interfaces/Errors.sol";
+import {E_BUILD, E_INDEX_NOT_READY} from "../../src/interfaces/Errors.sol";
 
 /// The carried check, answered at a generation's address by its reads contract (through the fallback).
 interface ICarried {
@@ -78,7 +79,7 @@ contract ArmedHook is IIndexHook {
 
     function fold(Effect calldata, bytes32[] calldata, uint64) external returns (bytes4) {
         if (target != address(0)) {
-            try IRealmIndex(target).build(bytes32(0), 64) {
+            try IRealmIndex(target).buildUnits(64) {
                 built = true;
             } catch (bytes memory err) {
                 lastError = err;
@@ -456,12 +457,9 @@ contract CarriedTest is Test {
         assertEq(r.completedAdmission, 0);
         assertEq(r.completedPublication, 0);
         _expectActivateRevert(a, address(gen2), 8);
-        // replay is for fresh stores only
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(1)));
-        gen2.replayNextPublication(64);
         // the build folds nothing and moves the frontier to the ledger's counts
         vm.prank(address(0xBEEF)); // permissionless
-        assertEq(gen2.build(bytes32(0), 64), 11);
+        assertEq(gen2.buildUnits(64), 11);
         (uint64 processed, uint64 publication, bool gapped) = gen2.progress();
         assertEq(processed, 11);
         assertEq(publication, 8);
@@ -470,9 +468,7 @@ contract CarriedTest is Test {
         assertTrue(r.ready);
         assertEq(r.completedAdmission, 11);
         assertEq(r.completedPublication, 8);
-        assertEq(
-            gen2.build(bytes32(0), 64), 11, "a second call with nothing new keeps the frontier"
-        );
+        assertEq(gen2.buildUnits(64), 11, "a second call with nothing new keeps the frontier");
         _activate(a, address(gen2));
         assertEq(_hot(a).indexGeneration(), 2);
         // the first live onAdmission finds expected = lastProcessed + 1; the next publications fold into the carried
@@ -508,7 +504,7 @@ contract CarriedTest is Test {
         assertEq(to[1], 0);
         // once live, build is refused
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
-        gen2.build(bytes32(0), 64);
+        gen2.buildUnits(64);
         // generation 1, replaced, is behind and stays so
         assertFalse(a.g.index.replayReadiness().ready);
     }
@@ -538,11 +534,11 @@ contract CarriedTest is Test {
     function testAPublicationBetweenBuildAndActivateIsRefusedThenBuiltAgain() public {
         _history(a);
         IGeneration1 gen2 = _repin(a);
-        assertEq(gen2.build(bytes32(0), 64), 11);
+        assertEq(gen2.buildUnits(64), 11);
         assertEq(_one(a, _publish(THIRD), THIRD), 9); // admission 12
         assertFalse(gen2.replayReadiness().ready);
         _expectActivateRevert(a, address(gen2), 8);
-        assertEq(gen2.build(bytes32(0), 64), 12, "the frontier moves again");
+        assertEq(gen2.buildUnits(64), 12, "the frontier moves again");
         (, uint64 publication,) = gen2.progress();
         assertEq(publication, 9);
         _activate(a, address(gen2));
@@ -557,7 +553,7 @@ contract CarriedTest is Test {
         assertEq(_one(a, _publish(THIRD), THIRD), 9);
         ActivationSet memory set = _set(a, address(gen2));
         Batch.Call[] memory calls = new Batch.Call[](2);
-        calls[0] = Batch.Call(address(gen2), abi.encodeCall(IRealmIndex.build, (bytes32(0), 64)));
+        calls[0] = Batch.Call(address(gen2), abi.encodeCall(IRealmIndex.buildUnits, (64)));
         calls[1] = _activateCall(a, set);
         a.batch.exec(calls);
         assertEq(_hot(a).index(), address(gen2));
@@ -574,11 +570,11 @@ contract CarriedTest is Test {
         _history(a);
         // a re-pin built while generation 1 is live: ready at that moment
         IGeneration1 early = _repin(a);
-        assertEq(early.build(bytes32(0), 64), 11);
+        assertEq(early.buildUnits(64), 11);
         assertTrue(early.replayReadiness().ready);
         // generation 2 replays into all-fresh stores and goes live; generation 1's stores are abandoned
         (IndexDeployer d2, IGeneration1 gen2) = _gen(a, address(0), address(0));
-        while (gen2.replayNextPublication(64) != 0) {}
+        BuildSteps.all(gen2, 1);
         _activate(a, address(gen2));
         assertEq(_one(a, _publish(THIRD), THIRD), 9); // admission 12 reaches only generation 2's stores
         (uint64 c,,,) = a.g.posting.postingHead(PostingKey.wrap(Keys.byTypeList(TYPE_OK)));
@@ -600,7 +596,7 @@ contract CarriedTest is Test {
         (uint64 processed,,) = early.progress();
         assertEq(processed, 11, "its progress word is unchanged; readiness withholds it");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        early.build(bytes32(0), 64);
+        early.buildUnits(64);
         // its copy of the live index's manifest is generation 1's, stale since generation 2 went live: the kernel
         // refuses it 14 before it compares a family (docs INDEX-BUILD §10)
         _expectActivateRevert(a, address(early), 14);
@@ -609,7 +605,7 @@ contract CarriedTest is Test {
         IGeneration1 gen3 = _repin(a);
         assertFalse(ICarried(address(gen3)).carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        gen3.build(bytes32(0), 64);
+        gen3.buildUnits(64);
         r = gen3.replayReadiness();
         assertFalse(r.ready);
         assertEq(r.completedAdmission, 0);
@@ -648,12 +644,12 @@ contract CarriedTest is Test {
     function testAFreshStoreAlreadyAttachedIsRefused13() public {
         _history(a);
         (IndexDeployer d2, IGeneration1 gen2) = _gen(a, address(0), address(0));
-        while (gen2.replayNextPublication(64) != 0) {}
+        BuildSteps.all(gen2, 1);
         _activate(a, address(gen2));
         assertEq(_one(a, _publish(THIRD), THIRD), 9);
         assertTrue(IPostingStore(d2.postingStore()).attached());
         (, IGeneration1 gen3) = _gen(a, d2.postingStore(), d2.bitmapStore());
-        assertEq(gen3.build(bytes32(0), 64), 12);
+        assertEq(gen3.buildUnits(64), 12);
         _activate(a, address(gen3));
         assertEq(_one(a, _bind(a, ActionKind.BIND, NAME, _rid(THIRD), 4), ""), 10);
         assertEq(IPostingStore(d2.postingStore()).initialWriter(), address(gen2));
@@ -667,9 +663,6 @@ contract CarriedTest is Test {
     function testBuildRefusals() public {
         _history(a);
         IGeneration1 gen2 = _repin(a);
-        // a nonzero familyId
-        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(8)));
-        gen2.build(keccak256("efs/family/by-author/1"), 64);
         // from inside a publication: generation 1's fold hook calls it while the ledger is APPLYING
         hook.arm(address(gen2));
         assertEq(_one(a, _publish(THIRD), THIRD), 9);
@@ -680,20 +673,20 @@ contract CarriedTest is Test {
         );
         hook.arm(address(0));
         // a generation with a fresh store walks history into it (step 2; `test/index/BuildWalk.t.sol`): one fresh and
-        // one carried, and both fresh, where replay and build resume each other's frontier
+        // one carried, and both fresh, where a later call goes on from an earlier one
         (, IGeneration1 mixed) = _gen(a, address(a.g.posting), address(0));
-        assertEq(mixed.build(bytes32(0), 64), 12);
+        assertEq(mixed.buildUnits(64), 12);
         (, IGeneration1 fresh) = _gen(a, address(0), address(0));
-        assertEq(fresh.replayNextPublication(64), 3, "replay still serves the all-fresh case");
-        assertEq(fresh.build(bytes32(0), 64), 12, "the build resumes the replay's frontier");
+        assertEq(fresh.buildUnits(3), 3, "publication 1 has three leaves");
+        assertEq(fresh.buildUnits(64), 12, "the next call goes on from there");
         // after the generation is live
-        assertEq(gen2.build(bytes32(0), 64), 12);
+        assertEq(gen2.buildUnits(64), 12);
         _activate(a, address(gen2));
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
-        gen2.build(bytes32(0), 64);
+        gen2.buildUnits(64);
         // the live generation 1, replaced, has folded live: refused too
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
-        a.g.index.build(bytes32(0), 64);
+        a.g.index.buildUnits(64);
     }
 
     // =============================================================================================
@@ -712,7 +705,7 @@ contract CarriedTest is Test {
         (, IGeneration1 other) = _genReads(a, address(a.g.posting), address(a.g.bitmap), first);
         assertFalse(ICarried(address(other)).carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        other.build(bytes32(0), 64);
+        other.buildUnits(64);
         Readiness memory r = other.replayReadiness();
         assertFalse(r.ready);
         assertEq(r.completedAdmission, 0, "it claims nothing");
@@ -726,7 +719,7 @@ contract CarriedTest is Test {
         assertTrue(ICarried(address(built)).carriedCheck());
         assertEq(built.bitmapStore(), address(a.g.bitmap), "the bitmap store is carried");
         assertTrue(d.postingStore() != address(a.g.posting));
-        while (built.build(bytes32(0), 64) != 11) {}
+        while (built.buildUnits(64) != 11) {}
         assertTrue(built.replayReadiness().ready);
         _activate(a, address(built));
         assertEq(_hot(a).indexGeneration(), 2);
@@ -749,7 +742,7 @@ contract CarriedTest is Test {
         (, IGeneration1 other) = _genWith(a, address(a.g.posting), address(a.g.bitmap), reads, more);
         assertFalse(ICarried(address(other)).carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        other.build(bytes32(0), 64);
+        other.buildUnits(64);
         _expectActivateRevert(a, address(other), 8);
         // the same specs in another order are another recipe too: the order is the order of the fold's appends
         DigestSpec[] memory swapped = new DigestSpec[](2);
@@ -757,7 +750,7 @@ contract CarriedTest is Test {
         swapped[1] = more[0];
         (, IGeneration1 first) = _genWith(a, address(0), address(a.g.bitmap), reads, more);
         assertTrue(ICarried(address(first)).carriedCheck());
-        while (first.build(bytes32(0), 64) != 11) {}
+        while (first.buildUnits(64) != 11) {}
         _activate(a, address(first));
         (, IGeneration1 second) =
             _genWith(a, first.postingStore(), address(a.g.bitmap), reads, swapped);
@@ -777,7 +770,7 @@ contract CarriedTest is Test {
         Readiness memory r = gen2.replayReadiness();
         assertTrue(r.ready, "nothing to prove with no admissions");
         assertEq(r.completedAdmission, 0);
-        assertEq(gen2.build(bytes32(0), 64), 0);
+        assertEq(gen2.buildUnits(64), 0);
         _activate(a, address(gen2));
         _history(a);
         (address[] memory gens, uint64[] memory from, uint64[] memory to) =
@@ -810,7 +803,7 @@ contract CarriedTest is Test {
         assertFalse(r.ready);
         assertEq(r.completedAdmission, 0, "0 is also the empty Realm's count");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        candidate.build(bytes32(0), 64);
+        candidate.buildUnits(64);
         _expectActivateRevert(a, address(candidate), 12);
         // the same candidate shape over pristine stores activates (testZeroAdmissionRealmActivatesACarriedGeneration)
         IGeneration1 clean = _repin(a);

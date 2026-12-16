@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {HeadAuthorsBase} from "./HeadAuthorsBase.sol";
 import {IGeneration1} from "../harness/IndexDeploy.sol";
 import {IHeadAuthorsGeneration, ListIndexDeployer} from "../harness/HeadAuthors.sol";
@@ -209,33 +210,27 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         (uint64 admissions, uint64 publications) = _counts();
         uint8 cfg = uint8(seed % 3);
         (ListIndexDeployer d1, IHeadAuthorsGeneration one) = _cfg(cfg);
-        assertEq(one.build(bytes32(0), type(uint16).max), admissions, "one call builds it all");
+        assertEq(one.buildUnits(type(uint32).max), admissions, "one call builds it all");
         (ListIndexDeployer d2, IHeadAuthorsGeneration cut) = _cfg(cfg);
         uint256 calls;
+        uint256 inside;
         while (true) {
             (uint64 processed, uint64 lastPublication,) = cut.progress();
             if (lastPublication == publications) break;
-            uint8 leaves = _leaves(lastPublication + 1);
             seed = uint256(keccak256(abi.encode(seed)));
-            uint256 mode = seed % 5;
-            uint16 budget = mode == 0
-                ? 64
-                : mode == 1
-                    ? leaves
-                    : mode == 2 ? uint16(leaves - 1) : uint16(1 + (seed >> 8) % 200);
-            if (budget < leaves) {
-                vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-                cut.build(bytes32(0), budget);
-                (uint64 p2, uint64 l2,) = cut.progress();
-                assertEq(abi.encode(p2, l2), abi.encode(processed, lastPublication), "unchanged");
-                continue;
-            }
-            uint64 through = cut.build(bytes32(0), budget);
+            // mostly small budgets, so that calls stop between leaves and inside walks
+            uint32 budget = uint32(1 + (seed >> 8) % (seed % 4 == 0 ? 200 : 6));
+            uint64 through = cut.buildUnits(budget);
             ++calls;
-            (, uint64 l3,) = cut.progress();
-            assertGt(l3, lastPublication, "at least one publication");
-            if (mode == 1) assertEq(l3, lastPublication + 1, "exactly one publication");
-            assertEq(through, processed + _sum(lastPublication + 1, l3));
+            (uint64 p2, uint64 l2, bool gapped) = cut.progress();
+            assertEq(through, p2);
+            // the frontier stands on a publication's last admission, however the call ended
+            assertEq(p2, processed + _sum(lastPublication + 1, l2), "whole publications only");
+            if (gapped) {
+                ++inside;
+                assertLt(l2, publications);
+                assertFalse(cut.replayReadiness().ready, "ready inside a publication");
+            }
         }
         (IPostingStore p1, IBitmapStore b1, IPostingStore t1) = _three(d1);
         (IPostingStore p2s, IBitmapStore b2s, IPostingStore t2) = _three(d2);
@@ -250,24 +245,19 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         emit log_named_uint("calls", calls);
     }
 
-    /// One publication per call, every call: the same stores.
-    function test_one_publication_per_call() public {
+    /// One unit per call, every call: the same stores.
+    function test_one_unit_per_call() public {
         _history();
-        (, uint64 publications) = _counts();
         (ListIndexDeployer d1, IHeadAuthorsGeneration one) = _cfg(0);
         _buildAll(one);
         (ListIndexDeployer d2, IHeadAuthorsGeneration cut) = _cfg(0);
-        for (uint64 n = 1; n <= publications; ++n) {
-            cut.build(bytes32(0), _leaves(n));
-            (, uint64 l,) = cut.progress();
-            assertEq(l, n);
-        }
+        assertGt(BuildSteps.all(IGeneration1(address(cut)), 1), 1);
         (,, IPostingStore t1) = _three(d1);
         (,, IPostingStore t2) = _three(d2);
         _assertSame3(
             _capture3(IPostingStore(address(r.g.posting)), IBitmapStore(address(r.g.bitmap)), t1),
             _capture3(IPostingStore(address(r.g.posting)), IBitmapStore(address(r.g.bitmap)), t2),
-            "one publication per call"
+            "one unit per call"
         );
     }
 
@@ -285,7 +275,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         _assertCoverage(ix, F_HEAD_AUTHORS, Coverage.PARTIAL, 0, "file-versions, unbuilt");
         _assertCoverage(ix, F_PLACE, Coverage.PARTIAL, 0, "carried posting family, unbuilt");
         assertTrue(ix.carriedCheck(), "the carried check passes");
-        uint64 frontier = ix.build(bytes32(0), 64);
+        uint64 frontier = ix.buildUnits(64);
         assertGt(frontier, 0);
         assertLt(frontier, admissions);
         _assertCoverage(ix, F_HEAD_AUTHORS, Coverage.PARTIAL, frontier, "file-versions, mid-build");
@@ -363,7 +353,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
             _headGen(address(r.g.posting), address(r.g.bitmap), _strangerThird());
         assertFalse(bad.carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        bad.build(bytes32(0), 64);
+        bad.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(12)));
         this.activateNow(address(bad));
         // the candidate's own fresh third store, and a third store nobody can write in build mode
@@ -390,7 +380,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         assertEq(rd.completedAdmission, 0, "claims nothing");
         _assertCoverage(bad, F_HEAD_AUTHORS, Coverage.PARTIAL, 0, "claims nothing for the list");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        bad.build(bytes32(0), 64);
+        bad.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(12)));
         this.activateNow(address(bad));
     }
@@ -417,7 +407,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         // build here, with nothing new to fold)
         assertFalse(c.carriedCheck(), "C's copy is stale");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        c.build(bytes32(0), 64);
+        c.buildUnits(64);
         assertFalse(third.attached());
         _head1(carol, EfsFiles.loneNegative(Purpose.HEAD, f2, 0, 0));
         assertTrue(third.attached(), "D's live write attached C's third store");
@@ -425,7 +415,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         assertEq(g.length, 2, "C's build range, closed; D's live range");
         assertEq(abi.encode(g[0], g[1]), abi.encode(address(c), address(dgen)));
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(2)));
-        c.build(bytes32(0), 64);
+        c.buildUnits(64);
         assertFalse(c.carriedCheck());
         // the kernel meets C's carried genesis families first, and C's copy is stale: 14 (before the copy, 13 from the
         // third store; 13 for a candidate that carries nothing is `Carried.t.sol::testAFreshStoreAlreadyAttachedIsRefused13`)
@@ -443,7 +433,7 @@ contract HeadAuthorsBuildTest is HeadAuthorsBase {
         (, IHeadAuthorsGeneration ix) = _headGen(address(r.g.posting), address(r.g.bitmap), nobody);
         assertFalse(ix.carriedCheck());
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        ix.build(bytes32(0), 64);
+        ix.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(12)));
         this.activateNow(address(ix));
     }

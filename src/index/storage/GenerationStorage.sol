@@ -7,9 +7,11 @@ abstract contract GenerationStorage {
     struct Progress {
         uint48 lastProcessed;
         uint48 lastPublication;
-        uint8 gapped;
         uint8 liveStarted;
         uint8 replayStage; // 1 FRESH 2 REPLAYING 3 CAUGHT_UP 4 IN_FLIGHT (a replay call in progress)
+        /// The last admission folded while a publication is only partly folded (a build that stopped inside it); 0
+        /// when none is. Never 0 inside one: the first leaf of publication 1 can have no ancestors to walk.
+        uint48 partThrough;
     }
 
     /// Ascending build of a later append-ordered family, before attachment.
@@ -22,6 +24,9 @@ abstract contract GenerationStorage {
     struct GenStorage {
         Progress progress;
         mapping(bytes32 family => BuildFrontier) buildFrontier;
+        /// The next ancestor to file for the first unfolded leaf of the partly folded publication; 0: start the
+        /// leaf; 1 (never a record id): its ancestors are all filed.
+        bytes32 walkAt;
     }
 
     bytes32 internal constant GEN_ROOT =

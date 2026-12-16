@@ -150,9 +150,9 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
             && a.maxReadIds >= b.maxReadIds && a.maxReadCount >= b.maxReadCount;
     }
 
-    /// The replay ceilings: a publication has at most 64 leaves (`replayNextPublication(maxFacts ≤ 64)`,
-    /// the decoder's one extsloadBatch of two slots per leaf, the evidence cell's uint8 leaf count), so a
-    /// Realm limit above it would admit publications no later generation could replay.
+    /// The replay ceilings: a publication has at most 64 leaves (the evidence cell's uint8 leaf count, the
+    /// decoder's one extsloadBatch of two slots per leaf), so a Realm limit above it would admit publications no
+    /// later generation could replay.
     function _checkLimits(Limits calldata l) private pure {
         if (l.maxActions == 0 || l.maxActions > 64) revert E_RESERVED(32, l.maxActions);
         if (l.maxRefs == 0 || l.maxRefs > 8) revert E_RESERVED(34, l.maxRefs);

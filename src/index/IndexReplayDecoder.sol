@@ -45,9 +45,14 @@ contract IndexReplayDecoder is IIndexReplayDecoder {
     }
 
     /// @inheritdoc IIndexReplayDecoder
-    function payload(address ledger, uint64 publication) external view returns (bytes memory) {
-        (Effect[] memory effects, bytes32[] memory refs) = _decode(ledger, publication);
-        return abi.encode(publication, effects, refs);
+    function payload(address ledger, uint64 publication, uint64 done, uint256 max)
+        external
+        view
+        returns (bytes memory)
+    {
+        (Effect[] memory effects, bytes32[] memory refs, uint64 last) =
+            _decode(ledger, publication, done, max);
+        return abi.encode(publication, last, effects, refs);
     }
 
     /// @inheritdoc IIndexReplayDecoder
@@ -56,19 +61,28 @@ contract IndexReplayDecoder is IIndexReplayDecoder {
         view
         returns (Effect[] memory effects, bytes32[] memory refs)
     {
-        return _decode(ledger, publication);
+        (effects, refs,) = _decode(ledger, publication, 0, type(uint256).max);
     }
 
-    function _decode(address ledger, uint64 publication)
+    /// The leaves of `publication` admitted after `done`, at most `max`, and the publication's last admission.
+    function _decode(address ledger, uint64 publication, uint64 done, uint256 max)
         private
         view
-        returns (Effect[] memory effects, bytes32[] memory refs)
+        returns (Effect[] memory effects, bytes32[] memory refs, uint64 last)
     {
         ILedgerHot hot = ILedgerHot(ledger);
         bytes32[] memory ev =
             hot.extsloadBatch(_run(Layout.publicationsEvidenceSlot(publication), 3));
         if (ev[0] == 0) revert E_REPLAY(7);
-        (,,,, uint8 leafCount, uint48 first,) = Layout.unpackEvidenceCellWord0(ev[0]);
+        uint256 leafCount;
+        uint256 first;
+        {
+            (,,,, uint8 all, uint48 from,) = Layout.unpackEvidenceCellWord0(ev[0]);
+            last = uint64(from) + all - 1;
+            first = done < from ? from : done + 1;
+            leafCount = last + 1 - first;
+            if (leafCount > max) leafCount = max;
+        }
         (,,, uint32 revision,) = Layout.unpackEvidenceCellWord1(ev[1]);
         bytes32 principalId = ev[2];
         if (
@@ -77,9 +91,9 @@ contract IndexReplayDecoder is IIndexReplayDecoder {
         ) {
             revert E_REPLAY(2);
         }
-        bytes32[] memory slots = new bytes32[](2 * uint256(leafCount));
+        bytes32[] memory slots = new bytes32[](2 * leafCount);
         for (uint256 i; i < leafCount; ++i) {
-            uint256 slot = Layout.admissionsRowsSlot(uint256(first) + i); // rows are mapping entries, not contiguous
+            uint256 slot = Layout.admissionsRowsSlot(first + i); // rows are mapping entries, not contiguous
             slots[2 * i] = bytes32(slot);
             slots[2 * i + 1] = bytes32(slot + 1);
         }

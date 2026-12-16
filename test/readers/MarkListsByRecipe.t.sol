@@ -173,7 +173,7 @@ contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
     function _upgradeTo(bytes memory readsInitcode) internal returns (IGeneration1 ix) {
         (, ix) = _generationWith(address(0), address(0), readsInitcode);
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
         this.activateNow(address(ix));
         assertEq(r.hot.index(), address(ix), "live");
     }
@@ -216,7 +216,7 @@ contract MarkListsByRecipeTest is TopicReadersBase, TopicListsHistory {
         _marksRefused("first recipes");
         (, IGeneration1 ix) = _generation(address(0), address(0));
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
         this.activateNow(address(ix));
         _marksServed("this release, built from history");
         _tagsServed("this release, built from history");

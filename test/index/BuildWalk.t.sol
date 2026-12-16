@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {TopicListsHistory} from "../integration/TopicListsHistory.sol";
@@ -25,22 +26,8 @@ import {ILedgerControl} from "../../src/interfaces/ILedgerControl.sol";
 import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 import {E_BUILD, E_INDEX_NOT_READY, E_TRANSITION} from "../../src/interfaces/Errors.sol";
 
-/// @notice Docs INDEX-BUILD step 2 on the real Files Realm: `build(0, maxFacts)` walks history into a generation's
-///         fresh stores, whole publications at a time under a leaf budget, folding only the families of its fresh
-///         stores. Over the mixed history of `TopicListsHistory` (it moves every counter of §4.2):
-///
-///         - both stores fresh: the built stores equal the replayed ones and the live ones, list by list (§8 test 1);
-///         - one store fresh (posting carried, bitmap fresh; posting fresh, bitmap carried): the rebuilt store equals
-///           the live one, the carried store is untouched, the generation activates and, after more traffic, both of
-///           its stores equal those of a twin that never switched (the same Realm's state before the switch, restored
-///           by a snapshot), with the writer ranges §5.4 predicts;
-///         - interrupted builds (fuzzed budgets, one publication per call, budgets below the next publication) equal
-///           one large build (§8 test 3);
-///         - publications that land between build calls, build and activate in one transaction, a publication that
-///           slips in (`E_INDEX_NOT_READY(8)`) and the transition route (§5.4, §8 test 4);
-///         - coverage and readiness while building (§5.1) and the heaviest admitted publications built by one call
-///           under 2^24 gas (§3.3, §8 test 11 preview).
-contract BuildWalkTest is TopicListsHistory {
+/// @notice The helpers of the build suites (`BuildWalk`, `BuildStops`, `BuildBound`) on the real Files Realm.
+abstract contract BuildWalkBase is TopicListsHistory {
     uint256 internal constant TX_CAP = 1 << 24;
     /// The execution gas a 2^24 transaction leaves a `build(bytes32, uint16)` call: the 21,000 base and a calldata
     /// allowance of 1,000 (the call's 68 bytes cost at most 1,088 at 16 a byte; zero bytes cost 4).
@@ -82,7 +69,7 @@ contract BuildWalkTest is TopicListsHistory {
     function _buildAll(IGeneration1 ix) internal returns (uint256 calls) {
         (uint64 admissions,) = _counts();
         while (true) {
-            uint64 through = ix.build(bytes32(0), 64);
+            uint64 through = ix.buildUnits(64);
             ++calls;
             if (through == admissions) return calls;
         }
@@ -136,6 +123,73 @@ contract BuildWalkTest is TopicListsHistory {
         }
     }
 
+    function _thing(string memory seed, uint256 i) internal pure returns (bytes32) {
+        return bytes32(uint256(uint160(uint256(keccak256(abi.encode(seed, i))))));
+    }
+
+    function _amsterdam() internal view returns (bool) {
+        return
+            keccak256(bytes(vm.envOr("FOUNDRY_PROFILE", string("default"))))
+                == keccak256("amsterdam");
+    }
+
+    function _cool(IndexDeployer d, IGeneration1 ix) internal {
+        address[13] memory a = [
+            r.k.proxy,
+            address(r.k.implementation),
+            address(r.k.ingress),
+            address(r.k.applyDelegate),
+            address(r.k.control),
+            address(r.registry),
+            address(r.registryImpl),
+            address(ix),
+            ix.READS(),
+            ix.decoder(),
+            d.postingStore(),
+            d.bitmapStore(),
+            address(r.store)
+        ];
+        for (uint256 i; i < a.length; ++i) {
+            vm.cool(a[i]);
+        }
+    }
+
+    function _tags(bytes32 topic, string memory seed, uint256 n, bool deny)
+        internal
+        pure
+        returns (Action[] memory a)
+    {
+        a = new Action[](n);
+        for (uint256 i; i < n; ++i) {
+            a[i] = deny
+                ? EfsTopics.deny(topic, _thing(seed, i), 0, 0)
+                : EfsTopics.tag(topic, _thing(seed, i), 0, 0);
+        }
+    }
+
+    function _sum(uint64 from, uint64 to) internal view returns (uint64 s) {
+        for (uint64 n = from; n <= to; ++n) {
+            s += _leaves(n);
+        }
+    }
+}
+
+/// @notice Docs INDEX-BUILD step 2 on the real Files Realm: `build(0, maxFacts)` walks history into a generation's
+///         fresh stores, whole publications at a time under a leaf budget, folding only the families of its fresh
+///         stores. Over the mixed history of `TopicListsHistory` (it moves every counter of §4.2):
+///
+///         - both stores fresh: the built stores equal the replayed ones and the live ones, list by list (§8 test 1);
+///         - one store fresh (posting carried, bitmap fresh; posting fresh, bitmap carried): the rebuilt store equals
+///           the live one, the carried store is untouched, the generation activates and, after more traffic, both of
+///           its stores equal those of a twin that never switched (the same Realm's state before the switch, restored
+///           by a snapshot), with the writer ranges §5.4 predicts;
+///         - interrupted builds (fuzzed budgets, one publication per call, budgets below the next publication) equal
+///           one large build (§8 test 3);
+///         - publications that land between build calls, build and activate in one transaction, a publication that
+///           slips in (`E_INDEX_NOT_READY(8)`) and the transition route (§5.4, §8 test 4);
+///         - coverage and readiness while building (§5.1) and the heaviest admitted publications built by one call
+///           under 2^24 gas (§3.3, §8 test 11 preview).
+contract BuildWalkTest is BuildWalkBase {
     // =============================================================================================
     // 1. Both stores fresh: build equals replay equals live (docs INDEX-BUILD §8 test 1)
     // =============================================================================================
@@ -145,7 +199,7 @@ contract BuildWalkTest is TopicListsHistory {
         (uint64 admissions, uint64 publications) = _counts();
         (IndexDeployer dr, IGeneration1 replayed) = _cfg(BOTH_FRESH);
         uint256 g = gasleft();
-        while (replayed.replayNextPublication(64) != 0) {}
+        BuildSteps.all(replayed, 1);
         uint256 replayGas = g - gasleft();
         (IndexDeployer db, IGeneration1 built) = _cfg(BOTH_FRESH);
         g = gasleft();
@@ -171,7 +225,7 @@ contract BuildWalkTest is TopicListsHistory {
         emit log_named_uint("build: admissions", admissions);
         emit log_named_uint("build: calls (budget 64)", calls);
         emit log_named_uint("build: gas, all calls", buildGas);
-        emit log_named_uint("replay: gas, one publication per call", replayGas);
+        emit log_named_uint("one unit per call: gas, all calls", replayGas);
         emit log_named_uint("build: gas per publication", buildGas / publications);
         emit log_named_uint("build: gas per leaf", buildGas / admissions);
     }
@@ -212,7 +266,7 @@ contract BuildWalkTest is TopicListsHistory {
         _assertCoverage(ix, Keys.familyId("scope"), Coverage.PARTIAL, 0, "bitmap family, unbuilt");
 
         // one call: PARTIAL through the frontier, in both stores' families
-        uint64 frontier = ix.build(bytes32(0), 64);
+        uint64 frontier = ix.buildUnits(64);
         assertGt(frontier, 0);
         assertLt(frontier, admissions);
         _assertCoverage(ix, F_PLACE, Coverage.PARTIAL, frontier, "posting family, mid-build");
@@ -247,7 +301,7 @@ contract BuildWalkTest is TopicListsHistory {
         _assertCoverage(
             ix, Keys.familyId("scope"), Coverage.COMPLETE, admissions, "bitmap family, built"
         );
-        assertEq(ix.build(bytes32(0), 64), admissions, "nothing pending: the frontier, no revert");
+        assertEq(ix.buildUnits(64), admissions, "nothing pending: the frontier, no revert");
 
         // the twin: the same Realm, never switched, takes the same traffic
         uint256 snap = vm.snapshotState();
@@ -291,40 +345,31 @@ contract BuildWalkTest is TopicListsHistory {
     /// forge-config: ci.fuzz.runs = 12
     function testFuzz_interrupted_build_equals_one_build(uint256 seed) public {
         _mixedHistory();
+        _execAs(address(this), _tags(topicIds[5], "cut", 8, false), new bytes[](8));
         (uint64 admissions, uint64 publications) = _counts();
         uint8 cfg = uint8(seed % 3);
         (IndexDeployer d1, IGeneration1 one) = _cfg(cfg);
-        assertEq(one.build(bytes32(0), type(uint16).max), admissions, "one call builds it all");
+        assertEq(one.buildUnits(type(uint32).max), admissions, "one call builds it all");
         (IndexDeployer d2, IGeneration1 cut) = _cfg(cfg);
-        uint256 refused;
         uint256 calls;
+        uint256 inside;
         while (true) {
             (uint64 processed, uint64 lastPublication,) = cut.progress();
             if (lastPublication == publications) break;
-            uint8 leaves = _leaves(lastPublication + 1);
             seed = uint256(keccak256(abi.encode(seed)));
-            uint256 mode = seed % 5;
-            uint16 budget = mode == 0
-                ? 64
-                : mode == 1
-                    ? leaves  // exactly one publication
-                    : mode == 2
-                        ? uint16(leaves - 1)  // below the next publication: refused
-                        : uint16(1 + (seed >> 8) % 200);
-            if (budget < leaves) {
-                vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-                cut.build(bytes32(0), budget);
-                (uint64 p2, uint64 l2,) = cut.progress();
-                assertEq(abi.encode(p2, l2), abi.encode(processed, lastPublication), "unchanged");
-                ++refused;
-                continue;
-            }
-            uint64 through = cut.build(bytes32(0), budget);
+            // mostly small budgets, so that calls stop between leaves and inside walks
+            uint32 budget = uint32(1 + (seed >> 8) % (seed % 4 == 0 ? 200 : 6));
+            uint64 through = cut.buildUnits(budget);
             ++calls;
-            (, uint64 l3,) = cut.progress();
-            assertGt(l3, lastPublication, "at least one publication");
-            if (mode == 1) assertEq(l3, lastPublication + 1, "exactly one publication");
-            assertEq(through, processed + _sum(lastPublication + 1, l3));
+            (uint64 p2, uint64 l2, bool gapped) = cut.progress();
+            assertEq(through, p2);
+            // the frontier stands on a publication's last admission, however the call ended
+            assertEq(p2, processed + _sum(lastPublication + 1, l2), "whole publications only");
+            if (gapped) {
+                ++inside;
+                assertLt(l2, publications);
+                assertFalse(cut.replayReadiness().ready, "ready inside a publication");
+            }
         }
         (IPostingStore p1, IBitmapStore b1) = _stores(d1);
         (IPostingStore p2s, IBitmapStore b2s) = _stores(d2);
@@ -333,17 +378,11 @@ contract BuildWalkTest is TopicListsHistory {
         _assertSameStores(lp, lb, p2s, b2s, "interrupted vs live");
         assertTrue(cut.replayReadiness().ready);
         emit log_named_uint("calls", calls);
-        emit log_named_uint("refused calls", refused);
+        emit log_named_uint("stops inside a publication", inside);
     }
 
-    function _sum(uint64 from, uint64 to) internal view returns (uint64 s) {
-        for (uint64 n = from; n <= to; ++n) {
-            s += _leaves(n);
-        }
-    }
-
-    /// The budget's edges, without fuzzing: 0 and a budget one below the next publication's leaf count refuse with
-    /// `E_BUILD(6)`; the exact count folds exactly that publication; with nothing pending any budget returns the
+    /// The budget's edges, without fuzzing: 0 refuses with `E_BUILD(6)` while a publication is pending; 1 always moves;
+    /// a budget one short of a publication leaves the frontier where it was; with nothing pending any budget returns the
     /// frontier.
     function test_budget_edges() public {
         _mixedHistory();
@@ -351,24 +390,22 @@ contract BuildWalkTest is TopicListsHistory {
         (, IGeneration1 ix) = _cfg(HEAL_POSTING);
         uint8 first = _leaves(1);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-        ix.build(bytes32(0), 0);
-        if (first > 1) {
-            vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-            ix.build(bytes32(0), first - 1);
-        }
-        assertEq(ix.build(bytes32(0), first), first);
-        (, uint64 lastPublication,) = ix.progress();
-        assertEq(lastPublication, 1);
+        ix.buildUnits(0);
+        assertEq(ix.buildUnits(first), first);
+        (, uint64 lastPublication, bool gapped) = ix.progress();
+        assertEq(abi.encode(lastPublication, gapped), abi.encode(uint64(1), false));
         // the 16 CREATEs of setUp are one publication of 16 leaves
-        uint8 second = _leaves(2);
-        assertEq(second, 16);
+        assertEq(_leaves(2), 16);
+        assertEq(ix.buildUnits(15), first, "15 of 16 leaves: the frontier stays");
+        (, lastPublication, gapped) = ix.progress();
+        assertEq(abi.encode(lastPublication, gapped), abi.encode(uint64(1), true));
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-        ix.build(bytes32(0), 15);
-        assertEq(ix.build(bytes32(0), 16), uint64(first) + 16);
-        assertEq(ix.build(bytes32(0), type(uint16).max), admissions);
-        (, lastPublication,) = ix.progress();
-        assertEq(lastPublication, publications);
-        assertEq(ix.build(bytes32(0), 0), admissions, "nothing pending: budget 0 is fine");
+        ix.buildUnits(0); // inside a publication too
+        assertEq(ix.buildUnits(1), uint64(first) + 16);
+        assertEq(ix.buildUnits(type(uint32).max), admissions);
+        (, lastPublication, gapped) = ix.progress();
+        assertEq(abi.encode(lastPublication, gapped), abi.encode(publications, false));
+        assertEq(ix.buildUnits(0), admissions, "nothing pending: budget 0 is fine");
     }
 
     // =============================================================================================
@@ -378,7 +415,7 @@ contract BuildWalkTest is TopicListsHistory {
     function test_build_races_live_admissions_then_one_transaction() public {
         _mixedHistory();
         (IndexDeployer d, IGeneration1 ix) = _cfg(HEAL_BITMAP);
-        uint64 first = ix.build(bytes32(0), 64);
+        uint64 first = ix.buildUnits(64);
         // publications land between build calls; the builder catches up, more calls each time
         _traffic();
         (uint64 admissions,) = _counts();
@@ -415,7 +452,7 @@ contract BuildWalkTest is TopicListsHistory {
     function test_transition_route() public {
         _mixedHistory();
         (, IGeneration1 ix) = _cfg(HEAL_POSTING);
-        ix.build(bytes32(0), 64); // the bulk before the transition
+        ix.buildUnits(64); // the bulk before the transition
         ILedgerControl(r.k.proxy).beginTransition(revision + 1, uint48(block.number + 100));
         Action[] memory x = new Action[](1);
         bytes[] memory y = new bytes[](1);
@@ -442,7 +479,7 @@ contract BuildWalkTest is TopicListsHistory {
         (uint64 admissions,) = _counts();
         for (uint8 cfg; cfg < 3; ++cfg) {
             (, IGeneration1 ix) = _cfg(cfg);
-            uint64 frontier = ix.build(bytes32(0), 64);
+            uint64 frontier = ix.buildUnits(64);
             assertLt(frontier, admissions);
             Readiness memory rd = ix.replayReadiness();
             assertFalse(rd.ready);
@@ -465,42 +502,11 @@ contract BuildWalkTest is TopicListsHistory {
     // 7. The heaviest publications build in one call under 2^24 (docs INDEX-BUILD §3.3, §8 test 11 preview)
     // =============================================================================================
 
-    function _thing(string memory seed, uint256 i) internal pure returns (bytes32) {
-        return bytes32(uint256(uint160(uint256(keccak256(abi.encode(seed, i))))));
-    }
-
-    function _amsterdam() internal view returns (bool) {
-        return
-            keccak256(bytes(vm.envOr("FOUNDRY_PROFILE", string("default"))))
-                == keccak256("amsterdam");
-    }
-
     function _k(string memory shape) internal view returns (uint256) {
         return vm.parseJsonUint(
             vm.readFile("test/vectors/floor-plan.json"),
             string.concat(KernelDeploy.planPath(), ".", shape, ".k")
         );
-    }
-
-    function _cool(IndexDeployer d, IGeneration1 ix) internal {
-        address[13] memory a = [
-            r.k.proxy,
-            address(r.k.implementation),
-            address(r.k.ingress),
-            address(r.k.applyDelegate),
-            address(r.k.control),
-            address(r.registry),
-            address(r.registryImpl),
-            address(ix),
-            ix.READS(),
-            ix.decoder(),
-            d.postingStore(),
-            d.bitmapStore(),
-            address(r.store)
-        ];
-        for (uint256 i; i < a.length; ++i) {
-            vm.cool(a[i]);
-        }
     }
 
     /// Admits `a` (ample gas), then builds it alone in one cold call. The call is measured with ample gas first
@@ -516,21 +522,21 @@ contract BuildWalkTest is TopicListsHistory {
         _execAs(address(this), a, new bytes[](a.length));
         uint256 snap = vm.snapshotState();
         _cool(d, ix);
-        ix.build(bytes32(0), 64);
+        ix.buildUnits(type(uint32).max);
         Vm.Gas memory f = vm.lastFrameGas();
         execution = f.gasTotalUsed; // regular gas only: Foundry reports EIP-8037 state gas apart
         fit = execution <= BUILD_CALL_GAS;
         vm.revertToState(snap);
         if (!_amsterdam()) {
             _cool(d, ix);
-            try ix.build{gas: BUILD_CALL_GAS}(bytes32(0), 64) {
+            try ix.buildUnits{gas: BUILD_CALL_GAS}(type(uint32).max) {
                 assertTrue(fit, "a capped call that fits was measured as fitting");
             } catch {
                 assertFalse(fit, "a capped call that fails was measured as not fitting");
-                ix.build(bytes32(0), 64);
+                ix.buildUnits(type(uint32).max);
             }
         } else {
-            ix.build(bytes32(0), 64);
+            ix.buildUnits(type(uint32).max);
         }
         emit log_named_uint(string.concat(label, ": leaves"), a.length);
         emit log_named_uint(string.concat(label, ": build execution gas, one cold call"), execution);
@@ -540,19 +546,6 @@ contract BuildWalkTest is TopicListsHistory {
         (uint64 admissions,) = _counts();
         (uint64 processed,,) = ix.progress();
         assertEq(processed, admissions, "built");
-    }
-
-    function _tags(bytes32 topic, string memory seed, uint256 n, bool deny)
-        internal
-        pure
-        returns (Action[] memory a)
-    {
-        a = new Action[](n);
-        for (uint256 i; i < n; ++i) {
-            a[i] = deny
-                ? EfsTopics.deny(topic, _thing(seed, i), 0, 0)
-                : EfsTopics.tag(topic, _thing(seed, i), 0, 0);
-        }
     }
 
     function test_heaviest_publications_build_in_one_call() public {

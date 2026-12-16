@@ -36,8 +36,7 @@ import {
 ///         contract's address and codehash into `MANIFEST_HASH`. Every read this contract does not answer itself
 ///         is forwarded to that contract by `STATICCALL` from the fallback (design §10.1), so the manifest,
 ///         readiness and coverage reads keep their selectors at this address and no forwarded call can change
-///         state. Of the entry points of §10.6, replay into fresh stores and `build` run in this contract's own
-///         code: `build` moves the frontier of a generation that carries both stores (docs INDEX-BUILD §3.5) and
+///         state. The build (design §10.6) runs in this contract's own code: `buildUnits` moves the frontier of a generation that carries both stores (docs INDEX-BUILD §3.5) and
 ///         walks history into the fresh stores of one that does not, folding only the families those stores hold
 ///         (§3.2–3.4, §4.3); `backfill` reverts, because generation 1 has no later family to build (the `IndexBuild`
 ///         delegate is withdrawn: an index may not DELEGATECALL; design §10.6).
@@ -66,7 +65,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     /// The store's UNCOUNTED tag (`IPostingStore.append`): an entry appended without raising `live`.
     uint64 private constant UNCOUNTED = uint64(1) << 63;
     /// The carried-store mask a fold runs under (docs INDEX-BUILD §4.3): a set bit names a store the fold must not
-    /// write, because this generation carries it (the live index folds it). 0 on the live path, in a replay and in
+    /// write, because this generation carries it (the live index folds it). 0 on the live path and in
     /// a build into two fresh stores; one bit in a build that heals one store; both bits when nothing is fresh.
     uint256 internal constant CARRIED_POSTING = 1;
     uint256 internal constant CARRIED_BITMAP = 2;
@@ -201,12 +200,9 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         return IRealmIndex.onAdmission.selector;
     }
 
-    /// One publication's effects folded in order, live (from `onAdmission`) or from history (from `replayFold`):
-    /// the effects must continue the progress word exactly, and the word moves to the publication's last admission.
-    /// `carried` names the stores this fold must not write (`CARRIED_POSTING`, `CARRIED_BITMAP`); a unit's fold hook
-    /// runs when `_hookRuns` says so, by default only when it is 0 (docs INDEX-BUILD §3.6: a unit folded live and its
-    /// companion store is not rebuilt in a build that heals one store; this generation cannot tell a carried unit from
-    /// a new one, so it calls none there).
+    /// The effects of one live callback folded in order: they must continue the progress word exactly, and the word
+    /// moves to the last of them. History is folded by `_foldSome`, one leaf at a time, through the same `_fold` and
+    /// `_foldHooks`.
     function _foldPublication(
         uint64 publication,
         Effect[] calldata effects,
@@ -227,6 +223,65 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         p.lastProcessed = uint48(expected - 1);
         p.lastPublication = uint48(publication);
         _foldHooks(effects, refs, publication, carried);
+    }
+
+    /// Folds publication `publication` from history for at most `left` units, from where the last call stopped, and
+    /// returns the units not used. A leaf takes one unit per ancestor level of its topic walk, then one for the rest of
+    /// it and its hooks, so a call that runs out stops between two leaves or between two levels of one leaf's walk. The
+    /// frontier (`lastProcessed`, `lastPublication`) moves only when the publication's last leaf is folded.
+    function _foldSome(
+        uint64 publication,
+        uint64 last,
+        Effect[] calldata effects,
+        bytes32[] calldata refs,
+        uint256 carried,
+        uint256 left
+    ) private returns (uint256) {
+        Progress storage p = _gen().progress;
+        uint64 expected = (p.partThrough != 0 ? p.partThrough : p.lastProcessed) + 1;
+        for (uint256 i; i < effects.length && left != 0; ++i) {
+            Effect calldata e = effects[i];
+            if (e.admission != expected) revert E_ORDER(expected, e.admission);
+            if (e.publication != publication) revert E_STAGED(publication, e.publication);
+            if (carried & CARRIED_POSTING == 0) left = _walkSome(e, left);
+            if (left == 0) break;
+            _fold(e, refs[:e.refCount], carried);
+            _foldHooks(effects[i:i + 1], refs[:e.refCount], publication, carried);
+            refs = refs[e.refCount:];
+            ++expected;
+            --left;
+        }
+        if (expected <= last) {
+            p.partThrough = uint48(expected - 1);
+            return 0;
+        }
+        p.lastProcessed = uint48(last);
+        p.lastPublication = uint48(publication);
+        p.partThrough = 0;
+        return left;
+    }
+
+    /// The roll-up lists of one tag from history (`_walk`'s entries), at most `left` ancestor levels from where the last
+    /// call stopped (`walkAt`; 0: from the subject's parent as of the admission). Returns the units left; 0 leaves the
+    /// next ancestor in `walkAt` (1: every level is filed), and anything else leaves it 0. The roll-up lists are filed
+    /// before the rest of the leaf's lists, so `_filing` answers the same in every call: the position's own list, which
+    /// it reads, changes only when the leaf is folded whole.
+    function _walkSome(Effect calldata e, uint256 left) private returns (uint256) {
+        uint8 tk = e.transitionKind;
+        if (e.purpose != Purpose.TAG || TOPIC_T == 0 || (tk != T_FIRST_BIND && tk != T_FIRST_MASK))
+        {
+            return left;
+        }
+        GenStorage storage g = _gen();
+        bytes32 next = g.walkAt;
+        if (next == 0) next = _parentAsOf(ILedgerHot(LEDGER), e);
+        if (next == 0) return left;
+        (uint64 filing,) = _filing(_pk(0, 20, 0, e.position), e.bindingOrdinal, tk == T_FIRST_BIND);
+        Appends memory b = _appends(16);
+        (left, next) = _walk(e, b, filing, next, left);
+        _flush(b);
+        g.walkAt = left == 0 ? next : bytes32(0);
+        return left;
     }
 
     /// @inheritdoc IRealmIndex
@@ -296,8 +351,8 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         _foldMore(e, refs, carried);
     }
 
-    /// Whether unit `unit`'s fold hook runs in a fold under the carried mask `carried`: live, in a replay and in an
-    /// all-fresh build (mask 0), and, in a build that carries a store, only for a unit `BUILT_HOOKS` names (docs
+    /// Whether unit `unit`'s fold hook runs in a fold under the carried mask `carried`: live and in an all-fresh build
+    /// (mask 0), and, in a build that carries a store, only for a unit `BUILT_HOOKS` names (docs
     /// INDEX-BUILD §3.6: a unit this generation builds from history; a carried unit's hook folded live already). Not
     /// virtual: a later generation opts in through its reads contract's `_builtHooks`, which the carried check reads
     /// too, so the hooks a build calls and the hooks the check accepts as built cannot differ.
@@ -536,16 +591,29 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         bool tag = purpose == Purpose.TAG;
         if (!tag && purpose != Purpose.FOLDER && purpose != Purpose.CHILD_MARK) return;
         PostingKey authors = _pk(0, 20, 0, e.position);
-        (uint64 count,,,) = IPostingStore(POSTING).postingHead(authors);
-        bool fresh = count == 0;
+        (uint64 filing, bool fresh) = _filing(authors, e.bindingOrdinal, yes);
         _add(b, F_POSITION_AUTHORS, authors, entry);
         // a filing: the position's first statement (counted: a new distinct position) or a later author's first yes
-        uint64 filing = fresh ? e.bindingOrdinal : e.bindingOrdinal | UNCOUNTED;
-        if (fresh || yes) _add(b, F_PLACE, _pk(purpose, 6, 0, e.subject), filing);
+        if (filing != 0) _add(b, F_PLACE, _pk(purpose, 6, 0, e.subject), filing);
         if (fresh && tag && e.role != 0) {
             _add(b, F_ROLE_PLACES, _pk(purpose, 21, 0, e.role), e.bindingOrdinal);
         }
-        if (tag && TOPIC_T != 0) _walk(e, b, fresh || yes ? filing : 0);
+        // from history the roll-up lists are already filed (`_walkSome`)
+        if (tag && TOPIC_T != 0 && !_fromHistory()) {
+            _walk(e, b, filing, e.subject, type(uint256).max);
+        }
+    }
+
+    /// Whether the statement is the position's first, and the entry it files at the place and below (0: none).
+    function _filing(PostingKey authors, uint64 ordinal, bool yes)
+        private
+        view
+        returns (uint64 filing, bool fresh)
+    {
+        (uint64 count,,,) = IPostingStore(POSTING).postingHead(authors);
+        fresh = count == 0;
+        if (fresh) filing = ordinal;
+        else if (yes) filing = ordinal | UNCOUNTED;
     }
 
     /// Walks the proper ancestors of a tag's subject: a `topic/1` record's parent is its body word 0, a `topic-word/1`
@@ -564,32 +632,36 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     /// before the statement was registered before it too. The live path runs exactly the code it ran before.
     /// `filing` is the `place-below` entry (the binding ordinal, tagged UNCOUNTED unless the position is fresh), or 0
     /// when the statement files nothing there (a later author's first no).
-    function _walk(Effect calldata e, Appends memory b, uint64 filing) private {
+    function _walk(Effect calldata e, Appends memory b, uint64 filing, bytes32 next, uint256 left)
+        private
+        view
+        returns (uint256, bytes32)
+    {
         ILedgerHot hot = ILedgerHot(LEDGER);
         bytes32[] memory slots = new bytes32[](2);
-        bytes32 cur = e.subject;
-        if (_fromHistory()) {
-            cur = _parentAsOf(hot, e); // the loop below starts at the first proper ancestor
-            if (cur == 0) return;
-        }
-        while (true) {
-            slots[0] = bytes32(Layout.recordsCellsSlot(cur));
-            slots[1] = bytes32(Layout.recordsBodyWordsSlot(cur, 0));
+        for (; left != 0 && uint256(next) != 1; --left) {
+            slots[0] = bytes32(Layout.recordsCellsSlot(next));
+            slots[1] = bytes32(Layout.recordsBodyWordsSlot(next, 0));
             bytes32[] memory w = hot.extsloadBatch(slots);
-            if (cur != e.subject) {
-                // `cur` is a proper ancestor: a topic/1 or topic-word/1 record by the topic Type's reference law
-                if (w[0] != TOPIC_T && w[0] != WORD_T) return; // unreachable for a sound topic/1 record
-                _add(
-                    b,
-                    F_SCOPE_BELOW,
-                    _pk(0, 19, 0, Keys.scopeBelow(e.principalId, Purpose.TAG, cur)),
-                    e.bindingOrdinal
-                );
-                if (filing != 0) _add(b, F_PLACE_BELOW, _pk(Purpose.TAG, 7, 0, cur), filing);
+            // a proper ancestor is a topic/1 or topic-word/1 record by the topic Type's reference law; anything else
+            // (unreachable for a sound topic/1 record) files nothing and ends the walk, as a root word does
+            if (next != e.subject && (w[0] == TOPIC_T || w[0] == WORD_T)) {
+                _below(e, b, filing, next);
             }
-            if (w[0] != TOPIC_T) return; // a root word, a home, or (unreachable) anything else
-            cur = w[1];
+            next = w[0] == TOPIC_T ? w[1] : bytes32(uint256(1));
         }
+        return (left, next);
+    }
+
+    /// The roll-up entries of one tag at one proper ancestor.
+    function _below(Effect calldata e, Appends memory b, uint64 filing, bytes32 cur) private view {
+        _add(
+            b,
+            F_SCOPE_BELOW,
+            _pk(0, 19, 0, Keys.scopeBelow(e.principalId, Purpose.TAG, cur)),
+            e.bindingOrdinal
+        );
+        if (filing != 0) _add(b, F_PLACE_BELOW, _pk(Purpose.TAG, 7, 0, cur), filing);
     }
 
     /// The history path's subject level of `_walk`: the subject's Type word, body word 0 and first admission in one
@@ -606,7 +678,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         return v[1];
     }
 
-    /// Whether this fold is from history (a replay or a build): the only entry point that folds history is
+    /// Whether this fold is from history (a build): the only entry point that folds history is
     /// `replayFold`, which only this contract can call (from `_replayOne`), and the live fold enters through
     /// `onAdmission`; so the call's own selector carries the flag, and the live path tests it only where a fold
     /// needs it (one comparison of `msg.sig`, in `_walk`), with nothing threaded through the other folds.
@@ -657,58 +729,39 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     // Readiness, replay, build, backfill (design §10.5, §10.6)
     // =============================================================================================
 
-    /// @inheritdoc IRealmIndex
-    /// @dev Fresh stores only: both stores name this generation as INITIAL_WRITER and are unattached, this
-    ///      generation has never folded live, the ledger is idle. One publication per call, decoded by the
-    ///      pinned decoder (STATICCALL) and folded through `replayFold` on this contract, so the live fold
-    ///      code is the replay fold code; `maxFacts` bounds the leaves of that publication (≤ 64). `build(0, n)`
-    ///      walks the same way with a budget (docs INDEX-BUILD §3.3).
-    function replayNextPublication(uint16 maxFacts) external returns (uint64 processed) {
-        if (maxFacts == 0 || maxFacts > 64) revert E_REPLAY(6);
-        if (DECODER == address(0)) revert E_REPLAY(5);
-        Progress storage p = _gen().progress;
-        if (p.liveStarted != 0 || _carried() != 0) revert E_REPLAY(1);
-        (uint8 phase,,,) = ILedgerHot(LEDGER).phase();
-        if (phase != Phase.IDLE) revert E_REPLAY(3);
-        if (p.replayStage == 4) revert E_REPLAY(3); // a fold hook re-entering the replay in flight
-        (,,, uint64 publications) = ILedgerHot(LEDGER).counts();
-        uint64 n = p.lastPublication + 1;
-        if (n > publications) return 0;
-        p.replayStage = 4; // IN_FLIGHT
-        processed = _replayOne(n, 0);
-        if (processed > maxFacts) revert E_REPLAY(6);
-        p.replayStage = n == publications ? 3 : 2; // CAUGHT_UP : REPLAYING
-    }
-
-    /// Publication `n` from history: decoded by the pinned decoder (STATICCALL), then folded by this contract calling
-    /// its own `replayFold`, so the effects are in calldata as the live fold expects. The carried mask rides as one
-    /// word after the ABI payload (the ABI decoder ignores trailing calldata), so it is chosen here, by this code, and
-    /// never by a caller. Returns the leaves folded.
-    function _replayOne(uint64 n, uint256 carried) private returns (uint64) {
-        (bool ok, bytes memory ret) =
-            DECODER.staticcall(abi.encodeCall(IIndexReplayDecoder.payload, (LEDGER, n)));
+    /// Part of publication `n` from history: the leaves after the last one folded, at most `left` of them, decoded by
+    /// the pinned decoder (STATICCALL), then folded by this contract calling its own `replayFold`, so the effects are
+    /// in calldata as the live fold expects. The units left and the carried mask ride as one word after the ABI payload
+    /// (the ABI decoder ignores trailing calldata), so they are chosen here, by this code, and never by a caller.
+    /// Returns the units not used: 0 when the budget ran out, inside the publication or exactly at its end.
+    function _replayOne(uint64 n, uint256 carried, uint256 left) private returns (uint256) {
+        (bool ok, bytes memory ret) = DECODER.staticcall(
+            abi.encodeCall(
+                IIndexReplayDecoder.payload, (LEDGER, n, _gen().progress.partThrough, left)
+            )
+        );
         if (!ok) _bubble(ret);
         bytes memory encoded = abi.decode(ret, (bytes));
-        (ok, ret) =
-            address(this).call(bytes.concat(this.replayFold.selector, encoded, bytes32(carried)));
+        (ok, ret) = address(this)
+            .call(bytes.concat(this.replayFold.selector, encoded, bytes32(left << 8 | carried)));
         if (!ok) _bubble(ret);
-        return abi.decode(ret, (uint64));
+        return abi.decode(ret, (uint256));
     }
 
-    /// The replay and build fold: the decoder's payload, applied exactly as a live `onAdmission` would be, by this
-    /// contract calling itself (the stores see the generation as INITIAL_WRITER before attachment). The carried mask
-    /// is NOT an argument: `_replayOne` appends it as one word after the ABI-encoded arguments, the ABI decoder ignores
-    /// trailing calldata, and it is read here as the last word of `msg.data`. That is safe only because nothing but
-    /// this contract can call this function (the first line), so the word is always `_replayOne`'s own.
-    function replayFold(uint64 publication, Effect[] calldata effects, bytes32[] calldata refs)
-        external
-        returns (uint64)
-    {
+    /// The fold from history: the decoder's payload, each leaf applied exactly as a live `onAdmission` would, by this
+    /// contract calling itself (the stores see the generation as INITIAL_WRITER before attachment). The units left and
+    /// the carried mask are NOT arguments: `_replayOne` appends them as one word after the ABI-encoded arguments, the
+    /// ABI decoder ignores trailing calldata, and the word is read here as the last of `msg.data`. That is safe only
+    /// because nothing but this contract can call this function (the first line), so it is always `_replayOne`'s own.
+    function replayFold(
+        uint64 publication,
+        uint64 last,
+        Effect[] calldata effects,
+        bytes32[] calldata refs
+    ) external returns (uint256) {
         if (msg.sender != address(this)) revert E_WRITER(msg.sender);
-        _foldPublication(
-            publication, effects, refs, uint256(bytes32(msg.data[msg.data.length - 32:]))
-        );
-        return uint64(effects.length);
+        uint256 word = uint256(bytes32(msg.data[msg.data.length - 32:]));
+        return _foldSome(publication, last, effects, refs, word & 0xff, word >> 8);
     }
 
     /// The carried mask of this generation's stores (`CARRIED_POSTING`, `CARRIED_BITMAP`). A store is fresh for this
@@ -756,25 +809,24 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
     }
 
     /// @inheritdoc IRealmIndex
-    /// @dev Docs INDEX-BUILD §3.2–3.5. Permissionless and idle-gated; `familyId` must be 0 (one walk builds every
-    ///      built family). Refused: a nonzero `familyId` (8); once this generation is the live index or has folded
-    ///      live (1); inside a publication, or while a replay or build call of this generation is in flight (3); when
-    ///      a store names this generation as INITIAL_WRITER but is attached (2); when the carried check fails (7).
+    /// @dev Docs INDEX-BUILD §3.2–3.5. Permissionless and idle-gated. Refused: once this generation is the live index
+    ///      or has folded live (1); inside a publication, or while a build call of this generation is in flight (3);
+    ///      when a store names this generation as INITIAL_WRITER but is attached (2); when the carried check fails (7);
+    ///      with a fresh store and no decoder pinned (5); with a budget of 0 while a publication is pending (6).
     ///
     ///      With no fresh store (a re-pin) nothing is folded: the live index keeps every carried family in the very
     ///      store this generation names and folds every admission synchronously, so the frontier moves straight to
-    ///      `counts()` and moves again on the next call after more publications; `maxFacts` bounds nothing.
+    ///      `counts()` and moves again on the next call after more publications; `maxUnits` bounds nothing.
     ///
-    ///      With a fresh store (both fresh: the full replay; one fresh: a build that heals that store), the call
-    ///      walks history from the frontier, one whole publication at a time, while the leaves folded in this call
-    ///      plus the next publication's leaf count stay within `maxFacts`, and folds only the families of the fresh
-    ///      stores (the carried mask; §4.3: no family's fold reads the other store). The next publication's leaf
-    ///      count is read from its evidence cell before it is decoded (one ledger read, which the decoder then reads
-    ///      warm). It folds at least one publication when one is pending and reverts `E_BUILD(6)` when the first
-    ///      pending one alone exceeds `maxFacts` (so `maxFacts >= 64` always makes progress); with nothing pending it
-    ///      returns the frontier. No decoder pinned: `E_BUILD(5)`. Returns the last admission folded (the frontier).
-    function build(bytes32 familyId, uint16 maxFacts) external returns (uint64 through) {
-        if (familyId != 0) revert E_BUILD(8);
+    ///      With a fresh store (both fresh: the full rebuild; one fresh: a build that heals that store), the call
+    ///      walks history in order from where the last call stopped, folds only the families of the fresh stores (the
+    ///      carried mask; §4.3: no family's fold reads the other store), and stops after `maxUnits` units: one per
+    ///      leaf and one per ancestor level of a tag's topic walk. It may stop inside a publication, between two
+    ///      leaves or between two levels of one walk. The frontier it returns (`progress()`) moves only over whole
+    ///      publications; inside one, `progress()` says `gapped`, the fresh stores' lists claim no range
+    ///      (`IndexReads._coverage`) and the kernel refuses an activation (reason 8: both frontiers are behind). One
+    ///      unit's work is bounded by protocol constants and never by history (§3.4), so any budget above 0 moves.
+    function buildUnits(uint32 maxUnits) external returns (uint64 through) {
         Progress storage p = _gen().progress;
         ILedgerHot hot = ILedgerHot(LEDGER);
         if (p.liveStarted != 0 || hot.index() == address(this)) revert E_BUILD(1);
@@ -792,17 +844,12 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         }
         if (DECODER == address(0)) revert E_BUILD(5);
         uint64 n = p.lastPublication + 1;
-        uint256 used;
+        uint256 left = maxUnits;
+        if (left == 0 && n <= publications) revert E_BUILD(6);
         p.replayStage = 4; // IN_FLIGHT
-        for (; n <= publications; ++n) {
-            (,,,, uint8 leaves,,) = Layout.unpackEvidenceCellWord0(
-                hot.extsload(bytes32(Layout.publicationsEvidenceSlot(n)))
-            );
-            if (used + leaves > maxFacts) {
-                if (used == 0) revert E_BUILD(6);
-                break;
-            }
-            used += _replayOne(n, carried);
+        while (left != 0 && n <= publications) {
+            left = _replayOne(n, carried, left);
+            n = p.lastPublication + 1;
         }
         p.replayStage = n > publications ? 3 : 2; // CAUGHT_UP : BUILDING
         return p.lastProcessed;
@@ -850,7 +897,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         returns (uint64 lastProcessed, uint64 lastPublication, bool gapped)
     {
         Progress storage p = _gen().progress;
-        return (p.lastProcessed, p.lastPublication, p.gapped != 0);
+        return (p.lastProcessed, p.lastPublication, p.partThrough != 0);
     }
 
     /// The progress word with its live flag, for the reads contract's coverage (`IndexReads._coverage`): a generation
@@ -861,7 +908,7 @@ contract RealmIndex is IRealmIndex, GenerationStorage {
         returns (uint64 lastProcessed, uint64 lastPublication, bool gapped, bool liveStarted)
     {
         Progress storage p = _gen().progress;
-        return (p.lastProcessed, p.lastPublication, p.gapped != 0, p.liveStarted != 0);
+        return (p.lastProcessed, p.lastPublication, p.partThrough != 0, p.liveStarted != 0);
     }
 
     /// Read by final hooks during a publication (`FilesFinalValidator`), so it is answered here.

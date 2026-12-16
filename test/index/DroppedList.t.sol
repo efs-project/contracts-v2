@@ -93,7 +93,7 @@ contract DroppedListTest is TopicListsHistory {
 
     function _buildAll(IGeneration1 ix) internal {
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
     }
 
     function _createOnly(string memory seed) internal {
@@ -165,7 +165,7 @@ contract DroppedListTest is TopicListsHistory {
             "the live G declares each of G' s lists in T from 1"
         );
         (uint64 admissions,,,) = r.hot.counts();
-        assertEq(g2.build(bytes32(0), 64), admissions, "a re-pin: the frontier moves to counts()");
+        assertEq(g2.buildUnits(64), admissions, "a re-pin: the frontier moves to counts()");
         this.activateNow(address(g2));
         assertEq(r.hot.index(), address(g2));
         (Coverage cx,,,) = g2.coverage(FamilyId.wrap(F_X), ScopeKey.wrap(0));
@@ -189,7 +189,7 @@ contract DroppedListTest is TopicListsHistory {
         assertFalse(liveStarted, "G never folded live");
         assertFalse(ICarriedCheck(address(g)).carriedCheck(), "G's copy is stale");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        g.build(bytes32(0), 64);
+        g.buildUnits(64);
         (uint64 x1,,,) = t.postingHead(_xKey(p));
         assertEq(x1, x0, "X: unchanged");
         (bytes32[] memory afterWalk,,) = _capture(t, b0);
@@ -201,7 +201,7 @@ contract DroppedListTest is TopicListsHistory {
         _bindOne();
         assertTrue(t.attached(), "G' s live write attached T");
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(2)));
-        g.build(bytes32(0), 64);
+        g.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(13)));
         this.activateNow(address(g));
 
@@ -211,7 +211,7 @@ contract DroppedListTest is TopicListsHistory {
             ICarriedCheck(address(h)).carriedCheck(), "the live index does not declare X in T"
         );
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        h.build(bytes32(0), 64);
+        h.buildUnits(64);
         vm.expectRevert(abi.encodeWithSelector(E_INDEX_NOT_READY.selector, uint8(12)));
         this.activateNow(address(h));
 

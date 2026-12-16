@@ -386,12 +386,8 @@ abstract contract BaseIndexDouble is IndexDoubleCore, IRealmIndex {
         return _replayReadiness();
     }
 
-    function replayNextPublication(uint16) external pure returns (uint64) {
-        revert MockUnsupported(IRealmIndex.replayNextPublication.selector);
-    }
-
-    function build(bytes32, uint16) external pure returns (uint64) {
-        revert MockUnsupported(IRealmIndex.build.selector);
+    function buildUnits(uint32) external pure returns (uint64) {
+        revert MockUnsupported(IRealmIndex.buildUnits.selector);
     }
 
     function backfill(bytes32, ScopeKey, uint64, uint16) external pure returns (uint64) {

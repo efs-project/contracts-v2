@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {Test} from "forge-std/Test.sol";
 import {Batch, ArmedHook, Squatter} from "./Carried.t.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
@@ -37,13 +38,13 @@ import {DigestSpec, Effect, Readiness, Unit} from "../../src/interfaces/Index.so
 import {IPostingStore} from "../../src/interfaces/IPostingStore.sol";
 import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
 import {IIndexHook} from "../../src/interfaces/IIndexHook.sol";
-import {E_BUILD, E_INDEX_NOT_READY, E_REPLAY, E_WRITER} from "../../src/interfaces/Errors.sol";
+import {E_BUILD, E_INDEX_NOT_READY, E_WRITER} from "../../src/interfaces/Errors.sol";
 
 interface ICarriedCheck {
     function carriedCheck() external view returns (bool);
 }
 
-/// A fold hook that counts its calls and, once armed, calls `build(0, 64)` on a target from inside the fold.
+/// A fold hook that counts its calls and, once armed, calls `buildUnits(64)` on a target from inside the fold.
 contract CountingHook is IIndexHook {
     uint256 public calls;
     address public target;
@@ -56,7 +57,7 @@ contract CountingHook is IIndexHook {
     function fold(Effect calldata, bytes32[] calldata, uint64) external returns (bytes4) {
         ++calls;
         if (target != address(0)) {
-            try RealmIndex(target).build(bytes32(0), 64) {}
+            try RealmIndex(target).buildUnits(64) {}
             catch (bytes memory err) {
                 lastError = err;
             }
@@ -400,7 +401,7 @@ contract BuildWalkRefusalsTest is Test {
             );
             IPostingStore hp = IPostingStore(d.postingStore());
             IBitmapStore hb = IBitmapStore(d.bitmapStore());
-            assertEq(ix.build(bytes32(0), 64), 11);
+            assertEq(ix.buildUnits(64), 11);
             _assertSame(
                 a, IPostingStore(address(a.g.posting)), IBitmapStore(address(a.g.bitmap)), a, hp, hb
             );
@@ -422,9 +423,6 @@ contract BuildWalkRefusalsTest is Test {
     function testBuildRefusals() public {
         _history(a);
         (, IGeneration1 mixed) = _gen(a, address(a.g.posting), address(0));
-        // a nonzero familyId
-        vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(8)));
-        mixed.build(keccak256("efs/family/by-author/1"), 64);
         // from inside a publication: generation 1's fold hook calls it while the ledger is APPLYING
         liveHook.arm(address(mixed));
         assertEq(_one(a, _publish(THIRD), THIRD), 9);
@@ -434,23 +432,20 @@ contract BuildWalkRefusalsTest is Test {
             keccak256(abi.encodeWithSelector(E_BUILD.selector, uint8(3)))
         );
         liveHook.arm(address(0));
-        // a budget below the next publication's leaf count (publication 1 has 3 leaves): nothing changes
+        // no budget: nothing changes
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(6)));
-        mixed.build(bytes32(0), 2);
+        mixed.buildUnits(0);
         (uint64 processed, uint64 publication,) = mixed.progress();
         assertEq(abi.encode(processed, publication), abi.encode(uint64(0), uint64(0)));
         // a fresh store and no decoder
         (, IGeneration1 blind) = _gen(a, address(a.g.posting), address(0), new Unit[](0), false);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(5)));
-        blind.build(bytes32(0), 64);
-        // replay stays all-fresh only
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(1)));
-        mixed.replayNextPublication(64);
+        blind.buildUnits(64);
         // after activation
-        assertEq(mixed.build(bytes32(0), 64), 12);
+        assertEq(mixed.buildUnits(64), 12);
         _activate(a, address(mixed));
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(1)));
-        mixed.build(bytes32(0), 64);
+        mixed.buildUnits(64);
     }
 
     // =============================================================================================
@@ -459,22 +454,22 @@ contract BuildWalkRefusalsTest is Test {
 
     function testFoldHooksRunInAnAllFreshBuildOnlyAndCannotReenterIt() public {
         _history(a);
-        // both fresh: the build calls the generation's fold hooks as replay does, once per effect
+        // both fresh: the build calls the generation's fold hooks once per effect
         CountingHook hook = new CountingHook();
         (, IGeneration1 fresh) = _gen(a, address(0), address(0), _hookUnit(address(hook)), true);
         hook.arm(address(fresh));
-        assertEq(fresh.build(bytes32(0), 64), 11);
+        assertEq(fresh.buildUnits(64), 11);
         assertEq(hook.calls(), 11, "one fold-hook call per effect");
         assertEq(
             keccak256(hook.lastError()),
             keccak256(abi.encodeWithSelector(E_BUILD.selector, uint8(3))),
             "a fold hook re-entering the build in flight is refused"
         );
-        // the same through replay, for comparison
+        // the same one unit at a time: a resumed leaf never calls its hook twice
         CountingHook replayHook = new CountingHook();
         (, IGeneration1 replayed) =
             _gen(a, address(0), address(0), _hookUnit(address(replayHook)), true);
-        while (replayed.replayNextPublication(64) != 0) {}
+        BuildSteps.all(replayed, 1);
         assertEq(replayHook.calls(), 11);
         // one store carried: a build that heals one store calls no fold hook of a unit its reads contract does not
         // name as built, so a unit the live index never ran would miss the history; Option A refuses it (docs
@@ -484,7 +479,7 @@ contract BuildWalkRefusalsTest is Test {
         (, IGeneration1 mixed) =
             _gen(a, address(0), address(a.g.bitmap), _hookUnit(address(mixedHook)), true);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        mixed.build(bytes32(0), 64);
+        mixed.buildUnits(64);
         assertEq(mixedHook.calls(), 0, "no fold hook in a build that heals one store");
         assertFalse(mixed.replayReadiness().ready);
     }
@@ -512,12 +507,12 @@ contract BuildWalkRefusalsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(E_WRITER.selector, address(stranger)));
         candidateBitmap.appendScopeEntry(scope, ScopeKey.wrap(keccak256("x")), 99, 11);
         // nor can the stranger's own build reach it: it names its own stores only
-        assertEq(stranger.build(bytes32(0), 64), 11);
+        assertEq(stranger.buildUnits(64), 11);
         (address[] memory gens,,) = IPostingStore(d.bitmapStore()).writers();
         assertEq(gens.length, 0, "the candidate's fresh store is unwritten");
         // the candidate's build writes its fresh store only
         (address[] memory g0, uint64[] memory f0, uint64[] memory t0) = a.g.posting.writers();
-        assertEq(mixed.build(bytes32(0), 64), 11);
+        assertEq(mixed.buildUnits(64), 11);
         (address[] memory g1, uint64[] memory f1, uint64[] memory t1) = a.g.posting.writers();
         assertEq(keccak256(abi.encode(g1, f1, t1)), keccak256(abi.encode(g0, f0, t0)));
         (gens,,) = IPostingStore(d.bitmapStore()).writers();
@@ -539,27 +534,23 @@ contract BuildWalkRefusalsTest is Test {
     function testAFreshStoreAttachedByALiveWriteRefusesTheBuild() public {
         _history(a);
         (IndexDeployer dc, IGeneration1 c) = _gen(a, address(0), address(0));
-        assertEq(c.build(bytes32(0), 64), 11);
+        assertEq(c.buildUnits(64), 11);
         _activate(a, address(c));
         (, IGeneration1 d) = _gen(a, dc.postingStore(), dc.bitmapStore());
-        assertEq(d.build(bytes32(0), 64), 11);
+        assertEq(d.buildUnits(64), 11);
         _activate(a, address(d));
         IPostingStore stolen = IPostingStore(dc.postingStore());
         assertFalse(stolen.attached(), "no admission since: the stores are unattached");
         (address[] memory g0, uint64[] memory f0, uint64[] memory t0) = stolen.writers();
-        assertEq(
-            c.build(bytes32(0), 64), 11, "the replaced generation may build, and folds nothing"
-        );
+        assertEq(c.buildUnits(64), 11, "the replaced generation may build, and folds nothing");
         (address[] memory g1, uint64[] memory f1, uint64[] memory t1) = stolen.writers();
         assertEq(keccak256(abi.encode(g1, f1, t1)), keccak256(abi.encode(g0, f0, t0)));
         assertEq(_one(a, _publish(THIRD), THIRD), 9); // D's first live write attaches C's posting store
         assertTrue(stolen.attached());
         assertEq(stolen.initialWriter(), address(c));
-        // the generation: build 2, replay 1, the carried check fails, readiness claims nothing
+        // the generation: build 2, the carried check fails, readiness claims nothing
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(2)));
-        c.build(bytes32(0), 64);
-        vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(1)));
-        c.replayNextPublication(64);
+        c.buildUnits(64);
         assertFalse(ICarriedCheck(address(c)).carriedCheck());
         Readiness memory rd = c.replayReadiness();
         assertFalse(rd.ready);
@@ -588,7 +579,7 @@ contract BuildWalkRefusalsTest is Test {
         assertFalse(ICarriedCheck(address(candidate)).carriedCheck());
         assertFalse(candidate.replayReadiness().ready);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        candidate.build(bytes32(0), 64);
+        candidate.buildUnits(64);
         _expectActivateRevert(a, address(candidate), 12);
         // the attack has nothing to ride on: the squatter writes its own store, which no index names, and is refused
         // by the stores the live index does use
@@ -606,7 +597,7 @@ contract BuildWalkRefusalsTest is Test {
     function testAnEmptyRealmStillActivatesARePinAndAFreshGeneration() public {
         (, IGeneration1 repin) = _gen(a, address(a.g.posting), address(a.g.bitmap));
         assertTrue(ICarriedCheck(address(repin)).carriedCheck());
-        assertEq(repin.build(bytes32(0), 64), 0);
+        assertEq(repin.buildUnits(64), 0);
         _activate(a, address(repin));
         (, IGeneration1 fresh) = _gen(b, address(0), address(0));
         assertTrue(ICarriedCheck(address(fresh)).carriedCheck());
@@ -635,10 +626,12 @@ contract BuildWalkRefusalsTest is Test {
         (Effect[] memory effects, bytes32[] memory refs) = dec.decode(a.k.proxy, 1);
         // a stranger, with or without a mask word of its choosing, is refused before anything is read or written
         vm.expectRevert(abi.encodeWithSelector(E_WRITER.selector, address(this)));
-        mixed.replayFold(1, effects, refs);
+        mixed.replayFold(1, 3, effects, refs);
         (bool ok, bytes memory err) = address(mixed)
             .call(
-                bytes.concat(abi.encodeCall(RealmIndex.replayFold, (1, effects, refs)), bytes32(0))
+                bytes.concat(
+                    abi.encodeCall(RealmIndex.replayFold, (1, 3, effects, refs)), bytes32(0)
+                )
             );
         assertFalse(ok);
         assertEq(
@@ -647,10 +640,10 @@ contract BuildWalkRefusalsTest is Test {
         // the live index cannot either, nor a fold hook (any other address)
         vm.prank(address(a.g.index));
         vm.expectRevert(abi.encodeWithSelector(E_WRITER.selector, address(a.g.index)));
-        mixed.replayFold(1, effects, refs);
+        mixed.replayFold(1, 3, effects, refs);
         (uint64 processed,,) = mixed.progress();
         assertEq(processed, 0, "nothing folded");
-        assertEq(mixed.build(bytes32(0), 64), 11, "its own build still folds");
+        assertEq(mixed.buildUnits(64), 11, "its own build still folds");
     }
 
     // =============================================================================================
@@ -662,8 +655,8 @@ contract BuildWalkRefusalsTest is Test {
         // a re-pin and a build that heals the posting store, both built while generation 1 is live
         (, IGeneration1 repin) = _gen(a, address(a.g.posting), address(a.g.bitmap));
         (, IGeneration1 mixed) = _gen(a, address(0), address(a.g.bitmap));
-        assertEq(repin.build(bytes32(0), 64), 11);
-        assertEq(mixed.build(bytes32(0), 64), 11);
+        assertEq(repin.buildUnits(64), 11);
+        assertEq(mixed.buildUnits(64), 11);
         Coverage cov;
         uint64 from;
         uint64 through;
@@ -678,7 +671,7 @@ contract BuildWalkRefusalsTest is Test {
         // generation 2 replays into all-fresh stores and goes live: generation 1's stores are abandoned, with no
         // admission since (so they still hold everything through 11)
         (, IGeneration1 gen2) = _gen(a, address(0), address(0));
-        while (gen2.replayNextPublication(64) != 0) {}
+        BuildSteps.all(gen2, 1);
         _activate(a, address(gen2));
         // a carried family claims nothing once the check fails (step 1 reported COMPLETE here)
         (cov, from, through) = _coverage(repin, "by-type");
@@ -697,7 +690,7 @@ contract BuildWalkRefusalsTest is Test {
         assertEq(mixed.replayReadiness().completedAdmission, 0);
         assertFalse(mixed.replayReadiness().ready);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        mixed.build(bytes32(0), 64);
+        mixed.buildUnits(64);
         // the live index, activated but not yet folded live (liveStarted 0: it takes the check, which passes for the
         // live index), answers COMPLETE
         (cov, from, through) = _coverage(gen2, "scope");

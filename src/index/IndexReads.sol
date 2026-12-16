@@ -496,8 +496,12 @@ contract IndexReads {
         (uint64 through,, bool gapped, bool liveStarted) =
             IGenerationProgress(msg.sender).generationProgress();
         if (!liveStarted) {
+            // not live yet: a carried store answers while nothing else has written it; a fresh one certifies no range
+            // while the build stands inside a publication, since it then holds part of it
             (bool carried,) = _storeOf(_families[pos - 1].store, msg.sender);
-            if (carried && !_carriedCheck(msg.sender)) return (Coverage.PARTIAL, 1, 0, phase);
+            if (carried ? !_carriedCheck(msg.sender) : gapped) {
+                return (Coverage.PARTIAL, 1, 0, phase);
+            }
         }
         (uint64 admissions,,,) = ILedgerHot(LEDGER).counts();
         bool complete = !gapped && through == admissions;

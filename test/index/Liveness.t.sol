@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {Test} from "forge-std/Test.sol";
 import {Batch} from "./Carried.t.sol";
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
@@ -424,7 +425,7 @@ contract LivenessTest is Test {
     function _replaceAndCompare(bytes memory copy) internal returns (IGeneration1 gen2) {
         gen2 = _repin(a, copy);
         assertTrue(ICarriedCheck(address(gen2)).carriedCheck());
-        assertEq(gen2.build(bytes32(0), 64), 11);
+        assertEq(gen2.buildUnits(64), 11);
         Readiness memory r = gen2.replayReadiness();
         assertTrue(r.ready);
         assertEq(r.completedAdmission, 11);
@@ -469,7 +470,7 @@ contract LivenessTest is Test {
         vm.expectRevert(abi.encodeWithSignature("E_DEAD()"));
         IGeneration1(live).manifestHash();
         assertTrue(ICarriedCheck(address(gen2)).carriedCheck());
-        assertEq(gen2.build(bytes32(0), 64), 11);
+        assertEq(gen2.buildUnits(64), 11);
         assertTrue(gen2.replayReadiness().ready);
         _activate(a, address(gen2));
         _traffic(a);
@@ -489,7 +490,7 @@ contract LivenessTest is Test {
         assertEq(r.completedAdmission, 0, label);
         assertEq(r.completedPublication, 0, label);
         vm.expectRevert(abi.encodeWithSelector(E_BUILD.selector, uint8(7)));
-        gen.build(bytes32(0), 64);
+        gen.buildUnits(64);
         _expectActivateRevert(a, address(gen), _notReady(14));
     }
 
@@ -519,7 +520,7 @@ contract LivenessTest is Test {
         // the good copy, for contrast
         IGeneration1 ok = _repin(a, good);
         assertTrue(ICarriedCheck(address(ok)).carriedCheck());
-        assertEq(ok.build(bytes32(0), 64), 11);
+        assertEq(ok.buildUnits(64), 11);
         _activate(a, address(ok));
     }
 
@@ -542,7 +543,7 @@ contract LivenessTest is Test {
         assertEq(IGeneration1(address(a.g.index)).liveManifestCopy().length, 0);
         // all fresh: replayed with an empty copy, activated
         IGeneration1 fresh = _gen(a, address(0), address(0), "");
-        while (fresh.replayNextPublication(64) != 0) {}
+        BuildSteps.all(fresh, 1);
         assertTrue(fresh.replayReadiness().ready);
         _activate(a, address(fresh));
     }
@@ -582,18 +583,18 @@ contract LivenessTest is Test {
         // C is deployed against L1 = generation 1
         IGeneration1 c = _repin(a, l1);
         assertTrue(ICarriedCheck(address(c)).carriedCheck());
-        assertEq(c.build(bytes32(0), 64), 11);
+        assertEq(c.buildUnits(64), 11);
         assertTrue(c.replayReadiness().ready, "ready while L1 is live");
         // L1 is replaced by L2, a re-pin of the same stores with L1's copy
         IGeneration1 l2 = _repin(a, l1);
-        assertEq(l2.build(bytes32(0), 64), 11);
+        assertEq(l2.buildUnits(64), 11);
         _activate(a, address(l2));
         // C's copy is now stale: refused by the generation and by the kernel
         _expectRefused(c, "stale");
         // redeployed with L2's manifest, it activates
         IGeneration1 c2 = _repin(a, ManifestCopy.ofLive(a.k.proxy));
         assertEq(keccak256(c2.liveManifestCopy()), l2.manifestHash());
-        assertEq(c2.build(bytes32(0), 64), 11);
+        assertEq(c2.buildUnits(64), 11);
         _activate(a, address(c2));
     }
 
@@ -889,7 +890,7 @@ contract LivenessTest is Test {
         });
         IGeneration1 g2 = _gen(a, address(a.g.posting), address(a.g.bitmap), "", units);
         assertTrue(ICarriedCheck(address(g2)).carriedCheck());
-        assertEq(g2.build(bytes32(0), 64), 0);
+        assertEq(g2.buildUnits(64), 0);
         _activate(a, address(g2));
         _history(a);
         assertEq(h.calls(), 11, "the hook folded every admission live, from 1");

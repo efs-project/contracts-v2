@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {BuildSteps} from "../harness/BuildSteps.sol";
 import {TopicListsHistory} from "../integration/TopicListsHistory.sol";
 import {IGeneration1, IndexDeploy} from "../harness/IndexDeploy.sol";
 import {ManifestCopy} from "../harness/ManifestCopy.sol";
@@ -59,7 +60,7 @@ contract PassiveTopicHook is IIndexHook {
 ///         - in one publication, a topic registered in an earlier leaf rolls the tag up and one registered in a later
 ///           leaf does not, live and from history (`test_same_publication_topic_first`, `test_same_publication_tag_first`);
 ///         - the live fold never pays the history read (`test_the_live_fold_never_reads_the_first_admission`).
-contract BuildAsOfTest is TopicListsHistory {
+abstract contract BuildAsOfBase is TopicListsHistory {
     PassiveTopicHook internal passive;
     bool internal passiveTopics; // Realm V: the generation-1 unit is the passive hook, the topic lists are live
 
@@ -150,7 +151,7 @@ contract BuildAsOfTest is TopicListsHistory {
 
     function _buildAll(IGeneration1 ix) internal {
         (uint64 admissions,,,) = r.hot.counts();
-        while (ix.build(bytes32(0), 64) != admissions) {}
+        while (ix.buildUnits(64) != admissions) {}
     }
 
     function _stores(IndexDeployer d) internal view returns (IPostingStore, IBitmapStore) {
@@ -329,7 +330,9 @@ contract BuildAsOfTest is TopicListsHistory {
             string.concat(what, ": place")
         );
     }
+}
 
+contract BuildAsOfTest is BuildAsOfBase {
     // =============================================================================================
     // 1. Unvalidated history: the build does not depend on when it runs
     // =============================================================================================
@@ -357,7 +360,7 @@ contract BuildAsOfTest is TopicListsHistory {
         _assertSameCapture(early, late, "built before vs after the registration");
         _assertRollUps(bp, "built late");
         (IndexDeployer dr, IGeneration1 replayed) = _topicGeneration();
-        while (replayed.replayNextPublication(64) != 0) {}
+        BuildSteps.all(replayed, 1);
         (IPostingStore rp, IBitmapStore rb) = _stores(dr);
         (bytes32[] memory rep,,) = _capture(rp, rb);
         _assertSameCapture(early, rep, "built vs replayed");

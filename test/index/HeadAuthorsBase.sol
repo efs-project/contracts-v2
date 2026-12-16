@@ -160,7 +160,7 @@ abstract contract HeadAuthorsBase is TopicListsHistory {
     function _buildAll(IGeneration1 ix) internal returns (uint256 calls) {
         (uint64 admissions,) = _counts();
         while (true) {
-            uint64 through = ix.build(bytes32(0), uint16(BUILD_BUDGET));
+            uint64 through = ix.buildUnits(uint32(BUILD_BUDGET));
             ++calls;
             if (through == admissions) return calls;
         }
