@@ -27,6 +27,9 @@ import {IBitmapStore} from "../../src/interfaces/IBitmapStore.sol";
 ///         The long lists are written into the stores' storage, since no test can make 2^48 statements. Reads are the
 ///         real code's. The figures are gas used before refunds, and the least gas limit the dearest call succeeds with
 ///         (nested calls are forwarded 63/64 of what is left).
+///
+///         Each snapshot is deleted as it is used: a kept one holds the whole state, and the hundreds taken here once
+///         needed over 10 GB, more than a CI runner has left.
 contract BuildBoundTest is BuildModelBase {
     /// The roots of the stores' namespaces (vectors/layout.json); `test_the_slots_are_the_stores_own` checks them.
     uint256 internal constant POSTING_ROOT =
@@ -76,7 +79,7 @@ contract BuildBoundTest is BuildModelBase {
         vm.startStateDiffRecording();
         c.ix.buildUnits(1);
         Vm.AccountAccess[] memory calls = vm.stopAndReturnStateDiff();
-        vm.revertToState(snap);
+        vm.revertToStateAndDelete(snap);
         bytes32[] memory found = new bytes32[](64);
         uint256 n;
         for (uint256 i; i < calls.length; ++i) {
@@ -213,7 +216,7 @@ contract BuildBoundTest is BuildModelBase {
             (bool ok,) = address(c.ix).call(abi.encodeCall(IRealmIndex.buildUnits, (uint32(1))));
             Vm.Gas memory g = vm.lastFrameGas();
             Vm.AccountAccess[] memory calls = vm.stopAndReturnStateDiff();
-            vm.revertToState(snap);
+            vm.revertToStateAndDelete(snap);
             assertTrue(ok, string.concat(what, ": the forced state is refused"));
             uint256 slots = _newSlots(calls);
             if (slots > worst.slots) worst.slots = slots;
@@ -228,7 +231,7 @@ contract BuildBoundTest is BuildModelBase {
                     uint256 s2 = vm.snapshotState();
                     _force(c, t, how);
                     uint256 limit = _least(c.ix, used);
-                    vm.revertToState(s2); // and this contract's storage with it
+                    vm.revertToStateAndDelete(s2); // and this contract's storage with it
                     worst.limit = limit;
                 }
             }
@@ -248,7 +251,7 @@ contract BuildBoundTest is BuildModelBase {
             uint256 snap = vm.snapshotState();
             (bool ok,) =
                 address(ix).call{gas: mid}(abi.encodeCall(IRealmIndex.buildUnits, (uint32(1))));
-            vm.revertToState(snap);
+            vm.revertToStateAndDelete(snap);
             if (ok) hi = mid;
             else lo = mid;
         }
