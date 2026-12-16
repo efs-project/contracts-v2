@@ -1,6 +1,6 @@
 {
   "schema": "efs-deployment/2",
-  "releaseDigest": "0xe43e11f995a0dc8d3851881b7ab55e19372430cfd39b71dd75d0038ba2098e07",
+  "releaseDigest": "0xd390bb440e4395f211ddae847b496ceda9859c61d93d7c049be05ed5d4d9b74c",
   "planHash": "0x86a5c0642ed60e0a1d79d1f1f529db4b6e734edbd29cfc7c9d0614ae2e8208d6",
   "chainId": 31337,
   "realmId": "0xaa974da1f5dcb910d576cf627e70acf2da723062d47529bbd5d8c7597359d84b",
@@ -23,7 +23,7 @@
     },
     "txHash": "0xee860f93f055b8e45ee3155883d9d3334db6a0c89f088c23c286db0c97a360cc",
     "blockNumber": 44,
-    "blockHash": "0xef7c138e9324e3c85d28f2b5d3e2271aa827695d32f5e130ae85ab4fd6c0f8d5"
+    "blockHash": "0x3460934b2ebef0dade26156112a66d76d99bb4c73afebd9b58c97576d7cc36f7"
   },
   "activation": {
     "revision": 2,
@@ -1718,7 +1718,7 @@
     "snapshot": "taken when the instance was deployed; read live values from the chain"
   },
   "rpc": {
-    "url": "http://127.0.0.1:8600",
+    "url": "http://127.0.0.1:8601",
     "chainId": 31337,
     "hardfork": "osaka"
   },

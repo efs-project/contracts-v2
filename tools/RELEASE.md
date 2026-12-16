@@ -74,6 +74,13 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**The shared Type declarations (2026-12-15; issue 28; docs/design/shared-type-declarations.md).** Against `7eeadf7`.
+**Nothing on chain changes**: no source under `src/` moved, so every Type ID, address, artifact, plan byte and gas
+figure is the Dec 13 candidate's. `release/release.json` changes because it now names a new file,
+`release/type-declarations.json` (sha256 `bbecb2ec…2d65`): digest `0xd390bb44…b74c`, was `0xe43e11f9…8e07`. The sample
+deployments and both reference tables were made again for that digest. Who vendors `tools/deploy-plan.mjs` or
+`tools/efs-fixture.mjs` must vendor `tools/type-declarations.mjs` with them.
+
 **Dec 13 candidate.** See the pre-genesis note above. Pin the new release and both associated deployment
 examples together. Recompute the word and path examples; neither an old path ID nor an old address is a
 substitute for resolving the current deployment. The ABI and storage layout checks did not move. Both
@@ -4284,6 +4291,13 @@ an `amsterdam` Realm is planned with the Glamsterdam floor prices (`buildPlan({ 
 no schedule in this release: Shanghai charges storage what Prague does, so the Realm takes Prague's floor prices,
 `verify` compares them with Prague's gas-model floor, and the manifest says `feeSchedule: "shanghai"`,
 `gasModelSchedule: "prague"`.
+
+**Without a public RPC.** The fork's source can be another local anvil, since anvil prices Amsterdam on any fork. Start
+one with `--chain-id 11155111 --hardfork prague --gas-limit 200000000`, give it Arachnid's factory code
+(`anvil_setCode`, `tools/deploy-plan.mjs` `FACTORY_RUNTIME`), mine a block, and fork a second one from it with
+`--hardfork amsterdam`. On 2026-12-15 this gave the same gas as the Sepolia fork for all 78 steps, once the signer had
+the code it has there: the fixture key is public, and its account on Sepolia is an EIP-7702 delegation
+(`0xef0100` and an address). On an account with no code each of the six seed publications uses 540 gas less.
 
 **Rehearsing amsterdam on anvil.** anvil 1.8.3 started with `--fork-url <Sepolia> --hardfork amsterdam` prices state
 gas as Sepolia does (a fresh slot measured 110,066 gas), so its gas used is the real figure. It does not split the

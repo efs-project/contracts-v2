@@ -2,7 +2,7 @@
 
 ## Dec 13 candidate · local measurement, not a funding instruction
 
-Release `e43e11f9…8e07`. Loopback Shanghai, chain id 14853, preloaded factory, initial 715,000 gwei.
+Release `e43e11f9…8e07` (and the same gas, step by step, on `d390bb44…b74c` of 2026-12-15). Loopback Shanghai, chain id 14853, preloaded factory, initial 715,000 gwei.
 Estimates use that constant price, not the sum of locally varying receipt fees. The full table is
 [`deploy/gas-shanghai.json`](../deploy/gas-shanghai.json). Both alternatives were also dry-run against
 this reference; the required balance is 125% at the fee ceiling, rounded **up** here to whole eHMND.
