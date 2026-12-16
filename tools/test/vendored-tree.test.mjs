@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// A consumer (the SDK's CI) vendors tools/{efs-fixture,fixture-registry,deploy-plan,targets,chains}.mjs with compat/,
-// chains/, schemas/, artifacts/, release/ and deploy/ and has no Foundry build. The tools must import and reproduce the committed plan from that
+// A consumer (the SDK's CI) vendors tools/{efs-fixture,fixture-registry,deploy-plan,targets,chains,type-declarations}.mjs
+// with compat/, chains/, schemas/, artifacts/, release/ and deploy/ and has no Foundry build. The tools must import and reproduce the committed plan from that
 // tree alone: no out/, no EFS_ARTIFACTS_DIR.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,7 +16,7 @@ test("a vendored tree without out/ reproduces the committed plan", () => {
   const dir = mkdtempSync(join(tmpdir(), "efs-vendored-"));
   try {
     mkdirSync(join(dir, "tools"));
-    for (const f of ["efs-fixture.mjs", "fixture-registry.mjs", "deploy-plan.mjs", "targets.mjs", "chains.mjs"]) cpSync(join(root, "tools", f), join(dir, "tools", f));
+    for (const f of ["efs-fixture.mjs", "fixture-registry.mjs", "deploy-plan.mjs", "targets.mjs", "chains.mjs", "type-declarations.mjs"]) cpSync(join(root, "tools", f), join(dir, "tools", f));
     for (const d of ["schemas", "artifacts", "release", "deploy", "compat", "chains"]) cpSync(join(root, d), join(dir, d), { recursive: true });
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
     const env = { ...process.env };

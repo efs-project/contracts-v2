@@ -7,8 +7,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keccak256 } from "viem";
-import { COMMON_FIELDS, ID_CODE_FILE, SAME_CODE_UNITS, SHARED_FIELDS, idCodeOf, idCodeUnits, joinParts, targetDigest } from "../release-shared.mjs";
+import { COMMON_FIELDS, ID_CODE_FILE, SAME_CODE_UNITS, SHARED_FIELDS, declarationsProblem, idCodeOf, idCodeUnits, joinParts, targetDigest } from "../release-shared.mjs";
 import { root, targetOfBuild } from "../targets.mjs";
+import { DECLARATIONS_FILE, declarationsDigest, declarationsText } from "../type-declarations.mjs";
 
 const units = idCodeUnits();
 /** A unit's code, made up but well formed: the test changes one byte of it. */
@@ -91,6 +92,22 @@ test("joinParts compares the common block too: a doctored constant (or any commo
   c.constants.status.id = `0x${"66".repeat(31)}67`;
   assert.throws(() => joinParts([part("prague"), part("shanghai", { common: c })]), /common\.constants: prague and shanghai differ/);
   assert.doesNotThrow(() => joinParts([part("prague"), part("shanghai")]));
+});
+
+test("the Type declarations file: one changed byte in one target's file is refused by the join, and an agreed change by the pinned digest", () => {
+  const rel = JSON.parse(readFileSync(join(root, "release/release.json"), "utf8"));
+  const text = declarationsText({ declarationKey: rel.shared.declarationKey, profile: rel.targets.prague.profiles.types });
+  const withFile = (target, t) => { const p = part(target); p.generated.shared[DECLARATIONS_FILE] = t; return p; };
+  assert.equal(declarationsProblem(joinParts([withFile("prague", text), withFile("shanghai", text)]).generated), null);
+  const at = text.indexOf('"descriptor": "0x') + 40;
+  const other = `${text.slice(0, at)}${text[at] === "0" ? "1" : "0"}${text.slice(at + 1)}`;
+  assert.notEqual(other, text);
+  assert.throws(() => joinParts([withFile("prague", text), withFile("shanghai", other)]), /release\/type-declarations\.json: prague and shanghai generate different documents/);
+  assert.throws(() => joinParts([withFile("prague", text), part("shanghai")]), /release\/type-declarations\.json: prague and shanghai generate different documents/);
+  // both targets agree on the change, so only the pinned digest can see it
+  const agreed = declarationsProblem(joinParts([withFile("prague", other), withFile("shanghai", other)]).generated);
+  assert.match(agreed, new RegExp(`sha256 ${declarationsDigest(other)}, and .*RELEASE_DECLARATIONS_SHA256 is ${declarationsDigest(text)}`));
+  assert.match(declarationsProblem(joinParts([part("prague"), part("shanghai")]).generated), /no target generated it/);
 });
 
 test("the shanghai CI job's default-profile build lists every unit of compat/id-code.json (parsed from the workflow)", () => {

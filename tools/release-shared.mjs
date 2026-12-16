@@ -4,8 +4,8 @@
 // them here; a release whose targets disagree on any shared value is refused before anything is written.
 //
 // Shared (docs/design/compat-targets.md section 7): the 13 Type ids, the hot ABI id, the limits profile id, the layout
-// id, every unit's ABI, the error catalog, and the generated documents that depend on those only (release/errors.json
-// and the test vectors). Per target: the toolchain, the source files, the code hashes, sizes and addresses, the
+// id, every unit's ABI, the error catalog, and the generated documents that depend on those only (release/errors.json,
+// release/type-declarations.json and the test vectors). Per target: the toolchain, the source files, the code hashes, sizes and addresses, the
 // artifacts directory, the deploy plan, and its own digest.
 //
 // Id code (compat/id-code.json, efs-id-code/1): the units whose code hash enters a chain-free Type id (the 13 rules and
@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { keccak256 } from "viem";
 import { root } from "./targets.mjs";
+import { DECLARATIONS_FILE, RELEASE_DECLARATIONS_SHA256, declarationsDigest } from "./type-declarations.mjs";
 
 const sha256 = (text) => `0x${createHash("sha256").update(text).digest("hex")}`;
 /** Canonical JSON: object keys sorted at every depth, so a digest does not depend on insertion order. */
@@ -87,6 +88,16 @@ export const SHARED_FIELDS = ["typeIds", "hotAbiId", "hotAbiIdName", "limits", "
  *  summary, the ABI note, the dependency root). Each part computes them from its own build, so they are compared
  *  across targets like `shared`, and a release where any differs is refused (`common.<field>`). */
 export const COMMON_FIELDS = ["constants", "gasModel", "abi", "dependencyRoot"];
+
+/** Why the joined documents' Type declarations file may not be released, or null. joinParts has already refused targets
+ *  that give different files; this one compares the file with the digest written in tools/type-declarations.mjs, so
+ *  a set signed by another key, or one changed Type, is never written as the release's without that line changing. */
+export function declarationsProblem(generated, pinned = RELEASE_DECLARATIONS_SHA256) {
+  const text = generated[DECLARATIONS_FILE];
+  if (text === undefined) return `${DECLARATIONS_FILE}: no target generated it`;
+  const found = declarationsDigest(text);
+  return found === pinned ? null : `${DECLARATIONS_FILE}: the targets give a file of sha256 ${found}, and tools/type-declarations.mjs RELEASE_DECLARATIONS_SHA256 is ${pinned}. The standard Types would change, and with them the ids of every later record and topic. If that is meant, write the new digest there in the same change, then regenerate the release, its samples and its gas references (tools/README.md "Regenerating a release").`;
+}
 
 /** The digest of one target's block: sha256 of its canonical JSON without the `digest` field. */
 export const targetDigest = ({ digest, ...block }) => sha256(canonical(block));
