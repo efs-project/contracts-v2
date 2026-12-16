@@ -110,8 +110,10 @@ clean tree. Stop on any mismatch or missing approval. Check the release file as 
 shasum -a 256 release/release.json
 ```
 
-It must print `e43e11f995a0dc8d3851881b7ab55e19372430cfd39b71dd75d0038ba2098e07` and the file name. If it prints
-anything else, stop and tell the contracts dev: the contracts changed after this runbook was written.
+It must print `d390bb440e4395f211ddae847b496ceda9859c61d93d7c049be05ed5d4d9b74c` and the file name. If it prints
+anything else, stop and tell the contracts dev: the contracts changed after this runbook was written. (Until 2026-12-15
+it was `e43e11f9…8e07`. The release file now also names the public Type declarations, `release/type-declarations.json`;
+no contract, address, plan or gas figure moved.)
 
 You do not need Foundry. The tool deploys the compiled contracts of the profile's target that are committed in
 `artifacts/shanghai/`, and checks each one against `release/release.json` (`targets.shanghai`) as it reads it. It

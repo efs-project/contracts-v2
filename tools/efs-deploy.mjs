@@ -38,16 +38,21 @@
 //                                               trusted reference, unsimulated; without it ESTIMATE_CAP
 //        [--gas-reference FILE]                 per-step gas of an earlier run (default by schedule: amsterdam
 //                                               deploy/gas-amsterdam.json, else gas/report.json)
+//        [--type-declarations FILE]             reuse a published set of the standard Types (the release's:
+//                                               release/type-declarations.json), so that this deployment's thirteen
+//                                               Type ids are the set's; default: the signer declares its own
 //        [--seed | --no-seed] [--stop-after STEP] [--resume [--replace]] [--dry-run] [--no-verify] [--json]
 //        [--i-understand-this-is-a-live-network]   needed to SEND to an RPC that is not loopback
 //
-// What it does, in order: checks the options; checks `eth_chainId`; finds the factory and compares its runtime code
+// What it does, in order: checks the options; checks a Type declarations file whole, against this source and these
+// artifacts, before the key or the RPC is touched (tools/type-declarations.mjs); checks `eth_chainId`; finds the factory and compares its runtime code
 // hash with the pinned one; builds the plan; reads the fee and the signer's balance and stops when the balance cannot
 // pay for the plan; then runs each step. A step is first looked for on the chain, so nothing is sent twice. Every
 // transaction is signed locally and written to the journal before it is sent. Afterwards it writes the deployment
 // manifest and runs every `verify` check (reads only). A dry run needs no key when --owner is given.
 //
-// Files in --out: journal.json, plan.json, efs-deployment.json and expected.json (written as *.unverified.json and
+// Files in --out: journal.json, plan.json, type-declarations.json (with --type-declarations: the exact input, used again
+// by --resume and by every later check, never rebuilt), efs-deployment.json and expected.json (written as *.unverified.json and
 // renamed only once verify passes), gas-table.json, gas-table.md, verify.json. Exit codes: 0 ok, 1 a verify check failed, 2 usage, 5 any other failure. tools/RELEASE.md has the rest.
 //
 // The node guard (docs/design/node-guard.md). A node may answer "nothing is there" (`0x`, zero, no log) with no
@@ -109,11 +114,12 @@ import { fileURLToPath } from "node:url";
 import { decodeEventLog, decodeFunctionData, encodeFunctionData, formatEther, formatTransaction, getAddress, getContractAddress, keccak256, recoverTransactionAddress, serializeTransaction, size, toEventSelector, toHex, zeroHash } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { chainById, chainNames, isCommittedChain, loadChain, loadChains } from "./chains.mjs";
-import { FACTORIES, GAS_SCHEDULES, IMPLEMENTATION_SLOT, buildPlan, factoryOf, planDocument, root as REPO_ROOT, toJSON, validate } from "./deploy-plan.mjs";
-import { GUARD_RETRIES, TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, guardFailure, headGuard, runPlanSteps, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
+import { FACTORIES, GAS_SCHEDULES, IMPLEMENTATION_SLOT, buildPlan, factoryOf, planDocument, preflightDeclarations, root as REPO_ROOT, toJSON, typesLine, validate } from "./deploy-plan.mjs";
+import { GUARD_RETRIES, TOPIC_CONTEXT_TABLE, clients, deploymentDocument, expectedDocument, guardFailure, headGuard, runPlanSteps, typeDeclarationsOf, verifyChain, whatTheChainKnew } from "./efs-fixture.mjs";
 import { EXIT, FixtureError, procInfo, procMatches, writeAtomic } from "./fixture-registry.mjs";
 import { probeCode } from "./state-gas-probe.mjs";
 import { DEFAULT_TARGET, PAIRS, TARGETS, artifactTargetOf, artifactsDirOf, outOf, pairKey } from "./targets.mjs";
+import { RETAINED_FILE, isDeclarationRefusal, readDeclarationsText, retainedInput } from "./type-declarations.mjs";
 
 export const LIVE_FLAG = "i-understand-this-is-a-live-network";
 /** The artifact set a deployment to a network is made from: the committed release artifacts of this checkout for the
@@ -975,7 +981,7 @@ async function diagnose(rpc, call) {
 /**
  * Run the plan against `rpc`. Options are the CLI flags in camelCase (rpc, chainId, owner, realmSalt, keyFile,
  * factory, feeSchedule, hardfork, txGasCap, gasMargin, feeMultiplier, priorityFee, fixedBaseFee, receiptTimeout,
- * pollMs, gasReference, artifacts, out, resume, dryRun, verify (default true), live), plus `env` (default
+ * pollMs, gasReference, artifacts, typeDeclarations, out, resume, dryRun, verify (default true), live), plus `env` (default
  * process.env, read for EFS_DEPLOY_KEY) and `log`. `testKill: {step, at}` ends the process with SIGKILL at one point
  * of one step ("before-send", "after-send": sent and in the journal, receipt not yet read; "after-step"); only the
  * tests use it; `testNoDebug: true` makes the tool behave as on a node without debug_traceCall and
@@ -988,11 +994,19 @@ export async function deploy(options = {}) {
   // run that would send, whoever would sign it
   const finalityRule = (untouched) => finalityRefusal(o, untouched);
   finalityRule("Nothing was fetched or sent.");
+  const journalPath = o.out && join(o.out, "journal.json");
+  const journalOnDisk = journalPath && existsSync(journalPath) ? JSON.parse(readFileSync(journalPath, "utf8")) : null;
+  // so is a Type declarations file: checked whole before the key, the RPC, the owner or the factory. A run that
+  // continues a journal, or a dry run over one, uses the exact file that journal was begun with
+  const given = o.typeDeclarations ? readDeclarationsText(o.typeDeclarations) : null;
+  const keptFile = o.out && join(o.out, RETAINED_FILE);
+  const declarationsText = journalOnDisk && (o.resume || o.dryRun) ? retainedInput({ kept: journalOnDisk.typeDeclarations?.sha256 ?? null, path: keptFile, given, what: `the deployment in ${o.out}` }) : given;
+  const declarations = declarationsText === null ? null : await preflightDeclarations({ text: declarationsText, path: o.typeDeclarations, artifacts: o.artifacts });
   // a dry run needs no key when it is told the owner: it then computes every address that follows from the owner
   const key = readKey({ keyFile: o.keyFile, env: o.env, optional: o.dryRun && o.owner !== null });
   const account = key === null ? null : privateKeyToAccount(key);
   if (account && o.owner !== null && account.address !== o.owner) {
-    usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and the declaration key and publishes the seed, so the owner is the signer: activation, the thirteen declarations and the seed all need its key. Leave --owner out to use the signer.`);
+    usage("OWNER", `--owner ${o.owner} is not the address of the signing key (${account.address}). The owner holds the controller and publishes the seed, so the owner is the signer: activation, the seed and (without --type-declarations) the thirteen declarations all need its key. Leave --owner out to use the signer.`);
   }
   const owner = account?.address ?? o.owner;
   // a key everyone holds: whoever signs with it next owns the Realm
@@ -1008,7 +1022,6 @@ export async function deploy(options = {}) {
   // dry run), then every receipt the node shows it (the client raises it). From here on a read at the head travels
   // in one batch behind eth_blockNumber, and a head below the mark is not believed: asked again, then NODE_BEHIND.
   // (Without --resume a directory that holds a journal is refused before anything is sent: JOURNAL_EXISTS.)
-  const journalOnDisk = o.out && existsSync(join(o.out, "journal.json")) ? JSON.parse(readFileSync(join(o.out, "journal.json"), "utf8")) : null;
   const journalBlocks = journalOnDisk?.chainId === o.chainId && (o.resume || o.dryRun) ? Object.values(journalOnDisk.steps ?? {}).flatMap((s) => (s.transactions ?? []).map((t) => Number(t.blockNumber))).filter(Number.isSafeInteger) : [];
   const guard = rpc.setGuard(headGuard({ mark: Math.max(0, ...journalBlocks), retries: GUARD_RETRIES, pauseMs: o.rehearsal ? 50 : 2000 }));
   // where the run is, for the guard's message: the step a refused read belongs to, and whether its transaction went out
@@ -1059,9 +1072,9 @@ export async function deploy(options = {}) {
 
   // 3. the plan: every address follows from the factory, the chain id, the salt, the owner and the artifacts
   const like = o.feeSchedule;
-  const planOptions = key === null ? { key: null, owner, factory: factory.address, floorSchedule: like } : { key, factory: factory.address, floorSchedule: like };
+  const planOptions = { ...(key === null ? { key: null, owner } : { key }), factory: factory.address, floorSchedule: like, declarations: declarations?.text ?? null };
   let plan;
-  try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
+  try { plan = await buildPlan({ chainId: o.chainId, realmSalt: o.realmSalt, artifacts: o.artifacts, ...planOptions }); } catch (e) { if (isDeclarationRefusal(e)) throw e; fail("ARTIFACTS", `the plan cannot be built: ${e.message}`); }
   if (!o.rehearsal && !(plan.local.artifacts.mode === "release" && plan.local.artifacts.checkedAgainstRelease && plan.local.artifacts.repoRoot === REPO_ROOT)) {
     fail("ARTIFACTS", `${plan.local.artifacts.dir} was read as ${plan.local.artifacts.mode} artifacts${plan.local.artifacts.checkedAgainstRelease ? "" : " not checked against release/release.json"}; a deployment to a network needs this checkout's committed artifacts/, every unit checked against release/release.json. Nothing was sent.`);
   }
@@ -1121,13 +1134,13 @@ export async function deploy(options = {}) {
   const needAtCeiling = BigInt(estimate.total) * fees.start.ceiling;
   // the balance the run asks for: the estimate at the most a transaction offers (maxFeePerGas, or gasPrice), × 1.25
   const required = (needAtCeiling * 125n + 99n) / 100n;
-  const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, planHash: planDoc.planHash };
+  const facts = { chainId: o.chainId, realmSalt: o.realmSalt, owner, factory: factory.address, feeSchedule: o.feeSchedule, ...(plan.typeDeclarations ? { typeDeclarations: plan.typeDeclarations } : {}), planHash: planDoc.planHash };
   const summary = {
     rpc: shownRpc(o.rpc), loopback: o.loopbackHost, rehearsal: o.rehearsal, client, ...facts, factoryKind: factory.kind, factorySelection: factory.selection, factoryRuntimeCodehash: factory.runtimeCodehash,
     ledger: plan.addresses.ledgerProxy, realmId: plan.realm.realmId, artifacts: plan.local.artifacts.dir, artifactsMode: plan.local.artifacts.mode,
     target, hardfork: o.hardfork, feeSchedule: o.feeSchedule, pair, ...(pairNote ? { pairNote } : {}), txGasCap: o.txGasCap, txGasCapSource: o.txGasCapSource, txGasCeiling: o.txGasCeiling, blockGasLimit: Number(blockGasLimit), atBlock: fees.first.number,
     fee: feeFacts(fees.start), balanceWei: balance.toString(), nonce: nonceLatest, gasLimitRule: reservoir ? "reservoir" : "capped",
-    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: key === null, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
+    seed: o.seed, stopAfter: o.stopAfter, unsignedPlan: plan.local.unsigned, releaseDigest, ...(preflight ? { stateGasSource: preflight } : {}),
     wouldStop: targetProbe.inconclusive ? ["TARGET_PROBE"] : [],
     estimate: { steps: estimate.rows.length, remaining: estimate.rows.filter((r) => r.basis !== "done").length, gas: estimate.total, costWei: need.toString(), costAtMaxFeeWei: needAtCeiling.toString(), requiredBalanceWei: required.toString(), reference: estimate.reference, weak: estimate.weak },
   };
@@ -1135,7 +1148,8 @@ export async function deploy(options = {}) {
   log(`efs-deploy: factory ${factory.kind} ${factory.address} (${factory.selection}), runtime code hash ${factory.runtimeCodehash} = pinned`);
   log(`efs-deploy: owner and signer ${owner}${key === null ? " (no key: a dry run for this owner)" : ""}, balance ${eth(balance)}, nonce ${nonceLatest}`);
   log(`efs-deploy: plan ${planDoc.planHash} from ${plan.local.artifacts.dir} (${plan.local.artifacts.mode}): ${plan.steps.length} steps, ledger ${plan.addresses.ledgerProxy}, realm ${plan.realm.realmId}; this run: ${runSteps.length - 1} steps${o.seed ? "" : " (--no-seed: the root folder only, no sample files)"}${partial ? `, stopping after ${o.stopAfter}` : ""}`);
-  if (key === null) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
+  log(`efs-deploy: ${typesLine(plan, declarations)}`);
+  if (plan.local.unsigned) log("efs-deploy: no key: the thirteen declaration signatures are placeholders, so the descriptor blob addresses (G11) and the registrations (G21) shown are not the real ones, and the plan hash is not the deployment's; every other address is");
   log(`efs-deploy: gas limits: ${reservoir ? `${like} has the EIP-8037 state-gas reservoir: each limit is eth_estimateGas × ${o.gasMargin}, never clamped at the ${n(o.txGasCap ?? EIP7825_CAP)} cap, which bounds execution gas only; at most the block gas limit` : `each limit is eth_estimateGas × ${o.gasMargin}, at most ${o.txGasCap === null ? "the block gas limit" : `the cap ${n(o.txGasCap)}`}; a step whose estimate is above it is not sent`}`);
   log(`efs-deploy: fee ${feeLine(fees.start)}; fee schedule ${o.feeSchedule}, target ${o.target ?? `unknown (${DEFAULT_TARGET} assumed)`}: gas-model profile ${pair ?? `none (${pairNote})`}`);
   log(`efs-deploy: estimate ${n(estimate.total)} gas for ${summary.estimate.remaining} of ${estimate.rows.length} steps: expected cost ${eth(need)} at ${gwei(fees.start.expected)} a gas; balance required ${eth(required)} (at ${gwei(fees.start.ceiling)}, the most a transaction offers, × 1.25)${estimate.weak.length ? `; weak: ${estimate.weak.join("; ")}` : ""}`);
@@ -1242,6 +1256,7 @@ export async function deploy(options = {}) {
     if (o.out) {
       mkdirSync(o.out, { recursive: true });
       writeFileSync(join(o.out, "plan.json"), toJSON(planDoc));
+      if (declarations) writeAtomic(keptFile, declarations.text);
       writeFileSync(join(o.out, "dry-run.json"), toJSON({ ...summary, steps: table }));
     }
     for (const s of plan.steps) {
@@ -1255,6 +1270,8 @@ export async function deploy(options = {}) {
 
   // 5. the journal, then the steps
   const journal = openJournal({ out: o.out, resume: !!o.resume, facts, fee: { ...feeFacts(fees.start), feePerGasWei: fees.start.expected.toString(), feePerGas: gwei(fees.start.expected), line: feeLine(fees.start), ...(feeNote ? { note: feeNote } : {}) }, log });
+  // the input is kept before anything is sent; it is the journal's own, by digest
+  if (declarations) writeAtomic(keptFile, declarations.text);
   const kill = (step, at) => { if (o.testKill && o.testKill.step === step.id && o.testKill.at === at) process.kill(process.pid, "SIGKILL"); };
   let sent = 0;
   // what each transaction must find at the address it calls (TARGET_CODE)
@@ -1604,7 +1621,9 @@ export async function deploy(options = {}) {
     const deployment = await deploymentDocument({ plan: { ...plan, steps }, planHash: planDoc.planHash, pub, url: safeRpc(o.rpc).url, factoryMethod: "preexisting", journal: flat, account, signer, chain });
     // the fields that describe the fixture itself are replaced: the factory found here, the one actor, the grade
     deployment.factory = { address: factory.address, method: "preexisting", kind: factory.kind, selection: factory.selection, runtimeCodehash: factory.runtimeCodehash };
-    deployment.actors = { owner: account.address, fixturePrincipal: account.address, fixturePrincipalId: plan.seed.principalId, declarationKey: account.address, deployer: account.address };
+    deployment.actors = { owner: account.address, fixturePrincipal: account.address, fixturePrincipalId: plan.seed.principalId, declarationKey: plan.declarationKey, deployer: account.address };
+    // a network is open to anyone: the Types' planned evidence and what the chain holds, side by side
+    deployment.typeDeclarations = await typeDeclarationsOf(pub, plan, Object.fromEntries(flat.map((j) => [j.id, j])));
     deployment.evidenceGrade = o.rehearsal ? "local-rehearsal" : "network-deployment";
     // --no-seed: the root folder is published (the gateway is bound to it), the sample files are not
     deployment.seed.sampleFiles = o.seed;
@@ -1647,7 +1666,7 @@ export async function deploy(options = {}) {
         // the block the checks are made at may not be below the last block this run holds a receipt from
         minBlock: guard.mark, guard: { retries: GUARD_RETRIES, pauseMs: o.rehearsal ? 50 : 1500 },
       });
-      verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, ms: Date.now() - t0, coldPin: v.coldPin, block: v.block, guard: v.guard };
+      verified = { skipped: false, ok: v.ok, checks: v.checks, failures: v.failures, notes: v.notes, ms: Date.now() - t0, coldPin: v.coldPin, block: v.block, guard: v.guard };
       writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
       // where the rule waits, the block the checks read must itself be final before their manifest takes its name:
       // a step this journal did not send (one found on the chain) has no receipt to wait for, and this covers it
@@ -1658,8 +1677,8 @@ export async function deploy(options = {}) {
         verified.final = { block: v.block.number, finalized: out.seen };
       }
       // Verification and finality can take minutes. Do not promote documents changed during that wait.
-      if (v.ok && [[unverified.manifest, deployment], [unverified.expected, expected], [paths.plan, planDoc]]
-        .some(([file, body]) => !existsSync(file) || readFileSync(file, "utf8") !== toJSON(body))) {
+      if (v.ok && [[unverified.manifest, deployment], [unverified.expected, expected], [paths.plan, planDoc], ...(declarations ? [[keptFile, declarations.text]] : [])]
+        .some(([file, body]) => !existsSync(file) || readFileSync(file, "utf8") !== (typeof body === "string" ? body : toJSON(body)))) {
         verified.ok = v.ok = false;
         v.failures.push("documents changed during verification; run again with --resume");
         writeFileSync(paths.verify, toJSON({ ...v, rpcUrl: shownRpc(o.rpc) }));
@@ -2417,7 +2436,7 @@ const SMOKE = "smoke-send";
 /** The options `smoke-send` takes: a deployment's chain, RPC, key, fee and finality options, and where its record goes. */
 const SMOKE_OPTIONS = ["rpc", "chain", "chain-id", "key-file", "fee-schedule", "fee-multiplier", "priority-fee", "fixed-base-fee", "receipt-timeout", "poll-ms", "finality", "finality-wait", "out", "smoke-out", "dry-run", "json", LIVE_FLAG];
 
-const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "out", "stop-after", "finality", "finality-wait", "smoke-out"];
+const VALUES = ["rpc", "chain", "chain-id", "realm-salt", "owner", "key-file", "factory", "fee-schedule", "hardfork", "tx-gas-cap", "tx-gas-ceiling", "gas-margin", "fee-multiplier", "priority-fee", "receipt-timeout", "poll-ms", "gas-reference", "artifacts", "type-declarations", "out", "stop-after", "finality", "finality-wait", "smoke-out"];
 const FLAGS = ["resume", "replace", "accept-weak-estimate", "size-from-reference", "dry-run", "no-verify", "json", "seed", "no-seed", LIVE_FLAG];
 /** A flag that may be followed by a value. */
 const OPTIONAL = ["fixed-base-fee"];
@@ -2443,7 +2462,14 @@ const USAGE = `usage: node tools/efs-deploy.mjs --key-file ~/.config/efs/deploy.
                              used when there is one. eth_chainId must answer it
                              "Loopback" below is a rehearsal: a loopback host whose node answers
                              web3_clientVersion as anvil or Hardhat; any other node there gets the network rules
-  --owner 0x…                the controller owner and declaration key: the signer's address (the default). A dry run
+  --type-declarations FILE   reuse a published set of the thirteen standard Types, such as this release's own
+                             release/type-declarations.json: the Type ids are then the set's, and the same text or
+                             topic has the same id as on every deployment with that set. The file is checked whole
+                             against this source before the key or the RPC is touched (DECLARATION_*), and its exact
+                             bytes are kept in --out for --resume. The owner stays the signer. Default: the signer
+                             declares the Types with its own key, and their ids are its own
+  --owner 0x…                the controller owner: the signer's address (the default), and without
+                             --type-declarations the declaration key as well. A dry run
                              with --owner and no key computes every address that follows from that owner. Off
                              loopback, one of the 20 public anvil/hardhat accounts is refused as owner or signer
   --key-file PATH            the signing key, in a file only its owner can read (mode 600), kept outside this
@@ -2549,7 +2575,7 @@ async function main() {
     }) : await deploy({
       env, rpc, chain: o.chain, chainId: o["chain-id"], realmSalt: o["realm-salt"], owner: o.owner, keyFile: o["key-file"], factory: o.factory, feeSchedule: o["fee-schedule"], hardfork: o.hardfork,
       txGasCap: o["tx-gas-cap"], txGasCeiling: o["tx-gas-ceiling"], gasMargin: o["gas-margin"], feeMultiplier: o["fee-multiplier"], priorityFee: o["priority-fee"], fixedBaseFee: o["fixed-base-fee"],
-      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], finality: o.finality, finalityWait: o["finality-wait"], gasReference: o["gas-reference"], artifacts: o.artifacts, out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
+      receiptTimeout: o["receipt-timeout"], pollMs: o["poll-ms"], finality: o.finality, finalityWait: o["finality-wait"], gasReference: o["gas-reference"], artifacts: o.artifacts, typeDeclarations: o["type-declarations"], out: o.out, resume: o.resume, replace: o.replace, acceptWeakEstimate: o["accept-weak-estimate"], sizeFromReference: o["size-from-reference"], dryRun: o["dry-run"], seed: !o["no-seed"], stopAfter: o["stop-after"],
       verify: !o["no-verify"], live: o[LIVE_FLAG], testKill: killStep && killAt ? { step: killStep, at: killAt } : null, testNoDebug: process.env.EFS_DEPLOY_TEST_NO_DEBUG === "1", testEstimateCap: process.env.EFS_DEPLOY_TEST_ESTIMATE_CAP || null, log,
     });
     if (json) print(result);

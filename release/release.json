@@ -3,9 +3,9 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "0e3f88d0035d118c731c4451f3f19a2c44351e50",
-    "tree": "c73d9f24fdb76f27ae95f55ff07b3b91bbee1387",
-    "dirty": 0,
+    "commit": "ea3c150b3d1d3c898dcfc4f50aa45ebcc5f49456",
+    "tree": "79287e777ad4b711d1c66412870aef2f11c4b350",
+    "dirty": 1,
     "standardJsonInputHash": null
   },
   "machine": {
@@ -222,6 +222,10 @@
       "callback": "0x0170a72e63033910e7e9aa5fbd48365d7106fe7a86d547762cebeaf2e533929c"
     },
     "declarationKey": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "typeDeclarations": {
+      "path": "release/type-declarations.json",
+      "sha256": "0xbbecb2ec8c37319546b4d772245657cb8593fc3635dfe989bce1ba5954f12d65"
+    },
     "privilegedRoles": {
       "controllerOwner": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
       "proxyAdminsOwner": "the Realm's RealmController",

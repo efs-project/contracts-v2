@@ -10,7 +10,8 @@
 // outOf: out/ for prague, out/shanghai for shanghai), its auxiliary AST build (<out>/release-ast: immutable names; its
 // bytecode must equal the identity build's, the double-build check) and the chain-free plan facts of
 // tools/deploy-plan.mjs. The parent joins the parts and writes release/release.json, release/errors.json (the error
-// catalog), artifacts/<target>/<Unit>.json (ABI union, bytecode, immutables, method identifiers) and
+// catalog), release/type-declarations.json (the thirteen Type declarations; its digest is pinned in
+// tools/type-declarations.mjs), artifacts/<target>/<Unit>.json (ABI union, bytecode, immutables, method identifiers) and
 // artifacts/<target>/index.json, test/vectors/media.json, locators.json, numbers.json, topics.json, names.json (the
 // vectors of tools/{media,locator,number,topic,name}-vectors.mjs for the release Type ids and the seed) and
 // test/vectors/floor-plan.json (tools/gas-plan.mjs on gas/model.json, keyed "<target>/<schedule>"), and cross-checks
@@ -26,7 +27,7 @@
 //
 // Writing needs every target's builds (forge build and the AST build per target; tools/README.md). `--check 1` writes
 // nothing: it regenerates every document in memory for each target whose build exists and fails when a committed file
-// differs (release/errors.json, artifacts/<target>/*.json, the vectors and deploy/<target>/plan.json byte for byte;
+// differs (release/errors.json, release/type-declarations.json, artifacts/<target>/*.json, the vectors and deploy/<target>/plan.json byte for byte;
 // release/release.json without the facts of the machine and the moment: `source` and `machine`, and the targets not
 // built here). CI runs it after the suites, so a push whose snapshot is stale against its own sources cannot merge.
 // Without an AST build (CI) the immutable names are the manifest's and their offsets are checked against the build;
@@ -49,16 +50,17 @@ import { nameVectors } from "./name-vectors.mjs";
 import { EMOJI_VECTORS, FOLD_DATA, NFC_VECTORS, emojiVectorsDocument, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
 import { GAS_MODEL_SCHEMA, firstUse, planVectors, plannedCaps, txGasCapOf } from "./gas-plan.mjs";
 import { PAIRS, TARGETS, artifactsDirOf, astOutOf, buildEnvOf, outOf, parsePair, planPathOf, releaseDirOf, targetOfBuild } from "./targets.mjs";
-import { SAME_CODE_UNITS, canonical, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
+import { SAME_CODE_UNITS, canonical, declarationsProblem, idCodeOf, joinParts, sameCodeProblems } from "./release-shared.mjs";
+import { DECLARATIONS_FILE, declarationsDigest, declarationsText } from "./type-declarations.mjs";
 import { chainNames, loadChain } from "./chains.mjs";
 import { ABI_IDS, idFromSnapshot } from "./abi-id.mjs";
-import { ARTIFACTS_MODE, ARTIFACTS_TARGET, AST_OUT, GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, floorPrices, hasAst, immutableLayout, jsonable, limitsProfileId, parseArgs, planDocument, root, toJSON, validate } from "./deploy-plan.mjs";
+import { ARTIFACTS_MODE, ARTIFACTS_TARGET, AST_OUT, GAS_SCHEDULES, GLAMSTERDAM_FLOOR, LOCATOR_MAX, OUT, SOURCE_ROOT, UNITS, artifact, buildPlan, floorPrices, hasAst, immutableLayout, jsonable, limitsProfileId, parseArgs, planDocument, preflightDeclarations, root, toJSON, validate } from "./deploy-plan.mjs";
 
 const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "part", "part-out"]);
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/emoji.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", DECLARATIONS_FILE, "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/emoji.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -101,6 +103,8 @@ async function parent() {
   let joined;
   try { joined = joinParts(parts); } catch (e) { console.error(e.message); process.exit(1); }
   const { shared, targets, generated } = joined;
+  const undeclared = declarationsProblem(generated);
+  if (undeclared) { console.error(`release: ${undeclared}`); process.exit(1); }
   const { common } = parts[0];
   const dirty = git("status", "--porcelain");
   const manifest = {
@@ -529,6 +533,13 @@ assert.equal(gasModel.envelope.pairs["prague/prague"].chunk.count, 2, "two 8 KB 
 
 const storeId = (name) => idFromSnapshot(root, ABI_IDS.find((e) => e.name === name));
 
+// ---- release/type-declarations.json: the thirteen declarations, for any operator (docs/design/shared-type-declarations.md)
+// The complete file from this target's own build, read back through the check an operator's deployment runs, before it
+// is emitted. The join refuses targets that differ in any byte, and any digest but the pinned one (declarationsProblem).
+const declarations = declarationsText(plan);
+await preflightDeclarations({ text: declarations, name: DECLARATIONS_FILE });
+emit(DECLARATIONS_FILE, declarations);
+
 // ---- this target's part: the shared values, the target's own block, the facts of the machine ----------------------
 const settings = artifact("LedgerCore").settings;
 assert.equal(settings.evmVersion, TARGETS[TARGET].evmVersion, `${OUT}: evmVersion ${settings.evmVersion}, not target ${TARGET}'s ${TARGETS[TARGET].evmVersion}`);
@@ -559,6 +570,7 @@ const part = {
     abiIdRule: "keccak(name ‖ for each function sorted by selector: selector ‖ keccak(canonical output tuple)) (tools/abi-id.mjs)",
     indexProfiles: { physical: keccak256(Buffer.from("efs/index-layout/1:stores:inline-singleton:five-u48:live-bits-in-head")), callback: keccak256(Buffer.from("efs/index-callback/4:ordered-prefix:static-final:effect-24:refs")), build: keccak256(Buffer.from("efs/index-build/2:buildUnits:leaf-or-ancestor:resumable:progress@0:walk@2")) },
     declarationKey: plan.declarationKey,
+    typeDeclarations: { path: DECLARATIONS_FILE, sha256: declarationsDigest(declarations) },
     privilegedRoles: { controllerOwner: plan.owner, proxyAdminsOwner: "the Realm's RealmController", steward: null, note: "the fixture key owns the controller; administrator power is total before freeze (SECURITY.md)" },
   },
   // the same in every part by construction (one gas/model.json, one set of sources); written once at the top level
