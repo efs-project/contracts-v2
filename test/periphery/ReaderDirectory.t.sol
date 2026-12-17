@@ -92,6 +92,9 @@ contract ReaderDirectoryTest is Test {
         vm.etch(delegated, abi.encodePacked(hex"ef0100", address(r)));
         vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, delegated, uint8(2)));
         dir.list(LEDGER, LENS, delegated);
+        vm.etch(delegated, abi.encodePacked(hex"ef0001", address(r))); // any other 0xef marker
+        vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, delegated, uint8(2)));
+        dir.list(LEDGER, LENS, delegated);
         assertEq(dir.count(LEDGER, LENS), 0);
     }
 

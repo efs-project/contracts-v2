@@ -657,6 +657,35 @@ contract TypeRegistryTest is Test {
         registry.registerDescribed(d, sig, address(0), "");
     }
 
+    /// A custom rule that is an account marker, named by its own codehash and correctly bound, is refused at
+    /// registration. `DescribedTypeRule` keeps its narrower check (its bytes are part of Type ids) and relies on this.
+    function testCustomPredicateThatIsAnAccountMarkerIsRefused() public {
+        WrapperDouble w = new WrapperDouble();
+        registry.activateWrapper(1, address(w));
+        address marker = address(0xEF01);
+        vm.etch(marker, abi.encodePacked(hex"ef0001", address(0)));
+        Descriptors.Params memory p =
+            Descriptors.defaults(2, key, address(w).codehash, marker.codehash);
+        bytes memory d = p.encode();
+        (bytes32 typeId, bytes memory sig) = _declare(d);
+        bytes32 bindingId = keccak256(
+            abi.encode(
+                registry.BINDING_DOMAIN(),
+                address(w).codehash,
+                block.chainid,
+                proxy,
+                typeId,
+                marker,
+                marker.codehash,
+                uint256(1),
+                key
+            )
+        );
+        bytes memory bindingSig = _sign(PK, registry.bindingDigest(bindingId));
+        vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, marker, uint8(2)));
+        registry.registerDescribed(d, sig, marker, bindingSig);
+    }
+
     function testCustomGradeBindsThePredicate() public {
         WrapperDouble w = new WrapperDouble();
         registry.activateWrapper(1, address(w));
@@ -742,6 +771,9 @@ contract TypeRegistryTest is Test {
         registry.activatePolicy(typeId, address(0xDEAD));
         address designator = address(0xD0D0);
         vm.etch(designator, abi.encodePacked(hex"ef0100", address(plain)));
+        vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, designator, uint8(2)));
+        registry.activatePolicy(typeId, designator);
+        vm.etch(designator, abi.encodePacked(hex"ef0001", address(0))); // any other 0xef marker
         vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, designator, uint8(2)));
         registry.activatePolicy(typeId, designator);
         address proxied = address(new Delegator(address(plain)));

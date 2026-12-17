@@ -12,8 +12,8 @@ import {Mem} from "efs-target/Mem.sol";
 ///         minimal proxy fails with its own reason. The two proxied implementations are pinned by
 ///         codehash and never scanned (the ledger must `DELEGATECALL` its delegates).
 /// @dev Consumer-closure library: pure/view, no storage, no external calls beyond `extcodesize` and
-///      `extcodecopy`. Reasons are `CodePins`' catalog: 0 plain · 1 no code · 2 EIP-7702 designator ·
-///      3 forbidden opcode · 4 trailer malformed · 5 EIP-1167 minimal proxy.
+///      `extcodecopy`. Reasons are `CodePins`' catalog: 0 plain · 1 no code · 2 account marker (code that
+///      starts `0xef`) · 3 forbidden opcode · 4 trailer malformed · 5 EIP-1167 minimal proxy.
 ///
 ///      The walk follows the EVM's own jump-destination analysis: a linear pass from byte 0 in which
 ///      `PUSH1`..`PUSH32` (0x60..0x7f) own their immediates. The last two bytes are a big-endian `u16`
@@ -113,7 +113,7 @@ library CodeScan {
                     leave
                 }
                 let head := mload(c)
-                if and(eq(n, 23), eq(shr(232, head), 0xef0100)) {
+                if eq(byte(0, head), 0xef) {
                     r := 2
                     leave
                 }

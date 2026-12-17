@@ -101,6 +101,8 @@ contract MigrationSuccessorTest is Test {
         address designator = makeAddr("migration/designator");
         vm.etch(designator, abi.encodePacked(hex"ef0100", address(honest)));
         _refuse(designator, abi.encodeWithSelector(E_CODE_SHAPE.selector, designator, uint8(2)));
+        vm.etch(designator, abi.encodePacked(hex"ef0001", address(0))); // any other 0xef marker
+        _refuse(designator, abi.encodeWithSelector(E_CODE_SHAPE.selector, designator, uint8(2)));
         address delegating = address(new DelegatingPassthroughController());
         _refuse(delegating, abi.encodeWithSelector(E_CODE_SHAPE.selector, delegating, uint8(3)));
         address proxied = address(new Delegator(address(honest)));

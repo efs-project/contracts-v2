@@ -165,6 +165,50 @@ contract CodeScanTest is Test {
         gate.realCodeAndHash(SLOT);
     }
 
+    // ---- reason 2: every other code that starts 0xef -------------------------------------------------
+
+    /// The EIP-7851 draft's marker for an account that retired its key. Both delegates are chosen: read as opcodes,
+    /// the 23 bytes hold nothing forbidden and end in a length the trailer rule accepts, so a scan that knows only
+    /// `0xef0100` calls them plain code. (Foundry refuses to place `0xef0101` on an account; the scan reads bytes.)
+    function test_reason2_aMarkerChosenToReadAsPlainCode() public pure {
+        bytes memory zeros = abi.encodePacked(hex"ef0101", address(0));
+        bytes memory pushes =
+            abi.encodePacked(hex"ef0101", hex"716e6f742d612d636f6e74726163742d61740000");
+        assertEq(zeros.length, 23);
+        assertEq(pushes.length, 23);
+        assertEq(CodeScan.scan(zeros), CodePins.DESIGNATOR);
+        assertEq(CodeScan.scan(pushes), CodePins.DESIGNATOR);
+        // the same bytes after any other first byte that is not forbidden are still plain
+        zeros[0] = 0x5b;
+        pushes[0] = 0x5b;
+        assertEq(CodeScan.scan(zeros), 0);
+        assertEq(CodeScan.scan(pushes), 0);
+    }
+
+    function testFuzz_reason2_retiredKeyMarker(address delegate) public pure {
+        assertEq(CodeScan.scan(abi.encodePacked(hex"ef0101", delegate)), CodePins.DESIGNATOR);
+    }
+
+    /// Any length and any second byte: the first byte decides. `0xef00` and `0xef02` can be placed on an account.
+    function testFuzz_reason2_everyCodeThatStartsEf(bytes memory rest, bool two) public {
+        assertEq(CodeScan.scan(bytes.concat(hex"ef", rest)), CodePins.DESIGNATOR);
+        vm.etch(SLOT, bytes.concat(two ? bytes2(0xef02) : bytes2(0xef00), rest));
+        assertFalse(gate.isDesignator(SLOT));
+        _expectShape(SLOT, CodePins.DESIGNATOR);
+        gate.requirePlainRuntime(SLOT);
+        _expectShape(SLOT, CodePins.DESIGNATOR);
+        gate.requireRealCode(SLOT);
+        _expectShape(SLOT, CodePins.DESIGNATOR);
+        gate.realCodeAndHash(SLOT);
+    }
+
+    function test_reason2_theSingleByteEf() public {
+        assertEq(CodeScan.scan(hex"ef"), CodePins.DESIGNATOR);
+        vm.etch(SLOT, hex"ef");
+        _expectShape(SLOT, CodePins.DESIGNATOR);
+        gate.requireRealCode(SLOT);
+    }
+
     /// 23 bytes of ordinary code are real code; the designator rule is the exact shape, not the size.
     function test_designatorIsTheExactShapeOnly() public {
         bytes memory ordinary23 = new bytes(23);
@@ -183,12 +227,13 @@ contract CodeScanTest is Test {
 
     // ---- reason 3: forbidden opcodes ---------------------------------------------------------------
 
-    /// Every opcode byte, alone in the code region: exactly the five forbidden ones refuse.
+    /// Every opcode byte, alone in the code region after one JUMPDEST: exactly the five forbidden ones refuse. 0xef
+    /// is an ordinary undefined opcode there; only as the first byte of the code does it name a marker (reason 2).
     function test_reason3_everyOpcodeClassified() public pure {
         for (uint256 op; op < 256; ++op) {
             bool forbidden = op == 0xf0 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xff;
             assertEq(
-                CodeScan.scan(_rt(abi.encodePacked(uint8(op)))),
+                CodeScan.scan(_rt(abi.encodePacked(hex"5b", uint8(op)))),
                 forbidden ? CodePins.FORBIDDEN_OPCODE : 0,
                 "opcode classification"
             );

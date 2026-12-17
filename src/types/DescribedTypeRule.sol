@@ -125,7 +125,7 @@ contract DescribedTypeRule is IDescribedWrapper {
         if (h.ruleCodehash != self) revert E_WRAPPER(2);
         address custom = ctx.customPredicate;
         if (h.grade == DescribedCodec.GRADE_CUSTOM) {
-            CodePins.requireRealCode(custom);
+            CodePins.requireCodeNotDesignator(custom);
             if (custom.codehash != h.auxHash) revert E_BINDING(3);
             bytes32 bindingId = keccak256(
                 abi.encode(

@@ -13,8 +13,8 @@ import {FamilyEntry, Readiness, Unit} from "../../src/interfaces/Index.sol";
 import {E_CODE_SHAPE} from "../../src/interfaces/Errors.sol";
 
 /// @notice §2.2 S6 — the ledger's activation code gates parametrized over hostile code shapes: a code-less
-///         address (`E_CODE_SHAPE` reason 1), an EIP-7702 designator (2), a `DELEGATECALL` passthrough (3) and
-///         an EIP-1167 clone (5), each at the index, the steward, the build delegate, a unit's fold and final
+///         address (`E_CODE_SHAPE` reason 1), an EIP-7702 designator (2), another account marker that reads
+///         as plain opcodes (2), a `DELEGATECALL` passthrough (3) and an EIP-1167 clone (5), each at the index, the steward, the build delegate, a unit's fold and final
 ///         hooks, and a family store (`LedgerControl._checkIndex`, src/core/LedgerControl.sol:247-320). Every
 ///         hostile pin is named by a codehash that matches it, so only `CodePins`/`CodeScan` can refuse it.
 ///         The registry's gates are `test/unit/registry/TypeRegistry.t.sol::testActivatePolicyGatesAndRows`
@@ -29,7 +29,7 @@ contract CodeGatesTest is ControlFixture {
 
     bytes32 internal constant MANIFEST = keccak256("efs/test/security/code-gates/manifest");
 
-    function _hostiles() internal returns (Hostile[4] memory h) {
+    function _hostiles() internal returns (Hostile[5] memory h) {
         address target = address(new AcceptAll());
         h[0] = Hostile(makeAddr("code-gates/code-less"), 1);
         address designator = makeAddr("code-gates/designator");
@@ -37,6 +37,10 @@ contract CodeGatesTest is ControlFixture {
         h[1] = Hostile(designator, 2);
         h[2] = Hostile(address(new Delegator(target)), 3);
         h[3] = Hostile(Clones.clone(target), 5);
+        // stands for `0xef0101`, which Foundry cannot place: the same 23 zero-delegate bytes but for the version
+        address marker = makeAddr("code-gates/marker");
+        vm.etch(marker, abi.encodePacked(hex"ef0001", address(0)));
+        h[4] = Hostile(marker, 2);
     }
 
     function _err(Hostile memory h) internal pure returns (bytes memory) {
@@ -71,7 +75,7 @@ contract CodeGatesTest is ControlFixture {
     function test_every_activation_code_gate_refuses_every_hostile_shape() public {
         publishMarker("code-gates/populated");
         bytes32 digest = fullDigest(1);
-        Hostile[4] memory hs = _hostiles();
+        Hostile[5] memory hs = _hostiles();
         for (uint256 i; i < hs.length; ++i) {
             Hostile memory h = hs[i];
             ActivationSet memory set;
