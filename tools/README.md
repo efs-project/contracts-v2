@@ -452,7 +452,15 @@ No activation is sent and the old index stays in service.
 
 Anybody may continue a build, and publications go on landing while it runs. The tool reads the position again before
 each walk; a walk that reverts because the build or the history moved under it is sent again from the new position; and
-when a publication lands after the last walk, the tool builds it before it sends the activation.
+when a publication lands after the last walk, the tool builds it before it sends the activation. That holds for a run
+that goes on from an earlier one too: if its generation was ready and no longer is, a dry run names the build as not
+priced. Only the kernel's `E_INDEX_NOT_READY(8)` (the generation is behind) is answered this way. Any other refusal
+stops the run. Nothing promises an end while publications never stop: [INDEX-BUILD.md](../docs/INDEX-BUILD.md) §5.4 has
+the two ways that do.
+
+The summary's `gasUsed` and `feeWei` are what the journal's mined transactions cost, a reverted one included. A
+transaction that was sent and has no receipt has no known cost: the totals leave it out and `totalExcludes` lists its
+hash. The same command, run again, looks for it once more. The manifest names successful transactions only.
 
 The index has no getter for a position inside a publication. The tool reads the two storage words that hold it, at one
 block, and checks them against what the generation answers. The release names the one kind of build this command can read

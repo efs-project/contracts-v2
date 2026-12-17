@@ -252,6 +252,10 @@ function revertName(data, art) {
   return `an error this tool cannot name (${data.slice(0, 10)})`;
 }
 
+/** The kernel's one refusal a build can answer: the generation has not folded every publication yet. The kernel checks
+ *  it after the families (LedgerControl), so a generation that can never be ready is refused by another reason. */
+const BEHIND = "E_INDEX_NOT_READY(8)";
+
 const PRESENT = 2; // Status.PRESENT (src/interfaces/Results.sol)
 /** The deployment file's index against what the kernel recorded for the file's revision (its revision row, read by
  *  LedgerReads.revisionAt: the index address and the manifest hash the activation pinned). A file whose index is not
@@ -735,7 +739,16 @@ export async function upgrade(opts) {
   // before the contracts it calls exist, so each is estimated when it is sent; the balance this run asks for does not
   // count them, and a step that cannot be paid stops the run at its turn (the same command then goes on from there)
   const built = async () => ix !== null && (await codeAt(ix.generation)) !== "0x" && (await read(ix.generation, "RealmIndex", "replayReadiness")).ready;
-  const indexReady = ix === null ? true : activated || (await built());
+  let indexReady = ix === null ? true : activated || (await built());
+  const activateCall = { from: sender, to: controller, data: activateData };
+  const unbuilt = { gas: null, error: "the generation is not built yet", cap: null };
+  let first = null;
+  if (!activated) {
+    first = indexReady ? await estimate(activateCall, Object.keys(pendingCode).length ? pendingCode : null) : unbuilt;
+    // a publication landed after the generation was found ready: the build has more to do, and no price yet
+    if (ix && indexReady && first.error === BEHIND && !(await built())) [indexReady, first] = [false, unbuilt];
+    if (first.gas === null && !Object.keys(pendingCode).length && indexReady) fail("ACTIVATION_WOULD_REVERT", `the activation would revert: ${first.error}. Nothing was sent by this run.`);
+  }
   if (ix && !activated) {
     for (const c of ix.deployer ? ix.creates : []) {
       const there = (await codeAt(c.address)) !== "0x";
@@ -745,11 +758,8 @@ export async function upgrade(opts) {
   }
   if (activated) rows.push({ id: "activate", what: `activate revision ${newRevision}`, address: controller, gas: 0, basis: "already live" });
   else {
-    const call = { from: sender, to: controller, data: activateData };
-    const first = indexReady ? await estimate(call, Object.keys(pendingCode).length ? pendingCode : null) : { gas: null, error: "the generation is not built yet", cap: null };
-    if (first.gas === null && !Object.keys(pendingCode).length && indexReady) fail("ACTIVATION_WOULD_REVERT", `the activation would revert: ${first.error}. Nothing was sent by this run.`);
     const ref = reference.G20b ?? null;
-    const st = await stateOf(null, Object.keys(pendingCode).length ? null : call);
+    const st = await stateOf(null, Object.keys(pendingCode).length ? null : activateCall);
     rows.push({ id: "activate", what: `activate revision ${newRevision}`, address: controller, gas: first.gas ?? ref, basis: first.gas !== null ? "eth_estimateGas" : ref !== null ? `the deployment's reference (${referenceName} G20b: an activation that replaces nothing; a swap costs a little more)` : "unknown", ...(st ? { stateGas: st.stateGas, stateBasis: st.basis } : {}) });
   }
   // each step's gas limit as it would be signed now, and a step that cannot fit one transaction, before anything is sent
@@ -839,10 +849,10 @@ export async function upgrade(opts) {
   // caller's log callback throwing an error with the same code after a mined transaction).
   class StepGasCap extends FixtureError {}
   // the other two ends a build step may go on from, once the chain says why (the loop below); never anything else
-  class StepWouldRevert extends FixtureError {}
+  class StepWouldRevert extends FixtureError { reason = null; }
   class StepReverted extends FixtureError {}
-  const recordReceipt = async (entry, r) => {
-    const { what, hash, gasLimit: gas } = entry;
+  const noteReceipt = async (entry, r) => {
+    const { hash } = entry;
     Object.assign(entry, { status: BigInt(r.status) === 1n ? "success" : "reverted", blockNumber: Number(r.blockNumber), gasUsed: Number(BigInt(r.gasUsed)), effectiveGasPrice: r.effectiveGasPrice ? BigInt(r.effectiveGasPrice).toString() : fee.expected.toString() });
     // on a reservoir schedule: the state gas it drew, from the node's state diff where it serves one (best effort)
     if (reservoir) {
@@ -850,6 +860,10 @@ export async function upgrade(opts) {
       if (drawn) Object.assign(entry, { stateGas: drawn.stateGas, executionGas: entry.gasUsed - drawn.stateGas });
     }
     save();
+  };
+  const recordReceipt = async (entry, r) => {
+    const { what, hash, gasLimit: gas } = entry;
+    await noteReceipt(entry, r);
     if (entry.status !== "success") throw new StepReverted("TX_REVERTED", `${what}: ${hash} was mined and reverted (block ${entry.blockNumber}, ${n(entry.gasUsed)} gas). The Realm is unchanged by it.`);
     log(`efs-upgrade: ${what}: ${hash}, block ${entry.blockNumber}, ${n(entry.gasUsed)} gas (limit ${n(gas)}${entry.stateGas !== undefined ? `; state ${n(entry.stateGas)}, execution ${n(entry.executionGas)}` : ""})`);
     return entry;
@@ -858,7 +872,7 @@ export async function upgrade(opts) {
     const call = { from: sender, to, data };
     const est = await estimate(call);
     if (est.gas === null && est.cap !== null) throw new StepGasCap("ESTIMATE_CAP", `${what} was not sent: the node refuses to estimate it (${est.error}): it caps eth_estimateGas below what this step needs. Run the same command again against an endpoint of chain ${chainId} without the cap.${sent ? ` ${sent} transaction(s) of this run were mined before it; the run goes on from what the chain has.` : ""}`);
-    if (est.gas === null) throw new StepWouldRevert("WOULD_REVERT", `${what} would revert: ${est.error}. It was not sent.${sent ? ` ${sent} transaction(s) of this run were mined before it; run the same command again once the cause is removed.` : ""}`);
+    if (est.gas === null) throw Object.assign(new StepWouldRevert("WOULD_REVERT", `${what} would revert: ${est.error}. It was not sent.${sent ? ` ${sent} transaction(s) of this run were mined before it; run the same command again once the cause is removed.` : ""}`), { reason: est.error });
     const st = await stateOf(u, call);
     const { block, fee: feeNow } = await reach(() => fees.now());
     const limit = gasLimitFor({ reservoir, cap: txGasCap, blockGasLimit: block.gasLimit, estimate: est.gas, margin: gasMargin, state: st?.stateGas ?? null });
@@ -958,13 +972,15 @@ export async function upgrade(opts) {
   // the tests' switch (a rehearsal only): stop here, as a run that was interrupted between the creations and the activation
   if (o.testStopBeforeActivate && rehearsal && !activated) fail("TEST_STOP", "stopped before the activation (the tests' switch)");
   // A publication may land between the last walk and the activation. The kernel then refuses the activation (the
-  // generation is behind), the generation says it is not ready, and the build goes on from there.
+  // generation is behind), the generation says it is not ready, and the build goes on from there. A mined revert names
+  // no reason: if there was another one, the next estimate does. Every other refusal is final.
   let receipt = null;
   while (!activated && receipt === null) {
     try {
       receipt = await send("activate", `activate revision ${newRevision}`, controller, activateData);
     } catch (e) {
-      if (!ix || !(e instanceof StepWouldRevert || e instanceof StepReverted) || (await built())) throw e;
+      const behind = e instanceof StepReverted || (e instanceof StepWouldRevert && e.reason === BEHIND);
+      if (!ix || !behind || (await built())) throw e;
       log("efs-upgrade: a publication landed after the build was ready; building it before the activation");
       await buildToReady();
     }
@@ -1045,19 +1061,32 @@ export async function upgrade(opts) {
   }
 
   // ---- the new manifest, and what this run did -----------------------------------------------------------------------------
+  // A send whose reply or receipt was lost may have been mined and paid for: the chain is asked once more for it.
+  const isMined = (t) => t.status === "success" || t.status === "reverted";
+  const minedHashes = () => new Set(journal.transactions.filter(isMined).map((t) => t.hash.toLowerCase()));
+  for (const t of journal.transactions) {
+    if (isMined(t) || minedHashes().has(t.hash.toLowerCase())) continue;
+    const r = await reach(() => rpc.call("eth_getTransactionReceipt", [t.hash]));
+    if (r?.blockNumber && same(r.transactionHash, t.hash)) await noteReceipt(t, r);
+  }
   const tx = Object.fromEntries(journal.transactions.filter((t) => t.status === "success").map((t) => [t.id, t]));
+  // what was paid: every mined transaction once, a reverted one too. One that was sent and has no receipt has no known
+  // cost: the totals leave it out, and totalExcludes names it.
+  const paidOnce = [...new Map(journal.transactions.filter(isMined).map((t) => [t.hash.toLowerCase(), t])).values()];
+  const unresolved = journal.transactions.filter((t) => t.status === "sent" && !minedHashes().has(t.hash.toLowerCase())).map((t) => t.hash);
   const record = {
     schema: "efs-upgrade/1", ...summary,
     transactions: journal.transactions.map(({ what, ...t }) => ({ ...t, what, feeWei: t.gasUsed === undefined ? null : (BigInt(t.gasUsed) * BigInt(t.effectiveGasPrice)).toString() })),
-    gasUsed: journal.transactions.reduce((s, t) => s + (t.status === "success" ? t.gasUsed : 0), 0),
+    gasUsed: paidOnce.reduce((s, t) => s + t.gasUsed, 0),
+    feeWei: paidOnce.reduce((s, t) => s + BigInt(t.gasUsed) * BigInt(t.effectiveGasPrice), 0n).toString(),
+    totalExcludes: unresolved,
     verified: { ok: failures.length === 0, checks, failures },
   };
-  record.feeWei = record.transactions.reduce((s, t) => s + BigInt(t.status === "success" ? t.feeWei : 0), 0n).toString();
   writeFileSync(join(o.out, "efs-upgrade.json"), toJSON(record));
   const paths = { record: join(o.out, "efs-upgrade.json"), journal: journalPath, manifest: null };
   if (failures.length) {
     log(`efs-upgrade: FAILED: ${failures.length} of ${checks} checks:\n  ${failures.join("\n  ")}`);
-    return { ok: false, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, ...paths };
+    return { ok: false, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, totalExcludes: record.totalExcludes, ...paths };
   }
   const manifest = structuredClone(dep);
   manifest.activation = { ...dep.activation, revision: newRevision, executionSet: set.expectedExecutionSet, txHash: activation.txHash, blockNumber: activation.blockNumber, set: setJson };
@@ -1086,9 +1115,9 @@ export async function upgrade(opts) {
   if (errs.length) fail("MANIFEST", `the new manifest does not validate against schemas/${manifestSchema}: ${errs.join("; ")}. The upgrade is on the chain; ${paths.record} has what was done.`);
   paths.manifest = join(o.out, "efs-deployment.json");
   writeFileSync(paths.manifest, toJSON(manifest));
-  log(`efs-upgrade: OK: revision ${newRevision}, execution set ${set.expectedExecutionSet}; ${checks} checks; ${n(record.gasUsed)} gas, ${eth(record.feeWei)} paid by this journal's transactions`);
+  log(`efs-upgrade: OK: revision ${newRevision}, execution set ${set.expectedExecutionSet}; ${checks} checks; ${unresolved.length ? "at least " : ""}${n(record.gasUsed)} gas, ${eth(record.feeWei)} paid by this journal's transactions${unresolved.length ? `, EXCLUDING ${unresolved.length} sent transaction(s) with no receipt (${unresolved.join(", ")}): run the same command again to look for them` : ""}`);
   log(`efs-upgrade: the new manifest is ${paths.manifest}. The SDK and the client need it: the old execution set is refused from now on.`);
-  return { ok: true, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, simulatedPublication: simulated === null ? null : Number(simulated), ...paths };
+  return { ok: true, sent, ...summary, verified: record.verified, transactions: record.transactions, gasUsed: record.gasUsed, feeWei: record.feeWei, totalExcludes: record.totalExcludes, simulatedPublication: simulated === null ? null : Number(simulated), ...paths };
 }
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------

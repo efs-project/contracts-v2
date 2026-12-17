@@ -871,6 +871,35 @@ async function inFront(before) {
   }
   throw new Error("no free port from 18940 to 18959 for the proxy");
 }
+/** Another account, for what must not use the owner's nonce: that one is the run's. */
+async function somebodyElse() {
+  const address = "0x00000000000000000000000000000000000E5F5e"; // not the node's first account: that is the owner
+  await rpc("anvil_impersonateAccount", [address]);
+  await rpc("anvil_setBalance", [address, toHex(10n ** 20n)]);
+  return address;
+}
+/** One mined publication by that account: a CREATE, named by `i`. */
+async function lateWrite(dep, i) {
+  const from = await somebodyElse();
+  const principal = keys.principal(from);
+  const actions = [{ ...BLANK, kind: ACTION.CREATE, saltOrStrength: salt(i) }];
+  const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
+  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
+  const hash = await rpc("eth_sendTransaction", [{ from, to: dep.ledger, gas: toHex(5_000_000), data: encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, ["0x"], ctx, "0x"] }) }]);
+  for (let k = 0; k < 100; k++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) { assert.equal(rc.status, "0x1"); return; } await sleep(20); }
+  assert.fail("the late publication has no receipt");
+}
+/** Whether a request asks the node to estimate the activation. */
+const isActivation = (c) => c.method === "eth_estimateGas" && String(c.params[0].data).startsWith(toFunctionSelector(artifact("RealmController").abi.find((x) => x.name === "activate")));
+/** What the mined transactions of a run's journal cost, from the chain's receipts: [gas, wei]. */
+async function paidFor(transactions) {
+  let [gas, wei] = [0, 0n];
+  for (const hash of new Set(transactions.map((x) => x.hash))) {
+    const rc = await rpc("eth_getTransactionReceipt", [hash]);
+    if (rc) [gas, wei] = [gas + Number(rc.gasUsed), wei + BigInt(rc.gasUsed) * BigInt(rc.effectiveGasPrice)];
+  }
+  return [gas, wei.toString()];
+}
 /** `f` on a throwaway copy of the chain's state. */
 async function undone(f) {
   const snap = await rpc("evm_snapshot");
@@ -970,34 +999,21 @@ test("a fresh build goes on inside a publication no single walk can fold", { tim
     await t.test("somebody else continues the build, and publications land, between an estimate and its transaction", () => undone(async () => {
       const planned = await upgrade(opt(3, { dryRun: true }));
       await created(opt(3));
-      const helper = "0x00000000000000000000000000000000000E5F5e"; // not the node's first account: that is the owner
-      await rpc("anvil_impersonateAccount", [helper]);
-      await rpc("anvil_setBalance", [helper, toHex(10n ** 20n)]);
+      const helper = await somebodyElse();
       const build = async (units) => {
         const hash = await rpc("eth_sendTransaction", [{ from: helper, to: planned.index.generation, gas: toHex(30_000_000), data: encodeFunctionData({ abi: artifact("RealmIndex").abi, functionName: "buildUnits", args: [units] }) }]);
         for (let i = 0; i < 100; i++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) { assert.equal(rc.status, "0x1"); return; } await sleep(20); }
         assert.fail("the second caller's build has no receipt");
       };
-      const activation = toFunctionSelector(artifact("RealmController").abi.find((x) => x.name === "activate"));
       let walks = 0;
       let late = false;
       const front = await inFront(async (c) => {
         // the second caller's units go in after the estimate, so the walk lands elsewhere than it was estimated for
         if (c.method === "eth_sendRawTransaction" && ++walks <= 3) await build(5);
         // once the build is ready: a publication lands before the activation is estimated, so it would be refused
-        if (c.method === "eth_estimateGas" && !late && String(c.params[0].data).startsWith(activation)) { late = true; await rpc("anvil_mine", ["0x1"]); await lateWrite(); }
+        if (c.method === "eth_estimateGas" && !late && isActivation(c)) { late = true; await rpc("anvil_mine", ["0x1"]); await lateWrite(dep, 901); }
         return null;
       });
-      // by another account: the owner's own nonce is the run's
-      const lateWrite = async () => {
-        const principal = keys.principal(helper);
-        const actions = [{ ...BLANK, kind: ACTION.CREATE, saltOrStrength: salt(901) }];
-        const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
-        const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
-        const hash = await rpc("eth_sendTransaction", [{ from: helper, to: dep.ledger, gas: toHex(5_000_000), data: encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, ["0x"], ctx, "0x"] }) }]);
-        for (let i = 0; i < 100; i++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) { assert.equal(rc.status, "0x1"); return; } await sleep(20); }
-        assert.fail("the late publication has no receipt");
-      };
       const lines = [];
       try {
         const r = await finished(opt(3, { rpc: front.url, log: (l) => lines.push(l) }), planned.index.generation);
@@ -1020,6 +1036,110 @@ test("a fresh build goes on inside a publication no single walk can fold", { tim
       assert.equal(await nonce(), sent);
       await finished(opt(4), planned.index.generation);
     }));
+  });
+});
+
+// The run before this one built the generation and stopped. A publication that lands now makes it stale again, and the
+// resumed run meets that before its first walk: when it prices the activation, or when the activation is mined.
+test("a resumed run whose generation was ready catches up with a late publication, and reports every gas it paid", { timeout: 300_000 }, async (t) => {
+  if (planError) return t.skip(`the plan cannot be built from the current artifacts: ${planError}`);
+  const dep = JSON.parse(readFileSync(manifest, "utf8"));
+  const opt = (i, more = {}) => options({ swap: "index", salt: salt(300 + i), testFreshStores: ["posting", "bitmap"], out: join(tmp, `resumed-${i}`), ...more });
+  const ready = async (i) => { await refused(upgrade(opt(i, { testStopBeforeActivate: true })), "TEST_STOP"); };
+  const notReady = (reason) => ({ error: { code: 3, message: "execution reverted", data: encodeErrorResult({ abi: artifact("LedgerControl").abi, errorName: "E_INDEX_NOT_READY", args: [reason] }) } });
+  const complete = async (r) => {
+    assert.ok(r.ok && r.verified.ok, r.verified.failures?.join("\n"));
+    const now = JSON.parse(readFileSync(r.manifest, "utf8"));
+    const through = Number((await describe(now)).admissions);
+    for (const family of ["place", "position-authors", "by-type", "scope"]) assert.deepEqual(await coverage(now, family), [3, 1, through], family);
+    return now;
+  };
+
+  await t.test("the publication lands just before the activation is priced", () => undone(async () => {
+    await ready(0);
+    let late = 0;
+    const front = await inFront(async (c) => { if (isActivation(c) && late++ === 0) await lateWrite(dep, 911); return null; });
+    try {
+      const was = await nonce();
+      await undone(async () => {
+        const lines = [];
+        const dry = await upgrade(opt(0, { rpc: front.url, dryRun: true, log: (l) => lines.push(l) }));
+        assert.deepEqual([dry.ok, dry.sent, dry.estimate.totalExcludes.includes("build")], [true, 0, true], JSON.stringify(dry.estimate.steps));
+        assert.equal(dry.estimate.steps.find((x) => x.id === "build").gas, null);
+        assert.ok(lines.some((l) => /^efs-upgrade: NOT PRICED: build /.test(l)), lines.join("\n"));
+        assert.equal(await nonce(), was);
+      });
+      late = 0;
+      const r = await upgrade(opt(0, { rpc: front.url }));
+      await complete(r);
+      assert.deepEqual(r.transactions.slice(-2).map((x) => [x.id.split("-")[0], x.status]), [["build", "success"], ["activate", "success"]]);
+      assert.equal(r.transactions.filter((x) => x.id === "activate").length, 1);
+      assert.deepEqual([r.gasUsed, r.feeWei], await paidFor(r.transactions));
+    } finally { await front.close(); }
+  }));
+
+  await t.test("the publication lands after the estimate: the reverted activation is paid for, and counted", () => undone(async () => {
+    await ready(1);
+    let sends = 0;
+    const front = await inFront(async (c) => { if (c.method === "eth_sendRawTransaction" && sends++ === 0) await lateWrite(dep, 912); return null; });
+    try {
+      const r = await upgrade(opt(1, { rpc: front.url }));
+      const now = await complete(r);
+      const activations = r.transactions.filter((x) => x.id === "activate");
+      assert.deepEqual(activations.map((x) => x.status), ["reverted", "success"]);
+      const paid = await paidFor(r.transactions);
+      t.diagnostic(`receipts: ${paid[0]} gas; reported: ${r.gasUsed}; the reverted activation: ${activations[0].gasUsed}`);
+      assert.deepEqual([r.gasUsed, r.feeWei, r.totalExcludes], [...paid, []]);
+      // the manifest names the transaction that did it
+      assert.equal(now.activation.txHash, activations[1].hash);
+      const again = await upgrade(opt(1));
+      assert.deepEqual([again.sent, again.gasUsed, again.feeWei], [0, ...paid]);
+    } finally { await front.close(); }
+  }));
+
+  await t.test("any other refusal is final, also when a publication has just landed", () => undone(async () => {
+    await ready(2);
+    const was = await nonce();
+    const run = async (nth, reason, write, code) => undone(async () => {
+      let asked = 0;
+      const front = await inFront(async (c) => {
+        if (!isActivation(c) || ++asked !== nth) return null;
+        if (write) await lateWrite(dep, 913);
+        return notReady(reason);
+      });
+      const e = await refused(upgrade(opt(2, { rpc: front.url })), code).finally(front.close);
+      assert.match(e.message, new RegExp(`E_INDEX_NOT_READY\\(${reason}\\)`));
+      assert.deepEqual([asked, await nonce()], [nth, was], "refused once, and nothing was sent");
+    });
+    await run(1, 12, true, "ACTIVATION_WOULD_REVERT");
+    await run(2, 12, true, "WOULD_REVERT");
+    // "behind" is the answer, and the generation is not: nothing to build, so it is not tried again
+    await run(1, 8, false, "ACTIVATION_WOULD_REVERT");
+    await run(2, 8, false, "WOULD_REVERT");
+  }));
+});
+
+test("the totals count a transaction whose reply was lost, and name one whose receipt cannot be had", { timeout: 120_000 }, async (t) => {
+  if (planError) return t.skip(planError);
+  await undone(async () => {
+    const out = join(tmp, "lost-creation");
+    const run = (more = {}) => upgrade(options({ swap: "registry", salt: salt(13), out, ...more }));
+    await refused(withReplies(({ method }) => { if (method === "eth_sendRawTransaction") throw new Error("lost creation response"); }, run), "NODE_UNREACHABLE");
+    const [creation] = JSON.parse(readFileSync(join(out, "upgrade-journal.json"), "utf8")).transactions;
+    assert.equal(creation.status, "sent");
+    const lines = [];
+    const partial = await withReplies(({ method, params }, reply) => {
+      if (method === "eth_getTransactionReceipt" && params[0] === creation.hash) reply.result = null;
+    }, () => run({ log: (l) => lines.push(l) }));
+    const [unknown, activation] = partial.transactions;
+    assert.deepEqual([partial.ok, unknown.status, unknown.feeWei, partial.totalExcludes], [true, "sent", null, [creation.hash]]);
+    assert.deepEqual([partial.gasUsed, partial.feeWei], await paidFor([activation]));
+    assert.ok(lines.some((l) => l.includes("at least") && l.includes(creation.hash)), lines.join("\n"));
+    // the node has it now: the same command completes the figures and sends nothing
+    const r = await run();
+    assert.deepEqual([r.sent, r.totalExcludes, r.transactions.map((x) => x.status)], [0, [], ["success", "success"]]);
+    assert.deepEqual([r.gasUsed, r.feeWei], await paidFor(r.transactions));
+    assert.equal(JSON.parse(readFileSync(r.manifest, "utf8")).contracts.TypeRegistry.txHash, creation.hash);
   });
 });
 

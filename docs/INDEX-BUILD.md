@@ -1107,21 +1107,29 @@ admitting while the build runs, the live index keeps folding, and the builder wa
 (`n <= counts().publications`). The builder falls behind by whatever lands between its calls, and catches up with
 more calls.
 
-Activation needs exact catch-up at the moment it runs (`LedgerControl.sol:304-306`). The gap between "built
+Activation needs exact catch-up at the moment it runs (`LedgerControl.sol:379-381`). The gap between "built
 through admission N" and the frontier must be closed so that no publication can land in between. Two ways, both
 possible today, neither needing a new kernel entry point:
 
-1. **One transaction.** The owner (a Safe) sends one batch: `index.build(0, maxFacts)` as many times as the gap
+1. **One transaction.** The owner (a Safe) sends one batch: `index.buildUnits(maxUnits)` as many times as the gap
    needs, then `controller.activate(set)`. Nothing can publish inside a transaction. The activation set does not
-   depend on the frontier (it names the index, codehash and manifest hash), so it can be prepared in advance. Good
-   for a quiet Realm, or a small gap.
+   depend on the frontier (it names the index, codehash and manifest hash), so it can be prepared in advance. The
+   whole batch, the last walks and the activation together, must fit in one transaction: a stop inside a publication
+   does not help here, because the activation needs every publication complete. So build the bulk first, in
+   transactions of its own, and leave only a small tail for the batch. Good for a quiet Realm, or a small gap.
 2. **A transition.** `controller.beginTransition(revision + 1, deadline)` makes every write revert `E_TRANSITION`
-   until the deadline (`LedgerCore.sol:227-229`; design §8.8); anyone calls `build` until caught up; the controller
-   activates, which ends the transition. The pause is at most `limits.maxTransitionBlocks`, so the bulk of the
-   build runs before the transition and only the tail inside it. Good for a busy Realm.
+   until the deadline (`LedgerCore.sol:227-229`; design §8.8); anyone calls `buildUnits(maxUnits)` until caught
+   up; the controller activates, which ends the transition. The pause is at most `limits.maxTransitionBlocks`, so the
+   bulk of the build runs before the transition and only the tail inside it. Good for a busy Realm.
 
 If a publication slips in anyway (no batch, no transition), activation reverts `E_INDEX_NOT_READY(8)` and nothing
-changes; build again and retry.
+changes; build again and retry. The upgrade command does this by itself ([tools/README.md](../tools/README.md)), for
+this refusal and no other. It sends the walks and the activation as separate transactions, and it never opens a
+transition: that is the owner's decision, because it stops every writer.
+
+**Small steps do not promise that a build catches up.** They bound what one call costs, not how many calls are needed.
+While publications keep landing faster than walks are mined, or one lands before every activation, retrying can go on
+without end, and each reverted activation is paid for. On a Realm that never goes quiet, use one of the two ways above.
 
 After activation the first live write to a fresh store attaches it and keeps one writer range from 1
 (`StoreBase.sol:70-79`; `Replay.t.sol:336-340`). The first live write to a carried store closes the old index's
@@ -1129,7 +1137,7 @@ range at (that admission − 1) and opens the new one. That attribution is late 
 a carried store for a while (the old range appears to run past the activation); it is harmless for correctness,
 because writer ranges are not coverage, but readers must not treat them as coverage.
 
-A replaced generation can never be activated again at its old address: its progress is stale, `build` refuses a
+A replaced generation can never be activated again at its old address: its progress is stale, `buildUnits` refuses a
 generation that has been live (`E_BUILD(1)`), and its fresh stores are attached (reason 13). Going back means
 deploying the same code again as a new generation over the live stores (case (a)).
 
@@ -1138,7 +1146,7 @@ the builder catches up with more calls (`test_build_races_live_admissions_then_o
 slips in before activation is refused `E_INDEX_NOT_READY(8)` with nothing changed, and coverage then reads PARTIAL
 through the old frontier; build-until-caught-up and activation in one external call from the controller succeed (the
 same test); and the transition route (`test_transition_route`): after `beginTransition`, an ordinary write reverts
-`E_TRANSITION`, `build` still runs (it needs only `phase() == IDLE`, which a transition does not change; the stores'
+`E_TRANSITION`, `buildUnits` still runs (it needs only `phase() == IDLE`, which a transition does not change; the stores'
 writer rule reads `index()`, `phase()` and `counts()` only), and the activation ends the transition, after which writes
 are admitted again. For a heal build both routes behave the same as for a re-pin: the carried store keeps the live
 index's writes up to the activation, and the new generation's first live write to it closes the old range.
