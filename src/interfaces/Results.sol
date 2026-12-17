@@ -22,6 +22,20 @@ enum Status {
     LIMIT_EXCEEDED
 }
 
+/// How an identity was settled on a Realm (design §7.6): the fact `PrincipalRow.identityBasis` stores once, with the
+/// first use the account authorized and the ledger admitted. 0 is "not settled"; 5 is reserved for an accepted
+/// grant of posting rights.
+library IdentityBasis {
+    /// A direct write by an account with no code or exactly an EIP-7702 designator.
+    uint8 internal constant KEY_ACCOUNT = 1;
+    /// A write signed by the account's own key.
+    uint8 internal constant KEY_SIGNATURE = 2;
+    /// A direct write by an account with other code, naming the key identity whose public key was shown here.
+    uint8 internal constant KEY_SHOWN = 3;
+    /// A direct write by an account with other code, naming its contract identity.
+    uint8 internal constant CONTRACT = 4;
+}
+
 /// Index coverage (design §10.5, invariant I9).
 enum Coverage {
     UNSET,

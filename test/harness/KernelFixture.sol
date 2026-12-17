@@ -73,7 +73,7 @@ abstract contract KernelFixture is Test {
         _registerType(TYPE_OK, address(acceptAll));
         _registerType(TYPE_OK2, address(acceptAll));
         _registerType(TYPE_REJECT, address(rejectAll));
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         _trackPrincipal(principal);
     }
 
@@ -260,16 +260,22 @@ abstract contract KernelFixture is Test {
         b[index_] = body;
     }
 
-    function _native(uint64 nonce) internal pure returns (Native memory ctx) {
+    function _native(uint64 nonce) internal view returns (Native memory ctx) {
+        return _nativeFor(principal, nonce);
+    }
+
+    /// `p`'s unbound context at `nonce`.
+    function _nativeFor(bytes32 p, uint64 nonce) internal pure returns (Native memory ctx) {
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = p;
     }
 
     function _native(uint64 nonce, uint64 deadline, bytes32 executionSet_, bytes32 profile)
         internal
-        pure
+        view
         returns (Native memory ctx)
     {
-        ctx = Native(nonce, deadline, executionSet_, profile);
+        ctx = Native(nonce, deadline, executionSet_, profile, principal);
     }
 
     // ---- ids ------------------------------------------------------------------------------------------------
@@ -322,7 +328,7 @@ abstract contract KernelFixture is Test {
         _track(p, a);
         uint64 n = _nonce(p);
         vm.prank(eoa, eoa);
-        (uint64 publication, uint64 first) = ledger.execute(a, b, _native(n), "");
+        (uint64 publication, uint64 first) = ledger.execute(a, b, _nativeFor(p, n), "");
         LockCheck.assertClear(k.proxy);
         return (publication, first);
     }

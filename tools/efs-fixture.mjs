@@ -781,6 +781,7 @@ async function publication(pub, plan, step, sender) {
     deadline: 0n,
     expectedExecutionSet: await read(pub, ledger, "LedgerCore", "executionSet"),
     expectedAcceptanceProfile: await read(pub, plan.addresses.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]),
+    expectedPrincipal: principal, // the sender's key identity; the ledger refuses any other name
   };
   const data = encodeFunctionData({ abi: abiOf("LedgerCore"), functionName: "execute", args: [actions, step.bodies, ctx, "0x"] });
   const sim = await pub.call({ account: sender, to: ledger, data });
@@ -1318,7 +1319,7 @@ async function verifyAtOneBlock({
     registryImpl: a.registryImpl, registryImplCodehash: set.components.registryImplCodehash, catalogCount: closed ? BigInt(plan.profile.length) : d.catalogCount, index: a.index, indexCodehash: set.components.indexCodehash,
     indexGeneration: 1, indexManifestHash: plan.index.manifestHash, indexObligations: plan.realm.indexObligations, controller: a.controller, controllerCodehash: set.components.controllerCodehash,
     controllerOwner: plan.owner, steward: zeroAddress, frozen: false, phase: 0, readerDirectory: a.readerDirectory, thisFacet: a.ledgerReads, thisFacetCodehash: plan.units.LedgerReads.runtimeCodehash,
-    facetVersion: 1, admissions: BigInt(counts.admissions), records: BigInt(counts.records), bindings: BigInt(counts.bindings), publications: BigInt(counts.publications),
+    facetVersion: 2, admissions: BigInt(counts.admissions), records: BigInt(counts.records), bindings: BigInt(counts.bindings), publications: BigInt(counts.publications),
     domainSeparator: plan.realm.domainSeparator, limitsProfileId: plan.realm.limitsProfileId, statusVocabularyId: keccak256(toHex("efs/status-vocabulary/1")),
     revisionAdmissionHigh: 0n, registryMutations: BigInt(set.revision),
     verifierProfilesRoot: pad("0x", { size: 32 }), dependencyRoot: pad("0x", { size: 32 }), noticePrincipal: pad("0x", { size: 32 }),

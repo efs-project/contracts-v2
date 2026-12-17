@@ -5,7 +5,7 @@
       "label": "probe_bitmap",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(BitmapStorage)772_storage"
+      "type": "t_struct(BitmapStorage)778_storage"
     }
   ],
   "types": {
@@ -20,11 +20,11 @@
       "numberOfBytes": "32",
       "base": "t_bytes32"
     },
-    "t_array(t_struct(WriterRange)667_storage)dyn_storage": {
+    "t_array(t_struct(WriterRange)673_storage)dyn_storage": {
       "encoding": "dynamic_array",
       "label": "struct WriterRange[]",
       "numberOfBytes": "32",
-      "base": "t_struct(WriterRange)667_storage"
+      "base": "t_struct(WriterRange)673_storage"
     },
     "t_bytes32": {
       "encoding": "inplace",
@@ -38,12 +38,12 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
     },
-    "t_mapping(t_bytes32,t_mapping(t_bytes32,t_struct(CoverageSlot)735_storage))": {
+    "t_mapping(t_bytes32,t_mapping(t_bytes32,t_struct(CoverageSlot)741_storage))": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => mapping(bytes32 => struct BitmapStoreStorage.CoverageSlot))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_bytes32,t_struct(CoverageSlot)735_storage)"
+      "value": "t_mapping(t_bytes32,t_struct(CoverageSlot)741_storage)"
     },
     "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))": {
       "encoding": "mapping",
@@ -52,19 +52,19 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint256,t_uint256)"
     },
-    "t_mapping(t_bytes32,t_struct(CoverageSlot)735_storage)": {
+    "t_mapping(t_bytes32,t_struct(CoverageSlot)741_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct BitmapStoreStorage.CoverageSlot)",
       "numberOfBytes": "32",
-      "value": "t_struct(CoverageSlot)735_storage"
+      "value": "t_struct(CoverageSlot)741_storage"
     },
-    "t_mapping(t_bytes32,t_struct(ScopeHead)725_storage)": {
+    "t_mapping(t_bytes32,t_struct(ScopeHead)731_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct BitmapStoreStorage.ScopeHead)",
       "numberOfBytes": "32",
-      "value": "t_struct(ScopeHead)725_storage"
+      "value": "t_struct(ScopeHead)731_storage"
     },
     "t_mapping(t_uint256,t_uint256)": {
       "encoding": "mapping",
@@ -73,21 +73,21 @@
       "numberOfBytes": "32",
       "value": "t_uint256"
     },
-    "t_struct(BitmapStorage)772_storage": {
+    "t_struct(BitmapStorage)778_storage": {
       "encoding": "inplace",
       "label": "struct BitmapStoreStorage.BitmapStorage",
       "numberOfBytes": "224",
       "members": [
         {
-          "astId": 741,
+          "astId": 747,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "scopeHeads",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(ScopeHead)725_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(ScopeHead)731_storage)"
         },
         {
-          "astId": 747,
+          "astId": 753,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "scopeEntries",
           "offset": 0,
@@ -95,7 +95,7 @@
           "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
         },
         {
-          "astId": 755,
+          "astId": 761,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "bits",
           "offset": 0,
@@ -103,23 +103,23 @@
           "type": "t_mapping(t_bytes32,t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256)))"
         },
         {
-          "astId": 762,
+          "astId": 768,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "coverage",
           "offset": 0,
           "slot": "3",
-          "type": "t_mapping(t_bytes32,t_mapping(t_bytes32,t_struct(CoverageSlot)735_storage))"
+          "type": "t_mapping(t_bytes32,t_mapping(t_bytes32,t_struct(CoverageSlot)741_storage))"
         },
         {
-          "astId": 766,
+          "astId": 772,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "writers",
           "offset": 0,
           "slot": "4",
-          "type": "t_array(t_struct(WriterRange)667_storage)dyn_storage"
+          "type": "t_array(t_struct(WriterRange)673_storage)dyn_storage"
         },
         {
-          "astId": 768,
+          "astId": 774,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "attached",
           "offset": 0,
@@ -127,7 +127,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 771,
+          "astId": 777,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "familyIds",
           "offset": 0,
@@ -136,13 +136,13 @@
         }
       ]
     },
-    "t_struct(CoverageSlot)735_storage": {
+    "t_struct(CoverageSlot)741_storage": {
       "encoding": "inplace",
       "label": "struct BitmapStoreStorage.CoverageSlot",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 728,
+          "astId": 734,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "through",
           "offset": 0,
@@ -150,7 +150,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 730,
+          "astId": 736,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "liveFrom",
           "offset": 6,
@@ -158,7 +158,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 732,
+          "astId": 738,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "retiredAt",
           "offset": 12,
@@ -166,7 +166,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 734,
+          "astId": 740,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "state",
           "offset": 18,
@@ -175,13 +175,13 @@
         }
       ]
     },
-    "t_struct(ScopeHead)725_storage": {
+    "t_struct(ScopeHead)731_storage": {
       "encoding": "inplace",
       "label": "struct BitmapStoreStorage.ScopeHead",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 714,
+          "astId": 720,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "count",
           "offset": 0,
@@ -189,7 +189,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 716,
+          "astId": 722,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "live",
           "offset": 6,
@@ -197,7 +197,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 718,
+          "astId": 724,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "lastMutation",
           "offset": 12,
@@ -205,7 +205,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 720,
+          "astId": 726,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "liveBits0",
           "offset": 18,
@@ -213,7 +213,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 722,
+          "astId": 728,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "flags",
           "offset": 24,
@@ -221,7 +221,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 724,
+          "astId": 730,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "entry0",
           "offset": 26,
@@ -230,13 +230,13 @@
         }
       ]
     },
-    "t_struct(WriterRange)667_storage": {
+    "t_struct(WriterRange)673_storage": {
       "encoding": "inplace",
       "label": "struct WriterRange",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 662,
+          "astId": 668,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "generation",
           "offset": 0,
@@ -244,7 +244,7 @@
           "type": "t_address"
         },
         {
-          "astId": 664,
+          "astId": 670,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "fromAdmission",
           "offset": 20,
@@ -252,7 +252,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 666,
+          "astId": 672,
           "contract": "test/harness/LayoutProbe.sol:BitmapStoreLayoutProbe",
           "label": "toAdmission",
           "offset": 26,

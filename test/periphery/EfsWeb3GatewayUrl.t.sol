@@ -59,21 +59,20 @@ contract EfsWeb3GatewayUrlTest is Web3GatewayHarness {
         );
     }
 
-    function test_a_contract_account_is_refused_in_address_form() public view {
-        // address(this) is a contract principal of the Realm (Keys.principalFor): name it by its id
+    function test_a_contract_address_shows_the_identity_it_settled() public view {
         Res memory res =
-            _status(_p(string.concat("/hello.txt?lens=", vm.toString(address(this)))), 400);
-        assertEq(res.body, "contract account: use its id");
+            _status(_p(string.concat("/hello.txt?lens=", vm.toString(address(this)))), 200);
+        assertEq(res.body, "hello, web3");
         assertEq(_status(_p("/hello.txt"), 200).body, "hello, web3");
         assertEq(_status(_p(string.concat("/hello.txt?lens=", P)), 200).body, "hello, web3");
     }
 
-    function test_an_eip7702_delegated_key_is_still_a_key_principal() public {
+    function test_an_address_shows_its_settled_identity_whatever_its_code_is() public {
         string memory url = _p(string.concat("/alice.txt?lens=", vm.toString(alice)));
         vm.etch(alice, abi.encodePacked(hex"ef0100", address(0xBEEF)));
         assertEq(_status(url, 200).body, "alice's own");
         vm.etch(alice, hex"00");
-        _status(url, 400);
+        assertEq(_status(url, 200).body, "alice's own", "other code later changes nothing");
     }
 
     function test_malformed_principals_are_400() public view {

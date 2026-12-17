@@ -99,6 +99,7 @@ abstract contract FilesRecipesBase is FilesFixture {
     /// Both expectations bound (the SDK default, design Q22): the live execution set and the acceptance profile.
     function _ctx(Action[] memory actions) internal view returns (Native memory c) {
         (c.nonce,) = r.hot.nonceOf(p);
+        c.expectedPrincipal = p;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), actions);
@@ -132,6 +133,7 @@ abstract contract FilesRecipesBase is FilesFixture {
         bytes32 principal = author == address(this) ? p : Keys.principal(author);
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(principal);
+        c.expectedPrincipal = principal;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

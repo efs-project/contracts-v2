@@ -72,7 +72,7 @@ contract FolderWriter {
     }
 
     function principal() public view returns (bytes32) {
-        return LEDGER.myPrincipal();
+        return LEDGER.asContract();
     }
 
     function folders() public view returns (EfsFolders.Places memory) {
@@ -330,7 +330,7 @@ contract FolderWriter {
 
     function _send(Action[] memory a, bytes[] memory b) private {
         if (a.length == 0) return;
-        Native memory ctx = LEDGER.currentContext(a);
+        Native memory ctx = LEDGER.currentContext(LEDGER.asContract(), a);
         EfsNative.execute(LEDGER, a, b, ctx);
     }
 
@@ -491,7 +491,7 @@ abstract contract OnchainFoldersBase is TopicReadersBase {
             typeIds[T_CHILD]
         );
         writer = new FolderWriter(r.ledger, address(lens), address(lookup), ft, _topicTypes());
-        writerId = EfsNative.principalOf(r.ledger, address(writer));
+        writerId = Keys.contractPrincipal(r.hot.realmOrigin(), address(writer));
         reader = _readerFor(_one32(writerId));
     }
 

@@ -14,6 +14,7 @@ import {DescribedCodec} from "../../src/types/DescribedCodec.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 import {Action, ActionKind, Native} from "../../src/interfaces/Actions.sol";
 import {Effect, DigestSpec, Unit} from "../../src/interfaces/Index.sol";
+import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {ILedger} from "../../src/interfaces/ILedger.sol";
 import {ILedgerControl} from "../../src/interfaces/ILedgerControl.sol";
 import {ITypeRegistry, TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
@@ -305,6 +306,8 @@ contract UnderivedTypeTest is Test {
         bytes[] memory bodies = new bytes[](1);
         bodies[0] = body;
         Native memory ctx;
+        ctx.expectedPrincipal =
+            Keys.contractPrincipal(ILedgerHot(k.proxy).realmOrigin(), address(this));
         (uint64 pub,) = ILedger(k.proxy).execute(actions, bodies, ctx, "");
         IndexReplayDecoder dec = new IndexReplayDecoder();
         vm.expectRevert(abi.encodeWithSelector(E_REPLAY.selector, uint8(10)));

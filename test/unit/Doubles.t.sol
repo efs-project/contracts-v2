@@ -1137,7 +1137,7 @@ contract DoublesTest is Test {
 
         // A real revert is bubbled unchanged; writes cannot pass (STATICCALL).
         vm.expectRevert(E_PUBLICATION_ACTIVE.selector);
-        ILedger(address(f)).execute(new Action[](0), new bytes[](0), Native(0, 0, 0, 0), "");
+        ILedger(address(f)).execute(new Action[](0), new bytes[](0), Native(0, 0, 0, 0, 0), "");
         hot.setLocked(false);
         (bool ok, bytes memory ret) =
             address(f).call{gas: 1_000_000}(abi.encodeCall(HotStub.setLocked, (true)));

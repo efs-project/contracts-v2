@@ -28,7 +28,7 @@ library CodePins {
     uint8 internal constant MARKER = 0xef;
 
     /// The EIP-7702 delegation designator is exactly `0xef0100 ‖ address`: 23 bytes (the same rule
-    /// `Keys.principalFor` applies). `isDesignator` and `requireCodeNotDesignator` ask only about this shape.
+    /// `Keys.isKeyAccount` applies). `isDesignator` and `requireCodeNotDesignator` ask only about this shape.
     uint256 internal constant DESIGNATOR_SIZE = 23;
     uint24 internal constant DESIGNATOR_PREFIX = 0xef0100;
 

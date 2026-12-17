@@ -33,7 +33,7 @@ Kinds: "Realm limit" is a value in the Realm's `Limits` (`src/interfaces/Limits.
 | 4 | `bodySlice` length | `src/readers/LedgerReads.sol:616` | `maxBody` | bytes per reply | `LIMIT_EXCEEDED` | Realm limit | Meets (page by offset). Next facet: the caller's length. |
 | 5 | `bodyWords` count | `src/readers/LedgerReads.sol:595` | `maxReadCount`, 256 | words per reply | `LIMIT_EXCEEDED` | Realm limit | Same as #4. |
 | 6 | `admissions` count | `src/readers/LedgerReads.sol:771` | `maxReadCount` | rows per page | clamps with no status; `next` is returned (`:785`) | Realm limit | Meets by paging. Add a status (soft silent cut). |
-| 7 | `principalsOf` | `src/readers/LedgerReads.sol:829` | `maxReadIds`, 64 | accounts per call | revert `E_RESERVED(31, n)` | Realm limit | Remove in the next facet. It protects nothing. |
+| 7 | `authorsOf` (was `principalsOf`) | `src/readers/LedgerReads.sol` | `maxReadIds`, 64 | accounts per call | `LIMIT_EXCEEDED` | Realm limit | Same as #8. It now reads two stored rows per account. |
 | 8 | `records` | `src/readers/LedgerViews.sol:209` | `maxReadIds` | ids per call | `LIMIT_EXCEEDED` on every id | Realm limit | Meets (split). Next facet: the caller's array. |
 | 9 | `heads` | `src/readers/LedgerViews.sol:249` | `maxReadIds` | keys per call | revert `E_RESERVED(31, n)` | Realm limit | Same as #8. |
 | 10 | `headStates` | `src/readers/LedgerViews.sol:267` | `maxReadIds` | keys per call | revert `E_RESERVED(31, n)` | Realm limit | Same as #8. |
@@ -91,7 +91,7 @@ What the bounds are for: they limit the storage reads and the reply of one call.
 | `authorHeads` | 10,900 = 4 × 2,100 + 2,500 | 352 | 64, 0.7M | about 2,300 | about 14,300 |
 | `admissions` | 5,500 = 2 × 2,100 + 1,300 | 384 | 256 rows, 1.4M, 98 KB | about 3,400 (1.3 MB) | about 15,100 (5.7 MB) |
 | `bodyWords`, `bodySlice` | 2,400 per 32 B = 2,100 + 300 | 32 | 256 words, 0.6M | about 10,800 words (339 KB) | about 66,000 words (2 MB) |
-| `principalsOf` | 2,900 = 2,600 + 300 (`src/lib/Keys.sol:94-106` reads the account's code) | 32 | 64, 0.19M | about 10,000 | about 84,000 |
+| `authorsOf` (replaces `principalsOf`) | 7,900 = 2 × 2,100 + 2,600 (the account's code, only when nothing is settled) + 1,100 | 320 | 64, 0.5M | about 3,600 | about 19,800 |
 | `historyAt` | 6,000 per hop = 2 × 2,100 + 1,800 | 0 | the caller's | about 4,100 hops | about 22,900 hops |
 | `headsAt` | 15,000 + 9,000 × L, with 9,000 = 2 × 2,100 + 4,800 | 608 + 288 × L | L = 64: 0.59M, 19 KB | L = 254 (the ABI ceiling): 2.3M, 74 KB | same |
 
@@ -99,7 +99,7 @@ What this shows:
 
 - Today's cap of 64 sits about 40 to 60 times below what a 30M call can carry. A caller-chosen batch is safe. Above a few thousand items the reply size (1 to 6 MB) and memory growth bind before gas does, so the real ceiling is the provider's response limit, which a constant in a contract cannot know.
 - The natural published default is today's value: 64 ids, 256 rows or words.
-- The stops are a mix. Views with a status answer `LIMIT_EXCEEDED`. Views without one revert (`heads`, `headStates`, `principalsOf`; `src/readers/LedgerViews.sol:35-36`). `admissions` clamps and says nothing (see "Silent cuts").
+- The stops are a mix. Views with a status answer `LIMIT_EXCEEDED`. Views without one revert (`heads`, `headStates`; `src/readers/LedgerViews.sol:35-36`). `admissions` clamps and says nothing (see "Silent cuts").
 - A coupling to know about. An ordinary activation may lower a limit: only `maxActions` is checked (`src/core/LedgerControl.sol:156-170`). A `maxReadIds` below 64 breaks readers that assume 64: the topic readers say so in comments (`src/readers/TopicReaderBase.sol:54-57`) and would revert, and `FilesPageReader` reverts `E_FILES_STATUS` instead of answering (`src/readers/FilesPageReader.sol:685-687`). A lower `maxBody` makes older, larger records unreadable in one call (`src/readers/LedgerReads.sol:567`), and the gateway answers 503 for them (`src/periphery/EfsWeb3Content.sol:272`, `:288-292`). Reading a caller's budget instead of the Realm's value removes both traps.
 - `historyAt` already works the way the ruling asks. Three gaps: there is no published default; `UNKNOWN` is also the answer for "no ledger", "foreign layout", "reserved state" and "unreadable chain" (`src/readers/LedgerViews.sol:682`, `:688`, `:706`), so a caller cannot tell "give me more hops" from a fault; and there is no resume, so a retry starts from the top.
 

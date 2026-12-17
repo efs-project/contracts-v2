@@ -376,6 +376,7 @@ contract FilesLargeFilesTest is FilesRecipesBase {
         w[0].target = bytes32(uint256(first));
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(Keys.principal(other));
+        c.expectedPrincipal = Keys.principal(other);
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), w);

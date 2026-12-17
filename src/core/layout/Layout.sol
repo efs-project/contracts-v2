@@ -9,7 +9,7 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(unsafe-typecast)
 library Layout {
     bytes32 internal constant LAYOUT_ID =
-        0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa;
+        0xffcdd31e41f1943fdfd18d440eb366865a91566dd70121407ebea3fd19cd6ff9;
 
     // ---- efs.ledger.realm — RealmStorage, 18 slot(s)
     bytes32 internal constant LEDGER_REALM_ROOT =
@@ -452,15 +452,24 @@ library Layout {
         s = uint256(keccak256(abi.encode(k0, s)));
     }
 
-    // slot +0 of PrincipalRow: nonce at bit 0 | viewMutationVersion at bit 48
+    // slot +0 of PrincipalRow: nonce at bit 0 | viewMutationVersion at bit 48 | keyShown at bit 96 | identityBasis at bit 104 | identitySince at bit 112
     function unpackPrincipalRow(bytes32 w)
         internal
         pure
-        returns (uint48 nonce, uint48 viewMutationVersion)
+        returns (
+            uint48 nonce,
+            uint48 viewMutationVersion,
+            bool keyShown,
+            uint8 identityBasis,
+            uint48 identitySince
+        )
     {
         uint256 x = uint256(w);
         nonce = uint48(x);
         viewMutationVersion = uint48(x >> 48);
+        keyShown = (x >> 96) & 1 == 1;
+        identityBasis = uint8(x >> 104);
+        identitySince = uint48(x >> 112);
     }
 
     // ---- efs.ledger.revisions — RevisionsStorage, 1 slot(s)

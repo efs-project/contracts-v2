@@ -22,11 +22,14 @@ error E_HELPER_CODE(address helper); // wait
 error E_EXECUTION_SET(bytes32 expected, bytes32 live); // reprepare
 error E_ACCEPTANCE_PROFILE(bytes32 expected, bytes32 live); // reprepare
 error E_NATIVE_AMBIGUOUS(); // none
+error E_SHARED_CALLER(); // none: the caller's address is 0xffff or below, so it may not be an author (pilot policy, design §7.6); it may still carry a signed write
+error E_PRINCIPAL(uint8 reason); // none: the caller may not write as the identity it names: 1 not one of the caller's two identities here (empty included) 2 the address already writes here as its other identity 3 the key identity of an account with other code, whose public key was not shown here (`showKey`, then the same plan lands) 4 the contract identity of a key account
+error E_KEY_POINT(); // none: the 64 bytes are not a secp256k1 public key
 error E_BATCH_SHAPE(uint16 actions, uint16 bodies); // none
 error E_COUNTER_SATURATED(uint8 counter); // none
 error E_EXPIRED(uint64 deadline, uint64 now); // reprepare
 error E_INTENT(uint8 field); // reprepare: 1 realm 2 execution 3 profile 4 index 5 readset
-error E_SIGNATURE(uint8 reason); // reprepare: 0 unknown profile 1 length 2 malleable 3 recover 4 wallet refused 5 code-less/key-classified author 6 author does not derive principalId
+error E_SIGNATURE(uint8 reason); // reprepare: 0 unknown profile 1 length 2 malleable 3 recover 4 wallet refused 5 code-less/key-classified author 6 author does not derive principalId 7 the account has other code here now, so its key no longer writes for it 8 the address already writes here as a contract
 error E_WALLET_GAS(uint32 forwarded); // resubmit
 error E_READSET_SHAPE(uint8 reason); // none: 1 principals 2 positions 3 heads length 4 not the canonical encoding 5 principals x positions over maxReadCount
 error E_READSET_STALE(bytes32 position, bytes32 principalId); // reprepare

@@ -597,9 +597,9 @@ nodes that are not anvil, a local fake node, and a closed port; every flag combi
 stale index address and a stale manifest hash, the signer's nonce unchanged), the dry run's `NOT PRICED` lines and JSON
 fields, the other refusals, a swap of each kind, a run stopped before its
 activation and resumed, a real publication under the new execution set, and a new index generation both ways
-(carried stores; a fresh posting store, forced by the tests' switch). `tools/test/upgrade-rehearsal.test.mjs` moves a
-Realm of the earlier release (deployed by that release's own tools, from a `git archive` of the pinned commit) to this
-one with `--swap index`: data and folder marks by two authors, junk marks included, are written first; the posting
-store is rebuilt from history in walks; everything is read back; and the new laws refuse from the activation on. Both
+(carried stores; a fresh posting store, forced by the tests' switch). `tools/test/upgrade-rehearsal.test.mjs` points
+this release's command at a populated Realm of the earlier release (deployed by that release's own tools, from a
+`git archive` of the pinned commit). The two have different ledger storage layouts, so every swap is refused
+`LAYOUT_CHANGED`, nothing is sent, and the older Realm still reads back and takes writes. Both
 need the plan to build from the current artifacts: an `out/` build and the immutable names of its AST
 (`out/release-ast`, or `EFS_AST_DIR` pointing at a build made with ASTs, such as the `ci` profile's `out/`).

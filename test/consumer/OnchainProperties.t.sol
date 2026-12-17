@@ -142,7 +142,7 @@ contract OnchainPropertiesTest is TopicReadersBase {
         enKey = EfsTopics.labelKey("en");
         keeper = new PropertyKeeper(r.ledger, ft, _topicTypes());
         // the author list is made on this Realm, after the keeper has code
-        keeperId = EfsNative.principalOf(r.ledger, address(keeper));
+        keeperId = Keys.contractPrincipal(r.hot.realmOrigin(), address(keeper));
         board = new PayoutBoard(_realm(), textType, _by(keeperId));
         vm.deal(address(this), 100 ether);
     }

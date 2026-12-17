@@ -145,7 +145,7 @@ contract HotReadsTest is KernelFixture {
     function test_row_getters_match_raw_storage() public view {
         bytes32[2] memory principals = [principal, Keys.principal(alice)];
         for (uint256 i; i < 2; ++i) {
-            (uint48 n, uint48 v) =
+            (uint48 n, uint48 v,,,) =
                 Layout.unpackPrincipalRow(_raw(Layout.principalsRowsSlot(principals[i])));
             (uint64 hn, uint64 hv) = hot.nonceOf(principals[i]);
             assertEq(abi.encode(hn, hv), abi.encode(n, v));

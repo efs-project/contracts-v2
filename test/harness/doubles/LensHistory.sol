@@ -99,7 +99,7 @@ abstract contract LensFixture is Test {
         lens = new LensReader(k.proxy, address(views), address(reads));
 
         alice = makeAddr("alice");
-        pA = Keys.principalFor(address(this), hot.realmOrigin());
+        pA = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         pB = Keys.principal(alice);
         pNobody = Keys.principal(makeAddr("nobody"));
         S = Keys.subject(pA, SALT_S);
@@ -140,6 +140,7 @@ abstract contract LensFixture is Test {
     function _exec(address author, Action[] memory actions, bytes[] memory bodies) internal {
         Native memory ctx;
         ctx.nonce = nonces[author]++;
+        ctx.expectedPrincipal = author == address(this) ? pA : Keys.principal(author);
         if (author != address(this)) vm.prank(author, author);
         ledger.execute(actions, bodies, ctx, "");
         LockCheck.assertClear(address(ledger));

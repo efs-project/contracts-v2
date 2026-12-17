@@ -8,7 +8,7 @@ import {Keys} from "../lib/Keys.sol";
 import {Mem} from "efs-target/Mem.sol";
 import {Lock} from "efs-target/Lock.sol";
 import {Action, ActionKind, BindingNumber, Native, Intent} from "../interfaces/Actions.sol";
-import {Phase} from "../interfaces/Results.sol";
+import {IdentityBasis, Phase} from "../interfaces/Results.sol";
 import {ClosureConstants, Limits} from "../interfaces/Limits.sol";
 import {ILedger} from "../interfaces/ILedger.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
@@ -27,7 +27,10 @@ import {
     E_HELPER_CODE,
     E_INDEX_GAS,
     E_INGRESS,
+    E_KEY_POINT,
     E_KIND,
+    E_PRINCIPAL,
+    E_SHARED_CALLER,
     E_SHAPE,
     E_TARGET_TYPE,
     E_NATIVE_AMBIGUOUS,
@@ -69,6 +72,8 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
     uint256 private constant LEAF_BLOB_SIZE = 33 * 32;
     uint256 private constant EFFECT_SIZE = 24 * 32;
     uint8 private constant FLAG_GUARDED = 1 << 1;
+    uint256 private constant SECP256K1_P =
+        0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F;
 
     constructor(address ingress_, address apply_, address control_, bytes32 hotAbiId_) {
         INGRESS = ingress_;
@@ -160,13 +165,53 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
         bytes calldata guard
     ) external returns (uint64 publication, uint64 firstAdmission) {
         RealmStorage storage $ = _realm();
-        if (msg.sender.code.length == 0 && msg.sender != tx.origin) revert E_NATIVE_AMBIGUOUS(); // under construction
-        bytes32 principalId = Keys.principalFor(msg.sender, $.realmOrigin);
+        _entitled(ctx.expectedPrincipal, $.realmOrigin);
         bytes32 digest = ILedgerCommitments(INGRESS)
             .nativeIntentDigest(
-                $.realmId, principalId, ctx, keccak256(abi.encode(actions)), keccak256(guard)
+                $.realmId, ctx, keccak256(abi.encode(actions)), keccak256(guard)
             );
-        return _run(principalId, digest, ctx.nonce, actions, bodies, guard);
+        return _run(ctx.expectedPrincipal, digest, ctx.nonce, actions, bodies, guard);
+    }
+
+    /// May the direct caller write as the identity it names (design §7.6)? Checks the name and never picks one, before
+    /// the retry compare and the nonce. An address has two possible identities on a Realm, its key identity and its
+    /// contract identity, and one author: the first one it uses, whatever its code is later.
+    function _entitled(bytes32 named, bytes32 origin) private view {
+        if (uint160(msg.sender) <= ClosureConstants.MAX_SHARED_CALLER) revert E_SHARED_CALLER();
+        // no code, yet called from inside a transaction: a contract under construction, never a key
+        if (msg.sender.code.length == 0 && msg.sender != tx.origin) revert E_NATIVE_AMBIGUOUS();
+        PrincipalsStorage storage ps = _principals();
+        bytes32 key = Keys.principal(msg.sender);
+        bool asKey = named == key;
+        if (asKey && ps.rows[key].identityBasis != 0) return;
+        bytes32 asContract = Keys.contractPrincipal(origin, msg.sender);
+        if (!asKey) {
+            if (named != asContract) revert E_PRINCIPAL(1);
+            if (ps.rows[asContract].identityBasis != 0) return;
+        }
+        if (ps.rows[asKey ? asContract : key].identityBasis != 0) revert E_PRINCIPAL(2);
+        bool keyAccount = Keys.isKeyAccount(msg.sender);
+        if (asKey) {
+            if (!keyAccount && !ps.rows[key].keyShown) revert E_PRINCIPAL(3);
+        } else if (keyAccount) {
+            revert E_PRINCIPAL(4);
+        }
+    }
+
+    /// @inheritdoc ILedger
+    function showKey(bytes32 x, bytes32 y) external idle notFrozen returns (bytes32 principalId) {
+        (uint256 a, uint256 b) = (uint256(x), uint256(y));
+        // both coordinates in the field and on the curve: secp256k1 has no other points, so this is the whole test
+        if (
+            a >= SECP256K1_P || b >= SECP256K1_P
+                || mulmod(b, b, SECP256K1_P)
+                    != addmod(mulmod(mulmod(a, a, SECP256K1_P), a, SECP256K1_P), 7, SECP256K1_P)
+        ) revert E_KEY_POINT();
+        principalId = Keys.principal(address(uint160(uint256(keccak256(abi.encode(x, y))))));
+        PrincipalRow storage pr = _principals().rows[principalId];
+        if (pr.keyShown) return principalId;
+        pr.keyShown = true;
+        emit KeyShown(principalId, x, y);
     }
 
     /// @inheritdoc ILedger
@@ -340,6 +385,17 @@ contract LedgerCore is ILedger, ILedgerHot, ILedgerControl, Initializable, Ledge
         PrincipalRow storage pr = _principals().rows[p.principalId];
         pr.nonce = uint48(p.nonce) + 1;
         if (hasBind) pr.viewMutationVersion += 1;
+        if (pr.identityBasis == 0) {
+            // the first use this account authorized and the Realm admits: recorded here once (design §7.6)
+            pr.identityBasis = p.proofKind != 1
+                ? IdentityBasis.KEY_SIGNATURE
+                : p.principalKind == 2
+                    ? IdentityBasis.CONTRACT
+                    : Keys.isKeyAccount(msg.sender)
+                        ? IdentityBasis.KEY_ACCOUNT
+                        : IdentityBasis.KEY_SHOWN;
+            pr.identitySince = uint48(r.publication);
+        }
         PublicationsStorage storage pub = _publications();
         pub.publicationAt[p.principalId][p.nonce] = uint48(r.publication);
         EvidenceCell storage e = pub.evidence[r.publication];

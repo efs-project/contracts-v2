@@ -7,6 +7,7 @@ import {Purpose} from "../interfaces/Actions.sol";
 import {ILedgerHot} from "../interfaces/ILedgerHot.sol";
 import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
 import {IFilesPageReader, IReader} from "../interfaces/Readers.sol";
+import {AddressAuthors, Authors} from "../interfaces/Views.sol";
 import {BasisCommit, Coverage, Status} from "../interfaces/Results.sol";
 import {IWeb3Gateway, KeyValue} from "../interfaces/IWeb3Gateway.sol";
 import {IWeb3Content} from "../interfaces/IWeb3Content.sol";
@@ -38,9 +39,12 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///         URL grammar (docs/LARGE-FILES.md "`web3://`"; the shared link grammar): the FIRST path segment decides
 ///         the kind of path.
 ///         - `/0x<40 hex>[/<name>…][/][?lens=…][&offset=<n>]`: that address's HOME (its place,
-///           `bytes32(uint256(uint160(address)))`, design §12.5). The lens defaults to the address's own author
-///           identity, `Keys.principalFor(address, realmOrigin)`: the key principal of a key account, the Realm's
-///           contract principal of a contract (a Safe's home shows the Safe's own entries). The home itself is named
+///           `bytes32(uint256(uint160(address)))`, design §12.5). The lens defaults to the identity the
+///           address writes as on this Realm, as the ledger settled it (`ILedgerReads.authorsOf`, design §7.6) and
+///           never guessed from its code: a Safe's home shows the Safe's own entries, and a person's still shows
+///           theirs after they retire a key. An address that has written nothing here has an empty lens: its
+///           listing is empty and complete with `x-efs-author: none`, and a name below it is 404. Anyone may have
+///           placed things there; `lens` names whose to show. An address with two settled identities is 400. The home itself is named
 ///           `x-efs-home: 0x<40 hex>` (lowercase) in place of `x-efs-record`: a home is an address, never a record.
 ///           The prefix is `0x` or `0X` and the 40 hex digits are of either case (unchanged): `0X` + 40 hex is an
 ///           address, never a word (the chain refuses it as a word anyway, code 3: uppercase is not in a word's 39
@@ -69,9 +73,8 @@ import {E_WEB3_CONFIG, E_WEB3_STATUS} from "./EfsWeb3Content.sol";
 ///         - Anything else is a topic path (`/<word>/…`): 501 "topic paths are not served" (this gateway serves
 ///           none yet). No folder is ever served there, so a topic link can never mean a folder.
 ///         `lens` replaces the default lens with exactly the listed principals (at most 64): each 64 hex digits (a
-///         principal id), `0x` + 64 hex digits (the same), or `0x` + 40 hex digits (an account; accepted only when
-///         `Keys.principalFor` makes it a key principal — no code, or exactly an EIP-7702 designator — and then the
-///         left-padded address; a contract account is 400, use its id). Hex is case-insensitive, no checksum.
+///         principal id), `0x` + 64 hex digits (the same), or `0x` + 40 hex digits (an account: the
+///         identity it settled here, nothing when it has settled none, 400 when it has settled two). Hex is case-insensitive, no checksum.
 ///         `offset` (decimal, < 2^64, default 0) is the first byte served. Other parameters are ignored; a repeated
 ///         parameter's last value wins. A trailing empty segment (a trailing slash) is dropped; any other empty
 ///         segment is 400. At most 32 names, each 1..255 bytes. `ROOT_DIRECTORY` is the Realm root's record id, the
@@ -117,7 +120,7 @@ contract EfsWeb3Gateway is IWeb3Gateway {
     uint8 private constant TARGET_RECORD = 1;
     uint8 private constant TARGET_SUBJECT = 2;
     uint8 private constant ROW_ENTRY = 1;
-    uint256 private constant MAX_HEADERS = 3;
+    uint256 private constant MAX_HEADERS = 4;
     bytes16 private constant HEX = "0123456789abcdef";
     bytes16 private constant UPPER_HEX = "0123456789ABCDEF";
     string private constant TEXT = "text/plain; charset=utf-8";
@@ -136,6 +139,7 @@ contract EfsWeb3Gateway is IWeb3Gateway {
     /// One request's working state.
     struct Req {
         bytes32[] lens;
+        uint256 accounts; // bit i: `lens[i]` is still an address, whose author `_resolve` reads from the ledger
         uint256 offset;
         bytes lensParam;
         uint256 last;
@@ -233,6 +237,7 @@ contract EfsWeb3Gateway is IWeb3Gateway {
     {
         Req memory q = _parse(resource, params);
         if (ILedgerHot(LEDGER).layoutId() != LAYOUT) _fail(503, "foreign ledger layout");
+        if (q.accounts != 0) _resolve(q);
         // a revision link: exactly that revision, no lens, no name (the content server judges the id)
         if (q.revision) return _serveRevision(q, resource, q.folder, 0, "");
         bytes32 dir = q.home;
@@ -345,9 +350,17 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         } else {
             _add(q, "x-efs-record", _hex(dir));
         }
+        // nobody named here has settled an identity: the place exists, and there is no author to list
+        bool nobody = q.lens.length == 0;
+        if (nobody) _add(q, "x-efs-author", "none");
         if (PAGER == address(0)) {
             _add(q, "Content-Type", TEXT);
             return (200, "directory", _headers(q));
+        }
+        if (nobody) {
+            _add(q, "Content-Type", "application/json");
+            _add(q, "x-efs-listing", "complete");
+            return (200, _json(new IFilesPageReader.Row[](0), true), _headers(q));
         }
         BasisCommit memory unbound;
         // F_NAME | F_KIND, directories and files (no whiteouts)
@@ -408,7 +421,6 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         // the first segment decides the kind: `~` the system, `0x` + 40 hex digits an address's home, anything
         // else (any other `0x` word included) a topic
         bytes calldata s0 = bytes(resource[0]);
-        bytes32 first;
         if (s0[0] == "~") {
             // `/~efs/o/<object id>/…` (an object link) and `/~efs/v/<revision id>` (a revision link, nothing after
             // the id); every other system path is unknown
@@ -424,9 +436,6 @@ contract EfsWeb3Gateway is IWeb3Gateway {
             q.start = 3;
         } else if (s0.length == 42 && _prefixed(s0) && _isHex(s0[2:])) {
             q.home = bytes32(_hexValue(s0[2:]));
-            first = Keys.principalFor(
-                address(uint160(uint256(q.home))), ILedgerHot(LEDGER).realmOrigin()
-            );
             q.start = 1;
         } else {
             _fail(501, "topic paths are not served");
@@ -456,30 +465,52 @@ contract EfsWeb3Gateway is IWeb3Gateway {
         if (lens.length != 0) ++count;
         if (count > MAX_PRINCIPALS) _fail(400, "too many principals");
         q.lens = new bytes32[](count);
-        if (k == 1) q.lens[0] = first;
+        if (k == 1 && q.home != 0) (q.lens[0], q.accounts) = (q.home, 1);
         q.lensParam = lens;
         uint256 from = 0;
         for (uint256 i = 0; i <= lens.length && lens.length != 0; ++i) {
             if (i == lens.length || lens[i] == ",") {
-                q.lens[k++] = _principal(lens[from:i]);
+                bool account;
+                (account, q.lens[k]) = _principal(lens[from:i]);
+                if (account) q.accounts |= 1 << k;
+                ++k;
                 from = i + 1;
             }
         }
     }
 
-    /// A principal id from 64 hex digits (optionally `0x`-prefixed), or the key principal of a `0x` + 40 hex
-    /// account (a contract account is refused: its principal is Realm-qualified, name it by id).
-    function _principal(bytes calldata s) private view returns (bytes32) {
-        uint256 n = s.length;
-        if (n == 64) return bytes32(_hexValue(s));
-        if (n != 66 && n != 42) _fail(400, "malformed principal");
-        uint256 v = _id(s, n);
-        if (n == 66) return bytes32(v);
-        address account = address(uint160(v));
-        if (Keys.principalFor(account, 0) != Keys.principal(account)) {
-            _fail(400, "contract account: use its id");
+    /// Replaces each address in the lens by the identity it writes as on this Realm, as the ledger settled it, never a
+    /// guess from its code. An address that has settled none has nothing to show and is dropped.
+    function _resolve(Req memory q) private view {
+        bytes32[] memory lens = q.lens;
+        uint256 k;
+        for (uint256 i; i < lens.length; ++i) {
+            if (q.accounts >> i & 1 == 0) {
+                lens[k++] = lens[i];
+                continue;
+            }
+            address[] memory one = new address[](1);
+            one[0] = address(uint160(uint256(lens[i])));
+            (Status st, AddressAuthors[] memory rows,) = ILedgerReads(READS).authorsOf(LEDGER, one);
+            _ok(st);
+            Authors a = rows[0].authors;
+            if (a == Authors.BOTH) _fail(400, "two authors at this address: name one by its id");
+            if (a == Authors.KEY) lens[k++] = rows[0].keyPrincipal;
+            else if (a == Authors.CONTRACT) lens[k++] = rows[0].contractPrincipal;
+            else if (a != Authors.NONE) _fail(500, "authors not read");
         }
-        return Keys.principal(account);
+        assembly ("memory-safe") {
+            mstore(lens, k)
+        }
+    }
+
+    /// A principal id from 64 hex digits (optionally `0x`-prefixed), taken as it is, or a `0x` + 40 hex
+    /// address (`account`), left-padded, for `_resolve`.
+    function _principal(bytes calldata s) private pure returns (bool account, bytes32 v) {
+        uint256 n = s.length;
+        if (n == 64) return (false, bytes32(_hexValue(s)));
+        if (n != 66 && n != 42) _fail(400, "malformed principal");
+        return (n == 42, bytes32(_id(s, n)));
     }
 
     /// `0x` + hex of exactly `n` bytes in all (an address 42, a record id 66), else 400 "malformed id".

@@ -46,7 +46,7 @@ ERC-1271 wallet), or the EFS kernel (a protocol session key). That is the questi
 | secp256k1 signed lane (`executeSigned`, verifier profile 1, capability b1): the author's key signs each publication, anyone may submit, the submitter is recorded | signature check is in the S1 ingress; not activated, not measured end to end (S2) |
 | ERC-1271 lane (profile 2, b2): a contract wallet signs | removed from the S1 ingress as unreachable; ships with the S2 ingress |
 | `Intent.authorityId`, `Intent.authEpoch` and the evidence words `w11`, `w12` | present in the typehash and the evidence row since S1, required to be zero ("reserved, KEL") |
-| `Keys.principalFor`: an EOA and an EIP-7702 account are the same key principal; any other code is a contract principal of this Realm | built |
+| The caller names its identity and the ledger checks it; the first one an address uses on a Realm is its only author there, whatever code it holds later (design §7.6) | built |
 
 Two facts shape everything below. The `Intent` typehash **freezes at S2** (design §7.2). And `LedgerIngress` is at
 18,993 of 19,660 bytes, so any new verification is a separate pinned unit, not more ingress code.

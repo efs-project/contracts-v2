@@ -121,6 +121,7 @@ contract PopulatedUpgradeTest is FilesFixture {
 
     function _ctx(Action[] memory actions) internal view returns (Native memory c) {
         (c.nonce,) = r.hot.nonceOf(p);
+        c.expectedPrincipal = p;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), actions);
@@ -235,6 +236,7 @@ contract PopulatedUpgradeTest is FilesFixture {
         (Action[] memory fa, bytes[] memory fb) = _folderActions();
         Native memory stale;
         stale.nonce = nonceBefore;
+        stale.expectedPrincipal = p;
         stale.expectedExecutionSet = oldSet;
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -286,6 +288,7 @@ contract PopulatedUpgradeTest is FilesFixture {
         // the pre-upgrade publication, retried exactly, is AlreadyAdmitted (the retry compare precedes every check)
         Native memory retry;
         retry.nonce = folderNonce;
+        retry.expectedPrincipal = p;
         retry.expectedExecutionSet = folderSet;
         retry.expectedAcceptanceProfile = folderProfile;
         vm.expectRevert(abi.encodeWithSelector(AlreadyAdmitted.selector, uint64(2)));

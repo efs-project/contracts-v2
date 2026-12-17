@@ -1004,6 +1004,7 @@ contract FolderMarksTest is TopicReadersBase {
         Action[] memory acts = _one(x);
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(principal);
+        c.expectedPrincipal = principal;
         c.expectedExecutionSet = r.hot.executionSet();
         ILedgerCommitments ingress = ILedgerCommitments(r.hot.ingress());
         c.expectedAcceptanceProfile = ingress.acceptanceProfileOf(address(r.ledger), acts);

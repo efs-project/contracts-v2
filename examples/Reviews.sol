@@ -165,9 +165,9 @@ contract ContractReviewer {
         EfsRead.Realm memory r;
         r.ledger = address(LEDGER);
         (, uint64 revision,) =
-            EfsRead.own(r, LEDGER.myPrincipal(), Coordinate(Reviews.CURRENT, thing, Reviews.ROLE));
+            EfsRead.own(r, LEDGER.asContract(), Coordinate(Reviews.CURRENT, thing, Reviews.ROLE));
         (Action[] memory a, bytes[] memory b,) =
             Reviews.review(REVIEW_TYPE, thing, rating, revision);
-        LEDGER.execute(a, b, LEDGER.currentContext(a));
+        LEDGER.execute(a, b, LEDGER.currentContext(LEDGER.asContract(), a));
     }
 }

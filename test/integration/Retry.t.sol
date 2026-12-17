@@ -210,7 +210,7 @@ contract RetryTest is KernelFixture {
         assertEq(
             p.digest,
             commitments.nativeIntentDigest(
-                hot.realmId(), principal, p.ctx, keccak256(abi.encode(p.actions)), keccak256("")
+                hot.realmId(), p.ctx, keccak256(abi.encode(p.actions)), keccak256("")
             )
         );
         _submit(p);

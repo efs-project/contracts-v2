@@ -37,6 +37,7 @@ contract FilesFolderIdentityTest is FilesRecipesBase {
 
     function _bobCtx(Action[] memory a) internal view returns (Native memory c) {
         (c.nonce,) = r.hot.nonceOf(pb);
+        c.expectedPrincipal = pb;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

@@ -23,12 +23,11 @@ interface ILedgerCommitments {
         pure
         returns (bytes32);
 
-    /// keccak(abi.encode(DOM_NATIVE_INTENT, realmId, principalId, ctx.nonce, ctx.deadline,
+    /// keccak(abi.encode(DOM_NATIVE_INTENT, realmId, ctx.expectedPrincipal, ctx.nonce, ctx.deadline,
     /// ctx.expectedExecutionSet, ctx.expectedAcceptanceProfile, guardHash, actionsHash));
     /// guardHash = keccak(raw guard bytes).
     function nativeIntentDigest(
         bytes32 realmId,
-        bytes32 principalId,
         Native calldata ctx,
         bytes32 actionsHash,
         bytes32 guardHash

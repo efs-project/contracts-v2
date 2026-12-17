@@ -166,6 +166,7 @@ contract RealmControllerTest is Test {
         bodies[0] = body;
         Native memory ctx;
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         (publication,) = ledger.execute(actions, bodies, ctx, "");
     }
 

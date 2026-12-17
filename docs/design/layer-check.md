@@ -269,8 +269,8 @@ library's header now does):
    another Realm, on another chain, and after a Realm is reset. A list copied across reads nothing and says only
    "no entry". Key accounts are the same author everywhere, so a mixed list half works.
 2. **It is built after the contract has code.** Computed for an address with no code yet (a planned CREATE2
-   address, or inside the constructor), `principalOf` gives the key principal of that address, which nobody can
-   write as. Again: "no entry", no error.
+   address, or inside the constructor), `EfsNative.asContract` already gives the right id, because it never looks at
+   code; the address still cannot write until it has some.
 3. **A reset strands every reader contract that holds a list in immutables.** Each must be deployed again or be
    built so its list can be set by its owner.
 4. **A contract's home is not its principal.** For a key account the two are the same word; for a contract the
@@ -337,7 +337,8 @@ Type's rule admits only that contract as author (`examples/NativeApp.sol`, `exam
 stays: no app rule judges a statement (section 4).
 
 **G5. Authorship: built for keys, contracts and delegated accounts; the rest reserved.** A key is the same author on
-every Realm; a contract is an author of one Realm; an account with EIP-7702 code writes as its key
+every Realm; a contract is an author of one Realm; an account with EIP-7702 code writes as its key, and keeps that
+identity whatever code it holds later (design §7.6)
 (`test/consumer/Attribution.t.sol`). The signed lane (a typed signature anyone may submit) is built and tested
 and is **off** in the deploy plan, waiting on the session-key question. Reserved and refused today, each a
 capability bit plus a new ingress by activation, none changing an existing id: ERC-1271 wallets signing, passkeys

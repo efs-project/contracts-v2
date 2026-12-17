@@ -338,6 +338,7 @@ contract ReentrancyTest is Test, IRelay {
         actions[0].kind = ActionKind.CREATE;
         actions[0].saltOrStrength = keccak256("efs/test/security/reentrancy/outer");
         Native memory ctx;
+        ctx.expectedPrincipal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         (uint64 publication,) = ledger.execute(actions, new bytes[](1), ctx, "");
         assertEq(publication, 1, "the outer publication landed");
 

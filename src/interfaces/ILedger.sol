@@ -4,8 +4,8 @@ pragma solidity ^0.8.27;
 import {Action, Native, Intent} from "./Actions.sol";
 
 /// @title ILedger — the write lanes of a Realm ledger (design §5.2) and the write-path kernel events (§5.5)
-/// @notice Calldata-only; three selectors forever (the ABI snapshot asserts no other write selector exists).
-///         `guard` is the ABI encoding of a `ReadSet` or empty (the canonical-empty read set); the kernel never
+/// @notice Calldata-only; three write lanes forever, and `showKey`, which records evidence and publishes nothing (the
+///         ABI snapshot asserts no other selector that changes state exists for a writer). `guard` is the ABI encoding of a `ReadSet` or empty (the canonical-empty read set); the kernel never
 ///         decodes it. `intent.verifierProfile` selects 1 secp256k1-EIP-712, 2 ERC-1271, 3 P-256/WebAuthn
 ///         (reserved), 4+ reserved. Events accelerate receipts and indexers; state is sufficient for every
 ///         canonical fact except the two log-only carriers (`ReadSetChecked`, `WitnessRetained`). The
@@ -67,8 +67,11 @@ interface ILedger {
         uint16 verifierProfile,
         bytes witness
     );
+    /// The first `showKey` of this key here. State keeps only the fact; the key's bytes live in this log.
+    event KeyShown(bytes32 indexed principalId, bytes32 x, bytes32 y);
 
-    /// Native lane: the caller is the author; `ctx` carries the nonce, deadline and bound expectations.
+    /// Native lane: the caller is the author, under the identity it names in `ctx.expectedPrincipal`; `ctx` also
+    /// carries the nonce, deadline and bound expectations.
     function execute(
         Action[] calldata actions,
         bytes[] calldata bodies,
@@ -85,6 +88,12 @@ interface ILedger {
         bytes calldata guard,
         bytes calldata witness
     ) external returns (uint64 publication, uint64 firstAdmission);
+
+    /// Records that the address of the secp256k1 public key `(x, y)` has that key, and returns its key principal.
+    /// Anyone may carry the 64 bytes. It settles no identity, proves no control and gives no authority (design §7.6):
+    /// only an account with other code and nothing settled here needs it, before a first write that names its key
+    /// identity. `E_KEY_POINT` for bytes that are no public key; showing a key again changes nothing.
+    function showKey(bytes32 x, bytes32 y) external returns (bytes32 principalId);
 
     /// S4 behind capability b5; from S1 a stub that decodes `packet`'s header and reverts E_RESERVED(5, 0).
     function importPublication(bytes calldata packet, bytes calldata witness)

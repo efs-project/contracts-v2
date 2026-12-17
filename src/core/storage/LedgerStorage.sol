@@ -274,6 +274,9 @@ abstract contract LedgerStorage {
     struct PrincipalRow {
         uint48 nonce;
         uint48 viewMutationVersion; // increments with the nonce when the publication contains a bind kind
+        bool keyShown; // the public key of this key identity was shown here (`showKey`); settles nothing
+        uint8 identityBasis; // 0 not settled, else `IdentityBasis`: written once, never read from the nonce
+        uint48 identitySince; // the publication that settled it
     }
 
     /// @custom:storage-location erc7201:efs.ledger.principals

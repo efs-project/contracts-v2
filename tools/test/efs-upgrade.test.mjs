@@ -79,7 +79,7 @@ async function publication(dep, label, expectedExecutionSet = dep.activation.exe
   const body = filesDirectoryBody(principal, keccak256(stringToHex(label)));
   const actions = [{ kind: ACTION.PUBLISH, typeId, bodyHashOrRecordId: keccak256(body), purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO }];
   const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
-  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
+  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]), expectedPrincipal: principal };
   return { recordId: keys.record(typeId, body), typeId, data: encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, [body], ctx, "0x"] }) };
 }
 
@@ -834,7 +834,7 @@ const coverage = async (dep, name) => (await call(dep.index.address, "IndexReads
 async function write(dep, actions, bodies = actions.map(() => "0x"), gas = 30_000_000n) {
   const principal = keys.principal(OWNER);
   const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
-  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
+  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]), expectedPrincipal: principal };
   const data = encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, bodies, ctx, "0x"] });
   const receipt = await sendPublication(dep, { data }, gas);
   assert.equal(receipt.status, "0x1");
@@ -884,7 +884,7 @@ async function lateWrite(dep, i) {
   const principal = keys.principal(from);
   const actions = [{ ...BLANK, kind: ACTION.CREATE, saltOrStrength: salt(i) }];
   const [nonceOf] = await call(dep.ledger, "LedgerCore", "nonceOf", [principal]);
-  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]) };
+  const ctx = { nonce: nonceOf, deadline: 0n, expectedExecutionSet: dep.activation.executionSet, expectedAcceptanceProfile: await call(dep.contracts.LedgerIngress.address, "LedgerIngress", "acceptanceProfileOf", [dep.ledger, actions]), expectedPrincipal: principal };
   const hash = await rpc("eth_sendTransaction", [{ from, to: dep.ledger, gas: toHex(5_000_000), data: encodeFunctionData({ abi: artifact("LedgerCore").abi, functionName: "execute", args: [actions, ["0x"], ctx, "0x"] }) }]);
   for (let k = 0; k < 100; k++) { const rc = await rpc("eth_getTransactionReceipt", [hash]); if (rc) { assert.equal(rc.status, "0x1"); return; } await sleep(20); }
   assert.fail("the late publication has no receipt");

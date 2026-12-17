@@ -66,6 +66,7 @@ contract FirstStatementCostTest is TopicReadersBase {
 
     function _ctx(address who, Action[] memory acts) internal view returns (Native memory c) {
         (c.nonce,) = r.hot.nonceOf(_pid(who));
+        c.expectedPrincipal = _pid(who);
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), acts);

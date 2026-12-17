@@ -946,10 +946,10 @@ contract GasModelTest is FilesRecipesBase {
     /// Publications of `who` (any principal): `p` follows it, so `_ctx` reads its nonce, and `sender` pranks it.
     function _as(address who) internal {
         if (who == address(0)) {
-            p = Keys.principalFor(address(this), r.hot.realmOrigin());
+            p = Keys.contractPrincipal(r.hot.realmOrigin(), address(this));
             sender = address(0);
         } else {
-            p = Keys.principalFor(who, r.hot.realmOrigin());
+            p = Keys.principal(who);
             sender = who;
         }
     }
@@ -1025,7 +1025,7 @@ contract GasModelTest is FilesRecipesBase {
     }
 
     address internal constant LEVEL_A = address(0xA11CE);
-    address internal constant LEVEL_B = address(0xB0B);
+    address internal constant LEVEL_B = address(0xB0B0B0B);
 
     /// Both authors have written before (one unmeasured publication each, on another topic).
     function _levelAuthors(bytes32[] memory t) internal {
@@ -2236,7 +2236,7 @@ contract GasModelTest is FilesRecipesBase {
     /// CREATE(salt) + PUBLISH(files-directory/1, (who, salt)) by `who`, measured under `label`.
     function _seedAs(string memory label, address who, bytes32 salt) internal {
         bytes32 saved = p;
-        p = Keys.principalFor(who, r.hot.realmOrigin());
+        p = Keys.principal(who);
         (Action memory x1, bytes memory y1) = _publish(T_DIRECTORY, EfsFiles.directoryBody(p, salt));
         (Action[] memory a, bytes[] memory b) = _two(_create(salt), "", x1, y1);
         sender = who;
@@ -4870,7 +4870,7 @@ contract GasModelTest is FilesRecipesBase {
         );
         bytes32[] memory pr = new bytes32[](2);
         pr[0] = p;
-        pr[1] = Keys.principalFor(LEVEL_B, r.hot.realmOrigin());
+        pr[1] = Keys.principal(LEVEL_B);
         _guardPair(
             "create bound n2 m128",
             a,

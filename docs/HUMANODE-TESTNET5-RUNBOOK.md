@@ -542,8 +542,9 @@ is lost, and no address the SDK or the client uses moves: the ledger, the regist
 where they are.
 
 **Scope.** The table below does not cover replacing the index. That is a separate rebuild and
-activation rehearsal (`tools/test/upgrade-rehearsal.test.mjs`). A ledger storage layout change is refused
-(`LAYOUT_CHANGED`); there is no automatic migration.
+activation (`--swap index`, covered by `tools/test/efs-upgrade.test.mjs`). A ledger storage layout change is refused
+(`LAYOUT_CHANGED`, `tools/test/upgrade-rehearsal.test.mjs`); there is no automatic migration. The settled identity of
+design §7.6 is such a change: a Realm deployed from a release without it is not upgraded to one with it.
 
 **What it costs** (measured on a local Humanode-shaped chain, 715 HMND per million gas):
 

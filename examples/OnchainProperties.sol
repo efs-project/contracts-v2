@@ -55,7 +55,7 @@ contract PropertyKeeper {
 
     /// The author of everything this contract writes on this Realm.
     function principal() public view returns (bytes32) {
-        return LEDGER.myPrincipal();
+        return LEDGER.asContract();
     }
 
     /// This contract's home: a place of its own that needs no registration.
@@ -126,7 +126,7 @@ contract PropertyKeeper {
     }
 
     function _send(Action[] memory a, bytes[] memory b) private {
-        Native memory ctx = LEDGER.currentContext(a);
+        Native memory ctx = LEDGER.currentContext(LEDGER.asContract(), a);
         EfsNative.execute(LEDGER, a, b, ctx);
     }
 

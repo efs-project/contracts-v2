@@ -74,10 +74,11 @@ error E_EFS_NOT_EXTERNAL(bytes32 revision); // none
 ///         who has spoken about a name decides it (an entry, or "not this", which hides the name whatever a later
 ///         author says); an author who has said nothing, or who took the statement back, is passed over. A key
 ///         account's principal is its left-padded address on every Realm. A contract's principal is qualified by
-///         the Realm (`EfsNative.principalOf`): compute it on the Realm being read, once the contract has code.
-///         Computed before the contract is deployed, or inside its constructor, the same address gives a key
-///         principal, which is another author: a list built that way reads nothing the contract later writes, and
-///         says so only as "no entry". A list copied from another Realm has the same fault.
+///         the Realm (`EfsNative.asContract`): compute it on the Realm being read.
+///         It is a formula over the address, so it is the same before the contract exists. An address's key
+///         principal and its contract principal are two ids, and at most one of them normally writes: a list that
+///         names the other, or a contract principal of another Realm, reads nothing that address wrote, and says
+///         so only as "no entry". `ILedgerReads.authorsOf` answers which one writes here.
 ///
 ///         A place is what `EfsFiles` calls one: a folder (`files-directory/1` record id), a home (a left-padded
 ///         address) or a shared path (a registered topic's id, `EfsTopics.pathId`; the root is `Place.ROOT`).

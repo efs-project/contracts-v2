@@ -65,7 +65,7 @@ contract ReadCostTest is Test {
         info.policyRows = 1;
         info.policyRow = 1;
         registry.setType(TYPE_OK, info, new bytes32[](0));
-        bytes32 principal = Keys.principalFor(address(this), ILedgerHot(k.proxy).realmOrigin());
+        bytes32 principal = Keys.contractPrincipal(ILedgerHot(k.proxy).realmOrigin(), address(this));
         bytes32 salt = keccak256("file-1");
         bytes32 subject = Keys.subject(principal, salt);
         bytes memory body = "0123456789abcdef0123456789abcdef-tail";
@@ -85,6 +85,7 @@ contract ReadCostTest is Test {
         bytes[] memory bodies = new bytes[](3);
         bodies[1] = body;
         Native memory ctx;
+        ctx.expectedPrincipal = principal;
         ILedger(k.proxy).execute(actions, bodies, ctx, "");
     }
 

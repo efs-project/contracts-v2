@@ -156,7 +156,7 @@ async function publish({ url, chainId }, plan, who) {
   const marked = async (principal) => (await read("LensReader", a.lensReader, "resolve", [[principal], under, await reads("basis")]))[1];
   const before = await marked(author);
   const [nonce] = await read("LedgerCore", a.ledgerProxy, "nonceOf", [author]);
-  const ctx = { nonce, deadline: 0n, expectedExecutionSet: await read("LedgerCore", a.ledgerProxy, "executionSet"), expectedAcceptanceProfile: await read("LedgerIngress", a.ingress, "acceptanceProfileOf", [a.ledgerProxy, actions]) };
+  const ctx = { nonce, deadline: 0n, expectedExecutionSet: await read("LedgerCore", a.ledgerProxy, "executionSet"), expectedAcceptanceProfile: await read("LedgerIngress", a.ingress, "acceptanceProfileOf", [a.ledgerProxy, actions]), expectedPrincipal: author };
   const hash = await wallet.sendTransaction({ to: a.ledgerProxy, data: encodeFunctionData({ abi: abis.LedgerCore, functionName: "execute", args: [actions, bodies, ctx, "0x"] }) });
   assert.equal((await pub.waitForTransactionReceipt({ hash })).status, "success");
   const admitted = async (id, body) => {

@@ -115,7 +115,7 @@ contract ReplayTest is Test {
         info.policyRow = 1;
         registry.setType(TYPE_OK, info, new bytes32[](0));
         registry.setDescriptor(TYPE_OK, StandInTypes.ok());
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         subject = Keys.subject(principal, salt);
         recordId = Keys.recordFromHash(TYPE_OK, keccak256(body));
         otherId = Keys.recordFromHash(TYPE_OK, keccak256(other));
@@ -134,6 +134,7 @@ contract ReplayTest is Test {
     function _exec(Action[] memory actions, bytes[] memory bodies) internal returns (uint64 p) {
         Native memory ctx;
         ctx.nonce = nonce++;
+        ctx.expectedPrincipal = principal;
         (p,) = ledger.execute(actions, bodies, ctx, "");
     }
 
@@ -364,6 +365,7 @@ contract ReplayTest is Test {
         bodies[1] = body;
         Native memory ctx;
         ctx.nonce = 0;
+        ctx.expectedPrincipal = principal;
         vm.expectRevert(abi.encodeWithSelector(AlreadyAdmitted.selector, uint64(1)));
         ledger.execute(actions, bodies, ctx, "");
     }

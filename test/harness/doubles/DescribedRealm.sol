@@ -107,7 +107,7 @@ abstract contract DescribedRealm is Test {
     }
 
     function principalOf(Realm memory x) internal view returns (bytes32) {
-        return Keys.principalFor(address(this), ILedgerHot(x.k.proxy).realmOrigin());
+        return Keys.contractPrincipal(ILedgerHot(x.k.proxy).realmOrigin(), address(this));
     }
 
     // ---- descriptors ---------------------------------------------------------------------------------------
@@ -259,6 +259,7 @@ abstract contract DescribedRealm is Test {
 
     function _native(Realm memory x) internal view returns (Native memory n) {
         (n.nonce,) = ILedgerHot(x.k.proxy).nonceOf(principalOf(x));
+        n.expectedPrincipal = principalOf(x);
     }
 
     function _exec(Realm memory x, Action[] memory acts, bytes[] memory bodies)

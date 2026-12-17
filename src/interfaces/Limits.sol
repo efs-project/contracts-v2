@@ -30,6 +30,9 @@ struct Limits {
 
 /// Closure constants that enter validity, identity or liveness (design §4.2, §6.2, §9.2).
 library ClosureConstants {
+    /// A caller at this address or below is never an author (design §7.6): EIP-8141's shared frame caller `0xaa`, and for
+    /// the pilot a cautious range around it, not a definition of which callers are shared.
+    uint160 internal constant MAX_SHARED_CALLER = 0xffff;
     /// The declared minimum a rule needs when its descriptor says 0 (design §9.2); a floor, never a cap.
     uint32 internal constant ACCEPTOR_GAS_DEFAULT = 300_000;
     /// Codec-1 descriptors are at most this many bytes (design §9.2).

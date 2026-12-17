@@ -85,7 +85,7 @@ contract RealRegistryTest is Test {
         bytes memory initcode = type(AcceptAll).creationCode;
         initcodeHash = keccak256(initcode);
         instance = Factory.deploy(initcode);
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         reads = new LedgerReads();
     }
 
@@ -119,6 +119,7 @@ contract RealRegistryTest is Test {
         bytes[] memory bodies = new bytes[](1);
         bodies[0] = body;
         Native memory ctx;
+        ctx.expectedPrincipal = principal;
         ctx.nonce = nonce;
         (publication,) = ledger.execute(actions, bodies, ctx, "");
     }
@@ -172,6 +173,7 @@ contract RealRegistryTest is Test {
         bytes[] memory bodies = new bytes[](1);
         bodies[0] = body;
         Native memory ctx;
+        ctx.expectedPrincipal = principal;
         vm.expectRevert(abi.encodeWithSelector(E_UNKNOWN_TYPE.selector, uint8(0), typeId));
         ledger.execute(actions, bodies, ctx, "");
 
@@ -211,6 +213,7 @@ contract RealRegistryTest is Test {
         bytes[] memory bodies = new bytes[](1);
         bodies[0] = "two";
         Native memory ctx;
+        ctx.expectedPrincipal = principal;
         ctx.nonce = 1;
         vm.expectRevert(
             abi.encodeWithSelector(E_POLICY_REJECTED.selector, uint8(0), typeId, uint16(2))

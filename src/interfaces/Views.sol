@@ -133,6 +133,34 @@ struct AdmissionRow {
     uint16 strength;
 }
 
+/// Who writes as an address on a Realm (design §7.6). 0 is reserved: a zero-decoded row is a fault, never "none".
+enum Authors {
+    UNSET,
+    NONE,
+    KEY,
+    CONTRACT,
+    BOTH
+}
+
+/// One address's authorship on a Realm. `authors` is what the ledger settled: it says nothing about what others
+/// placed at the address. `keyPrincipal` and `contractPrincipal` are its two possible ids, computed and always
+/// filled; only `authors` says which of them writes here. `*Basis` is an `IdentityBasis` and `*Since` the
+/// publication that settled it, both 0 when not settled. `mayStartAsKey` and `mayStartAsContract` answer another
+/// question, from the account's code in this block: with nothing settled, what could its first direct write name
+/// now? Both are false once anything is settled.
+struct AddressAuthors {
+    Authors authors;
+    bytes32 keyPrincipal;
+    bytes32 contractPrincipal;
+    uint8 keyBasis;
+    uint64 keySince;
+    uint8 contractBasis;
+    uint64 contractSince;
+    bool keyShown;
+    bool mayStartAsKey;
+    bool mayStartAsContract;
+}
+
 /// One publication's evidence row. `retention` is LOG_ONLY for rows whose read-set preimage or ERC-1271
 /// witness lives only in logs; readers grade their portability UNKNOWN (design §7.4). `publicationId` is
 /// recomputed for the caller.

@@ -41,7 +41,7 @@ contract TypedPathWriter {
     }
 
     function principal() external view returns (bytes32) {
-        return LEDGER.myPrincipal();
+        return LEDGER.asContract();
     }
 
     function tagTyped(bytes[] calldata words, bytes[] calldata typed, bytes32 thing, uint8 mode)
@@ -65,7 +65,7 @@ contract TypedPathWriter {
         a[k++] = EfsTopics.tag(EfsTopics.pathId(t, w), thing, 0, 0);
         EfsRead.Realm memory r;
         r.ledger = address(LEDGER);
-        bytes32 me = LEDGER.myPrincipal();
+        bytes32 me = LEDGER.asContract();
         bytes32 key = EfsTopics.labelKey("und");
         for (uint256 i; i < d; ++i) {
             bytes32 wp = EfsTopics.wordPageId(WORD_TYPE, w[i]);
@@ -76,14 +76,14 @@ contract TypedPathWriter {
             (a[k + 1], b[k + 1]) = (l[1], lb[1]);
             k += 2;
         }
-        EfsNative.execute(LEDGER, a, b, LEDGER.currentContext(a));
+        EfsNative.execute(LEDGER, a, b, LEDGER.currentContext(LEDGER.asContract(), a));
     }
 
     /// A first tag alone (the warm-up: this contract's first write).
     function tag(bytes32 topic, bytes32 thing) external {
         Action[] memory a = new Action[](1);
         a[0] = EfsTopics.tag(topic, thing, 0, 0);
-        EfsNative.execute(LEDGER, a, new bytes[](1), LEDGER.currentContext(a));
+        EfsNative.execute(LEDGER, a, new bytes[](1), LEDGER.currentContext(LEDGER.asContract(), a));
     }
 }
 
@@ -211,6 +211,7 @@ contract TypedNameWriteTest is TopicReadersBase {
     {
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(_pid(who));
+        c.expectedPrincipal = _pid(who);
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

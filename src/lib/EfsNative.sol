@@ -36,9 +36,11 @@ import {Keys} from "./Keys.sol";
 
 /// @title EfsNative — the native-lane consumer library (design §5.14, §3.1 row L4)
 /// @notice For a contract that writes to an EFS ledger as itself. The author of a native publication is the
-///         caller of `execute` (`msg.sender` at the ledger): a contract using this library writes as
-///         `Keys.principalFor(address(this), realmOrigin)` — its own contract principal — never as the EOA or
-///         contract that called it. Every write carries an explicit nonce (each plan has its own
+///         caller of `execute` (`msg.sender` at the ledger), never the EOA or contract that called this one, and
+///         every write names which identity of that caller it is for (design §7.6). The source says it, because
+///         its author knows what the code is: `asContract` for an ordinary contract, `asKeyAccount` for code that
+///         runs as the wallet of a person's account (an EIP-7702 target, for example). There is no automatic
+///         choice, and the ledger refuses a wrong one (`E_PRINCIPAL`). Every write carries an explicit nonce (each plan has its own
 ///         `AlreadyAdmitted` retry identity) and a `Bind`: the execution set and the acceptance profile the plan
 ///         was prepared under. `currentBind` binds both (design Q22): `expectedExecutionSet` is
 ///         `ILedgerHot.executionSet()` and `expectedAcceptanceProfile` is the ingress view
@@ -71,19 +73,20 @@ library EfsNative {
 
     // ---- identity and nonce --------------------------------------------------------------------------------
 
-    /// The principal `account` authors as on `l`'s Realm (the exact 23-byte `ef0100` rule; design §2.2 S2).
-    function principalOf(ILedger l, address account) internal view returns (bytes32) {
-        return Keys.principalFor(account, ILedgerHot(address(l)).realmOrigin());
+    /// This contract's own identity on `l`'s Realm: its contract principal, different on every Realm.
+    function asContract(ILedger l) internal view returns (bytes32) {
+        return Keys.contractPrincipal(ILedgerHot(address(l)).realmOrigin(), address(this));
     }
 
-    /// This contract's principal on `l`'s Realm: the author of every write it makes through this library.
-    function myPrincipal(ILedger l) internal view returns (bytes32) {
-        return principalOf(l, address(this));
+    /// The key identity of the account this code runs as, the same on every Realm: only for code that is a person's
+    /// wallet. An ordinary contract that names it is refused.
+    function asKeyAccount() internal view returns (bytes32) {
+        return Keys.principal(address(this));
     }
 
-    /// The next native nonce of this contract's principal.
-    function nextNonce(ILedger l) internal view returns (uint64 nonce) {
-        (nonce,) = ILedgerHot(address(l)).nonceOf(myPrincipal(l));
+    /// The next native nonce of `author` (`asContract` or `asKeyAccount`).
+    function nextNonce(ILedger l, bytes32 author) internal view returns (uint64 nonce) {
+        (nonce,) = ILedgerHot(address(l)).nonceOf(author);
     }
 
     // ---- expectations --------------------------------------------------------------------------------------
@@ -98,20 +101,25 @@ library EfsNative {
             ILedgerCommitments(h.ingress()).acceptanceProfileOf(address(l), actions);
     }
 
-    /// The native context for `nonce` under `b`, no deadline.
-    function context(uint64 nonce, Bind memory b) internal pure returns (Native memory ctx) {
+    /// The native context for `author`'s `nonce` under `b`, no deadline.
+    function context(bytes32 author, uint64 nonce, Bind memory b)
+        internal
+        pure
+        returns (Native memory ctx)
+    {
+        ctx.expectedPrincipal = author;
         ctx.nonce = nonce;
         ctx.expectedExecutionSet = b.executionSet;
         ctx.expectedAcceptanceProfile = b.acceptanceProfile;
     }
 
-    /// `context(nextNonce(l), currentBind(l, actions))`: this contract's next write of `actions`, fully bound.
-    function currentContext(ILedger l, Action[] memory actions)
+    /// `context(author, nextNonce(l, author), currentBind(l, actions))`: `author`'s next write of `actions`, fully bound.
+    function currentContext(ILedger l, bytes32 author, Action[] memory actions)
         internal
         view
         returns (Native memory)
     {
-        return context(nextNonce(l), currentBind(l, actions));
+        return context(author, nextNonce(l, author), currentBind(l, actions));
     }
 
     // ---- action builders (the per-kind zero-shape law of design §6.4) --------------------------------------
@@ -267,73 +275,77 @@ library EfsNative {
         return RETRY_NONE;
     }
 
-    // ---- one-shot writes (design §5.14): explicit nonce and Bind ------------------------------------------
+    // ---- one-shot writes (design §5.14): explicit author, nonce and Bind ----------------------------------
 
-    function publish(ILedger l, uint64 nonce, Bind memory b, bytes32 typeId, bytes memory body)
+    function publish(ILedger l, bytes32 author, uint64 nonce, Bind memory b, bytes32 typeId, bytes memory body)
         internal
         returns (uint64 publication, bytes32 recordId)
     {
-        (publication,) = _one(l, nonce, b, publishAction(typeId, body), body);
+        (publication,) = _one(l, author, nonce, b, publishAction(typeId, body), body);
         recordId = Keys.record(typeId, body);
     }
 
-    function create(ILedger l, uint64 nonce, Bind memory b, bytes32 salt)
+    function create(ILedger l, bytes32 author, uint64 nonce, Bind memory b, bytes32 salt)
         internal
         returns (uint64 publication, bytes32 subjectId)
     {
-        (publication,) = _one(l, nonce, b, createAction(salt), "");
-        subjectId = Keys.subject(myPrincipal(l), salt);
+        (publication,) = _one(l, author, nonce, b, createAction(salt), "");
+        subjectId = Keys.subject(author, salt);
     }
 
     function bind(
         ILedger l,
+        bytes32 author,
         uint64 nonce,
         Bind memory b,
         Coordinate memory c,
         bytes32 target,
         uint64 expectedRevision
     ) internal returns (uint64 publication) {
-        (publication,) = _one(l, nonce, b, bindAction(c, target, expectedRevision), "");
+        (publication,) = _one(l, author, nonce, b, bindAction(c, target, expectedRevision), "");
     }
 
     function unbind(
         ILedger l,
+        bytes32 author,
         uint64 nonce,
         Bind memory b,
         Coordinate memory c,
         uint64 expectedRevision
     ) internal returns (uint64 publication) {
-        (publication,) = _one(l, nonce, b, unbindAction(c, expectedRevision), "");
+        (publication,) = _one(l, author, nonce, b, unbindAction(c, expectedRevision), "");
     }
 
     function release(
         ILedger l,
+        bytes32 author,
         uint64 nonce,
         Bind memory b,
         Coordinate memory c,
         uint64 expectedRevision
     ) internal returns (uint64 publication) {
-        (publication,) = _one(l, nonce, b, releaseAction(c, expectedRevision), "");
+        (publication,) = _one(l, author, nonce, b, releaseAction(c, expectedRevision), "");
     }
 
-    function withdraw(ILedger l, uint64 nonce, Bind memory b, uint64 admission)
+    function withdraw(ILedger l, bytes32 author, uint64 nonce, Bind memory b, uint64 admission)
         internal
         returns (uint64 publication)
     {
-        (publication,) = _one(l, nonce, b, withdrawAction(admission), "");
+        (publication,) = _one(l, author, nonce, b, withdrawAction(admission), "");
     }
 
     function batch(
         ILedger l,
+        bytes32 author,
         uint64 nonce,
         Bind memory b,
         Action[] memory actions,
         bytes[] memory bodies
     ) internal returns (uint64 publication, uint64 firstAdmission) {
-        return l.execute(actions, bodies, context(nonce, b), "");
+        return l.execute(actions, bodies, context(author, nonce, b), "");
     }
 
-    function _one(ILedger l, uint64 nonce, Bind memory b, Action memory a, bytes memory body)
+    function _one(ILedger l, bytes32 author, uint64 nonce, Bind memory b, Action memory a, bytes memory body)
         private
         returns (uint64, uint64)
     {
@@ -341,6 +353,6 @@ library EfsNative {
         actions[0] = a;
         bytes[] memory bodies = new bytes[](1);
         bodies[0] = body;
-        return l.execute(actions, bodies, context(nonce, b), "");
+        return l.execute(actions, bodies, context(author, nonce, b), "");
     }
 }

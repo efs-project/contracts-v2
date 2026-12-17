@@ -17,7 +17,7 @@ adoption note 25), so no id equals the prototype's.
 | `efs/binding/1` | `keccak(DOM, principalId, position)` | prototype-verbatim |
 | `efs/vk/binding-scope/1` | `keccak(DOM, principalId, purpose, subject)` | prototype-verbatim; the `ScopeKey` |
 | `efs/pk/1` | `keccak(DOM, typeId, uint256(kind), uint256(ordinal), value)` | prototype-verbatim; posting keys |
-| `efs/principal/1` | key principal = left-padded address; contract principal = `keccak(DOM, 2, realmOrigin, address)` | prototype-verbatim; `principalFor` recognizes only the exact 23-byte `ef0100` designator as a key |
+| `efs/principal/1` | key principal = left-padded address; contract principal = `keccak(DOM, 2, realmOrigin, address)` | prototype-verbatim formulas. Which of the two an address writes as is not derived: the caller names it and the ledger checks the name against what the address settled on that Realm (design §7.6) |
 | `efs/type/1` | `keccak(DOM, shape, keccak(abi.encode(refTypes)), ruleId)` | prototype-verbatim; `ruleId` = the codehash named in the descriptor header (Q1) |
 | `efs/vk/role-scope/1` | `keccak(DOM, principalId, purpose, role)` | **new**: index family 16 key |
 | `efs/realm-origin/1` | `keccak(DOM, genesisChainId, coreAddress, realmSalt)` | **changed from the prototype** (adds `realmSalt`); Q13 |

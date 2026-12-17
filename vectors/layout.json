@@ -923,6 +923,27 @@
                 "offset": 6,
                 "bytes": 6,
                 "type": "uint48"
+              },
+              {
+                "name": "keyShown",
+                "slot": 0,
+                "offset": 12,
+                "bytes": 1,
+                "type": "bool"
+              },
+              {
+                "name": "identityBasis",
+                "slot": 0,
+                "offset": 13,
+                "bytes": 1,
+                "type": "uint8"
+              },
+              {
+                "name": "identitySince",
+                "slot": 0,
+                "offset": 14,
+                "bytes": 6,
+                "type": "uint48"
               }
             ],
             "mappings": [],
@@ -2214,5 +2235,5 @@
       ]
     }
   },
-  "layoutId": "0xb4f18ab464b00018ebb5333980f5fa22156f24cd372554c87045e490ba9b4baa"
+  "layoutId": "0xffcdd31e41f1943fdfd18d440eb366865a91566dd70121407ebea3fd19cd6ff9"
 }

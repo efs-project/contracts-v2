@@ -31,7 +31,7 @@ contract FloorPlanTest is FloorBase {
     EfsTopics.Types internal tt;
     bytes32 internal topic; // a registered one-word topic
     string internal json;
-    address internal constant OTHER = address(0x0DD);
+    address internal constant OTHER = address(0x0DD0DD0);
     /// gas/model.json `planning.headroomPercent`, as the vectors state it (checked in `setUp`).
     uint256 internal constant HEADROOM_PERCENT = 15;
 

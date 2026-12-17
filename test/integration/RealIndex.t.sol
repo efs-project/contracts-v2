@@ -104,7 +104,7 @@ contract RealIndexTest is Test {
         info.policyRows = 1;
         info.policyRow = 1;
         registry.setType(TYPE_OK, info, new bytes32[](0));
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         subject = Keys.subject(principal, salt);
         recordId = Keys.recordFromHash(TYPE_OK, keccak256(body));
         scopeKey = Keys.scope(principal, FOLDER, subject);
@@ -113,8 +113,9 @@ contract RealIndexTest is Test {
 
     // ---- helpers ------------------------------------------------------------------------------------------
 
-    function _native(uint64 nonce) internal pure returns (Native memory ctx) {
+    function _native(uint64 nonce) internal view returns (Native memory ctx) {
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = principal;
     }
 
     function _create(bytes32 s) internal pure returns (Action memory a) {
@@ -499,12 +500,14 @@ contract RealIndexTest is Test {
         Action[] memory actions = new Action[](3);
         actions[0] = _create(salt);
         actions[1] = _publish(TYPE_OK, body);
-        bytes32 p2 = Keys.principalFor(address(this), ILedgerHot(k2.proxy).realmOrigin());
+        bytes32 p2 = Keys.contractPrincipal(ILedgerHot(k2.proxy).realmOrigin(), address(this));
         actions[2] = _bindKind(ActionKind.BIND, Keys.subject(p2, salt), NAME, recordId, 0);
         bytes[] memory bodies = new bytes[](3);
         bodies[1] = body;
+        Native memory ctx = _native(0);
+        ctx.expectedPrincipal = p2;
         vm.expectRevert();
-        ILedger(k2.proxy).execute(actions, bodies, _native(0), "");
+        ILedger(k2.proxy).execute(actions, bodies, ctx, "");
 
         (uint64 admissions,,, uint64 publications) = ILedgerHot(k2.proxy).counts();
         assertEq(admissions, 0);

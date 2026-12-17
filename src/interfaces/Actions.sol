@@ -32,13 +32,17 @@ struct Action {
     bytes32 saltOrStrength;
 }
 
-/// Native-lane context (design §5.1). `deadline` 0 = none (unix seconds). A zero expectation is
-/// unbound; the SDK and `EfsNative` bind both expectations by default (design Q22).
+/// Native-lane context (design §5.1). `deadline` 0 = none (unix seconds). `expectedExecutionSet` and
+/// `expectedAcceptanceProfile` are unbound when zero; the SDK and `EfsNative` bind both by default (design Q22).
+/// `expectedPrincipal` is the full id of the identity this write is for, and is always required: the ledger checks
+/// that the caller is entitled to it and never works one out (`E_PRINCIPAL`; design §7.6). It comes from the
+/// writer's own configuration or source, never from a read of the account's code.
 struct Native {
     uint64 nonce;
     uint64 deadline;
     bytes32 expectedExecutionSet;
     bytes32 expectedAcceptanceProfile;
+    bytes32 expectedPrincipal;
 }
 
 /// Signed-lane intent (design §5.1, §7). `author` is 0 or the recovered key for verifier profile 1

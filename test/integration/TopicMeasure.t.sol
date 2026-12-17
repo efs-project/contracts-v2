@@ -282,6 +282,7 @@ contract TopicMeasureTest is FilesRecipesBase {
         address bob = makeAddr("measure/bob");
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(Keys.principal(bob));
+        c.expectedPrincipal = Keys.principal(bob);
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile = _ctx(one).expectedAcceptanceProfile;
         _beforeExecute();

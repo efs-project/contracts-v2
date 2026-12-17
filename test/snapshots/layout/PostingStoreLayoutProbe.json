@@ -5,7 +5,7 @@
       "label": "probe_posting",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(PostingStorage)699_storage"
+      "type": "t_struct(PostingStorage)705_storage"
     }
   ],
   "types": {
@@ -20,11 +20,11 @@
       "numberOfBytes": "32",
       "base": "t_bytes32"
     },
-    "t_array(t_struct(WriterRange)667_storage)dyn_storage": {
+    "t_array(t_struct(WriterRange)673_storage)dyn_storage": {
       "encoding": "dynamic_array",
       "label": "struct WriterRange[]",
       "numberOfBytes": "32",
-      "base": "t_struct(WriterRange)667_storage"
+      "base": "t_struct(WriterRange)673_storage"
     },
     "t_bytes32": {
       "encoding": "inplace",
@@ -38,12 +38,12 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint256,t_uint256)"
     },
-    "t_mapping(t_bytes32,t_struct(PostingHead)677_storage)": {
+    "t_mapping(t_bytes32,t_struct(PostingHead)683_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct PostingStoreStorage.PostingHead)",
       "numberOfBytes": "32",
-      "value": "t_struct(PostingHead)677_storage"
+      "value": "t_struct(PostingHead)683_storage"
     },
     "t_mapping(t_uint256,t_uint256)": {
       "encoding": "mapping",
@@ -52,13 +52,13 @@
       "numberOfBytes": "32",
       "value": "t_uint256"
     },
-    "t_struct(PostingHead)677_storage": {
+    "t_struct(PostingHead)683_storage": {
       "encoding": "inplace",
       "label": "struct PostingStoreStorage.PostingHead",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 670,
+          "astId": 676,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "count",
           "offset": 0,
@@ -66,7 +66,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 672,
+          "astId": 678,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "live",
           "offset": 6,
@@ -74,7 +74,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 674,
+          "astId": 680,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "last",
           "offset": 12,
@@ -82,7 +82,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 676,
+          "astId": 682,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "flags",
           "offset": 18,
@@ -91,21 +91,21 @@
         }
       ]
     },
-    "t_struct(PostingStorage)699_storage": {
+    "t_struct(PostingStorage)705_storage": {
       "encoding": "inplace",
       "label": "struct PostingStoreStorage.PostingStorage",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 683,
+          "astId": 689,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "heads",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(PostingHead)677_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(PostingHead)683_storage)"
         },
         {
-          "astId": 689,
+          "astId": 695,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "words",
           "offset": 0,
@@ -113,15 +113,15 @@
           "type": "t_mapping(t_bytes32,t_mapping(t_uint256,t_uint256))"
         },
         {
-          "astId": 693,
+          "astId": 699,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "writers",
           "offset": 0,
           "slot": "2",
-          "type": "t_array(t_struct(WriterRange)667_storage)dyn_storage"
+          "type": "t_array(t_struct(WriterRange)673_storage)dyn_storage"
         },
         {
-          "astId": 695,
+          "astId": 701,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "attached",
           "offset": 0,
@@ -129,7 +129,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 698,
+          "astId": 704,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "familyIds",
           "offset": 0,
@@ -138,13 +138,13 @@
         }
       ]
     },
-    "t_struct(WriterRange)667_storage": {
+    "t_struct(WriterRange)673_storage": {
       "encoding": "inplace",
       "label": "struct WriterRange",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 662,
+          "astId": 668,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "generation",
           "offset": 0,
@@ -152,7 +152,7 @@
           "type": "t_address"
         },
         {
-          "astId": 664,
+          "astId": 670,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "fromAdmission",
           "offset": 20,
@@ -160,7 +160,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 666,
+          "astId": 672,
           "contract": "test/harness/LayoutProbe.sol:PostingStoreLayoutProbe",
           "label": "toAdmission",
           "offset": 26,

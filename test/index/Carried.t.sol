@@ -191,7 +191,7 @@ contract CarriedTest is Test {
     }
 
     function _principal(Realm storage R) internal view returns (bytes32) {
-        return Keys.principalFor(address(this), _hot(R).realmOrigin());
+        return Keys.contractPrincipal(_hot(R).realmOrigin(), address(this));
     }
 
     function _subject(Realm storage R) internal view returns (bytes32) {
@@ -204,6 +204,7 @@ contract CarriedTest is Test {
     {
         Native memory ctx;
         ctx.nonce = R.nonce++;
+        ctx.expectedPrincipal = _principal(R);
         (p,) = ILedger(R.k.proxy).execute(actions, bodies, ctx, "");
     }
 

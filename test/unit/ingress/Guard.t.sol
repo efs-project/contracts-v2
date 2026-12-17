@@ -85,7 +85,7 @@ contract GuardTest is GuardBase {
         assertEq(
             e.intentDigest,
             commitments.nativeIntentDigest(
-                hot.realmId(), principal, _native(e.nonce), e.actionsHash, rsHash
+                hot.realmId(), _native(e.nonce), e.actionsHash, rsHash
             )
         );
         Evidence memory u = _evidence(unguarded);

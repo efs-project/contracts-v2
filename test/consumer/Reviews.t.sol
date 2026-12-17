@@ -15,6 +15,7 @@ import {Status} from "../../src/interfaces/Results.sol";
 import {RecordHeader} from "../../src/interfaces/Views.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {EfsNative} from "../../src/lib/EfsNative.sol";
+import {Keys} from "../../src/lib/Keys.sol";
 import {EfsRead} from "../../src/lib/EfsRead.sol";
 import {EfsTopics} from "../../src/lib/EfsTopics.sol";
 import {FilesTypes} from "../../src/profiles/FilesTypes.sol";
@@ -385,7 +386,7 @@ contract ReviewsTest is TopicReadersBase {
     function test_a_contract_is_a_reviewer_like_any_other() public {
         ContractReviewer bot = new ContractReviewer(r.ledger, reviewType);
         bytes32[] memory l = new bytes32[](1);
-        l[0] = EfsNative.principalOf(r.ledger, address(bot));
+        l[0] = Keys.contractPrincipal(r.hot.realmOrigin(), address(bot));
         ReviewGate botGate = new ReviewGate(_realm(), reviewType, l);
         assertFalse(botGate.anyAtLeast(chess, 4));
         bot.review(chess, 5);

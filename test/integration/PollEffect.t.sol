@@ -36,7 +36,7 @@ contract PollEffectPublisherTest is FilesRecipesBase {
         a[0].typeId = typeIds[T_ROOT];
         a[0].bodyHashOrRecordId = revision;
         a[1] = _bind(Purpose.PROPERTY, file, keccak256("selected"), revision, 0);
-        _execAs(address(0xB0B), a, b);
+        _execAs(address(0xB0B0B0B), a, b);
         (, uint64 first,,,) = r.hot.recordHeader(revision);
         a = new Action[](1);
         a[0].kind = ActionKind.WITHDRAW;

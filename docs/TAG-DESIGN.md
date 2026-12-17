@@ -239,7 +239,8 @@ author can always mask or release a binding of theirs that already exists, and n
 - **An address as a tag's target.** A third target kind, ADDRESS, admits an address-shaped target that is neither a
   record nor a subject. The validator allows it for TAG only.
 - **A contract's home** is its raw address, but a contract's principal id is not (it is qualified by the Realm). The
-  gateway and the SDK compute "the owner's entries" for a contract home from the contract principal.
+  gateway reads "the owner's entries" under the identity the address settled on that Realm (`LedgerReads.authorsOf`,
+  design §7.6); the SDK is to do the same.
 - **Folders have a fixed identity.** A folder is a record of (creator, salt) that only its creator can publish, so
   the kind of an object follows from its id. Remove and move release an entry; hide masks it (a mask stops the lens
   walk, so it hides everyone's entry at that name; a release never does).

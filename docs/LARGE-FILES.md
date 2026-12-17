@@ -457,7 +457,7 @@ path segment decides the kind of path.
 
 | First segment | Path | Meaning | Default lens |
 |---|---|---|---|
-| `0x` (or `0X`) + exactly 40 hex digits, either case | `/0x<address>[/<name>…][/]` | that address's **home** (its place, `bytes32(uint256(uint160(address)))`, design §12.5) | the address's own author identity, `Keys.principalFor(address, realmOrigin)`: the key principal of a key account, the Realm's contract principal of a contract (a Safe's home shows the Safe's own entries) |
+| `0x` (or `0X`) + exactly 40 hex digits, either case | `/0x<address>[/<name>…][/]` | that address's **home** (its place, `bytes32(uint256(uint160(address)))`, design §12.5) | the identity the address writes as on this Realm, as the ledger settled it (`LedgerReads.authorsOf`, design §7.6), never a guess from its code: a Safe's home shows the Safe's own entries, and a person's still shows theirs after their account takes other code. An address that has written nothing here has nothing to show: its listing is empty and complete with `x-efs-author: none`, a name below it is `404`, and what others placed there is served to a lens that names them |
 | `~efs` | `/~efs/o/<folder id>[/<name>…][/]` | an **object link** to a folder (`0x` + 64 hex, a `files-directory/1` record id), the Realm root included, then the names below it (a path link) | the folder's creator (the directory record's body word 0, `abi.encode(creator, salt)`) |
 | `~efs` | `/~efs/o/<file id>[/]` | an **object link** to a file (`0x` + 64 hex, its created subject id): the file's current HEAD under the lens, served exactly as a named file is; a name after it is `404 not found: file used as a folder` | the file's creator: the principal of the publication that created the subject (`LedgerReads.subjectInfo`) |
 | `~efs` | `/~efs/v/<revision id>[/]` | a **revision link**: exactly that `files-root/1` or `files-child/1` record's bytes, whether or not it is anyone's HEAD | none: `lens` is ignored |
@@ -466,9 +466,8 @@ path segment decides the kind of path.
 
 Query: `?lens=<principal>,<principal>…` replaces the default lens with exactly the listed principals (64 at most), so
 another author's entry is served only when the lens names that author (`?lens=<them>,<owner>` puts them first). A
-principal is 64 hex digits, `0x` + 64 hex digits, or `0x` + 40 hex digits for a key account (an EOA or an EIP-7702
-account); a contract account in address form is `400` (its principal depends on the Realm, so name it by id). Hex is
-case-insensitive. `&offset=<n>` (decimal, default 0) is the first byte served. A large file is one chunk per
+principal is 64 hex digits, `0x` + 64 hex digits, or `0x` + 40 hex digits for an address: the identity it settled here,
+nothing when it has settled none, and `400` when it has settled two (name one by its id). Hex is case-insensitive. `&offset=<n>` (decimal, default 0) is the first byte served. A large file is one chunk per
 response; the `web3-next-chunk` header carries the URL of the next one (the request's own path, `?offset=` and the
 `lens` given; a revision link carries no `lens`), so an ERC-7617 client streams the whole file. At most 32 names of
 1..255 bytes. A trailing slash is ignored. For each name, and for a file's HEAD, the first principal of the lens with a

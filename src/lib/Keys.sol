@@ -88,21 +88,20 @@ library Keys {
         return keccak256(abi.encode(DOM_PRINCIPAL, uint256(2), origin, account));
     }
 
-    /// The principal an account authors as. EIP-7702 delegation changes execution, not the signing
-    /// key's namespace: exactly the 23-byte `ef0100 ‖ address` designator is a key principal, without
-    /// following its target. Any other code is a contract principal of this Realm.
-    function principalFor(address account, bytes32 origin) internal view returns (bytes32) {
+    /// Whether only a key can act for `account` now: it has no code, or exactly the 23-byte `ef0100 ‖ address`
+    /// designator (EIP-7702 delegation changes execution, not whose account it is; its target is not followed).
+    /// An address with no code also reads true while a contract is being created there. This is one input of the
+    /// ledger's entitlement check (design §7.6), not an answer to "who does this account write as".
+    function isKeyAccount(address account) internal view returns (bool) {
         uint256 size = account.code.length;
-        if (size == 0) return principal(account);
-        if (size == 23) {
-            bytes3 prefix;
-            assembly ("memory-safe") {
-                extcodecopy(account, 0, 0, 3)
-                prefix := mload(0)
-            }
-            if (prefix == hex"ef0100") return principal(account);
+        if (size == 0) return true;
+        if (size != 23) return false;
+        bytes3 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(account, 0, 0, 3)
+            prefix := mload(0)
         }
-        return contractPrincipal(origin, account);
+        return prefix == hex"ef0100";
     }
 
     /// Role-scope key (index family 16): one list per (principal, purpose, role).

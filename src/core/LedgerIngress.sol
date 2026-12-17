@@ -161,10 +161,12 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
         bytes32 guardHash = keccak256(guard);
         p.proofKind = 1;
         p.author = msg.sender;
-        (p.principalId, p.principalKind) = _nativePrincipal(msg.sender, $.realmOrigin);
+        // the kernel checked the named identity (`LedgerCore._entitled`) on this same calldata
+        p.principalId = ctx.expectedPrincipal;
+        p.principalKind = p.principalId == Keys.principal(msg.sender) ? 1 : 2;
         p.nonce = ctx.nonce;
         p.deadline = ctx.deadline;
-        p.intentDigest = nativeIntentDigest($.realmId, p.principalId, ctx, p.actionsHash, guardHash);
+        p.intentDigest = nativeIntentDigest($.realmId, ctx, p.actionsHash, guardHash);
         if (ctx.deadline != 0 && block.timestamp > ctx.deadline) {
             revert E_EXPIRED(ctx.deadline, uint64(block.timestamp));
         }
@@ -235,15 +237,6 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
         _verifyWitness($, it, p, witness);
     }
 
-    function _nativePrincipal(address author, bytes32 origin)
-        private
-        view
-        returns (bytes32 principalId, uint8 principalKind)
-    {
-        principalId = Keys.principalFor(author, origin);
-        principalKind = principalId == Keys.principal(author) ? 1 : 2;
-    }
-
     /// This build verifies profile 1 (secp256k1) only. The ERC-1271 lane (profile 2) arrives with the S2
     /// ingress build; activation refuses its capability bit until then (`LedgerControl._checkCapabilities`).
     function _checkCapabilityForProfile(uint16 capabilities, uint16 profile) private pure {
@@ -311,6 +304,14 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
             revert E_SIGNATURE(3);
         }
         if (it.author != address(0) && it.author != recovered) revert E_SIGNATURE(6);
+        // the same authority as on the direct lane (design §7.6): the key counts only while nothing but a key can act
+        // for the account here, and an address has one author per Realm
+        if (!Keys.isKeyAccount(recovered)) revert E_SIGNATURE(7);
+        PrincipalsStorage storage ps = _principals();
+        if (
+            ps.rows[it.principalId].identityBasis == 0
+                && ps.rows[Keys.contractPrincipal($.realmOrigin, recovered)].identityBasis != 0
+        ) revert E_SIGNATURE(8);
         p.proofKind = 2;
         p.author = recovered;
         p.principalKind = 1;
@@ -897,7 +898,6 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
 
     function nativeIntentDigest(
         bytes32 realmId,
-        bytes32 principalId,
         Native calldata ctx,
         bytes32 actionsHash_,
         bytes32 guardHash
@@ -906,7 +906,7 @@ contract LedgerIngress is ILedgerIngress, ILedgerCommitments, LedgerStorage {
             abi.encode(
                 Keys.DOM_NATIVE_INTENT,
                 realmId,
-                principalId,
+                ctx.expectedPrincipal,
                 ctx.nonce,
                 ctx.deadline,
                 ctx.expectedExecutionSet,

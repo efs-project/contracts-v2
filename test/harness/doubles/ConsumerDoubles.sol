@@ -15,6 +15,7 @@ contract ConstructorWriter {
         Action[] memory actions = new Action[](1);
         actions[0] = EfsNative.createAction(keccak256("efs/test/consumer/constructor-writer"));
         Native memory ctx;
+        ctx.expectedPrincipal = EfsNative.asContract(ledger);
         EfsNative.execute(ledger, actions, new bytes[](1), ctx);
     }
 }

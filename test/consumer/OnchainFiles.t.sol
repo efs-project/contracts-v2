@@ -103,7 +103,7 @@ contract OnchainFilesTest is TopicReadersBase {
         market = id;
         keeper = new FilesKeeper(r.ledger, ft, _topicTypes());
         // the author list is made on this Realm, after the keeper has code
-        keeperId = EfsNative.principalOf(r.ledger, address(keeper));
+        keeperId = Keys.contractPrincipal(r.hot.realmOrigin(), address(keeper));
         cfg = keeper.makeFolder(keeper.home(), "config");
         user = new ConfigUser(_realm(), _topicTypes(), _by(keeperId), cfg, "fee");
         atHome = new ConfigUser(_realm(), _topicTypes(), _by(keeperId), keeper.home(), "fee");

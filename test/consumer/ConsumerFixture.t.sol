@@ -106,10 +106,6 @@ abstract contract ConsumerFixture is Test {
         return new NativeApp(ledger, descriptor, declarationSig, quota);
     }
 
-    function _principalOf(address account) internal view returns (bytes32) {
-        return Keys.principalFor(account, origin);
-    }
-
     function _nonce(bytes32 principalId) internal view returns (uint64 n) {
         (n,) = hot.nonceOf(principalId);
     }

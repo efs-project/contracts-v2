@@ -35,6 +35,7 @@ abstract contract PricesBase is TopicReadersBase {
         bytes32 principal = _pid(author);
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(principal);
+        c.expectedPrincipal = principal;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

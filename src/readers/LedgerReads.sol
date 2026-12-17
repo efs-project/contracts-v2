@@ -10,10 +10,12 @@ import {ILedgerReads} from "../interfaces/ILedgerReads.sol";
 import {IIndexReads} from "../interfaces/IIndexReads.sol";
 import {ITypeRegistry} from "../interfaces/ITypeRegistry.sol";
 import {ComponentSet} from "../interfaces/ILedgerControl.sol";
-import {Limits} from "../interfaces/Limits.sol";
+import {ClosureConstants, Limits} from "../interfaces/Limits.sol";
 import {BasisCommit, Retention, STATUS_VOCABULARY_ID, Status} from "../interfaces/Results.sol";
 import {
+    AddressAuthors,
     AdmissionRow,
+    Authors,
     Description,
     Evidence,
     Head,
@@ -36,7 +38,7 @@ import {E_LAYOUT, E_RESERVED} from "../interfaces/Errors.sol";
 ///         import gate (tools/checks.mjs) lets only these two files reach `Layout`.
 library LedgerRows {
     /// The facet ABI revision served by `facetVersion()` and `Description.facetVersion`.
-    uint16 internal constant FACET_VERSION = 1;
+    uint16 internal constant FACET_VERSION = 2;
     uint256 internal constant REALM = uint256(Layout.LEDGER_REALM_ROOT);
     uint256 internal constant COUNTERS = uint256(Layout.LEDGER_COUNTERS_ROOT);
     /// ERC-1967 implementation slot of the ledger proxy.
@@ -418,7 +420,7 @@ library LedgerRows {
 ///         every value zero when there is no code at `ledger` (no ledger at this block), UNSUPPORTED on code that
 ///         is not the layout this facet was generated for (the facet-layout rule, `LedgerRows.probe`) or a
 ///         reserved row value it cannot interpret. Views whose return carries no `Status` (`describe`,
-///         `admissions`, `principalsOf`) revert `E_LAYOUT` instead (`have` 0 without a ledger); `basis` and
+///         `admissions`) revert `E_LAYOUT` instead (`have` 0 without a ledger); `basis` and
 ///         `publicationAt` use only Etched getters and serve every layout.
 contract LedgerReads is ILedgerReads {
     uint256 private constant REALM = LedgerRows.REALM;
@@ -833,20 +835,45 @@ contract LedgerReads is ILedgerReads {
     }
 
     /// @inheritdoc ILedgerReads
-    /// @dev `Keys.principalFor` under the ledger's `realmOrigin`; more than `limits.maxReadIds` accounts revert
-    ///      `E_RESERVED(31, length)`.
-    function principalsOf(address ledger, address[] calldata accounts)
+    function authorsOf(address ledger, address[] calldata accounts)
         external
         view
-        returns (bytes32[] memory out)
+        returns (Status st, AddressAuthors[] memory rows, BasisCommit memory b)
     {
-        LedgerRows.requireLayout(ledger);
+        st = LedgerRows.gate(ledger);
+        if (st != Status.PRESENT) return (st, rows, b);
+        b = LedgerRows.basis(ledger);
         (uint16 maxReadIds,,) = LedgerRows.readBounds(ledger);
-        if (accounts.length > maxReadIds) revert E_RESERVED(LedgerRows.READ_IDS, accounts.length);
+        if (accounts.length > maxReadIds) return (Status.LIMIT_EXCEEDED, rows, b);
         bytes32 origin = ILedgerHot(ledger).realmOrigin();
-        out = new bytes32[](accounts.length);
+        rows = new AddressAuthors[](accounts.length);
+        bytes32[] memory s = new bytes32[](2 * accounts.length);
         for (uint256 i; i < accounts.length; ++i) {
-            out[i] = Keys.principalFor(accounts[i], origin);
+            rows[i].keyPrincipal = Keys.principal(accounts[i]);
+            rows[i].contractPrincipal = Keys.contractPrincipal(origin, accounts[i]);
+            s[2 * i] = bytes32(Layout.principalsRowsSlot(rows[i].keyPrincipal));
+            s[2 * i + 1] = bytes32(Layout.principalsRowsSlot(rows[i].contractPrincipal));
+        }
+        bytes32[] memory w = LedgerRows.loadAll(ledger, s);
+        for (uint256 i; i < accounts.length; ++i) {
+            AddressAuthors memory r = rows[i];
+            (,, r.keyShown, r.keyBasis, r.keySince) =
+                Layout.unpackPrincipalRow(LedgerRows.at(w, 2 * i));
+            (,,, r.contractBasis, r.contractSince) =
+                Layout.unpackPrincipalRow(LedgerRows.at(w, 2 * i + 1));
+            if (r.keyBasis != 0) {
+                r.authors = r.contractBasis != 0 ? Authors.BOTH : Authors.KEY;
+            } else if (r.contractBasis != 0) {
+                r.authors = Authors.CONTRACT;
+            } else {
+                r.authors = Authors.NONE;
+                // the ledger's own rule for a first direct write (`LedgerCore._entitled`)
+                if (uint160(accounts[i]) > ClosureConstants.MAX_SHARED_CALLER) {
+                    bool keyAccount = Keys.isKeyAccount(accounts[i]);
+                    r.mayStartAsKey = keyAccount || r.keyShown;
+                    r.mayStartAsContract = !keyAccount;
+                }
+            }
         }
     }
 

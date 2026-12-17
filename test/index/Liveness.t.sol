@@ -201,7 +201,7 @@ contract LivenessTest is Test {
     }
 
     function _principal(Realm storage R) internal view returns (bytes32) {
-        return Keys.principalFor(address(this), _hot(R).realmOrigin());
+        return Keys.contractPrincipal(_hot(R).realmOrigin(), address(this));
     }
 
     function _subject(Realm storage R) internal view returns (bytes32) {
@@ -214,6 +214,7 @@ contract LivenessTest is Test {
     {
         Native memory ctx;
         ctx.nonce = R.nonce++;
+        ctx.expectedPrincipal = _principal(R);
         (p,) = ILedger(R.k.proxy).execute(actions, bodies, ctx, "");
     }
 
@@ -756,6 +757,7 @@ contract LivenessTest is Test {
         bytes[] memory tb = new bytes[](3);
         Native memory ctx;
         ctx.nonce = a.nonce;
+        ctx.expectedPrincipal = _principal(a);
         vm.expectRevert(abi.encodeWithSelector(E_BATCH_SHAPE.selector, uint16(3), uint16(3)));
         ILedger(a.k.proxy).execute(three, tb, ctx, "");
         _traffic(a);

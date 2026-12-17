@@ -126,8 +126,8 @@ contract LedgerWriter is LedgerStorage {
         _bindings().heads[key] = h;
     }
 
-    function setPrincipal(bytes32 id, uint48 n, uint48 v) external {
-        _principals().rows[id] = PrincipalRow(n, v);
+    function setPrincipal(bytes32 id, PrincipalRow calldata row) external {
+        _principals().rows[id] = row;
     }
 
     function setRevisionW0(
@@ -441,11 +441,20 @@ contract LayoutTest is Test {
         assertEq(
             uint256(raw(address(L), Layout.publicationsPublicationAtSlot(principal, nonce))), pub
         );
-        L.setPrincipal(principal, n, vmv);
-        (uint48 n2, uint48 v2) =
+        LedgerStorage.PrincipalRow memory row = LedgerStorage.PrincipalRow({
+            nonce: n,
+            viewMutationVersion: vmv,
+            keyShown: pub & 1 == 1,
+            identityBasis: uint8(pub >> 8),
+            identitySince: ~pub
+        });
+        L.setPrincipal(principal, row);
+        (uint48 n2, uint48 v2, bool shown, uint8 basis, uint48 since) =
             Layout.unpackPrincipalRow(raw(address(L), Layout.principalsRowsSlot(principal)));
-        assertEq(n2, n);
-        assertEq(v2, vmv);
+        assertEq(
+            abi.encode(n2, v2, shown, basis, since),
+            abi.encode(n, vmv, row.keyShown, row.identityBasis, row.identitySince)
+        );
     }
 
     function testFuzzHeadRow(bytes32 key, LedgerStorage.HeadRow memory h) public {

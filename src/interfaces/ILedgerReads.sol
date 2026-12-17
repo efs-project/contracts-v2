@@ -2,7 +2,7 @@
 pragma solidity ^0.8.27;
 
 import {BasisCommit, Status} from "./Results.sol";
-import {AdmissionRow, Description, Evidence, Head, RecordHeader, Revision} from "./Views.sol";
+import {AddressAuthors, AdmissionRow, Description, Evidence, Head, RecordHeader, Revision} from "./Views.sol";
 
 /// @title ILedgerReads — the exact-row ledger facet (design §5.7)
 /// @notice An immutable facet at its own address; every function takes `address ledger`; statuses, never zero
@@ -78,9 +78,13 @@ interface ILedgerReads {
         view
         returns (Status, uint64 publication, bytes32 intentDigest);
 
-    /// At most maxReadIds accounts.
-    function principalsOf(address ledger, address[] calldata accounts)
+    /// Who writes as each address on this Realm (design §7.6): none, key, contract or both, from the facts the ledger
+    /// stored and never guessed from code, with a separate answer to "could it make its first write now, and as what".
+    /// `NONE` is about authorship only: anyone may place things at an address, so its home may be full. At most
+    /// maxReadIds accounts (LIMIT_EXCEEDED past it); no rows unless the status is PRESENT. Every row is of the one
+    /// block and the echoed basis.
+    function authorsOf(address ledger, address[] calldata accounts)
         external
         view
-        returns (bytes32[] memory);
+        returns (Status, AddressAuthors[] memory, BasisCommit memory);
 }

@@ -10,6 +10,7 @@ import {Keys} from "../../src/lib/Keys.sol";
 import {BasisCommit, History, Status} from "../../src/interfaces/Results.sol";
 import {
     AcceptanceBasis,
+    AddressAuthors,
     AdmissionRow,
     Evidence,
     Head,
@@ -194,6 +195,12 @@ contract NoLedgerTest is FacetFixture {
             assertEq(digest, 0);
         }
 
+        AddressAuthors[] memory authors;
+        (st, authors, b) = reads.authorsOf(l, new address[](1));
+        _st(st, want, "authorsOf");
+        assertEq(authors.length, 0, "authorsOf: no row, never a row that says none");
+        _zeroBasis(b, "authorsOf");
+
         PublicationView memory pv;
         (st, pv) = views.publication(l, p1, 0);
         _st(st, want, "publication");
@@ -241,8 +248,6 @@ contract NoLedgerTest is FacetFixture {
     function _refuses(address l) internal {
         bytes memory refusal =
             abi.encodeWithSelector(E_LAYOUT.selector, Layout.LAYOUT_ID, bytes32(0));
-        address[] memory accounts = new address[](1);
-        accounts[0] = address(this);
         bytes32[] memory keys = new bytes32[](1);
         keys[0] = Keys.binding(p1, posName);
         bytes32[] memory principals = new bytes32[](1);
@@ -255,8 +260,6 @@ contract NoLedgerTest is FacetFixture {
         reads.basis(l);
         vm.expectRevert(refusal);
         reads.admissions(l, 1, 1);
-        vm.expectRevert(refusal);
-        reads.principalsOf(l, accounts);
         vm.expectRevert(refusal);
         views.heads(l, keys);
         vm.expectRevert(refusal);

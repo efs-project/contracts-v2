@@ -465,6 +465,7 @@ contract FilesRecipesTest is FilesRecipesBase {
         bytes[] memory b = new bytes[](1);
         (a[0], b[0]) = _publish(T_DIRECTORY, body);
         Native memory c;
+        c.expectedPrincipal = other.principal;
         other.ledger.execute(a, b, c, "");
         (bytes32 t_,,,,) = other.hot.recordHeader(Keys.record(ids[T_DIRECTORY], body));
         assertEq(t_, ids[T_DIRECTORY]);

@@ -127,7 +127,7 @@ abstract contract ControlFixture is Test {
             k, address(this), address(registry), address(index), index.manifestHash()
         );
         ctl.activate(set);
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
     }
 
     // =============================================================================================
@@ -332,10 +332,11 @@ abstract contract ControlFixture is Test {
 
     function nativeCtx(uint64 nonce, bytes32 expectedExecutionSet)
         internal
-        pure
+        view
         returns (Native memory ctx)
     {
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = principal;
         ctx.expectedExecutionSet = expectedExecutionSet;
     }
 

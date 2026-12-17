@@ -32,6 +32,7 @@ contract BuildDirectTest is BuildWalkBase {
         Action[] memory a = _tags(topic, "direct", tags, false);
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(p);
+        c.expectedPrincipal = p;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

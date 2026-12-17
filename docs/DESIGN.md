@@ -97,7 +97,7 @@ Attacker classes: **U** unprivileged author/relayer, **T** Type owner, **I** ind
 | # | Surface | Attacker | Threat | Defense | Test (§16) |
 |---|---|---|---|---|---|
 | S1 | write entry | U | reentrancy from any callback | transient lock read through `phase()`; every write, activation, transition, policy/role/wrapper activation, replay, build and backfill requires `IDLE` | `AttackIndex` port; reader-in-final-phase sees `phase != IDLE` |
-| S2 | native author | U | constructor-time impersonation; 7702 misclassification | `principalFor` exact 23-byte `ef0100` rule (`L/src/Keys.sol:72-84`); `E_NATIVE_AMBIGUOUS` for a code-less caller that is not `tx.origin` (a contract under construction) — the only read of `tx.origin` in the system, which never authorizes or attributes (the prototype's check, `L/src/Ledger.sol:457`) | `FoundationIdentity` port; real type-4 fixture at S2 |
+| S2 | native author | U | constructor-time impersonation; misclassification of an account whose code changed; one shared protocol caller as everybody's author | the caller names its identity and the kernel checks it (§7.6): one settled author per address, else `Keys.isKeyAccount` (no code, or the exact 23-byte `ef0100` designator) or a shown public key; `E_SHARED_CALLER` up to `0xffff`; `E_NATIVE_AMBIGUOUS` for a code-less caller that is not `tx.origin` (a contract under construction) — the only read of `tx.origin` in the system, which never authorizes or attributes (the prototype's check, `L/src/Ledger.sol:457`) | `FoundationIdentity` port; real type-4 fixture at S2 |
 | S3 | acceptor `STATICCALL` | T | returndata bomb; forged kernel errors; hostile Type burning gas; dependency drift | assembly `staticcall` with a 32-byte output buffer and `returndatasize() == 32`; revert data discarded; exhaustion classified `E_ACCEPTOR_GAS`; a hostile rule can burn only the submitter's own `tx.gas` (disclosed: relayers bound exposure by simulation and gas limit) | returndata bomb; two-Type batch with one hostile; mutable-dependency rule rolls back the app |
 | S4 | index `CALL`/`STATICCALL` | I | prefix writes surviving a final refusal; oversized returndata; permissive fallback; final-phase starvation; config reentry | availability floor with a withheld `finalReserve`; exact 32-byte selector ack; 4,096-byte bound before copy; empty-returndata failure → `E_INDEX_GAS` (resubmit); attached stores accept writes only from `ledger.index()`, an unattached fresh store only from the generation its constructor names (§4.6); idle-gated config | `CoreOrderedAcceptance`, `MatchedRollback` ports; starvation fixture; floor fixture |
 | S5 | `LedgerIngress`, `LedgerApply` | A, U | helper writes; open relay; substitution | codehashes pinned as implementation immutables and re-verified per publication; delegate-only guards; ingress zero-write by state-diff (the `SignatureStore` target excepted under STATE retention, §7.4) and opcode lint; apply delegate writes only `efs.ledger.*` (state-diff) | direct call to every delegate selector reverts; etched helper → `E_HELPER_CODE` |
@@ -211,7 +211,7 @@ ERC-7201 structs are declared in abstract storage contracts inside each implemen
 | `efs.ledger.admissions` | `row[ordinal]` (2 slots; 1 for unbind/release) | every leaf (`LedgerApply`) |
 | `efs.ledger.publications` | `evidence[publication]` (sparse 13-word cell), `publicationAt[principalId][nonce]` | every publication (kernel) |
 | `efs.ledger.bindings` | `head[bindingKey]`, `bindingPosition[ordinal]`, `position[positionKey]` | bind kinds (`LedgerApply`) |
-| `efs.ledger.principals` | `principal[principalId]` (nonce ‖ viewMutationVersion) | every publication (kernel) |
+| `efs.ledger.principals` | `principal[principalId]` (nonce ‖ viewMutationVersion ‖ the settled identity, §7.6) | every publication (kernel) |
 | `efs.ledger.revisions` | `row[revision]` (append-only, write-once, 25 words) | `activate`, `freeze` |
 | `efs.ledger.source` | reserved for `SourceEvidence` (S4); never written before | — |
 | `efs.ledger.staging` | reserved for stage-then-commit (action kinds 8/9); never written before | — |
@@ -314,7 +314,7 @@ PositionCell { bytes32 purpose; bytes32 subject; bytes32 role }   (3 slots, writ
                                                                     role == 0 is a zero write, not a slot)
 
 PrincipalRow (one word)
-  nonce u48@0 | viewMutationVersion u48@48 | reserved u160@96
+  nonce u48@0 | viewMutationVersion u48@48 | keyShown bool@96 | identityBasis u8@104 | identitySince u48@112 | reserved u96@160   // §7.6
 
 EvidenceCell (per publication ordinal; sparse)
   w0  author u160@0 | proofKind u4@160 | principalKind u4@164 | v u8@168 | leafCount u8@176
@@ -444,8 +444,9 @@ struct Action { uint8 kind; bytes32 typeId; bytes32 bodyHashOrRecordId; bytes32 
                 // never truncated); RELEASE and every other kind = 0. The signed number it states (BIND +strength, UNBIND −1 − strength) is §4.3/§6.4's
 library BindingNumber { uint256 constant MAX_STRENGTH = 65_535; function numberOf(uint8 state, uint16 strength) internal pure returns (bool has, int32 number); }
                 // BOUND → strength, MASKED → −1 − strength, otherwise (false, 0); the one helper readers, the SDK and the tests use, never a stored value
-struct Native { uint64 nonce; uint64 deadline; bytes32 expectedExecutionSet; bytes32 expectedAcceptanceProfile; }
+struct Native { uint64 nonce; uint64 deadline; bytes32 expectedExecutionSet; bytes32 expectedAcceptanceProfile; bytes32 expectedPrincipal; }
                 // deadline 0 = none; expectedExecutionSet 0 = unbound; expectedAcceptanceProfile 0 = unbound (the SDK binds both by default)
+                // expectedPrincipal: the identity the caller writes as, always (§7.6); 0 is refused, never "unbound"
 struct Intent { bytes32 realmId; bytes32 realmOrigin; bytes32 executionSet; bytes32 principalId; address author; uint64 nonce; uint64 deadline;
                 bytes32 acceptanceProfile; bytes32 indexObligations; bytes32 readSetHash; uint16 verifierProfile;
                 bytes32 authorityId; uint64 authEpoch; }
@@ -457,6 +458,7 @@ enum Status   { UNSET, UNKNOWN, PRESENT, ABSENT_PROVEN, MASKED, RELEASED, CONFLI
 enum Coverage { UNSET, UNKNOWN, PARTIAL, COMPLETE }
 enum History  { UNSET, UNKNOWN, NONE, FOUND }
 enum Retention { UNSET, LOG_ONLY, STATE }
+library IdentityBasis { uint8 constant KEY_ACCOUNT = 1; uint8 constant KEY_SIGNATURE = 2; uint8 constant KEY_SHOWN = 3; uint8 constant CONTRACT = 4; }   // how an identity was settled (§7.6); 5 reserved
 struct Qualified { Status status; BasisCommit observed; }
 
 struct Limits { uint16 maxActions; uint32 maxBody; uint8 maxRefs; uint16 maxReadSetPrincipals; uint8 maxReadSetPositions;
@@ -467,7 +469,7 @@ struct Limits { uint16 maxActions; uint32 maxBody; uint8 maxRefs; uint16 maxRead
 
 Value 0 of every enum is reserved and never returned. `statusVocabularyId` in `describe()` versions the enums; additions are append-only. Kinds: `1 PUBLISH 2 REUSE 3 BIND 4 UNBIND 5 CREATE 6 WITHDRAW 7 RELEASE`; `8 STAGE`, `9 COMMIT` reserved for stage-then-commit (FU5-R15) with their namespace reserved (§4.1). `BasisCommit` comparison law: **plans** compare `executionSet` and the acceptance profile (native: `Native.expectedAcceptanceProfile`; signed: `Intent.acceptanceProfile`) and never `registryMutations`, which is echoed only, so permissionless registration and unrelated activations void no plan (TR-03); **readers and cursors** compare `(executionSet, indexGeneration)` exactly (both pin `layoutId` and the index manifest through the execution set), treat `admissionHighWater` as the origin under the per-scope continuation law (§11), and echo `registryMutations` without comparing it. The joint-envelope fields (`maxBindsPerPublication`, `maxBodyBytesPerPublication`, `maxFreshSlotsPerPublication`) and the read maxima (`maxReadIds` for id arrays, `maxReadCount` for counts and slices) are the values C1 executes at the 2^24 cap and publishes; `maxFreshSlotsPerPublication` is advisory (the SDK's estimator), not a refusal.
 
-### 5.2 `ILedger` (write lanes; calldata-only; three selectors forever)
+### 5.2 `ILedger` (three write lanes and `showKey`; calldata-only)
 
 ```solidity
 function execute(Action[] calldata actions, bytes[] calldata bodies, Native calldata ctx, bytes calldata guard)
@@ -476,9 +478,10 @@ function executeSigned(Intent calldata intent, Action[] calldata actions, bytes[
     external returns (uint64 publication, uint64 firstAdmission);
 function importPublication(bytes calldata packet, bytes calldata witness) external returns (uint64 publication, uint64 firstAdmission);
     // S4 behind capability b5; from S1 a stub that decodes `packet`'s header and reverts E_RESERVED(5, 0), so the dispatcher, wrapper and error bytes are in the measured kernel
+function showKey(bytes32 x, bytes32 y) external returns (bytes32 principalId);   // §7.6: evidence that an address has a public key; by anyone; writes no publication and settles nobody
 ```
 
-`guard` is the ABI encoding of a `ReadSet` or empty (canonical-empty read set); the kernel never decodes it. `intent.verifierProfile` selects `1` secp256k1-EIP-712 (S2), `2` ERC-1271 (S2b), `3` P-256/WebAuthn (reserved), `4+` reserved; `actionsHash` is appended to the typed data at hashing. The ABI snapshot test asserts no other write selector exists.
+`guard` is the ABI encoding of a `ReadSet` or empty (canonical-empty read set); the kernel never decodes it. `intent.verifierProfile` selects `1` secp256k1-EIP-712 (S2), `2` ERC-1271 (S2b), `3` P-256/WebAuthn (reserved), `4+` reserved; `actionsHash` is appended to the typed data at hashing. The ABI snapshot test asserts no other state-changing selector exists outside `ILedgerControl`.
 
 ### 5.3 `ILedgerHot` (Etched kernel reads: one `SLOAD` each, no stipends, no struct encoders)
 
@@ -553,6 +556,7 @@ event Bound(uint64 admission, bytes32 indexed purpose, bytes32 indexed subject, 
 event Body(bytes32 indexed recordId, bytes32 indexed typeId, bytes body);
     // right after the Admitted of a PUBLISH that first admits a record of a Type whose descriptor sets TYPE_FLAG_EMITS_BODY (§9.2 byte 133 bit 0) and whose body is
     // ≤ ClosureConstants.BODY_EVENT_MAX = 256 bytes; never for an unflagged Type, a repeat publish or a REUSE. Flagged: files-name/3 (and the topic and text Types)
+event KeyShown(bytes32 indexed principalId, bytes32 x, bytes32 y);   // the first `showKey` for that address; a repeat is silent
 event ReadSetChecked(uint64 indexed publication, bytes32 indexed readSetHash, bytes readSet);                                 // guarded publications: the preimage lives only here under the default retention profile
 event WitnessRetained(uint64 indexed publication, bytes32 indexed evidenceHash, uint16 verifierProfile, bytes witness);       // ERC-1271 bytes under the log-only retention profile (w9.store == 0)
 event Activated(uint32 indexed revision, bytes32 indexed executionSet, uint64 activationBlock, uint64 admissionHigh, uint16 flags);
@@ -578,11 +582,14 @@ event TransitionEnded(uint32 indexed targetRevision, uint8 how);                
 | `E_EXECUTION_SET` | `(bytes32 expected, bytes32 live)` | native bound expectation | reprepare |
 | `E_ACCEPTANCE_PROFILE` | `(bytes32 expected, bytes32 live)` | native bound expectation | reprepare |
 | `E_NATIVE_AMBIGUOUS` | `()` | native author | none |
+| `E_SHARED_CALLER` | `()` | native author at or below `ClosureConstants.MAX_SHARED_CALLER` (`0xffff`; pilot policy, §7.6) | none |
+| `E_PRINCIPAL` | `(uint8 reason)` 1 not one of the caller's two identities here (empty included) 2 the address already writes here as its other identity 3 the key identity of an account with other code whose key was not shown 4 the contract identity of a key account | native author | none (3: the same plan lands after `showKey`) |
+| `E_KEY_POINT` | `()` | `showKey`: not a secp256k1 public key | none |
 | `E_BATCH_SHAPE` | `(uint16 actions, uint16 bodies)` | bounds | none |
 | `E_COUNTER_SATURATED` | `(uint8 counter)` | bounds | none |
 | `E_EXPIRED` | `(uint64 deadline, uint64 now)` | ingress (after the retry compare) | reprepare |
 | `E_INTENT` | `(uint8 field)` 1 realm 2 execution 3 profile 4 index 5 readset | ingress (signed) | reprepare |
-| `E_SIGNATURE` | `(uint8 reason)` 0 unknown profile 1 length 2 malleable 3 recover 4 wallet refused 5 code-less or key-classified author 6 author does not derive principalId | ingress | reprepare |
+| `E_SIGNATURE` | `(uint8 reason)` 0 unknown profile 1 length 2 malleable 3 recover 4 wallet refused 5 code-less or key-classified author 6 author does not derive principalId 7 the account has other code here now, so its key no longer writes for it 8 the address already writes here as a contract | ingress | reprepare |
 | `E_WALLET_GAS` | `(uint32 forwarded)` | ingress profile 2: `isValidSignature` failed with empty returndata having consumed ≥ forwarded − 2,000 | resubmit |
 | `E_READSET_SHAPE` | `(uint8 reason)` | ingress, `headSnapshots` | none. 1 principals (0 or over `maxReadSetPrincipals`), 2 positions (0 or over `maxReadSetPositions`), 3 `expectedHeads` not n·m long, 5 n·m over `maxReadCount`, 4 not the canonical encoding; checked in that order |
 | `E_READSET_STALE` | `(bytes32 position, bytes32 principalId)` | ingress | reprepare |
@@ -666,7 +673,12 @@ function admission(address ledger, uint64 ordinal) external view returns (Status
 function admissions(address ledger, uint64 from, uint16 count) external view returns (AdmissionRow[] memory, uint64 next, BasisCommit memory);   // count ≤ maxReadCount
 function evidence(address ledger, uint64 publication) external view returns (Status, Evidence memory);
 function publicationAt(address ledger, bytes32 principalId, uint64 nonce) external view returns (Status, uint64 publication, bytes32 intentDigest);
-function principalsOf(address ledger, address[] calldata accounts) external view returns (bytes32[] memory);   // ≤ maxReadIds
+enum Authors { UNSET, NONE, KEY, CONTRACT, BOTH }
+struct AddressAuthors { Authors authors; bytes32 keyPrincipal; bytes32 contractPrincipal; uint8 keyBasis; uint64 keySince; uint8 contractBasis; uint64 contractSince;
+                        bool keyShown; bool mayStartAsKey; bool mayStartAsContract; }
+function authorsOf(address ledger, address[] calldata accounts) external view returns (Status, AddressAuthors[] memory, BasisCommit memory);   // ≤ maxReadIds
+    // who writes as each address here (§7.6), read from the settled rows and never from code; both ids are always filled, and only `authors` says which one writes.
+    // mayStart*: with nothing settled, what the account's first direct write could name in this block; false once anything is settled
 
 // LedgerViews (composites)
 function publication(address ledger, bytes32 principalId, uint64 nonce) external view returns (Status, PublicationView memory);   // effectsHash recomputed through Effect/3 reconstruction
@@ -696,8 +708,8 @@ function intentDigest(Intent calldata intent, bytes32 actionsHash) external pure
     // the signed lanes' retry key, chain-free: keccak(abi.encode(DOM_SIGNED_INTENT, hashStruct(intent), actionsHash)); Intent already binds realmId, realmOrigin and executionSet
 function signingDigest(bytes32 domainSeparator, Intent calldata intent, bytes32 actionsHash) external pure returns (bytes32);
     // the EIP-712 digest the key or wallet signs: keccak(0x1901 ‖ domainSeparator ‖ hashStruct(IntentWithActions{intent, actionsHash})); verified in prepare, never stored
-function nativeIntentDigest(bytes32 realmId, bytes32 principalId, Native calldata ctx, bytes32 actionsHash, bytes32 guardHash) external pure returns (bytes32);
-    // = keccak(abi.encode(DOM_NATIVE_INTENT, realmId, principalId, ctx.nonce, ctx.deadline, ctx.expectedExecutionSet, ctx.expectedAcceptanceProfile, guardHash, actionsHash)); guardHash = keccak(raw guard bytes)
+function nativeIntentDigest(bytes32 realmId, Native calldata ctx, bytes32 actionsHash, bytes32 guardHash) external pure returns (bytes32);
+    // = keccak(abi.encode(DOM_NATIVE_INTENT, realmId, ctx.expectedPrincipal, ctx.nonce, ctx.deadline, ctx.expectedExecutionSet, ctx.expectedAcceptanceProfile, guardHash, actionsHash)); guardHash = keccak(raw guard bytes)
 function publicationIdOf(bytes32 principalId, bytes32 intentDigest) external pure returns (bytes32);
 function readSetHash(ReadSet calldata rs) external pure returns (bytes32);
     // = keccak(abi.encode(rs)); equal to guardHash = keccak(raw guard bytes) for every accepted guarded publication, because the ingress requires the raw bytes
@@ -981,18 +993,20 @@ interface IReaderDirectory {   // permissionless, append-only, advisory
 ```solidity
 library EfsNative {   // every call carries an explicit nonce so each lane has AlreadyAdmitted retry identity; every call binds both expectations by default
     struct Bind { bytes32 executionSet; bytes32 acceptanceProfile; }   // zero fields = unbound
-    function publish(ILedger l, uint64 nonce, Bind memory b, bytes32 typeId, bytes memory body) internal returns (uint64 publication, bytes32 recordId);
-    function create(ILedger l, uint64 nonce, Bind memory b, bytes32 salt) internal returns (uint64 publication, bytes32 subjectId);
-    function bind(ILedger l, uint64 nonce, Bind memory b, Coordinate memory c, bytes32 target, uint64 expectedRevision) internal returns (uint64 publication);
-    function unbind(ILedger l, uint64 nonce, Bind memory b, Coordinate memory c, uint64 expectedRevision) internal returns (uint64 publication);
-    function release(ILedger l, uint64 nonce, Bind memory b, Coordinate memory c, uint64 expectedRevision) internal returns (uint64 publication);
-    function withdraw(ILedger l, uint64 nonce, Bind memory b, uint64 admission) internal returns (uint64 publication);
+    // `author` is the identity the caller names (§7.6): a contract fixes it in its source, as asContract(l) or asKeyAccount(); there is no automatic choice
+    function publish(ILedger l, bytes32 author, uint64 nonce, Bind memory b, bytes32 typeId, bytes memory body) internal returns (uint64 publication, bytes32 recordId);
+    function create(ILedger l, bytes32 author, uint64 nonce, Bind memory b, bytes32 salt) internal returns (uint64 publication, bytes32 subjectId);
+    function bind(ILedger l, bytes32 author, uint64 nonce, Bind memory b, Coordinate memory c, bytes32 target, uint64 expectedRevision) internal returns (uint64 publication);
+    function unbind(ILedger l, bytes32 author, uint64 nonce, Bind memory b, Coordinate memory c, uint64 expectedRevision) internal returns (uint64 publication);
+    function release(ILedger l, bytes32 author, uint64 nonce, Bind memory b, Coordinate memory c, uint64 expectedRevision) internal returns (uint64 publication);
+    function withdraw(ILedger l, bytes32 author, uint64 nonce, Bind memory b, uint64 admission) internal returns (uint64 publication);
     function bindActionWithStrength(Coordinate memory c, bytes32 target, uint64 expectedRevision, uint16 strength) internal pure returns (Action memory);   // states +strength
     function unbindActionWithStrength(Coordinate memory c, uint64 expectedRevision, uint16 strength) internal pure returns (Action memory);             // states −1 − strength
     function loneNegativeAction(Coordinate memory c, uint16 strength) internal pure returns (Action memory);                                           // UNBIND at revision 0 (FIRST_MASK)
-    function batch(ILedger l, uint64 nonce, Bind memory b, Action[] memory actions, bytes[] memory bodies) internal returns (uint64 publication, uint64 firstAdmission);
-    function myPrincipal(ILedger l) internal view returns (bytes32);          // Keys.principalFor(address(this), l.realmOrigin())
-    function nextNonce(ILedger l) internal view returns (uint64);             // ILedgerHot(address(l)).nonceOf(myPrincipal(l)).nonce
+    function batch(ILedger l, bytes32 author, uint64 nonce, Bind memory b, Action[] memory actions, bytes[] memory bodies) internal returns (uint64 publication, uint64 firstAdmission);
+    function asContract(ILedger l) internal view returns (bytes32);           // Keys.contractPrincipal(l.realmOrigin(), address(this)): code that runs as a contract
+    function asKeyAccount() internal view returns (bytes32);                  // Keys.principal(address(this)): code that runs as a person's account (EIP-7702 and later)
+    function nextNonce(ILedger l, bytes32 author) internal view returns (uint64);   // ILedgerHot(address(l)).nonceOf(author).nonce
     function currentBind(ILedger l, Action[] memory actions) internal view returns (Bind memory);   // executionSet() + ILedgerCommitments(l.ingress()).acceptanceProfileOf
 }
 library EfsFiles {   // Action[] builders for the measured recipes (§12.2); Type ids come from `profiles/FilesTypes.sol` (generated from the release) or the caller
@@ -1004,7 +1018,7 @@ library Keys {       // DOM_RECORD "efs/record/1", DOM_SUBJECT "efs/subject/1", 
                      // DOM_TYPE "efs/type/1", DOM_REALM "efs/realm/1", DOM_REALM_ORIGIN "efs/realm-origin/1", DOM_PUBLICATION "efs/publication/1",
                      // DOM_NATIVE_INTENT "efs/native-intent/1", DOM_SIGNED_INTENT "efs/signed-intent/1", DOM_PROFILE "efs/acceptance-profile/1", DOM_DESCRIBED_SHAPE "efs/described-shape/1",
                      // DOM_ROLE_KEY "efs/role-key/1", DOM_EXECUTION_SET "efs/execution-set/1", DOM_FAMILY "efs/family/<name>/1";
-                     // principalFor with the exact 23-byte ef0100 rule (L/src/Keys.sol:72-84). Derivations that changed from the prototype (realmOrigin gains realmSalt;
+                     // isKeyAccount with the exact 23-byte ef0100 rule (L/src/Keys.sol:72-84): what the account is now, never who it writes as (§7.6). Derivations that changed from the prototype (realmOrigin gains realmSalt;
                      // publication domain "efs/publication/1"; role-scope key gains a domain) are listed as changes in docs/ONE-WAY-DOORS.md with golden vectors, never called "verbatim".
 }
 ```
@@ -1044,7 +1058,7 @@ Both lanes produce one fixed-size `Prepared` struct and run one private `_run`. 
 ### 6.1 Entry (kernel, before any write)
 
 1. `phase() == IDLE` else `E_PUBLICATION_ACTIVE`; `TSTORE` the lock word `(PREPARING, publications + 1, admissions, 0)`.
-2. Principal and digest (*reordered*): native — `msg.sender`, `Keys.principalFor(msg.sender, realmOrigin)` (EOA and exact 23-byte `ef0100` designator → key namespace; any other code → `contractPrincipal(realmOrigin, addr)`; code-less non-origin caller → `E_NATIVE_AMBIGUOUS`); `actionsHash = keccak(abi.encode(actions))`; `guardHash = keccak(guard)` (the raw bytes; `keccak("")` for the canonical-empty read set), so the kernel never decodes the guard; `intentDigest = nativeIntentDigest(realmId, principalId, ctx, actionsHash, guardHash)` — pure over calldata and two Realm constants. Signed — `principalId = intent.principalId`; `intentDigest = keccak(abi.encode(DOM_SIGNED_INTENT, hashStruct(intent), actionsHash))` — chain-free and pure over calldata (`Intent` already binds `realmId`, `realmOrigin` and `executionSet`); the chain-bound EIP-712 `signingDigest` over the cached domain is computed later, in `prepare`, only to verify the witness, and is never stored.
+2. Principal and digest (*reordered*): native — `principalId = ctx.expectedPrincipal`, once `_entitled` has checked that `msg.sender` may write as it (§7.6: `E_SHARED_CALLER`, then `E_NATIVE_AMBIGUOUS` for a code-less non-origin caller, then `E_PRINCIPAL`), before the retry compare and the nonce; `actionsHash = keccak(abi.encode(actions))`; `guardHash = keccak(guard)` (the raw bytes; `keccak("")` for the canonical-empty read set), so the kernel never decodes the guard; `intentDigest = nativeIntentDigest(realmId, ctx, actionsHash, guardHash)` — pure over calldata and two Realm constants. Signed — `principalId = intent.principalId`; `intentDigest = keccak(abi.encode(DOM_SIGNED_INTENT, hashStruct(intent), actionsHash))` — chain-free and pure over calldata (`Intent` already binds `realmId`, `realmOrigin` and `executionSet`); the chain-bound EIP-712 `signingDigest` over the cached domain is computed later, in `prepare`, only to verify the witness, and is never stored.
 3. **Retry compare** (*reordered*): `ordinal = publicationAt[principalId][nonce]`, `stored = evidence[ordinal].w3`; `ordinal != 0 && stored == intentDigest` → `AlreadyAdmitted(ordinal)`; `ordinal != 0 && stored != intentDigest` → `E_NONCE(principalId, nonce, ordinal)`; `ordinal == 0 && nonce != principal.nonce` → `E_NONCE(principalId, nonce, 0)`. Nothing before this step depends on time, on the revision, on registry rows, on heads, on wallet code or on the chain id; an exact retry therefore reaches `AlreadyAdmitted` at any later block, including after a chain-acceptance change that recomputed the domain separator (I4).
 4. `block.chainid == realm.acceptedChainId` else `E_CHAIN`.
 5. Transition gate: if `transition.deadline >= block.number && revision < transition.target` revert `E_TRANSITION`; past the deadline writes resume with no call.
@@ -1059,14 +1073,14 @@ Both lanes produce one fixed-size `Prepared` struct and run one private `_run`. 
 The ingress, in ledger context, reads `realm.*` and `principal[...]` through `Layout` and returns `Prepared{ principalId, principalKind, proofKind, verifierProfile, v, author, witness0, witness1, nonce, deadline, actionsHash, acceptanceProfile, indexObligations, readSetHash, intentDigest, prefixFloor, finalReserve, freshSlots, rewrites, leafCount, flags }` (21 words, 672 B; §5.15).
 
 - **Native:** `ctx.deadline == 0 || block.timestamp <= ctx.deadline` (`E_EXPIRED`); `ctx.expectedExecutionSet == 0 || == realm.executionSet` (`E_EXECUTION_SET`; flag b3 when bound); if `ctx.expectedAcceptanceProfile != 0`, fold the acceptance profile (below) and require equality (`E_ACCEPTANCE_PROFILE`; flag b4 when bound; the fold is skipped when unbound); if `guard` is non-empty, capability b0 must be set (`E_UNSUPPORTED_GUARD`) and the read set is decoded, shape-checked, required to equal its canonical re-encoding (`E_READSET_SHAPE`, so `guardHash` is reproducible) and compared against live head snapshots (`E_READSET_STALE(position, principalId)`, the first mismatch in position-major order; each head as it stood before this publication's own actions; profile 2, the stored target word, §4.3 and §5.8; at most `maxReadSetPrincipals` × `maxReadSetPositions` and `maxReadCount` heads in all, `E_READSET_SHAPE(5)`); `acceptanceProfile`/`indexObligations` are returned zero for storage.
-- **Signed:** `deadline != 0 && block.timestamp <= deadline` (`E_EXPIRED`); `realmId`/`realmOrigin` (`E_INTENT(1)`); `executionSet` (`E_INTENT(2)`); `acceptanceProfile` recomputed (`E_INTENT(3)`); `indexObligations == realm.indexObligations` (`E_INTENT(4)`); `readSetHash == readSetHash(guard)` (`E_INTENT(5)`); `authorityId == 0 && authEpoch == 0` unless capability b8 (`E_RESERVED`); head snapshots (`E_READSET_STALE`); then the witness under `verifierProfile`: **1** = exactly 65 bytes, low-s, `v ∈ {27, 28}`, `ecrecover(signingDigest) == principalId` as padded address and `intent.author ∈ {0, recovered}` (`E_SIGNATURE`); **2** = `intent.author` has real code, is not key-classified (not an EOA, not the 23-byte designator) and `Keys.contractPrincipal(realmOrigin, intent.author) == intent.principalId` (`E_SIGNATURE(5)`/`(6)`, *new*, before any call), `witness.length ≤ limits.maxWitness`; `available = (gasleft() − limits.kernelTail) × 63/64` must be ≥ `WALLET_GAS_FLOOR` (300,000, a closure constant; `E_GAS(0, needed, available)`, resubmit) and is forwarded whole: bounded assembly `STATICCALL isValidSignature(signingDigest, witness)` with a 32-byte output buffer, magic exact (`E_SIGNATURE(4)`); a failure with empty returndata having consumed ≥ available − 2,000 is `E_WALLET_GAS(available)` (resubmit), so a wallet whose check grows under a repricing is never permanently refused (I11); `evidenceHash = keccak(witness)`; the bytes go to `WitnessRetained` (`limits.witnessRetention == LOG_ONLY`, `w9.store = 0`) or, by one `CALL`, to the ingress build's pinned `SIGNATURE_STORE` (`STATE`, `w9.store = SIGNATURE_STORE`, flag b5) — the only external write the ingress ever causes, landing in the store's own namespace keyed by the calling proxy, which the S5 zero-write state-diff test allows exactly and nothing else; `author` := the wallet; unknown profile → `E_VERIFIER_PROFILE`.
+- **Signed:** `deadline != 0 && block.timestamp <= deadline` (`E_EXPIRED`); `realmId`/`realmOrigin` (`E_INTENT(1)`); `executionSet` (`E_INTENT(2)`); `acceptanceProfile` recomputed (`E_INTENT(3)`); `indexObligations == realm.indexObligations` (`E_INTENT(4)`); `readSetHash == readSetHash(guard)` (`E_INTENT(5)`); `authorityId == 0 && authEpoch == 0` unless capability b8 (`E_RESERVED`); head snapshots (`E_READSET_STALE`); then the witness under `verifierProfile`: **1** = exactly 65 bytes, low-s, `v ∈ {27, 28}`, `ecrecover(signingDigest) == principalId` as padded address and `intent.author ∈ {0, recovered}` (`E_SIGNATURE`), the account has no code or exactly the `ef0100` designator now (`E_SIGNATURE(7)`), and its contract identity is not the address's settled author here (`E_SIGNATURE(8)`; §7.6); **2** = `intent.author` has real code, is not key-classified (not an EOA, not the 23-byte designator) and `Keys.contractPrincipal(realmOrigin, intent.author) == intent.principalId` (`E_SIGNATURE(5)`/`(6)`, *new*, before any call), `witness.length ≤ limits.maxWitness`; `available = (gasleft() − limits.kernelTail) × 63/64` must be ≥ `WALLET_GAS_FLOOR` (300,000, a closure constant; `E_GAS(0, needed, available)`, resubmit) and is forwarded whole: bounded assembly `STATICCALL isValidSignature(signingDigest, witness)` with a 32-byte output buffer, magic exact (`E_SIGNATURE(4)`); a failure with empty returndata having consumed ≥ available − 2,000 is `E_WALLET_GAS(available)` (resubmit), so a wallet whose check grows under a repricing is never permanently refused (I11); `evidenceHash = keccak(witness)`; the bytes go to `WitnessRetained` (`limits.witnessRetention == LOG_ONLY`, `w9.store = 0`) or, by one `CALL`, to the ingress build's pinned `SIGNATURE_STORE` (`STATE`, `w9.store = SIGNATURE_STORE`, flag b5) — the only external write the ingress ever causes, landing in the store's own namespace keyed by the calling proxy, which the S5 zero-write state-diff test allows exactly and nothing else; `author` := the wallet; unknown profile → `E_VERIFIER_PROFILE`.
 - **Both:** when the acceptance fold runs (signed lanes always; native only when `expectedAcceptanceProfile != 0`) it refuses unknown Types before any callback (`E_UNKNOWN_TYPE`), and an unbound native call meets an unknown Type at the kernel's per-leaf `typeInfo` load instead; `(prefixFloor, finalReserve, freshSlots, rewrites) = indexFloor(realm.index.workModel, actions, limits)` (§10.4).
 
 Acceptance profile: `keccak(DOM_PROFILE, executionSet)` folded per PUBLISH/REUSE leaf with `(typeId, mandatory, ruleId, policyRow, policyCodehash, effectiveValidationGas)` and per BIND leaf with `(purpose, role, roleRow, expectedType)`; no global epoch, so permissionless registration and unrelated activations never void a plan (TR-03). `effectiveValidationGas = header.validationGas == 0 ? ACCEPTOR_GAS_DEFAULT (300,000, a closure constant) : header.validationGas`; no Realm `Limits` field enters this value (§9.5(ii)).
 
 ### 6.3 Begin (first writes)
 
-Counters below `2^48 − 64` else `E_COUNTER_SATURATED`. Then: `principal[principalId] = (nonce + 1, viewMutationVersion + (hasBindKind ? 1 : 0))` (one rewrite; fresh on the first publication); `publicationAt[principalId][nonce] = publication` (the digest is evidence `w3`); evidence words per §4.3 (`basisBlock = block.number`, `revision = realm.revision`, `deadline` at full width, `w10.submitter = msg.sender` on signed lanes, flags b3/b4/b5 as prepared); `ReadSetChecked` when guarded; `TSTORE phase = APPLYING`. Any later failure reverts all of it.
+Counters below `2^48 − 64` else `E_COUNTER_SATURATED`. Then: `principal[principalId] = (nonce + 1, viewMutationVersion + (hasBindKind ? 1 : 0))` (one rewrite; fresh on the first publication), and in the same word, on the first admitted use of that identity only, `identityBasis` and `identitySince = publication` (§7.6); `publicationAt[principalId][nonce] = publication` (the digest is evidence `w3`); evidence words per §4.3 (`basisBlock = block.number`, `revision = realm.revision`, `deadline` at full width, `w10.submitter = msg.sender` on signed lanes, flags b3/b4/b5 as prepared); `ReadSetChecked` when guarded; `TSTORE phase = APPLYING`. Any later failure reverts all of it.
 
 ### 6.4 Per action, in signed order (`_applyOne`)
 
@@ -1101,9 +1115,9 @@ Any failure anywhere reverts the whole publication and the enclosing application
 
 | Lane | Stage | Author / principal | proofKind / verifierProfile | Deadline | Fresh evidence slots | Notes |
 |---|---|---|---|---|---|---|
-| Native call | S1 | `msg.sender`; `principalFor` | 1 / 0 | optional | 5 + `publicationAt` | the first-class contract lane; `expectedExecutionSet`/`expectedAcceptanceProfile` optional, bound by the SDK by default; CAS on heads is the Files stale-revision precondition without guards |
+| Native call | S1 | `msg.sender`; the identity it names, checked (§7.6) | 1 / 0 | optional | 5 + `publicationAt` | the first-class contract lane; `expectedExecutionSet`/`expectedAcceptanceProfile` optional, bound by the SDK by default; CAS on heads is the Files stale-revision precondition without guards |
 | Native guarded | S2 (b0) | same | 1 / 0 | optional | + `readSetHash` | guard decoded by the ingress |
-| secp256k1 EIP-712 | S2 (b1) | `ecrecover` → padded address; `intent.author` 0 or equal | 2 / 1 | required | 10 (+1 guarded) | chain-bound signing domain, chain-free retry key; relayable, the relayer recorded as `submitter` (`w10`) |
+| secp256k1 EIP-712 | S2 (b1) | `ecrecover` → padded address, a key account now (§7.6); `intent.author` 0 or equal | 2 / 1 | required | 10 (+1 guarded) | chain-bound signing domain, chain-free retry key; relayable, the relayer recorded as `submitter` (`w10`) |
 | ERC-1271 | S2b (b2) | `intent.author` (deployed wallet) with `contractPrincipal(realmOrigin, author) == principalId`; EOA/7702 refused | 3 / 2 | required | 10 (+1 guarded) + optional store row | `STATICCALL` with a 300k floor forwarded whole (`E_WALLET_GAS` on exhaustion); bytes in `WitnessRetained` or the pinned `SignatureStore` per `limits.witnessRetention`; never re-validated against current wallet code; relayer recorded as `submitter` |
 | P-256/WebAuthn | reserved (b3) | passkey | 4 / 3 | required | as signed | EIP-7951 live at 6,900 gas |
 | Import | S4 (b5) | source author; destination authority separate | native/signed + `imported` | — | + `efs.ledger.source` | verified under the source domain; packet decoding and verification in the ingress, writes through `LedgerApply`; native-source packets refused until a witness format exists; import of a `LOG_ONLY` ERC-1271 row requires the witness bytes in the packet |
@@ -1121,6 +1135,54 @@ Per §4.3: `proofKind` with reserved values, `principalKind`, `verifierProfile`,
 ### 7.4 Retention profiles (default: hash in state, bytes in logs; portability graded honestly)
 
 `limits.witnessRetention` (a `Limits` field, hence inside `limitsProfileId` and changed only by activation; 1 LOG_ONLY, 2 STATE) names the retention profile: read-set preimages are hashed into `w7` and emitted in `ReadSetChecked`; under LOG_ONLY, ERC-1271 witnesses are hashed into `w8` and emitted in `WitnessRetained` with `w9.store = 0`; under STATE the bytes are retained in the S2b ingress build's `SIGNATURE_STORE` immutable (listed in `release.json` and `dependencyRoot`; `w9.store` nonzero, flag b5), paid by the submitter — the ingress's one external write, allowed by name in the zero-write state-diff test (I3). A per-intent opt-in instead of a Realm-wide profile is the second half of Q5, to be decided before the S2 `Intent` typehash freezes. `Evidence.retention` reports `STATE` or `LOG_ONLY`; readers and the import lane treat a `LOG_ONLY` row's authorship evidence as `UNKNOWN` for portability (state alone cannot re-verify it) while the admission itself remains canonical state. A fresh 64×4 guard carrier would cost ≈ 16.5M under EIP-8037 (`AN/followup-6.md` §B.4); hash + log ≈ 85k of log data plus the 256 head reads. James Q5 decides whether import-eligible plans must use state retention.
+
+### 7.6 Who a direct write is by
+
+An address has two possible identities on a Realm: its **key identity**, the padded address, the same on every Realm,
+and its **contract identity**, `Keys.contractPrincipal(realmOrigin, address)`. The ledger used to choose between them
+from the account's code. Ethereum is about to let a person retire their account's key (EIP-7851, marker `0xef0101`),
+and later forks may let an account adopt ordinary code; either would have turned a known author into a new, empty one.
+The full reasoning, the cases and the alternatives are the design note for issue 33 (pull request 41).
+
+**The caller names its identity and the ledger checks the name** (`LedgerCore._entitled`). It never picks one. In order,
+before the retry compare and the nonce:
+
+1. A caller at or below `0xffff` is refused as an author (`E_SHARED_CALLER`). This is pilot policy, not a definition of
+   which callers are shared: it covers `0xaa`, the shared entry address of the EIP-8141 draft. Such an address may still
+   submit a signed write, be named as data and have a home.
+2. A caller with no code that is not `tx.origin` is refused (`E_NATIVE_AMBIGUOUS`): a contract under construction.
+3. The named identity is already **settled** here: accepted, whatever the account's code is now.
+4. It is neither of the caller's two, or empty: `E_PRINCIPAL(1)`. The address's other identity is settled:
+   `E_PRINCIPAL(2)`, one author per address.
+5. Nothing is settled. The key identity needs no code, exactly the `ef0100` designator, or a public key shown here
+   (`E_PRINCIPAL(3)`); the contract identity needs other code (`E_PRINCIPAL(4)`).
+
+**Settled** is stored once, at the first use the account authorized and the Realm admitted, with how (`IdentityBasis`:
+1 a direct write as a key account, 2 the key's own signature, 3 a direct write after the key was shown, 4 a contract;
+5 is reserved for an accepted posting grant, issue 29) and the publication that did it. It is never read from the nonce:
+an author may be settled while its own sequence is still 0. A refused attempt, a shown key or an imported publication
+settles nothing. If two identities are ever settled at one address (this ledger never does it), each stays usable under
+its exact id and they are never merged.
+
+**`showKey(x, y)`** records that the address of that public key has one. Anyone may call it. It is evidence only: the
+account still chooses, by its own first write. Both coordinates are below the field prime and on the curve
+(`E_KEY_POINT`), which on secp256k1 is the whole test and allows one spelling per key.
+
+**Authority is this chain's, now.** A direct call is the chain's own answer. A signature by the key counts only while the
+account has no code or exactly the designator here (`E_SIGNATURE(7)`), and cannot open a second identity at an address
+that writes as a contract (`E_SIGNATURE(8)`). Retiring a key on one chain does not itself revoke otherwise-valid
+authority on another. An admitted publication is the record that its author was allowed then, and is never judged again.
+
+**Where the name comes from.** From the writer's own stored intent, never from a read of the account's code: an app keeps
+the identity it was set up with, a contract fixes it in its source. A key identity is the same on every Realm, so it does
+not catch a write sent to the wrong one; `expectedExecutionSet`, from the writer's own configuration, does.
+
+**Readers** answer "who writes as this address here?" from the settled rows (`LedgerReads.authorsOf`): none, key,
+contract or both, apart from a failed or unsupported read and from "what could it first write as now?". "None" is about
+authorship, never about the home.
+
+The fields are a new storage layout, so a Realm of an earlier layout is not upgraded to this one: it is a new genesis
+(`tools/efs-upgrade.mjs`, `LAYOUT_CHANGED`). Old rows must never be marked settled from their nonce.
 
 ---
 
@@ -1743,8 +1805,9 @@ words, paths and labels from events alone. The flag is inside the descriptor, so
   earlier action of the same publication counts (`EfsTopics.registerPath` then `tag` is one publication). Registering
   an existing record again is a new occurrence, never a refusal.
 - **Homes.** A home is an address, left-padded (`bytes32(uint256(uint160(addr)))`, which is `Keys.principal(addr)` for
-  a key account; a contract's principal id is Realm-qualified, so "the owner's entries" for a contract home use the
-  contract principal). A FOLDER bind may name a home as its parent with no check on the address (no code, balance or
+  a key account; a contract's principal id is Realm-qualified, so "the owner's entries" are those of the identity the
+  address settled here, `LedgerReads.authorsOf`, §7.6). An address that has written nothing still has a home: others may
+  have placed things there, and a reader shows them under the lens that names those authors. A FOLDER bind may name a home as its parent with no check on the address (no code, balance or
   history; a precompile is an ordinary home; the zero address is refused by the shape law). A record or subject id is
   a keccak output, so an address-shaped one costs about 2^96 hash evaluations: the two parent forms cannot be confused.
   `FilesPageReader` and `LensReader` list a home unchanged.

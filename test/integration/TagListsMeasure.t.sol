@@ -71,6 +71,7 @@ contract TagListsMeasureTest is TopicListsBase {
 
     function _nctx(address who, Action[] memory a) internal view returns (Native memory c) {
         (c.nonce,) = r.hot.nonceOf(_pid(who));
+        c.expectedPrincipal = _pid(who);
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

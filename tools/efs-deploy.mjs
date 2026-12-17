@@ -2149,7 +2149,7 @@ async function seedPublication(plan, pub, step, tx, receipt, data) {
   const { functionName, args } = decodeFunctionData({ abi, data });
   const ctx = args[2];
   if (functionName !== "execute" || ctx.deadline !== 0n || sameHash(ctx.expectedAcceptanceProfile, zeroHash)
-    || !sameHash(ctx.expectedExecutionSet, plan.activation.expectedExecutionSet)
+    || !sameHash(ctx.expectedExecutionSet, plan.activation.expectedExecutionSet) || !sameHash(ctx.expectedPrincipal, plan.seed.principalId)
     || !sameHash(data, encodeFunctionData({ abi, functionName: "execute", args: [step.actions, step.bodies, ctx, "0x"] }))) {
     throw new Error("not the planned, bound seed execution");
   }

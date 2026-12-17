@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 
 /// @notice Every `Keys` derivation against the golden vectors an independent implementation produced
-///         (`tools/vectors.mjs`, viem), plus the EIP-7702 designator law of `principalFor`.
+///         (`tools/vectors.mjs`, viem), plus the EIP-7702 designator law of `isKeyAccount`.
 contract KeysTest is Test {
     string internal json;
 
@@ -207,19 +207,14 @@ contract KeysTest is Test {
         );
     }
 
-    /// `principalFor`: a code-less account and an exact EIP-7702 designator are key principals (the
-    /// padded address); every other code shape is a contract principal qualified by the Realm.
-    function testPrincipalForDesignatorLaw() public {
-        bytes32 realmOrigin = keccak256("test/realm-origin");
+    /// `isKeyAccount`: no code, or exactly an EIP-7702 designator; every other code shape is not one.
+    function testIsKeyAccountDesignatorLaw() public {
         address account = address(0xBEEF);
-        bytes32 asKey = bytes32(uint256(uint160(account)));
-        bytes32 asContract = Keys.contractPrincipal(realmOrigin, account);
-
-        assertEq(Keys.principalFor(account, realmOrigin), asKey, "code-less account");
+        assertTrue(Keys.isKeyAccount(account), "code-less account");
 
         vm.etch(account, abi.encodePacked(hex"ef0100", address(0xCAFE)));
         assertEq(account.code.length, 23);
-        assertEq(Keys.principalFor(account, realmOrigin), asKey, "exact 7702 designator");
+        assertTrue(Keys.isKeyAccount(account), "exact 7702 designator");
 
         // Code starting with 0xEF other than the exact designator cannot exist on chain (EIP-3541) and
         // the EVM refuses to etch it, so the only 23-byte shape that matters is ordinary code.
@@ -229,16 +224,12 @@ contract KeysTest is Test {
         }
         vm.etch(account, ordinary23);
         assertEq(account.code.length, 23);
-        assertEq(Keys.principalFor(account, realmOrigin), asContract, "23 bytes of ordinary code");
+        assertFalse(Keys.isKeyAccount(account), "23 bytes of ordinary code");
 
         vm.etch(account, hex"6000");
-        assertEq(Keys.principalFor(account, realmOrigin), asContract, "ordinary code");
+        assertFalse(Keys.isKeyAccount(account), "ordinary code");
 
-        // The derivation never depends on which Realm reads it for keys, and always does for contracts.
-        assertEq(
-            Keys.principalFor(address(0xD00D), keccak256("other")),
-            bytes32(uint256(uint160(address(0xD00D))))
-        );
+        // a contract principal differs on every Realm
         assertTrue(
             Keys.contractPrincipal(keccak256("a"), account)
                 != Keys.contractPrincipal(keccak256("b"), account)

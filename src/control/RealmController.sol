@@ -256,6 +256,7 @@ contract RealmController is IRealmController {
         Native memory ctx;
         ctx.nonce = nonce;
         ctx.expectedExecutionSet = finalSet.expectedExecutionSet;
+        ctx.expectedPrincipal = principal;
         bytes memory guard;
         if (finalSet.capabilities & Capability.NATIVE_GUARD != 0) {
             ReadSet memory rs;

@@ -8,6 +8,8 @@ import {
     RefHeader
 } from "../../../src/interfaces/IAcceptor.sol";
 import {ILedger} from "../../../src/interfaces/ILedger.sol";
+import {ILedgerHot} from "../../../src/interfaces/ILedgerHot.sol";
+import {Keys} from "../../../src/lib/Keys.sol";
 import {Action, ActionKind, Native} from "../../../src/interfaces/Actions.sol";
 
 // IAcceptor/2 test doubles (design §5.10, §6.4, §2.2 S3). Success is exactly 32 bytes of returndata equal to
@@ -204,16 +206,18 @@ contract ReentrantAcceptor {
         bytes32[] calldata,
         RefHeader[] calldata
     ) external returns (bytes4) {
-        (bool ok,) = ctx.ledger.call(reentryCalldata());
+        (bool ok,) = ctx.ledger.call(reentryCalldata(ctx.ledger));
         return ok ? ACCEPTOR_REFUSAL : IAcceptor.accept.selector;
     }
 
     /// `execute` with one CREATE leaf, an unbound native context and the canonical-empty guard.
-    function reentryCalldata() public pure returns (bytes memory) {
+    function reentryCalldata(address ledger) public view returns (bytes memory) {
         Action[] memory actions = new Action[](1);
         actions[0].kind = ActionKind.CREATE;
         actions[0].saltOrStrength = keccak256("efs/test/acceptor/reentry");
         Native memory ctx;
+        ctx.expectedPrincipal =
+            Keys.contractPrincipal(ILedgerHot(ledger).realmOrigin(), address(this));
         return abi.encodeCall(ILedger.execute, (actions, new bytes[](1), ctx, ""));
     }
 }

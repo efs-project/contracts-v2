@@ -59,7 +59,7 @@ contract KernelTest is Test {
         rejectAll = new RejectAll();
         registry.setType(TYPE_OK, _nativeType(address(acceptAll)), new bytes32[](0));
         registry.setType(TYPE_REJECT, _nativeType(address(rejectAll)), new bytes32[](0));
-        principal = Keys.principalFor(address(this), hot.realmOrigin());
+        principal = Keys.contractPrincipal(hot.realmOrigin(), address(this));
     }
 
     function _readiness(uint64 admissions, uint64 publications)
@@ -89,8 +89,9 @@ contract KernelTest is Test {
         info.policyRow = 1;
     }
 
-    function _native(uint64 nonce) internal pure returns (Native memory ctx) {
+    function _native(uint64 nonce) internal view returns (Native memory ctx) {
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = principal;
     }
 
     function _create(bytes32 salt) internal pure returns (Action memory a) {
@@ -149,8 +150,11 @@ contract KernelTest is Test {
         Action[] memory actions = new Action[](1);
         actions[0] = _create(keccak256("s"));
         bytes[] memory bodies = new bytes[](1);
+        Native memory ctx = _native(0);
+        ctx.expectedPrincipal =
+            Keys.contractPrincipal(ILedgerHot(fresh.proxy).realmOrigin(), address(this));
         vm.expectRevert(abi.encodeWithSelector(E_TRANSITION.selector, uint32(1), type(uint48).max));
-        ILedger(fresh.proxy).execute(actions, bodies, _native(0), "");
+        ILedger(fresh.proxy).execute(actions, bodies, ctx, "");
     }
 
     // ---- one publication of create, publish and bind --------------------------------------------------------

@@ -25,7 +25,7 @@ contract NativeAppTest is ConsumerFixture {
     using EfsNative for ILedger;
 
     address internal constant ALICE = address(0xA11CE5);
-    address internal constant BOB = address(0xB0B);
+    address internal constant BOB = address(0xB0B0B0B);
 
     NativeApp internal app;
     bytes32 internal appPrincipal;
@@ -182,7 +182,7 @@ contract NativeAppTest is ConsumerFixture {
         );
         bytes[] memory bodies = new bytes[](3);
         bodies[1] = "direct";
-        Native memory ctx = EfsNative.context(0, ledger.currentBind(actions));
+        Native memory ctx = EfsNative.context(alice, 0, ledger.currentBind(actions));
         vm.prank(ALICE, ALICE);
         (uint64 direct,) = ledger.execute(actions, bodies, ctx, "");
         Evidence memory e1 = _author(viaApp);
@@ -192,8 +192,6 @@ contract NativeAppTest is ConsumerFixture {
         assertEq(e2.author, ALICE);
         assertEq(e2.principalKind, 1, "a key principal");
         assertTrue(e1.principalId != e2.principalId);
-        assertEq(ledger.principalOf(ALICE), alice);
-        assertEq(ledger.principalOf(address(app)), appPrincipal);
         assertEq(_nonce(alice), 1);
         assertEq(_nonce(appPrincipal), 1);
     }

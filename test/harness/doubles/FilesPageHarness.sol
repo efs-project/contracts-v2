@@ -89,6 +89,7 @@ abstract contract FilesPageHarness is FilesFixture {
         bytes32 principal = author == address(this) ? p : Keys.principal(author);
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(principal);
+        c.expectedPrincipal = principal;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

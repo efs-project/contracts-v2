@@ -114,6 +114,7 @@ abstract contract BuildWalkBase is TopicListsHistory {
     function _tryExec(Action[] memory a, bytes[] memory b) internal returns (bytes memory err) {
         Native memory c;
         (c.nonce,) = r.hot.nonceOf(p);
+        c.expectedPrincipal = p;
         c.expectedExecutionSet = r.hot.executionSet();
         c.expectedAcceptanceProfile =
             ILedgerCommitments(r.hot.ingress()).acceptanceProfileOf(address(r.ledger), a);

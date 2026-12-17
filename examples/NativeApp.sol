@@ -156,7 +156,8 @@ contract NativeApp {
         ILedger l = ledger;
         n = ++written;
         bytes32 salt = bytes32(uint256(n));
-        subject = Keys.subject(l.myPrincipal(), salt);
+        bytes32 author = l.asContract();
+        subject = Keys.subject(author, salt);
         recordId = Keys.record(typeId, body);
         Action[] memory actions = new Action[](3);
         actions[0] = EfsNative.createAction(salt);
@@ -164,7 +165,7 @@ contract NativeApp {
         actions[2] = EfsNative.bindAction(Coordinate(FOLDER, subject, role), recordId, 0);
         bytes[] memory bodies = new bytes[](3);
         bodies[1] = body;
-        Native memory ctx = l.currentContext(actions);
+        Native memory ctx = l.currentContext(author, actions);
         (publication,) = EfsNative.execute(l, actions, bodies, ctx);
         entries[n] = Entry(subject, role, recordId, publication, requestedBy);
         emit Wrote(n, subject, recordId, publication, requestedBy);
@@ -182,7 +183,7 @@ contract NativeApp {
         ILedgerHot h = ILedgerHot(address(ledger));
         (bytes32 t, uint64 firstAdmission,,,) = h.recordHeader(e.recordId);
         recordPresent = e.recordId != 0 && t == typeId && firstAdmission != 0;
-        bytes32 key = Keys.binding(ledger.myPrincipal(), Keys.position(FOLDER, e.subject, e.role));
+        bytes32 key = Keys.binding(ledger.asContract(), Keys.position(FOLDER, e.subject, e.role));
         uint8 state;
         bytes32 target;
         (state, revision,,,,, target,) = h.head(key);

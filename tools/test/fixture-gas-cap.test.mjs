@@ -71,6 +71,7 @@ test("a publication over the per-transaction gas cap is refused; split, it is ad
       nonce: await nonceOn(client), deadline: 0n,
       expectedExecutionSet: await client.readContract({ address: ledger, abi, functionName: "executionSet" }),
       expectedAcceptanceProfile: await client.readContract({ address: plan.addresses.ingress, abi: plan.local.abis.LedgerIngress, functionName: "acceptanceProfileOf", args: [ledger, actions] }),
+      expectedPrincipal: principal,
     };
     return encodeFunctionData({ abi, functionName: "execute", args: [actions, bodies, ctx, "0x"] });
   };

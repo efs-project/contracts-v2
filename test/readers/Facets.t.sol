@@ -40,7 +40,9 @@ import {TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
 import {FamilyEntry, Readiness, Unit} from "../../src/interfaces/Index.sol";
 import {
     AcceptanceBasis,
+    AddressAuthors,
     AdmissionRow,
+    Authors,
     Description,
     Evidence,
     Head,
@@ -159,7 +161,7 @@ abstract contract FacetFixture is Test {
         _registerTypes();
 
         alice = makeAddr("alice");
-        p1 = Keys.principalFor(address(this), hot.realmOrigin());
+        p1 = Keys.contractPrincipal(hot.realmOrigin(), address(this));
         p2 = Keys.principal(alice);
         p3 = Keys.principal(makeAddr("nobody"));
         s1 = Keys.subject(p1, SALT1);
@@ -306,6 +308,7 @@ abstract contract FacetFixture is Test {
     {
         Native memory ctx;
         ctx.nonce = nonce;
+        ctx.expectedPrincipal = author == address(this) ? p1 : Keys.principal(author);
         vm.recordLogs();
         if (author != address(this)) vm.prank(author, author);
         (publication,) = ledger.execute(actions, bodies, ctx, "");
@@ -523,8 +526,8 @@ abstract contract FacetSuite is FacetFixture {
         assertEq(b.registryMutations, registry.mutations());
         assertEq(b.admissionHighWater, admissions);
         assertEq(b.phase, 0);
-        assertEq(reads.facetVersion(), 1);
-        assertEq(views.facetVersion(), 1);
+        assertEq(reads.facetVersion(), 2);
+        assertEq(views.facetVersion(), 2);
     }
 
     function testRecordHeadersEqualHotGettersAndRawSlots() public view {
@@ -846,11 +849,12 @@ abstract contract FacetSuite is FacetFixture {
             assertEq(e.intentDigest, digest, "intentDigest");
             Native memory ctx;
             ctx.nonce = p.nonce;
+            ctx.expectedPrincipal = p.principalId;
             assertEq(
                 e.intentDigest,
                 ILedgerCommitments(address(k.ingress))
                     .nativeIntentDigest(
-                        hot.realmId(), p.principalId, ctx, p.actionsHash, keccak256("")
+                        hot.realmId(), ctx, p.actionsHash, keccak256("")
                     ),
                 "the native digest is recomputable from the row"
             );
@@ -879,25 +883,28 @@ abstract contract FacetSuite is FacetFixture {
         _st(none, Status.ABSENT_PROVEN, "evidence 0");
     }
 
-    function testPrincipalsOf() public {
+    /// `authorsOf` over several accounts, in order (the four answers: test/integration/AuthorIdentity.t.sol).
+    function testAuthorsOf() public {
         address bob = makeAddr("bob");
-        address carol = makeAddr("carol");
         vm.etch(bob, abi.encodePacked(hex"ef0100", address(acceptAll))); // an EIP-7702 designator
-        address[] memory accounts = new address[](4);
-        accounts[0] = address(this);
-        accounts[1] = alice;
-        accounts[2] = bob;
-        accounts[3] = carol;
-        bytes32[] memory out = reads.principalsOf(k.proxy, accounts);
-        assertEq(out.length, 4);
-        assertEq(out[0], p1, "a contract principal of this Realm");
-        assertEq(out[0], Keys.contractPrincipal(hot.realmOrigin(), address(this)));
-        assertEq(out[1], p2, "a key principal");
-        assertEq(out[2], Keys.principal(bob), "a 7702 designator is a key principal");
-        assertEq(out[3], Keys.principal(carol));
-        address[] memory many = new address[](65);
-        vm.expectRevert(abi.encodeWithSelector(E_RESERVED.selector, uint8(31), uint256(65)));
-        reads.principalsOf(k.proxy, many);
+        address[] memory accounts = new address[](3);
+        (accounts[0], accounts[1], accounts[2]) = (address(this), alice, bob);
+        (Status st, AddressAuthors[] memory rows, BasisCommit memory b) =
+            reads.authorsOf(k.proxy, accounts);
+        _st(st, Status.PRESENT, "authorsOf");
+        assertEq(rows.length, 3);
+        assertEq(b.executionSet, hot.executionSet(), "one basis for the batch");
+        assertEq(uint8(rows[0].authors), uint8(Authors.CONTRACT), "this contract wrote");
+        assertEq(rows[0].contractPrincipal, p1);
+        assertEq(rows[0].contractSince, 1);
+        assertEq(uint8(rows[1].authors), uint8(Authors.KEY), "alice wrote");
+        assertEq(rows[1].keyPrincipal, p2);
+        assertEq(uint8(rows[2].authors), uint8(Authors.NONE), "bob never did");
+        assertTrue(rows[2].mayStartAsKey && !rows[2].mayStartAsContract);
+        assertEq(rows[2].keyPrincipal, Keys.principal(bob));
+        (st, rows,) = reads.authorsOf(k.proxy, new address[](65));
+        _st(st, Status.LIMIT_EXCEEDED, "authorsOf");
+        assertEq(rows.length, 0);
     }
 
     // =============================================================================================
@@ -951,7 +958,7 @@ abstract contract FacetSuite is FacetFixture {
         assertEq(d.readerDirectory, hot.readerDirectory());
         assertEq(d.thisFacet, address(reads));
         assertEq(d.thisFacetCodehash, address(reads).codehash);
-        assertEq(d.facetVersion, 1);
+        assertEq(d.facetVersion, 2);
         (uint64 admissions, uint64 records, uint64 bindings, uint64 publications) = hot.counts();
         assertEq(d.admissions, admissions);
         assertEq(d.records, records);
@@ -1413,8 +1420,9 @@ abstract contract FacetSuite is FacetFixture {
         reads.describe(l);
         vm.expectRevert(refusal);
         reads.admissions(l, 1, 1);
-        vm.expectRevert(refusal);
-        reads.principalsOf(l, new address[](0));
+        (Status st_, AddressAuthors[] memory rows_,) = reads.authorsOf(l, new address[](1));
+        _st(st_, Status.UNSUPPORTED, "authorsOf");
+        assertEq(rows_.length, 0);
         vm.expectRevert(refusal);
         views.heads(l, ids);
         vm.expectRevert(refusal);

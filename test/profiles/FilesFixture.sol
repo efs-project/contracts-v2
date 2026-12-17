@@ -248,7 +248,7 @@ abstract contract FilesFixture is Test {
             set.expectedExecutionSet = ExecutionSets.executionSet(set, r.k.proxy);
         }
         ILedgerControl(r.k.proxy).activate(set);
-        r.principal = Keys.principalFor(address(this), r.hot.realmOrigin());
+        r.principal = Keys.contractPrincipal(r.hot.realmOrigin(), address(this));
     }
 
     /// The capability bits of the genesis activation (`Capability`, design §4.2). Default 0: only the plain native

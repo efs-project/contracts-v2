@@ -728,11 +728,13 @@ contract AttackIndex is BaseIndexDouble {
     }
 
     /// `execute` with one CREATE leaf, an unbound native context and the canonical-empty guard.
-    function reentryCalldata() public pure returns (bytes memory) {
+    function reentryCalldata() public view returns (bytes memory) {
         Action[] memory actions = new Action[](1);
         actions[0].kind = ActionKind.CREATE;
         actions[0].saltOrStrength = keccak256("efs/test/index/reentry");
         Native memory ctx;
+        ctx.expectedPrincipal =
+            Keys.contractPrincipal(ILedgerHot(ledger).realmOrigin(), address(this));
         return abi.encodeCall(ILedger.execute, (actions, new bytes[](1), ctx, ""));
     }
 

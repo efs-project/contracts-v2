@@ -1044,12 +1044,14 @@ export async function upgrade(opts) {
   // the write path under the new execution set: one small publication by the owner, simulated (eth_call), never sent
   let simulated = null;
   if (directoryType) {
-    const principal = keys.principal(owner);
-    const body = filesDirectoryBody(principal, keccak256(stringToHex(`efs-upgrade/check/${newRevision}`)));
-    const actions = [{ kind: ACTION.PUBLISH, typeId: directoryType, bodyHashOrRecordId: keccak256(body), purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO }];
     try {
+      // the identity the owner writes as here: the one it settled, else the one its first write may name (DESIGN §7.6)
+      const [, [who]] = await read(reads, "LedgerReads", "authorsOf", [ledger, [owner]]);
+      const principal = who.keyBasis !== 0 || (who.contractBasis === 0 && who.mayStartAsKey) ? who.keyPrincipal : who.contractPrincipal;
+      const body = filesDirectoryBody(principal, keccak256(stringToHex(`efs-upgrade/check/${newRevision}`)));
+      const actions = [{ kind: ACTION.PUBLISH, typeId: directoryType, bodyHashOrRecordId: keccak256(body), purpose: ZERO, subject: ZERO, role: ZERO, target: ZERO, expectedRevision: 0n, saltOrStrength: ZERO }];
       const [nonce] = await read(ledger, "LedgerCore", "nonceOf", [principal]);
-      const ctx = { nonce, deadline: 0n, expectedExecutionSet: set.expectedExecutionSet, expectedAcceptanceProfile: await read(next.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]) };
+      const ctx = { nonce, deadline: 0n, expectedExecutionSet: set.expectedExecutionSet, expectedAcceptanceProfile: await read(next.ingress, "LedgerIngress", "acceptanceProfileOf", [ledger, actions]), expectedPrincipal: principal };
       const data = encodeFunctionData({ abi: art("LedgerCore").abi, functionName: "execute", args: [actions, [body], ctx, "0x"] });
       const sim = await pub.call({ account: owner, to: ledger, data });
       [simulated] = decodeFunctionResult({ abi: art("LedgerCore").abi, functionName: "execute", data: sim.data });
