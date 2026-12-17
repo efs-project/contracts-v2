@@ -1,8 +1,8 @@
 # One identity when an account retires its key
 
-**Status: PROPOSED, nothing built (issue #33).** For joint review. The parts marked permanent are James's to decide.
-"Today" is `f897627`. This version answers Codex's review of December 17 (pull request 41); the answers are listed [near
-the end](#answers-to-codexs-review).
+**Status: accepted direction, not built (issue #33).** For joint review. "Today" is `f897627`. This version answers both
+of Codex's reviews of December 17 (pull request 41); the answers are listed [near the end](#answers-to-codexs-reviews).
+Nothing here is permanent until James signs it off.
 
 ## In plain words
 
@@ -12,16 +12,15 @@ smart contract and give them a second identity, with none of their files, names 
 
 **The proposal has three parts.**
 
-1. **Who you are.** Once an account has an EFS identity on a Realm, it keeps that identity there, whatever code the
-   account holds later.
+1. **Who you are.** The first EFS identity an account uses on a Realm is its only one there. It keeps that identity
+   whatever code the account holds later.
 2. **You say who you are.** Every direct write names the identity it is for. The ledger checks the name and never picks
    one. Where an account is new to a Realm and could be either a person or a contract, its own first write decides. Nobody
    else can decide it.
 3. **Who may act for you.** Each chain decides that for itself, at the moment of the write. Where an account has retired
    its key, that key can no longer write through EFS.
 
-An ordinary write by a person costs about 470 gas more, and one by a contract about 370 more. Nothing becomes permanent
-until James decides the four questions at the end.
+An ordinary write by a person costs about 490 gas more, and one by a contract about 430 more.
 
 ## What goes wrong today
 
@@ -40,27 +39,40 @@ lane is not switched on anywhere today.
 An address has two possible identities on a Realm: its key identity and its contract identity. A direct write names one.
 The ledger accepts the name if the caller is entitled to it, and otherwise refuses before it looks at the nonce.
 
-| The caller names | Accepted when |
-|---|---|
-| **Its key identity** | That identity is already **settled** here; or the account has no code or exactly `0xef0100`; or its public key has been shown here and it has no settled contract identity here |
-| **Its contract identity** | That identity is already settled here; or the account has other code and has no settled key identity here |
-| Anything else, or nothing | Never |
+The check is the same for both, in this order:
 
-**Settled** is a fact the ledger stores once, the first time an identity is used or given authority on that Realm:
+1. The named identity is already **settled** here: accepted.
+2. The address's *other* identity is settled here: refused. One author per address.
+3. Neither is settled. The **key identity** is accepted if the account has no code or exactly `0xef0100`, or if its public
+   key has been shown here. The **contract identity** is accepted if the account has other code.
+
+Any other name, or an empty one, is refused.
+
+**Settled** is a fact the ledger stores once, at the first use that was both **authorized by the account and admitted** on
+that Realm:
 
 - a direct write by the account;
 - a write signed by the account's own key;
-- a grant of posting rights accepted from the account (#29, not built).
+- a grant of posting rights accepted from the account, even before any post (#29, not built).
 
-With the fact, the ledger stores how it was settled and the publication that did it. **It is not read from a nonce.** If a
-person's phone posts first, the person is settled while their wallet's own number is still 0.
+A refused attempt, a shown key or an imported post settles nothing. With the fact, the ledger stores how it was settled
+and the publication that did it. **It is not read from a nonce.** If a person's phone posts first, the person is settled
+while their wallet's own number is still 0. A person's phone key and voting key are not extra authors; they act for the
+same one.
 
-An address can end up with both identities settled, for example if it wrote as a contract and later goes back to plain
-code. Then it may use either, by name. The two are never merged, and the ledger never chooses between them.
+**What the one-author rule removes.** An earlier version let an account that had settled as a contract open its key
+identity as well, after going back to plain code. Now nothing can open a second identity, so there is no choice between
+two histories for a writer, an app or a reader to make in normal use. The first identity always stays usable, so nobody
+needs a second to keep working. The signed lane follows the same rule. If a real need for a second one appears, it should
+be a separate, explained opt-in.
+
+**If both already exist,** for example from another ledger version, each stays reachable by its exact id. They are never
+merged: bindings, grants, nonces, managed mode, trust and votes stay separate. A write to either needs its exact id and
+that identity's own current authority. Once a person is on managed keys, being the calling address is not enough.
 
 ### Showing a public key
 
-This is only for an account with other code that has never been settled on this Realm and wants its key identity there.
+This is only for an account with other code that has no settled identity on this Realm and wants its key identity there.
 Everyone else never needs it.
 
 **Anyone may carry the evidence. Only the account can use it.** `showKey(x, y)` records that an address has a public key.
@@ -78,7 +90,7 @@ direct caller.
 
 It is also not a proof that no contract could ever share the address. That rests on the strength of the hash: hitting an
 existing person or contract takes about 2^160 work. Making a key and a contract of one's own that share an address takes
-about 2^80. Whoever did that would still have to name which of the two identities they write under.
+about 2^80. Whoever did that would still get only one of the two on a Realm: the first one they use.
 
 **Showing a key reveals nothing new for a retired account.** As drafted, every way to reach `0xef0101` starts from a
 signature by the old key (an EIP-7702 delegation, or EIP-8141's built-in account code), and any signature reveals the
@@ -126,10 +138,16 @@ constructor. Two tests pin it: `test_constructor_time_caller_is_E_NATIVE_AMBIGUO
 | `PROOF` | – | No. It cannot call the ledger |
 
 **Shared protocol callers.** Anyone can call as `0xaa`, and there it equals `tx.origin`, so the check above lets it
-through. It would become one identity used by everybody. The ledger refuses it first, before anything is recorded. I
-propose refusing every caller address up to `0xffff`, on every chain, with or without code. That covers the number
-changing to another small one before the fork is final, and it needs no list of chains. It shuts out no person: a key with
-such an address takes about 2^144 work to find. If the final text moves the shared address out of that range, add it.
+through. It would become one identity used by everybody. The ledger refuses it first, before anything is recorded.
+
+For the pilot, the ledger refuses **every address up to and including `0xffff` as an author**, with or without code. This
+is a cautious policy for now, not a definition of which callers are shared. It covers the number changing to another small
+one before the fork is final, and no person loses out: a key with such an address takes about 2^144 work to find.
+
+- It is only about the would-be author. Such an address may still carry someone else's signed write, be named as data, or
+  have a home that others place files in.
+- Before anything is permanent, list for each supported network the shared callers outside this range and the real system
+  writers inside it.
 
 ### History
 
@@ -145,23 +163,26 @@ bytes starting `0x600000`, and a longer ordinary runtime.
 
 | Case | Result |
 |---|---|
-| Plain, then `0xef0100`, then other code, then plain again | One key identity and one nonce sequence throughout. Old bindings continue |
+| Plain, then `0xef0100`, then other code, then plain again * | One key identity and one nonce sequence throughout. Old bindings continue |
 | The same account tries to open a contract identity on that Realm | Refused |
 | Retired, new to B, key not shown, names its key identity | Refused, nothing stored |
 | Retired, new to B, **a stranger showed the key** | The account still chooses: either name works, and then the other is refused |
-| Wrote as a contract on B, then someone shows its key | Its key identity stays refused while it has other code. Its contract identity continues |
-| That account later goes back to `0xef0100` | It may use both histories, each by name |
+| Wrote as a contract on B, then someone shows its key | Its key identity is refused. Its contract identity continues |
+| That account later goes back to `0xef0100` or no code * | Still refused, on the direct and signed lanes. Its contract identity continues |
+| Both identities already exist in storage * | Each continues under its own name and its own nonce |
 | Settled by a phone's post while the wallet's own nonce is 0, then retired | Key identity continues. **With only a nonce as evidence, this case fails** |
 | First write was a signed one sent by someone else, then retired | Key identity continues |
-| Old key signs after retirement | Refused; accepted again after `0xef0100` |
+| Old key signs after retirement | Refused; accepted again after `0xef0100` * |
 | A write planned before retirement, sent again after it | Recognised as already admitted |
 | The name is wrong or empty, and the nonce is wrong too | Refused for the name |
-| `0xaa` calls, with and without code | Refused |
+| `0xaa` or `0xffff` writes as itself, with and without code | Refused. `0xaa` may still carry a signed write |
+| `0x10000` writes as itself, with and without code | Accepted |
 | A constructor names either identity | Refused |
 | A real contract at the same address on A and B | One contract identity per Realm. It cannot use the other Realm's |
 | A contract written for the old call shape | Refused: the old entry point no longer exists |
 
-All were run on the prototype, on the Prague and Amsterdam schedules.
+All were run on the prototype, on the Prague and Amsterdam schedules. **Cases marked * are synthetic:** nothing in the
+EIP-7851 draft gives a retired key its power back. They check that a later fork would not break the rule.
 
 ## What it costs
 
@@ -169,43 +190,44 @@ Gas for one small publication (one CREATE) as a whole transaction, calldata incl
 
 | Write | Prague today | Change | Amsterdam today | Change |
 |---|---:|---:|---:|---:|
-| Person, plain | 363,940 | +468 | 1,180,820 | +268 |
-| Person, `0xef0100` | 364,280 | +104 | 1,181,360 | −296 |
-| Person, after retirement | – | +444 over a plain account today | – | +244 |
-| Contract | 364,484 | +368 | 1,181,364 | +168 |
-| Person, first write on a Realm | 381,028 | +1,047 | 1,278,728 | +947 |
-| Contract, first write on a Realm | 381,572 | +3,023 | 1,279,272 | +2,823 |
-| Signed lane (not switched on) | 496,847 | +3,012 | 1,753,165 | +3,474 |
+| Person, plain | 363,940 | +486 | 1,180,820 | +286 |
+| Person, `0xef0100` | 364,280 | +122 | 1,181,360 | −278 |
+| Person, after retirement | – | +462 over a plain account today | – | +262 |
+| Contract | 364,484 | +427 | 1,181,364 | +227 |
+| Person, first write on a Realm | 381,028 | +3,706 | 1,278,728 | +3,606 |
+| Contract, first write on a Realm | 381,572 | +3,135 | 1,279,272 | +2,935 |
+| Signed lane (not switched on) | 496,847 | +3,253 | 1,753,165 | +3,703 |
 
-The earlier version of this note cost a contract about 2,700 more on every write. Now only its first write pays that,
-because the ledger looks for a key identity only once.
+The first version of this note cost a contract about 2,700 more on every write. Now an author pays that only once, on the
+first write, when the ledger looks for the address's other identity. The one-author rule is what makes a person's first
+write pay it too, about 2,700 of the 3,706.
 
-**Where a person's 468 comes from (Prague)**
+**Where a person's 486 comes from (Prague)**
 
 | Part | Change |
 |---|---:|
 | Naming the full 32-byte identity, with today's rule otherwise unchanged | +290 (a contract: +422) |
-| The new rule in place of today's, with only a nonce as evidence | −72 |
-| The stored "settled" fact with its basis, in the same storage word as the nonce | +250 |
+| The new rule in place of today's, with only a nonce as evidence | −43 |
+| The stored "settled" fact with its basis, in the same storage word as the nonce | +239 |
 
-The fact adds about 750 to 850 on an author's first write. In a slot of its own it would instead cost about 22,100 on
+The fact adds about 600 to 900 on an author's first write. In a slot of its own it would instead cost about 22,100 on
 Prague and 110,000 on Amsterdam once per author (counted, not measured), so it belongs in the existing word.
 
 **The first use by a retired account on a Realm where it never wrote**, through its wallet's code:
 
 | How | Prague | Amsterdam |
 |---|---:|---:|
-| Earlier version: anyone shows the key, and that settles it. Two transactions | 425,128 | 1,324,828 |
-| **Now:** someone else shows the key, then the account writes. Two transactions | 422,878 | 1,322,478 |
-| of which the account pays | 372,220 | 1,189,400 |
-| **Now:** the account shows the key and writes in one transaction | 393,102 | 1,291,102 |
-| For comparison: it writes as a contract and shows nothing | 389,249 | 1,287,149 |
+| First version: anyone shows the key, and that settles it. Two transactions | 425,128 | 1,324,828 |
+| **Now:** someone else shows the key, then the account writes. Two transactions | 423,193 | 1,322,793 |
+| of which the account pays | 372,535 | 1,189,715 |
+| **Now:** the account shows the key and writes in one transaction | 393,417 | 1,291,417 |
+| For comparison: it writes as a contract and shows nothing | 389,361 | 1,287,261 |
 
-So binding the choice to the account costs nothing extra. Done in one transaction, the evidence adds about 3,900 gas,
+So binding the choice to the account costs nothing extra. Done in one transaction, the evidence adds about 4,100 gas,
 once.
 
-Contract size on Prague: `LedgerCore` 15,029 → 15,896 bytes. `LedgerIngress` 19,114 → 19,113, because it no longer works
-out the identity itself; that leaves 547 under our own 19,660 budget. A real build would differ a little.
+Contract size on Prague: `LedgerCore` 15,029 → 15,888 bytes. `LedgerIngress` 19,114 → 19,310, which leaves 350 under our
+own 19,660 budget. A real build would differ a little.
 
 ## Naming the identity on every direct write
 
@@ -220,7 +242,18 @@ that back has checked nothing. So:
 
 **Full identity or a short "person / contract" tag?** The full identity. A tag would save at most 228 gas for a person and
 372 for a contract (worked out from calldata prices), and it means the same thing only if the account and the Realm are
-fixed some other way. The full identity also catches a write sent from the wrong account or to the wrong Realm.
+fixed some other way. The full identity also catches a write sent from the wrong account.
+
+**It does not catch the wrong Realm for a person,** because a key identity is the same on every Realm. The deployment has
+to be pinned separately, in three places:
+
+- *Setup:* the app or contract is configured with one deployment (chain, ledger, Realm), from its own configuration.
+- *Intent:* the write's expected execution set covers the chain and the ledger address. It must come from that
+  configuration. Filled from a fresh read of the ledger, or left 0, it pins nothing.
+- *Retry:* the saved plan is found by chain, Realm, ledger and account, and by the genesis block on a resettable test
+  chain. The SDK's journal does this today.
+
+The ledger mixing its own Realm into the digest is not a check on what the caller meant.
 
 **Every place this touches**
 
@@ -238,8 +271,8 @@ fixed some other way. The full identity also catches a write sent from the wrong
 | `EfsNative.context`, `currentContext`, `execute`, `tryExecute`, `batch` and the single-action writes | Do not mention it | Take it as an argument |
 | `examples/` (four contracts), the SDK's `FileBox` | Through `EfsNative` | Say "as a contract" |
 | **Readers** | | |
-| `EfsWeb3Gateway` home links and `_principal` | Code only | Read the settled facts and the code |
-| `LedgerReads.principalsOf` | Code only | Return what is settled, or "not settled", never a guess |
+| `EfsWeb3Gateway` home links and `lens=` addresses | Code only | Read the settled facts. See below |
+| `LedgerReads.principalsOf` | One id per address, from code only | Replaced by a new, versioned call with four answers. See below |
 | **Our tools** | | |
 | `efs-fixture.mjs`, `efs-upgrade.mjs`, `efs-deploy.mjs` (reads its own seed writes back) | Key identity of the sender | Name it, from the plan |
 | **SDK** | | |
@@ -251,9 +284,20 @@ fixed some other way. The full identity also catches a write sent from the wrong
 | **Client** | | |
 | Writer setup (`shell/writer-state.ts`) | Passes the account | Also pass the stored identity |
 
-**A reader must be able to say "not settled".** An account with other code and nothing settled has written nothing here,
-so there is nothing to show under either identity. Showing a guessed one is how old links and new writes would drift
-apart. Links that already name an exact identity are unaffected.
+**"Who writes as this address here?" has four answers:** none, key, contract, or both. They are kept apart from "the
+lookup failed" and "this Realm is not supported", and from a different question, "could this account write for the first
+time, and as what?". The old call returned one id per address, so it cannot carry these answers, and an unknown must never
+appear as a zero id. It is replaced by a new versioned call, not stretched.
+
+**"None" is about authorship, not about the home.** Anyone may place files at any address, whether or not its owner uses
+EFS (ruling T-5). So before Alice has ever written here:
+
+| Request | Answer |
+|---|---|
+| Alice's home with Bob named as the author to show | Bob's files, as today |
+| Alice's home with nobody named | The home exists and Alice has written nothing here yet. Not an error, and not a guess |
+| An exact identity or object id | Exactly that, as today |
+| Alice's address, where both identities exist | Refused: name one. Never chosen from her code |
 
 Three more copies ask a different question:
 
@@ -309,9 +353,10 @@ EIP-8151 would make Ethereum's own signature check return nothing for a retired 
 
 ## Two Realms: the limit people must know
 
-Retiring a key on chain A does nothing on chain B. Until the person retires it on B too, **the old key still controls
-their identity on B**. If that key is ever broken, an attacker can write on B under the same identity, and an app that
-merges A and B by identity would show both. Apps should show which Realm accepted a write, and when.
+**Retiring on A does not itself revoke otherwise-valid authority on B.** Until the person retires the key on B too, it can
+still write for them there, unless B has them on managed keys. Device grants on B follow their own cancellation rules. If
+the old key is ever broken, an attacker can write on B under the same identity, and an app that merges A and B by identity
+would show both. Apps should show which Realm accepted a write, and when.
 
 Could B ever act on what happened on A? Only under an explicit, named policy that says how B checks A's state, how final
 that state must be and how fresh. A proof of an old state on A cannot show that nothing was revoked since. We build no
@@ -320,8 +365,7 @@ B.
 
 ## What we cannot support yet
 
-- **Merging two identities.** An account that chose its contract identity on a Realm keeps it there while it has other
-  code.
+- **Changing or merging identities.** An account that settled as a contract on a Realm stays that author there.
 - **Control on one Realm proved by a write on another.** See above.
 - **A fork that gives a keyless account `0xef0100`, or lets one act while it has no code.** "No code or `0xef0100` means a
   key" is today's assumption and stays one. EIP-7819, which would break it, is declined for Hegotá. The open change that
@@ -336,8 +380,8 @@ B.
 **It does not choose between one shared number and a separate number per posting key.** The identity check never reads a
 nonce. With a shared number, the field in the row stays the person's. With separate numbers, it becomes the wallet's own,
 and the others and the retry lookup get keys of their own. The settled fact stays where it is in both. With separate
-numbers, accepting the first grant would settle the row, at the price of one new slot (about 22,100 or 110,000 gas, once)
-if nothing else in the row is written.
+numbers, accepting the first grant would settle the row before any post, at the price of one new slot (about 22,100 or
+110,000 gas, once) if nothing else in the row is written.
 
 **Two kinds of old-key grant must not be confused:**
 
@@ -360,8 +404,11 @@ With EIP-8151 active, a chain where a Type's declaring key has been retired beha
 | Action there | Result |
 |---|---|
 | Read a Type that is already installed | Works |
-| Install the Type for the first time | Fails: the old signature no longer verifies |
-| Register the same Type again | **Also fails.** `TypeRegistry.registerDescribed` checks the signature before it looks for the existing row |
+| Install the Type for the first time, without an applicable vouch | Fails: the old signature no longer verifies |
+| Register the same Type again, without an applicable vouch | **Also fails.** `TypeRegistry.registerDescribed` checks the signature before it looks for the existing row |
+
+Under EIP-8151 the retired account may itself vouch for one exact old signature, in the same transaction. Then both work.
+That exception is about Type declarations; a signed *write* by a retired key stays refused.
 
 Read from the source, not run. Our release uses a public test key, so anyone could cause this. It is one more reason to
 choose the lasting key with care. Whether a repeat registration should look for the existing row first belongs to #28.
@@ -396,8 +443,8 @@ specification at their next call, on December 29. A declined proposal can come b
   ([12947](https://github.com/ethereum/EIPs/pull/12947)) is still open, but the developers' [decision
   log](https://hackmd.io/@matt/eisblume-decision-log) lists it. It is now the main reason against alternative A. Such an
   account is a contract to EFS, with one identity per Realm.
-- **With 8151 scheduled, registering a Type will fail on any Hegotá chain where its declaring key has been retired**
-  (#28).
+- **With 8151 scheduled, registering a Type will fail on any Hegotá chain where its declaring key has been retired, unless
+  that account vouches for the signature** (#28).
 
 **Still open, and worth watching**
 
@@ -411,21 +458,21 @@ specification at their next call, on December 29. A declined proposal can come b
 The `tx.origin` table above was checked again: the EIP-8141 text has not changed since December 17, 2026, 05:11 UTC, and
 12947 does not alter it. An account has no code while it is being created, so the ledger still refuses it.
 
-## Decisions for James
+## Decisions
 
-**Not ready for James yet:** Codex has not read this version. Each is permanent once real data exists.
+**For James, through the PM.** Both have a recommended answer, and neither is permanent yet.
 
-1. **Once an identity is settled on a Realm, the account keeps it there through any later code.** *Recommend yes.*
-   Otherwise people lose their files when they do the safe thing.
-2. **Every direct write names its identity, and the ledger refuses if the account is not entitled to it.** *Recommend
-   yes.* It turns a silent split into a clear refusal. It changes the call every writer makes and adds 290 to 420 gas.
-3. **On a Realm where an account is new, its own first write decides. Anyone may show its public key, but that alone
-   decides nothing.** *Recommend yes.* The other choice is that only the account may show its key. That costs about the
-   same and stops others from helping.
-4. **Retirement counts per chain. The old key keeps control on any Realm where the person has not retired it.** *Recommend
-   yes, and say so in the app.* No Realm can see another chain without trusting someone.
+1. **One author per address on a Realm, by default.** The first identity an account uses there is its only one, and it
+   stays through any later code. *Recommend yes.* Otherwise people lose their files when they do the safe thing.
+2. **Protection is per chain, and the app says so clearly.** Retiring on A does not itself revoke otherwise-valid
+   authority on B. *Recommend yes.* No Realm can see another chain without trusting someone.
 
-## Answers to Codex's review
+**Settled between the PMs as working choices.** Every direct write names its identity. Anyone may show a public key, and
+that alone decides nothing. Neither is a permanent sign-off.
+
+## Answers to Codex's reviews
+
+**First review** (of `7eddc3f9`)
 
 | Point | Answer |
 |---|---|
@@ -434,22 +481,34 @@ The `tx.origin` table above was checked again: the EIP-8141 text has not changed
 | Count authority given before a first post | **Agreed.** Accepting a grant settles the identity |
 | No forced disclosure for a known author | **Agreed.** Only an unsettled account with other code ever needs to show a key |
 | 64 bytes are not a checked key; "a different length" is not a proof | **Agreed.** The check and its price are stated. The prototype had the check from the start, but the note did not say so. The length argument is gone |
-| A nonce is not proof of an author | **Agreed, and reproduced.** With only a nonce, the phone-first case fails. The fact is stored apart, with its basis, for 250 gas a write |
+| A nonce is not proof of an author | **Agreed, and reproduced.** With only a nonce, the phone-first case fails. The fact is stored apart, with its basis, for 239 gas a write |
 | Do not trust an older ledger's numbers | **Agreed.** Old rows are never marked settled from a nonce |
-| Refuse `0xaa` before recording anything | **Agreed, and wider:** every address up to `0xffff`, on every chain |
+| Refuse `0xaa` before recording anything | **Agreed, and wider** for the pilot: every address up to `0xffff` |
 | Per chain; what B would need to act on A | **Agreed,** and stated |
 | A named identity on every direct write, from the caller's own intent | **Agreed.** Every place is listed. The full identity was measured first, and I recommend it over a tag |
 | Leave #29 open | **Agreed.** The check reads no nonce, so either numbering fits |
 | A new generation is not a migration | **Agreed.** Fresh local genesis, and no promise across layouts |
 | Registering a Type again after its key retires | **Confirmed from the source.** Passed to #28 |
 
+**Second review** (of `00f633d5`)
+
+| Point | Answer |
+|---|---|
+| Keeping two histories is not the same as opening a second | **Agreed.** Opening a second is now refused on both lanes. Two that already exist stay apart |
+| Define "settled" | The first use that was authorized by the account and admitted |
+| "Not settled" is about authorship, not the home | **Agreed.** Four answers, a new versioned call, and the home stays readable |
+| The low range is a pilot policy | **Agreed,** and only for the would-be author. `0xaa`, `0xffff` and `0x10000` were run |
+| A key identity cannot catch the wrong Realm | **Agreed; I had that wrong.** The deployment is pinned in setup, intent and retry |
+| "Registration fails" needs the vouch | **Corrected** |
+| Wording of the per-chain decision | **Taken as written** |
+
 ## How it was checked
 
-A throwaway prototype on `f897627`, not pushed: 17 case tests, all passing on Prague and on Amsterdam. A control that uses
+A throwaway prototype on `f897627`, not pushed: 19 case tests, all passing on Prague and on Amsterdam. A control that uses
 only the nonce as evidence fails the phone-first case, as expected. Costs are whole transactions measured one at a time,
 before and after, on both schedules; the signed lane's figure moves by up to about 40 gas between runs.
 
-Account code was placed with a test tool, the phone-first row was written into storage directly, and the second Realm was
-a second ledger in the same test chain. So this tests how writes are attributed, **not a real retirement**: no chain or
-local node with EIP-7851 was used. Grants, the gateway, the readers, the helper library, our tools and the SDK were not
-prototyped.
+Account code was placed with a test tool, the phone-first row and the two existing histories were written into storage
+directly, and the second Realm was a second ledger in the same test chain. So this tests how writes are attributed, **not
+a real retirement**: no chain or local node with EIP-7851 was used. Grants, the gateway, the readers, the helper library,
+our tools and the SDK were not prototyped.
