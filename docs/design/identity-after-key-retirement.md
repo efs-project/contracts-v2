@@ -1,7 +1,8 @@
 # One identity when an account retires its key
 
 **Status: PROPOSED, nothing built (issue #33).** For joint review. The parts marked permanent are James's to decide. "Today"
-is `64704ce`.
+is `64704ce`. Codex reviewed this note on December 17 (pull request 41) and asks for changes to the identity claim and the nonce
+rule. **This version does not answer that review yet.**
 
 ## In plain words
 
@@ -185,7 +186,8 @@ Each asks a different question, so this is not one global replacement.
 Two findings from this:
 
 - `CodeScan` accepts some `0xef0101` markers as ordinary code today: 2 of 2,000 random ones, and an attacker could search
-  for one. `CodePins.requireRealCode` has no test for the marker at all. That is a separate small fix.
+  for one. `CodePins.requireRealCode` has no test for the marker at all. Both refuse anything starting `0xef` on `main` since
+  December 17 (`f897627`, issue 42).
 - With EIP-8151 active, registering a Type fails on a chain where its declaring key has been retired. Our release uses a
   public test key, so anyone could cause that. One more reason to choose the lasting key with care (#28).
 
@@ -202,25 +204,44 @@ to re-check an old signature on chain once Ethereum refuses to.
 
 ## Where the fork stands
 
-Read from the sources on December 16, 2026, at 11:48 PM Central. **The final scope is not out.** It is due on the All Core
-Devs call (ACDE #251) on December 17 at 8:00 AM Central.
+Read from the sources on December 17, 2026, from 11:13 AM Central. **The call settled the route: 7851 and 8151 are in Hegotá,
+and 8298 is out.** The source is the call's published [decisions](https://github.com/ethereum/forkcast/blob/6ca06853d9/public/artifacts/acde/2026-12-17_251/key_decisions.json), checked
+against its [transcript](https://github.com/ethereum/forkcast/blob/6ca06853d9/public/artifacts/acde/2026-12-17_251/transcript_corrected.vtt) (All Core Devs, ACDE #251, December 17,
+8:00 AM Central). The fork's own list, [EIP-8081](https://github.com/ethereum/EIPs/blob/c4f09a4fa8/EIPS/eip-8081.md), was last changed on
+December 11 and does not show it yet.
 
-| Proposal | Status in the Hegotá list ([EIP-8081](https://github.com/ethereum/EIPs/blob/c4f09a4fa8/EIPS/eip-8081.md), December 11) | What it does |
+| Proposal | Status for Hegotá | What it does |
 |---|---|---|
-| [EIP-8141](https://github.com/ethereum/EIPs/blob/17e50434e1/EIPS/eip-8141.md) | Scheduled | Frame transactions. The December 17 (UTC) draft requires 7851 |
-| [EIP-7851](https://github.com/ethereum/EIPs/blob/7620737a0a/EIPS/eip-7851.md) | Declined, but running in the first Hegotá devnet and named in scope on the December 15 community call | Retires the key and writes `0xef0101` |
-| [EIP-8151](https://github.com/ethereum/EIPs/blob/aa898f9d7f/EIPS/eip-8151.md) | Considered | Ethereum's signature check refuses retired accounts |
-| [EIP-8298](https://github.com/ethereum/EIPs/blob/43032fdb1a/EIPS/eip-8298.md) | Considered | An account adopts ordinary code in place |
+| [EIP-8141](https://github.com/ethereum/EIPs/blob/17e50434e1/EIPS/eip-8141.md) | Scheduled, as before | Frame transactions. Requires 7851 |
+| [EIP-7851](https://github.com/ethereum/EIPs/blob/7620737a0a/EIPS/eip-7851.md) | **Scheduled** (was declined) | Retires the key and writes `0xef0101` |
+| [EIP-8151](https://github.com/ethereum/EIPs/blob/328e598145/EIPS/eip-8151.md) | **Scheduled** (was considered) | Ethereum's signature check refuses retired accounts |
+| [EIP-8298](https://github.com/ethereum/EIPs/blob/43032fdb1a/EIPS/eip-8298.md) | **Declined** (was considered) | An account adopts ordinary code in place |
 
-All four are drafts. Open changes that matter here: [12947](https://github.com/ethereum/EIPs/pull/12947) (a factory may
-create `0xef0101` accounts), [12831](https://github.com/ethereum/EIPs/pull/12831) (an account may go back to no code).
+All four texts are still drafts. The next test network is planned for December 21, and the developers hope to freeze the
+specification at their next call, on December 29. A declined proposal can come back in a later fork.
 
-| If the call decides | Effect on this rule |
+**What this means here**
+
+- **The rule does not depend on the outcome, and no recommendation changes.**
+- **Ordinary code adopted in place has no route in Hegotá.** We still cover it, for later forks. It is now a weaker reason to
+  prefer this rule over alternative A.
+- **Contract accounts that start as `0xef0101` with no key look likely.** The change that allows them
+  ([12947](https://github.com/ethereum/EIPs/pull/12947)) is still open, but the developers' [decision
+  log](https://hackmd.io/@matt/eisblume-decision-log) lists it. It is now the main reason against alternative A. Such an account
+  is a contract to EFS, with one identity per Realm.
+- **With 8151 scheduled, registering a Type will fail on any Hegotá chain where its declaring key has been retired** (#28).
+
+**Still open, and worth watching**
+
+| Change | Why it matters here |
 |---|---|
-| 7851 in, with or without 12947 | None |
-| 8298 instead | None |
-| 8151 in or out | None. Only which check refuses first |
-| None of them | The rule is harmless, and the next fork finds it ready |
+| The account with no code may accept other kinds of key | The log wants a "codeless" default account that takes any supported signature and writes its scheme to state. The one open draft we found ([12803](https://github.com/ethereum/EIPs/pull/12803)) writes `0xef0101` when the key changes, so our check would refuse the old key. **If a final text changed the key and left the code empty, the old key would still pass our signed lane.** Recheck at the freeze |
+| [12938](https://github.com/ethereum/EIPs/pull/12938): set or clear a plain delegation | None as drafted. It needs the old key's signature and stops for `0xef0101` |
+| [12949](https://github.com/ethereum/EIPs/pull/12949): another way to vouch for an old-key signature | None. EFS refuses a retired key either way |
+| [12831](https://github.com/ethereum/EIPs/pull/12831): go back to no code | It changes 8298, so it has no route in Hegotá |
+
+The `tx.origin` table above was checked again: the EIP-8141 text has not changed since December 17, 2026, 05:11 UTC, and 12947
+does not alter it. An account has no code while it is being created, so the ledger still refuses it.
 
 ## Decisions for James
 
@@ -247,9 +268,10 @@ and the ledger has no evidence of a key. No call changes, and ordinary writers p
 | A person who adopted ordinary code in place | **Still split silently** | Refused, when their tool names the key identity |
 | A contract account made with `0xef0101` and no key (12947) | **Locked out for good.** It has no key to show | Writes as this Realm's contract |
 
-The second row is the route EIP-8298 offers. The third is how 12947 expects new wallets to start, so the cheaper version
-could shut out ordinary users. Decision 4 does rely on the tool naming the right identity. The tool may use the marker as a
-hint to ask the person, which is safe because a wrong hint is only a question. I still recommend decision 4.
+The second row was the route EIP-8298 offered, and it is declined for Hegotá. So the third row now carries the argument: it
+is how 12947 expects new wallets to start, and the cheaper version could shut out ordinary users. Decision 4 does rely on
+the tool naming the right identity. The tool may use the marker as a hint to ask the person, which is safe because a wrong
+hint is only a question. I still recommend decision 4.
 
 ## How it was checked
 
