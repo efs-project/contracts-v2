@@ -43,13 +43,32 @@ identity.
 | Its key identity has already written on this Realm (nonce above 0) | Uses a number already stored |
 | Someone has shown the ledger its public key | One new call, once per Realm, only for an account with no earlier writes there |
 
-The second line works because only an account in the first line can ever have advanced that nonce.
+The second line works because only an account in the first line can ever have advanced that nonce. That makes one existing
+refusal load-bearing: the ledger turns away a caller with no code that is not `tx.origin` (`LedgerCore.execute`,
+`E_NATIVE_AMBIGUOUS`). Without it a contract could write from its constructor, advance the key nonce and hold a key
+identity for good. Two tests pin it: `test_constructor_time_caller_is_E_NATIVE_AMBIGUOUS` (`test/unit/kernel/Bounds.t.sol`)
+and `testConstructorWriteIsAmbiguous` (`test/consumer/Attribution.t.sol`). The refusal must never be loosened after this is
+built.
+
+It also holds in the EIP-8141 draft, where `tx.origin` is the caller of the current frame at every depth:
+
+| Frame | `tx.origin` | Can a contract pass as a key from its constructor? |
+|---|---|---|
+| `DEFAULT`, the deploy frame included | `0xaa`, the shared entry address | No. The new account is the caller, and it is not `0xaa` |
+| `SENDER` | The sending account | No. A contract made in this frame has another address. A sender with no code had to prove its own key first |
+| `VERIFY` | `0xaa` | No. It cannot write at all |
+| `PROOF` | – | No. It cannot call the ledger |
 
 The third line works because an ordinary address is the hash of a public key. The ledger hashes the 64 bytes it is shown
 and compares. A contract's address is the hash of something of a different length, so a contract has no public key to
 show. This needs no signature, still works after the old key is broken, and gives nobody any power over the account.
 Anyone may do it. It is refused once the account has written on that Realm as a contract, so a stranger cannot move an
-account that is already in use.
+account that is already in use. Showing a public key puts it on that chain for good, which matters for an account that has
+never signed anything in public: a key nobody has seen is harder to attack, above all where it is not yet retired.
+
+Someone could search, at about 2^80 work, for one address that has both a key and a contract; both would be their own, and
+no existing person or contract could be hit, but people who trust that contract for its published code could be fooled,
+because the key can write under the same identity before the contract exists or on a Realm where it does not.
 
 **Authority.** The same answer on every lane, for this chain, now:
 
@@ -142,8 +161,10 @@ which Realm a write came from.
 - **An account that already wrote as a contract on a Realm, and later proves to be a person's.** It has two identities
   there. We never merge them. If the account goes back to plain code and writes, it gets its key identity from then on.
 - **Control on one Realm proved by a write on another.** That is #29.
-- **A fork that gives a keyless account `0xef0100`, or empties a contract's code.** "No code or `0xef0100` means a key" is
-  today's assumption and stays one. EIP-7819, which would break it, is declined for Hegotá.
+- **A fork that gives a keyless account `0xef0100`, or lets one act while it has no code.** "No code or `0xef0100` means a
+  key" is today's assumption and stays one. EIP-7819, which would break it, is declined for Hegotá. The open change that
+  lets an account go back to no code (12831) does not break it as drafted: the code goes at the end of the transaction,
+  and from then on only a key can act for the account.
 - **Frame transactions' shared entry address, `0xaa`.** Under the EIP-8141 draft anyone can call as that address, and it
   has no code, so the ledger would treat it as one person. It harms no real account. We should refuse it when the number
   is final.
@@ -216,6 +237,19 @@ Each is permanent once real data exists.
    the one silent split in the table into a clear refusal: "show your key first". It changes the call every writer makes
    and adds 32 bytes to it, at most 512 gas at the usual calldata price (worked out, not measured). Without it, only our
    own tools can warn.
+
+**A cheaper version of decision 4.** Refuse a write only when the account's code starts `0xef`, is not exactly `0xef0100`,
+and the ledger has no evidence of a key. No call changes, and ordinary writers pay nothing more. Two things count against it:
+
+| Account with no key evidence on this Realm | Cheaper version | Decision 4 |
+|---|---|---|
+| A person, retired to `0xef0101` | Refused: show the key | Refused, when their tool names the key identity |
+| A person who adopted ordinary code in place | **Still split silently** | Refused, when their tool names the key identity |
+| A contract account made with `0xef0101` and no key (12947) | **Locked out for good.** It has no key to show | Writes as this Realm's contract |
+
+The second row is the route EIP-8298 offers. The third is how 12947 expects new wallets to start, so the cheaper version
+could shut out ordinary users. Decision 4 does rely on the tool naming the right identity. The tool may use the marker as a
+hint to ask the person, which is safe because a wrong hint is only a question. I still recommend decision 4.
 
 ## How it was checked
 
