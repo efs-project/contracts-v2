@@ -50,7 +50,7 @@ import {
   lookup, procInfo, procMatches, registryHome, release, update,
 } from "./fixture-registry.mjs";
 import { DEFAULT_TARGET, PAIRS, artifactTargetOf, pairKey, planPathOf, releaseDirOf } from "./targets.mjs";
-import { RETAINED_FILE, installedNotes, isDeclarationRefusal, judgeInstalled, readDeclarationsText, retainedInput } from "./type-declarations.mjs";
+import { CALL_NOTE, RETAINED_FILE, installedNotes, isDeclarationRefusal, judgeInstalled, readDeclarationsText, retainedInput } from "./type-declarations.mjs";
 
 export { DEFAULT_RANGES, EXIT, FixtureError, KINDS, allocate, gc as registryGc, lookup, registryHome, release, update } from "./fixture-registry.mjs";
 
@@ -920,11 +920,12 @@ export async function installedTypes(pub, plan) {
 }
 
 /** The manifest's `typeDeclarations`: `planned` is the input file this deployment was given (null when it signed its
- *  own Types), `installed` what the chain holds, each with this deployment's registration transaction, or null when it
- *  sent none because the Type was registered already. Planned and observed evidence are never merged. */
+ *  own Types), `installed` what the chain holds. `callTxHash` is not read from the chain's Types: it is this deployment's
+ *  own registration call, from its journal, or null when the journal has none. It does not say who installed the Type
+ *  (CALL_NOTE). Planned and observed evidence are never merged. */
 export async function typeDeclarationsOf(pub, plan, txOf) {
   const rows = await installedTypes(pub, plan);
-  return { planned: plan.typeDeclarations ?? null, installed: rows.map(({ row }, t) => ({ ...row, txHash: txOf[`G21.${t}`]?.txHash ?? null })) };
+  return { planned: plan.typeDeclarations ?? null, installed: rows.map(({ row }, t) => ({ ...row, callTxHash: txOf[`G21.${t}`]?.txHash ?? null })) };
 }
 
 async function listedReaders(pub, plan) {
@@ -1370,8 +1371,8 @@ async function verifyAtOneBlock({
   // recomputed from it, the key, the rule and the references. Another valid signature by the same key is reported
   const installed = await installedTypes(pub, plan);
   for (const [t, { faults }] of installed.entries()) eq(`types ${plan.profile[t].type}.installed`, faults, []);
-  const notes = installedNotes(installed.map((x) => x.row));
-  if (dep.typeDeclarations || !closed) document("typeDeclarations.installed", (dep.typeDeclarations?.installed ?? []).map(({ txHash, ...row }) => row), jsonable(installed.map((x) => x.row)));
+  const notes = [...installedNotes(installed.map((x) => x.row)), ...(dep.typeDeclarations ? [CALL_NOTE] : [])];
+  if (dep.typeDeclarations || !closed) document("typeDeclarations.installed", (dep.typeDeclarations?.installed ?? []).map(({ callTxHash, ...row }) => row), jsonable(installed.map((x) => x.row)));
 
   // 9. the seed: expected.json against the hot getters
   if (!seed) {

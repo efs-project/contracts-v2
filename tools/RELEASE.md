@@ -4395,14 +4395,20 @@ source and these compiled rules, before a key, an RPC or the factory is touched.
 
 **Whose set it is.** The tools say "this release's standard set" only when the file's SHA-256 is the one pinned in
 `tools/type-declarations.mjs` (`RELEASE_DECLARATIONS_SHA256`). Any other complete set is accepted when you name it, and
-is called another set.
+the tools say it is not the pinned file. That is about the file, not the ids: two valid signatures of the same Types
+give two files, with two hashes and the same Type ids. Compare the ids.
 
 **What to keep for a future operator.** Keep `--out`: `type-declarations.json` (the exact input), `plan.json`,
 `journal.json` and `efs-deployment.json`. The manifest's `typeDeclarations.planned` is the input's digest.
 `typeDeclarations.installed` is what the chain holds for each Type. They can differ without harm: anyone may register a
 Type first, and another valid signature by the same key gives another stored blob for the same id. `asPlanned` is then
-false, `verify` reports it as a note, and `txHash` is null where this deployment sent no registration. A fixture's
-manifest has this block only when the option was used.
+false, and `verify` reports it as a note. A fixture's manifest has this block only when the option was used.
+
+**`callTxHash` does not say who installed a Type.** It is this deployment's own registration call, as its journal has
+it, and null where the journal has none. If somebody else registers the Type between our check and our transaction, our
+call still succeeds and changes nothing. `verify` checks what is installed, without a key and without searching old
+blocks, and prints a note that it did not check who installed it. To find that out for one Type, look for the registry's
+`TypeRegistered` event with its id and blob: the transaction that emitted it is the one that installed the Type.
 
 **If you vendor the tools.** `tools/deploy-plan.mjs` and `tools/efs-fixture.mjs` now import
 `tools/type-declarations.mjs`. A consumer that copies either one copies that file too, whether or not it uses the

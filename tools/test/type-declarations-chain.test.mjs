@@ -5,8 +5,10 @@
 //
 //   - prague: the deployment stops before the first registration; a stranger registers one Type of its own, one
 //     standard Type with the same signature and one with another valid signature by the same key; the deployment is
-//     resumed from the kept copy alone and verified, and the manifest says what the chain holds. A changed, missing or
-//     different input is refused before anything is sent. Edited evidence is found, with the owner's address and no key;
+//     resumed from the kept copy alone and verified, and the manifest says what the chain holds. During the resume the
+//     stranger registers a third one just ahead of the deployment's own call, which then succeeds and installs nothing:
+//     the deployment gets no credit for it (issue 39). A changed, missing or different input is refused before anything
+//     is sent. Edits of the planned input and of the installed state are found, with the owner's address and no key;
 //   - shanghai: another controller, straight through;
 //   - both: 13 of 13 Type ids, the same text record and topic path, other publication authors, separate bindings;
 //   - the closed fixture: up, verify and reset use the kept copy, and its strict checks stay: one more registration is
@@ -21,13 +23,13 @@ import { closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { concat, encodeFunctionData, keccak256, toHex, zeroHash } from "viem";
+import { concat, decodeEventLog, encodeFunctionData, keccak256, parseTransaction, toEventSelector, toHex, zeroHash } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { DEFAULTS, FACTORIES, FACTORY_RUNTIME, PURPOSE, T, artifact, buildPlan, declarationDigest, keys, validate } from "../deploy-plan.mjs";
 import { PUBLIC_DEV_MNEMONIC, deploy } from "../efs-deploy.mjs";
 import { clients, down, reset, up, verify, verifyChain } from "../efs-fixture.mjs";
 import { allocate, procInfo, procMatches, release } from "../fixture-registry.mjs";
-import { RETAINED_FILE, declarationsDigest, declarationsText } from "../type-declarations.mjs";
+import { CALL_NOTE, RETAINED_FILE, declarationsDigest, declarationsText } from "../type-declarations.mjs";
 import { otherSignatures } from "./other-signature.mjs";
 
 const PORTS = [18900, 18949];
@@ -103,12 +105,37 @@ function registrar(url, chainId, plan, who) {
   const { wallet, pub } = clients(url, chainId, { key: who.key });
   const send = async (contract, address, functionName, args) => {
     const hash = await wallet.writeContract({ address, abi: artifact(contract).abi, functionName, args });
-    assert.equal((await pub.waitForTransactionReceipt({ hash })).status, "success", functionName);
+    const receipt = await pub.waitForTransactionReceipt({ hash });
+    assert.equal(receipt.status, "success", functionName);
+    return receipt;
   };
   return async (p, declarationSig, alreadyStored) => {
     if (!alreadyStored) await send("DescriptorStore", plan.addresses.descriptorStore, "put", [p.descriptor, declarationSig]);
-    await send("TypeRegistry", plan.addresses.registryProxy, "registerDescribed", [p.descriptor, declarationSig, p.instance, "0x"]);
+    return send("TypeRegistry", plan.addresses.registryProxy, "registerDescribed", [p.descriptor, declarationSig, p.instance, "0x"]);
   };
+}
+
+/** The Types a transaction installed, by the registry's own event: [typeId, blob]. A call that found the Type already
+ *  there succeeds and has none. */
+function installedBy(plan, receipt) {
+  const event = artifact("TypeRegistry").abi.find((x) => x.type === "event" && x.name === "TypeRegistered");
+  return receipt.logs.filter((l) => l.address.toLowerCase() === plan.addresses.registryProxy.toLowerCase() && l.topics[0] === toEventSelector(event))
+    .map((l) => decodeEventLog({ abi: [event], topics: l.topics, data: l.data }).args).map((x) => [x.typeId, x.blob]);
+}
+
+/** Runs `run`, and `ahead` once, just before the transaction `matches` picks reaches the node. */
+async function overtaken(matches, ahead, run) {
+  const real = globalThis.fetch;
+  let done = false;
+  globalThis.fetch = async (endpoint, init) => {
+    const asked = [JSON.parse(init?.body ?? "{}")].flat();
+    if (!done && asked.some((c) => c.method === "eth_sendRawTransaction" && matches(parseTransaction(c.params[0])))) {
+      done = true;
+      await ahead();
+    }
+    return real(endpoint, init);
+  };
+  try { return await run(); } finally { globalThis.fetch = real; assert.ok(done, "the transaction to overtake was never sent"); }
 }
 
 /** What a later consumer does: publish a text and the topic path efs/notes, and read them back. */
@@ -152,6 +179,7 @@ test("one file, two controllers, two targets: the same thirteen ids, records and
   const again = T.TEXT, unrelated = T.TOPIC_WORD;
   const [other] = otherSignatures([plan.profile[again].typeId]);
   const sameFirst = plan.profile.findIndex((p, i) => i !== again && p.refTypes.length === 0);
+  const raced = plan.profile.findIndex((p, i) => i !== again && i !== sameFirst);
   const nonce = async () => Number(await prague.rpc("eth_getTransactionCount", [ANN.address, "latest"]));
   let ann, dep;
 
@@ -185,7 +213,14 @@ test("one file, two controllers, two targets: the same thirteen ids, records and
 
   await t.test("the resume uses the kept copy, is verified, and the manifest keeps the planned and the observed apart", async () => {
     const lines = [];
-    const r = await deploy({ ...run, resume: true, log: (l) => lines.push(l) });
+    // both operators submit the same registration; the stranger's is mined first
+    const race = plan.profile[raced];
+    let theirs;
+    const r = await overtaken(
+      (tx) => tx.to?.toLowerCase() === plan.addresses.registryProxy.toLowerCase() && tx.data === encodeFunctionData({ abi: artifact("TypeRegistry").abi, functionName: "registerDescribed", args: [race.descriptor, race.declarationSig, race.instance, "0x"] }),
+      async () => { theirs = await registrar(prague.url, prague.chainId, plan, STRANGER)(race, race.declarationSig, true); },
+      () => deploy({ ...run, resume: true, log: (l) => lines.push(l) }),
+    );
     assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
     assert.ok(r.verified.notes.some((x) => x.includes(plan.profile[again].type)), r.verified.notes.join("\n"));
     assert.ok(lines.some((l) => l.includes(`reused from a file signed by ${standard.owner}`) && l.includes("this release's standard set")), lines.filter((l) => /Type/.test(l)).join("\n"));
@@ -195,15 +230,25 @@ test("one file, two controllers, two targets: the same thirteen ids, records and
     assert.deepEqual(dep.typeDeclarations.planned, { sha256: declarationsDigest(text), set: "release" });
     for (const [i, row] of dep.typeDeclarations.installed.entries()) {
       const p = plan.profile[i], strange = i === again, first = strange || i === sameFirst;
-      assert.deepEqual([row.typeId, row.declarationKey, row.asPlanned, row.signature, row.txHash === null], [p.typeId, standard.owner, !strange, strange ? other : p.declarationSig, first], p.type);
+      assert.deepEqual([row.typeId, row.declarationKey, row.asPlanned, row.signature, row.callTxHash === null], [p.typeId, standard.owner, !strange, strange ? other : p.declarationSig, first], p.type);
       assert.equal(row.blob === dep.profile[i].blob, !strange, p.type);
     }
     const { pub } = clients(prague.url, prague.chainId, { key: null });
+    // the deployment's own call is recorded and succeeded, and it installed nothing: the stranger's did
+    const row = dep.typeDeclarations.installed[raced];
+    const ours = await pub.getTransactionReceipt({ hash: row.callTxHash });
+    assert.deepEqual([ours.status, ours.from.toLowerCase()], ["success", ANN.address.toLowerCase()]);
+    assert.notEqual(ours.transactionHash, theirs.transactionHash);
+    assert.deepEqual([installedBy(plan, ours), installedBy(plan, theirs)], [[], [[race.typeId, row.blob]]]);
+    assert.ok(!Object.hasOwn(row, "txHash"));
+    // nothing the tool says credits either of them
+    assert.ok(r.verified.notes.includes(CALL_NOTE) && lines.some((l) => l.includes(CALL_NOTE)), r.verified.notes.join("\n"));
+    assert.ok(!r.verified.notes.some((x) => /someone else|registered by/.test(x)), r.verified.notes.join("\n"));
     const count = await pub.readContract({ address: plan.addresses.registryProxy, abi: artifact("TypeRegistry").abi, functionName: "catalogCount" });
     assert.equal(Number(count), 14, "the thirteen and the stranger's");
   });
 
-  await t.test("verified again without the owner's key; every edit of the evidence is found", async () => {
+  await t.test("verified again without the owner's key; edits of the planned input, the installed signature and the key are found, and a call hash is never evidence", async () => {
     const docDir = join(tmp, "readback");
     cpSync(run.out, docDir, { recursive: true });
     const g18 = json(join(run.out, "journal.json")).steps.G18.transactions[0];
@@ -225,6 +270,13 @@ test("one file, two controllers, two targets: the same thirteen ids, records and
       d.actors.declarationKey = ANN.address;
     });
     for (const what of ["typeDeclarations.planned", "typeDeclarations.installed", "declarationKey"]) assert.ok(bad.failures.some((f) => f.includes(what)), `missed ${what}: ${bad.failures}`);
+    // a call hash is this deployment's own record: missing or wrong, the installed state is verified all the same, and
+    // the verifier says that it did not check who registered
+    for (const hash of [null, g18.hash, zeroHash]) {
+      const v = await check((d) => { d.typeDeclarations.installed[raced].callTxHash = hash; });
+      assert.equal(v.ok, true, v.failures.join("\n"));
+      assert.ok(v.notes.includes(CALL_NOTE), v.notes.join("\n"));
+    }
     // dropping the evidence altogether is no way round it
     const none = await check((d) => { delete d.typeDeclarations; });
     for (const what of ["typeDeclarations.planned", "typeDeclarations.installed"]) assert.ok(none.failures.some((f) => f.includes(what)), `missed ${what}: ${none.failures}`);
@@ -241,10 +293,10 @@ test("one file, two controllers, two targets: the same thirteen ids, records and
     const out = join(tmp, "ben");
     const r = await deploy({ rpc: shanghai.url, chainId: shanghai.chainId, realmSalt: DEFAULTS.realmSalt, env: { EFS_DEPLOY_KEY: BEN.key }, artifacts: "artifacts/shanghai", feeSchedule: "shanghai", txGasCap: 30_000_000, typeDeclarations: file, out });
     assert.equal(r.verified.ok, true, r.verified.failures?.join("\n"));
-    assert.deepEqual(r.verified.notes, []);
+    assert.deepEqual(r.verified.notes, [CALL_NOTE]);
     const theirs = json(join(out, "efs-deployment.json"));
     assert.deepEqual([theirs.controller.owner, theirs.actors.declarationKey], [BEN.address, standard.owner]);
-    assert.ok(theirs.typeDeclarations.installed.every((row) => row.asPlanned && row.txHash));
+    assert.ok(theirs.typeDeclarations.installed.every((row) => row.asPlanned && row.callTxHash));
     const ids = (d) => d.profile.map((p) => p.typeId);
     assert.deepEqual([ids(dep), ids(theirs)], [ids(standard), ids(standard)]);
     assert.equal(new Set(ids(theirs)).size, 13);

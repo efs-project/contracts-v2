@@ -86,7 +86,22 @@ test("the file is accepted on both targets, and a whole set signed by another ke
     assert.equal(setOf(file.sha256), "other");
     const plan = await buildPlan({ artifacts: artifactsOf(t), key: null, owner: OPERATOR, declarations: other });
     assert.equal(plan.typeDeclarations.set, "other");
-    assert.match(typesLine(plan, file), /another set, NOT this release's standard set/);
+    assert.match(typesLine(plan, file), /NOT this release's pinned file\. Compare Type ids, not file hashes/);
+  }
+});
+
+test("another valid signature gives another file hash and the same thirteen ids, and the operator's line says to compare ids", async () => {
+  const doc = JSON.parse(TEXT);
+  const [second] = otherSignatures([doc.types[0].typeId]);
+  doc.types[0].declarationSig = second;
+  const text = declarationsText({ declarationKey: doc.declarationKey, profile: doc.types });
+  assert.notEqual(declarationsDigest(text), RELEASE_DECLARATIONS_SHA256);
+  for (const t of TARGETS) {
+    const file = await check(text, t);
+    const plan = await buildPlan({ artifacts: artifactsOf(t), key: null, owner: OPERATOR, declarations: text });
+    assert.deepEqual(plan.profile.map((p) => p.typeId), JSON.parse(TEXT).types.map((x) => x.typeId));
+    assert.match(typesLine(plan, file), /Compare Type ids, not file hashes/);
+    assert.doesNotMatch(typesLine(plan, file), /match only/);
   }
 });
 
@@ -368,7 +383,7 @@ test("an installed Type is judged by what is there: another valid signature is a
   assert.equal(await signatureFault(p.typeId, plan.declarationKey, second), null);
   const stranger = await judge(seenWith(second));
   assert.deepEqual([stranger.faults, stranger.row.asPlanned, stranger.row.signature], [[], false, second]);
-  assert.match(installedNotes([planned.row, stranger.row])[0], /1 of 2 Types were registered first by someone else/);
+  assert.match(installedNotes([planned.row, stranger.row])[0], /^1 of 2 Types hold another blob than the planned one/);
 
   const bad = {
     "bound rule": { mandatory: OPERATOR },

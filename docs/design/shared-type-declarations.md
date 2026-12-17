@@ -48,8 +48,9 @@ written in the source (`RELEASE_DECLARATIONS_SHA256` in `tools/type-declarations
 change without a line of code saying so.
 
 That digest is also what "the release's set" means to the tools. A complete set signed by someone else is consistent
-in itself, so consistency proves nothing about whose it is. Such a set is accepted when an operator names it, and is
-called "another set" everywhere.
+in itself, so consistency proves nothing about whose it is. Such a set is accepted when an operator names it, and the
+tools say it is not the pinned file. The digest is about the file and not about the IDs: another valid signature by the
+same key gives another file with the same thirteen IDs, so IDs are what to compare.
 
 An operator needs this file and the matching release source, and nothing from us at deploy time.
 
@@ -102,8 +103,15 @@ So the tools keep both facts and do not merge them. `typeDeclarations` in the de
 - `planned`: the input file's digest, and whether it is the release's set or another. It is null when the deployment
   signed its own Types.
 - `installed`: for each Type, what the chain holds: the declaring key, the bound rule and its code hash, the blob's
-  address and code hash, the signature, whether the blob is the planned one, and this deployment's registration
-  transaction, or null when it sent none.
+  address and code hash, the signature, and whether the blob is the planned one. One more field, `callTxHash`, is not
+  read from the chain's Types: it is this deployment's own registration call, from its journal, or null when the
+  journal has none.
+
+**A successful call is not proof of who installed a Type** (issue #39). The registry answers a repeated registration
+with success and changes nothing. So when two operators submit the same one, both calls succeed and only the first
+installs. `callTxHash` is therefore named and described as a call, and `verify` says it did not check who installed
+anything. The proof would be the registry's `TypeRegistered` event for that ID and blob, in the transaction that
+emitted it. The tools do not look for it: checking what is installed needs no history.
 
 `verify` looks each expected ID up by itself, at one pinned block. It reads the installed blob and checks that its
 address follows from its code, that its descriptor is the intended one, that its signature is valid for the ID
@@ -172,7 +180,8 @@ chains) and `tools/test/release-shared.test.mjs` (the release join).
 
 The Prague run also stops before the first registration, lets a stranger register one unrelated Type, one standard
 Type with the published signature and one with another valid signature, and then resumes from the kept copy. It is
-verified, with the one difference reported.
+verified, with the one difference reported. While it resumes, the stranger registers a third one just ahead of the
+deployment's own call. That call succeeds without installing, and the deployment gets no credit for it.
 
 ## What is left
 

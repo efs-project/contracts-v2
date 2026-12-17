@@ -152,7 +152,7 @@ export function readDeclarationsText(path) {
 export const plannedEvidence = (file) => ({ sha256: file.sha256, set: setOf(file.sha256) });
 
 /** One line for an operator: whose set this is. */
-export const setLine = (file) => `the thirteen Type declarations are reused from a file signed by ${file.declarationKey} (sha256 ${file.sha256}): ${setOf(file.sha256) === "release" ? `this release's standard set (${DECLARATIONS_FILE})` : "another set, NOT this release's standard set; its Type ids match only deployments that use the same file"}`;
+export const setLine = (file) => `the thirteen Type declarations are reused from a file signed by ${file.declarationKey} (sha256 ${file.sha256}): ${setOf(file.sha256) === "release" ? `this release's standard set (${DECLARATIONS_FILE})` : "NOT this release's pinned file. Compare Type ids, not file hashes: two valid signatures of the same Types give two files with the same ids"}`;
 
 /** One line for an operator whose plan signs its own Types: how many ids are the release's. `text` is the release's
  *  file, or null where this checkout has none; it counts only under the pinned digest. */
@@ -232,8 +232,13 @@ export async function judgeInstalled({ planned: p, seen, key, store, typeIdOf, s
   };
 }
 
+/** What a deployment's own registration calls do not say. A call that finds the Type already there succeeds and changes
+ *  nothing. The transaction that installed it is the one with the registry's TypeRegistered event for that id and blob,
+ *  and nothing here looks for it. */
+export const CALL_NOTE = "who installed each Type was NOT checked: typeDeclarations.installed[].callTxHash is this deployment's own registerDescribed call, as its journal has it, and that call also succeeds when the Type was already there";
+
 /** What to say about Types registered with a blob other than the planned one: a fact to report, not a mismatch. */
 export function installedNotes(rows) {
   const others = rows.filter((r) => !r.asPlanned);
-  return others.length ? [`${others.length} of ${rows.length} Types were registered first by someone else, with another valid signature by the same declaring key (${others.map((r) => r.type).join(", ")}): the ids and rules are the intended ones, and the installed blob and signature are recorded as observed`] : [];
+  return others.length ? [`${others.length} of ${rows.length} Types hold another blob than the planned one, with another valid signature by the same declaring key (${others.map((r) => r.type).join(", ")}): the ids and rules are the intended ones, and the installed blob and signature are recorded as observed`] : [];
 }
