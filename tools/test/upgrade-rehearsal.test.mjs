@@ -235,8 +235,8 @@ test("the upgrade: a fresh posting store built from history, the bitmap store ca
   const chainNow = async () => [Number(await rpc("eth_getTransactionCount", [OWNER, "latest"])), Number(await rpc("eth_blockNumber"))];
   const untouched = await chainNow();
   const dry = await upgrade({ ...opts, dryRun: true });
-  // An index-only upgrade must flag both changed delegates while leaving the earlier kernel in service.
-  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["digest", "place", "place-below", "scope-below", "position-authors", "role-places", "head-authors"], bitmap: [] }, ["LedgerIngress", "LedgerControl"]]);
+  // An index-only upgrade must flag every changed kernel part while leaving the earlier kernel in service.
+  assert.deepEqual([dry.sent, dry.index.fresh, dry.index.notCarried, dry.notSwappedButDifferent], [0, { posting: true, bitmap: false }, { posting: ["digest", "place", "place-below", "scope-below", "position-authors", "role-places", "head-authors"], bitmap: [] }, ["LedgerIngress", "LedgerControl", "TypeRegistry"]]);
   assert.deepEqual(await chainNow(), untouched, "the dry run sent nothing");
   const r = await upgrade({ ...opts, out: join(tmp, "upgrade") });
   assert.equal(r.verified.ok, true, r.verified.failures.join("\n"));
@@ -328,17 +328,20 @@ test("the kernel changes next, keeping the populated index, old Types, file and 
   if (skip) return t.skip(skip);
   const { library, books, file, head } = made;
   const opts = { rpc: url, chainId: CHAIN_ID, env, deployment: join(tmp, "upgrade", "efs-deployment.json"),
-    pollMs: 20, swap: "ingress", out: join(tmp, "kernel") };
+    pollMs: 20, swap: "ingress,registry", out: join(tmp, "kernel") };
   const before = await describe(now);
+  const typeInfo = () => call(now.registry, "TypeRegistry", "typeInfo", [made.t5.topic]);
+  const topicType = await typeInfo();
   const result = await upgrade(opts);
   assert.deepEqual(result.notSwappedButDifferent, []);
-  assert.deepEqual(result.transactions.map((x) => x.id), ["ingress", "control", "ledger", "activate"]);
+  assert.deepEqual(result.transactions.map((x) => x.id), ["ingress", "control", "ledger", "registry", "activate"]);
   assert.equal(result.verified.ok, true, result.verified.failures.join("\n"));
   const next = JSON.parse(readFileSync(result.manifest, "utf8"));
   assert.deepEqual([next.ledger, next.registry, next.index, next.typeIds], [was.ledger, was.registry, now.index, was.typeIds]);
-  for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore"]) {
+  for (const name of ["LedgerIngress", "LedgerControl", "LedgerCore", "TypeRegistry"]) {
     assert.notEqual(now.contracts[name].address, next.contracts[name].address, name);
   }
+  assert.deepEqual(await typeInfo(), topicType, "the new registry reads the old registration");
   const after = await describe(next);
   assert.equal(Number(after.revision), Number(before.revision) + 1);
   assert.equal(next.index.indexObligations, after.indexObligations);
