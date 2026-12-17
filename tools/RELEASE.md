@@ -74,6 +74,19 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**Code checks refuse any code that starts `0xef` (2026-12-17; issue 42).** Against `64704ce`. `CodePins.requireRealCode` and
+`CodeScan` refuse every account marker, not only EIP-7702's `0xef0100`; the reason code stays 2. `LedgerControl`,
+`RealmController`, `TypeRegistry` and `ReaderDirectory` have new runtimes, 18 to 27 bytes smaller, so default-configuration
+addresses move.
+
+- **Who must act.** Whoever pins the release or a default address: take the new documents together.
+- **Who need not.** Every Type ID, Record ID, signature, ABI, the storage layout and every read and write are the same.
+  `DescribedTypeRule` is byte-identical: it keeps the narrower check, because its code hash is part of described Type IDs.
+- **Nothing on any chain changes** until an owner activates the new contracts.
+- **Cost.** A first deployment uses 17,199 gas less on Shanghai (122,665,235) and 143,718 less on Amsterdam (731,472,923).
+  Registering a Type uses about 105 more on Shanghai. Some gas model rows move by 12, with the addresses. Release digest
+  `0xf1f9e390…6efd`, was `0x1a349d71…c441`.
+
 **The resumable index build (2026-12-15; issue 27; docs/INDEX-BUILD.md §3, docs/design/rebuild-in-steps.md).** Against
 `a01fcd3`, the pin of the next paragraph. A new index generation fills its fresh stores with `buildUnits(uint32
 maxUnits)`, which may stop inside a publication; it replaces `build(bytes32,uint16)` and

@@ -1,5 +1,15 @@
 # Testnet 5: what each contract costs and how each one changes
 
+## Release of 2026-12-17 · local measurement, not a funding instruction
+
+Release `f1f9e390…6efd`, measured as the one below was. The code checks now refuse any code that starts `0xef`; the four
+contracts that use them are a few bytes smaller, and the deploy uses 17,199 gas less.
+
+| Alternative | Transactions | Receipt gas | At 715,000 gwei (eHMND) | Balance (eHMND) |
+|---|---:|---:|---:|---:|
+| Include sample files | 78 | 122,665,235 | 87,705.64 | 109,633 |
+| Omit the samples | 73 | 97,357,424 | 69,610.56 | 87,014 |
+
 ## Release of 2026-12-16 · local measurement, not a funding instruction
 
 Release `1a349d71…c441`, measured as the Dec 13 candidate below was. The index that can be rebuilt in small steps adds
