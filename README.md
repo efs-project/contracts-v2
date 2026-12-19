@@ -134,9 +134,9 @@ FOUNDRY_PROFILE=ci forge test
 ```
 
 The build and the tests need Foundry alone; Node and pnpm run the policy check (`pnpm check`) and the
-tools. Both are slow the first time: the build compiles everything through the optimizer's IR pipeline,
-and the tests compile it again under the `ci` profile. On a recent laptop that took about 14 minutes and
-then about 19 minutes, measured once. After that only changed files are compiled.
+tools. The first build compiles everything through the optimizer's IR pipeline and takes around a quarter
+of an hour on a laptop. `FOUNDRY_PROFILE=ci forge test` compiles everything again under its own profile,
+so the first test run is slow too. After that only changed files are compiled.
 
 CI runs these on pull requests and on pushes to main, for both targets, with the release record checked
 against the build. A second workflow runs the whole suite under the `amsterdam` gas schedule
