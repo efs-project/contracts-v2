@@ -120,8 +120,8 @@ addresses follow from their bytes:
 | `TestGate` (any chain) | `0x1cD163bebB14Fa3BDe75a290A32e15E8b1FF6270` | `0x1c475f5b5cc4f29425cfc9b9a9d32ea9641abde1e5f3f9dc60df002b2e56395f` |
 | `BiomapperGate`, Humanode Testnet 5 (14853), `BiomapperLog` `0x3f2B3E471b207475519989369d5E4F2cAbd0A39F` | `0x4741486A36483d4DE6f42cd57F5FD9e712EA90E6` | `0xf97cb0177c5ed7c14b236eab632f27f0389d01f138ea6aef00fe8e58f5997b0c` |
 
-They are not deployed anywhere yet. After James's run the same values are in `poll-deployment.json`, read back from
-the chain.
+This repository holds no recorded deployment of them yet: `poll-deployment.json` is written by the owner's run, with
+the same values read back from the chain, and has not been committed.
 
 ### Humanode mainnet (5234): where the demo's votes are counted
 
@@ -172,9 +172,10 @@ The "verified humans" claim rests on Humanode's own contract and on whoever admi
 upgradeable proxy, the pin is of the proxy's code, and the implementation address and code hash the tool saw are
 recorded beside the pin as information, so that a change can be noticed.
 
-The artifact file has these addresses in `pins` and in `safeFactory.byChain["5234"]` now, with `predicted: true` and
-`transaction: null`. After the owner's run the tool writes the same file with the confirmed transactions and
-`predicted: false` to `--out`. The owner's part ends at `--verify-only`: he hands the folder to the PM and copies or
+As committed, the artifact file still has these addresses in `pins` and in `safeFactory.byChain["5234"]` with
+`predicted: true` and `transaction: null`: the confirmed file from the owner's mainnet run has not been committed yet
+([issue 59](https://github.com/efs-project/contracts-v2/issues/59)). After the owner's run the tool writes the same
+file with the confirmed transactions and `predicted: false` to `--out`. The owner's part ends at `--verify-only`: he hands the folder to the PM and copies or
 commits nothing. The contracts dev checks the chain again, checks that `--digest <that file>` gives the build digest,
 copies it over `artifacts/poll-artifacts.json` and commits it. No address can change. `tools/build-artifacts.mjs` keeps a recorded deployment, and refuses one marked
 as a rehearsal's.
