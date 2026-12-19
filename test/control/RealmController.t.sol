@@ -513,9 +513,36 @@ contract RealmControllerTest is Test {
         );
     }
 
+    /// TRIPWIRE (issue 36, freeze register row C1). The ERC-1271 signed lane (capability b2) cannot be enabled in
+    /// this build: the kernel refuses it `E_RESERVED(33)` because its verifier is not built. So the freeze's signed
+    /// canary is exercised with a real publication on the secp256k1 lane only (`testTheSecpLaneCanaryProvesTheSecpLane`
+    /// here and `test/known/K1_FreezeSignedCanary.t.sol`). `RealmController._signedCanary` handles b2 with the same
+    /// code and the lane's own proof kind, and nothing has run it with a publication.
+    ///
+    /// WHEN THIS TEST FAILS BECAUSE THE LANE CAN BE ENABLED, the change that makes it fail must add, in the same
+    /// change, the both-lanes freeze test that issue 36 asks for: a Realm with b1 and b2 enabled; a stranger
+    /// publishes the terminal revision's lane notice first; then one freeze with the native `frozen` publication
+    /// and one NEW publication per signed lane, all three of the lane records being the one shared record; each
+    /// publication checked by its own author, proof kind (2 for secp256k1, 3 for ERC-1271), first admission row,
+    /// execution set and event position; and the refusals per lane (a BIND or REUSE at the record, another
+    /// revision's notice, two actions, the other lane's publication offered for this lane). Row C1 stays open
+    /// until that test has run with real publications.
     function testALaneWithoutAVerifierCannotBeEnabled() public {
         ActivationSet memory set = _set(2, address(controller), address(this));
         set.capabilities = Capability.SIGNED_SECP256K1 | Capability.ERC1271;
+        set.expectedExecutionSet = ExecutionSets.executionSet(set, k.proxy);
+        vm.expectRevert(
+            abi.encodeWithSelector(E_RESERVED.selector, uint8(33), uint256(set.capabilities))
+        );
+        controller.activate(set);
+        // the lane alone, and with the native guard: the same refusal
+        set.capabilities = Capability.ERC1271;
+        set.expectedExecutionSet = ExecutionSets.executionSet(set, k.proxy);
+        vm.expectRevert(
+            abi.encodeWithSelector(E_RESERVED.selector, uint8(33), uint256(set.capabilities))
+        );
+        controller.activate(set);
+        set.capabilities = Capability.NATIVE_GUARD | Capability.ERC1271;
         set.expectedExecutionSet = ExecutionSets.executionSet(set, k.proxy);
         vm.expectRevert(
             abi.encodeWithSelector(E_RESERVED.selector, uint8(33), uint256(set.capabilities))
