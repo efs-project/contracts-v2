@@ -9,14 +9,14 @@ import {
 import {KernelDeploy} from "../harness/KernelDeploy.sol";
 import {IndexDeploy} from "../harness/IndexDeploy.sol";
 import {ExecutionSets} from "../harness/ExecutionSets.sol";
-import {Descriptors} from "../harness/Descriptors.sol";
 import {Factory} from "../harness/doubles/Factory.sol";
-import {AcceptAll, RejectAll} from "../harness/doubles/Acceptors.sol";
+import {RejectAll} from "../harness/doubles/Acceptors.sol";
+import {RealmNoticeRule} from "../../src/profiles/RealmNoticeRule.sol";
+import {FilesTypes} from "../../src/profiles/FilesTypes.sol";
 import {RealmController} from "../../src/control/RealmController.sol";
 import {RealmGenesis} from "../../src/control/RealmGenesis.sol";
 import {TypeRegistry} from "../../src/types/TypeRegistry.sol";
 import {DescriptorStore} from "../../src/types/DescriptorStore.sol";
-import {DescribedCodec} from "../../src/types/DescribedCodec.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 import {
     Action,
@@ -56,8 +56,6 @@ import {
 ///         the controller runs the genesis activation, an owner change, a migration, transitions and the
 ///         freeze ceremony with its native canary, and every gate of design §5.12/§8.3–§8.5/§8.10.
 contract RealmControllerTest is Test {
-    using Descriptors for Descriptors.Params;
-
     KernelDeploy.Kernel internal k;
     IndexDeploy.Gen1 internal g;
     DescriptorStore internal store;
@@ -82,17 +80,13 @@ contract RealmControllerTest is Test {
         registryImpl = new TypeRegistry(address(store));
         limits = KernelDeploy.s1Limits();
         key = vm.addr(PK);
-        // the notice Type's id is known before genesis: it is deterministic in its descriptor
-        bytes memory initcode = type(AcceptAll).creationCode;
+        // the notice Type's id is known before genesis: it is deterministic in its descriptor. The rule is the
+        // REAL `RealmNoticeRule` under the release's own descriptor: an accept-everything double here hid K-1
+        bytes memory initcode = type(RealmNoticeRule).creationCode;
         initcodeHash = keccak256(initcode);
         instance = Factory.deploy(initcode);
-        noticeDescriptor = Descriptors.defaults(3, key, instance.codehash, initcodeHash).encode();
-        (, bytes32[] memory refs) = this.parse(noticeDescriptor);
-        noticeType = Keys.typeId(
-            keccak256(abi.encode(Keys.DOM_DESCRIBED_SHAPE, noticeDescriptor)),
-            refs,
-            instance.codehash
-        );
+        noticeDescriptor = FilesTypes.realmNotice(key, instance, initcodeHash);
+        noticeType = FilesTypes.typeIdOf(noticeDescriptor);
         genesis = new RealmGenesis(
             address(this),
             address(k.implementation),
@@ -126,14 +120,6 @@ contract RealmControllerTest is Test {
         assertEq(got, noticeType);
     }
 
-    function parse(bytes calldata d)
-        external
-        pure
-        returns (DescribedCodec.Header memory, bytes32[] memory)
-    {
-        return DescribedCodec.parse(d);
-    }
-
     /// An activation set for `revision` naming `ctl` as the controller with `owner_` as its owner.
     function _set(uint32 revision, address ctl, address owner_)
         internal
@@ -157,7 +143,15 @@ contract RealmControllerTest is Test {
         set.expectedExecutionSet = ExecutionSets.executionSet(set, k.proxy);
     }
 
-    function _publish(bytes memory body, uint64 nonce) internal returns (uint64 publication) {
+    /// The lane notice of `revision`: the one notice any principal may publish under the real rule.
+    function _lane(uint256 revision) internal pure returns (bytes memory) {
+        return abi.encode(ClosureConstants.NOTICE_LANE, revision, bytes(""));
+    }
+
+    /// One native publication by this contract: a lane notice whose revision is drawn from `label`, so two labels
+    /// are two records.
+    function _publish(bytes memory label, uint64 nonce) internal returns (uint64 publication) {
+        bytes memory body = _lane(uint32(uint256(keccak256(label))));
         Action[] memory actions = new Action[](1);
         actions[0].kind = ActionKind.PUBLISH;
         actions[0].typeId = noticeType;
@@ -549,8 +543,14 @@ contract RealmControllerTest is Test {
         finalSet.capabilities = Capability.SIGNED_SECP256K1;
         finalSet.expectedExecutionSet = ExecutionSets.executionSet(finalSet, k.proxy);
         bytes[] memory canaries = new bytes[](1);
+        // another revision's lane notice is admitted by the rule and refused by the controller
         canaries[0] =
-            _signedNotice(finalSet.expectedExecutionSet, _obligations(finalSet), 0, "lane-1");
+            _signedNotice(finalSet.expectedExecutionSet, _obligations(finalSet), 0, _lane(2));
+        vm.expectRevert(abi.encodeWithSelector(E_CANARY.selector, uint8(1)));
+        controller.freeze(finalSet, canaries);
+        assertFalse(controller.frozen());
+        canaries[0] =
+            _signedNotice(finalSet.expectedExecutionSet, _obligations(finalSet), 0, _lane(3));
         (,,, uint64 before) = hot.counts();
         controller.freeze(finalSet, canaries);
         assertTrue(controller.frozen());
@@ -558,8 +558,7 @@ contract RealmControllerTest is Test {
         assertEq(after_, before + 2, "the native canary and the lane canary landed");
         assertEq(_proofKind(before + 1), 1, "native");
         assertEq(_proofKind(before + 2), 2, "secp256k1");
-        // a canary that publishes something other than a realm notice is refused: not testable here without
-        // a second registered Type on the signed lane; covered by the proof-kind check above
+        // every other shape of signed canary is in test/known/K1_FreezeSignedCanary.t.sol
     }
 
     /// A final set with b0 (NATIVE_GUARD): the native canary carries a one-entry read set over the controller's

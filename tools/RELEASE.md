@@ -1289,27 +1289,12 @@ Newly done in the list release (items 49 to 59):
 registry; the index and readers; the gateway and tools). No finding lets an unprivileged author, relayer, Type owner
 or reader admit content as another principal, change an admitted row, leave partial state after a refusal, or stop a
 Realm. Each kernel finding below was written as a test by the auditor and run unmodified by an independent verifier;
-the tests are in `test/known/`, one file per finding. **K-1 and K-2 still pin wrong behaviour: a pass there is not
-a passing gate, and each fix must invert its test in the same change.** K-3 to K-5 now test the required behaviour.
+the tests are in `test/known/`, one file per finding. **K-2 still pins wrong behaviour: a pass there is not
+a passing gate, and its fix must invert its test in the same change.** K-1 and K-3 to K-5 now test the required
+behaviour.
 
-Gates (each blocks freezing a Realm; both are one-way doors and want a ruling first):
+Gate (it blocks freezing a Realm; a one-way door, under joint design in issue 37):
 
-- **K-1. A Realm with the signed lane (b1) cannot be frozen with the canary the design names**
-  (`test/known/K1_FreezeSignedCanary.t.sol`). Design §8.10 step 7 asks the signed lane's canary to publish a
-  `realm-notice/1` `frozen` notice, but `RealmNoticeRule` admits `frozen` and `migration` only from the controller's
-  contract principal, and a signed-lane author is always a key principal: the freeze reverts `E_CANARY(1)`, and it
-  also refuses to drop b1. Two things do pass and should not be what a freeze relies on: a `successor` notice signed
-  by the final set's `noticePrincipal`, and a signed canary that publishes NO record (`RealmController._signedCanary`
-  reads word `a` of the first admission row without its kind, so one BIND at the native canary's record satisfies
-  it). Switching b1 off in an earlier revision and then freezing native-only is not an answer: it kills the lane the
-  canary exists to prove. The controller's own suite missed this because it registers an accept-everything rule for
-  the notice Type. The ruling needed is what a lane canary publishes: (1) let a key the owner names also publish
-  `frozen`; (2) a notice kind of its own, "this lane works", that any key may publish and that claims nothing
-  (recommended: the lane is proved before the freeze and only the controller can ever announce one); (3) no signed
-  canary (not recommended). Whatever the ruling: `_signedCanary` requires the first row's kind to be PUBLISH, and the
-  controller suite registers the real rule. What moves: `RealmController` (in the execution set; for a new Realm its
-  init code hash is a genesis argument, so the genesis addresses move); with choice (1) or (2) also
-  `RealmNoticeRule`, whose code hash is the notice Type's rule id, so the notice Type id and everything that pins it.
 - **K-2. A CUSTOM (grade 2) Type registered before a chain-id change is dead after the Realm accepts the new id**
   (`test/known/K2_CustomTypeAfterChainChange.t.sol`). `TypeRegistry._bindingId` folds `block.chainid` into a row
   written once at registration; `DescribedTypeRule` recomputes it at every acceptance and refuses a difference
@@ -1323,6 +1308,16 @@ Gates (each blocks freezing a Realm; both are one-way doors and want a ruling fi
 
 Corrected in the pre-genesis candidate:
 
+- **K-1** (`test/known/K1_FreezeSignedCanary.t.sol`; issue 36, corrected 2026-12-18). A signed lane's canary is one
+  action: a PUBLISH of the terminal revision's `lane` notice, `abi.encode(NOTICE_LANE, revision, "")`.
+  `RealmNoticeRule` admits `lane` from any principal with an empty note and a revision that fits `uint32` (refusal
+  codes 6 and 7); `frozen` and `migration` stay the controller's and `successor` the notice principal's.
+  `RealmController._signedCanary` requires the lane's proof kind, an evidence count of one, a first admission row of
+  kind PUBLISH and that row's record to be the lane notice. A `successor` notice, a BIND or a REUSE at a notice
+  record, another revision's lane notice and a two-action plan are each refused `E_CANARY`, and a refused freeze
+  changes nothing. A lane record alone proves neither a freeze nor a signed write. The controller's own suite now
+  registers the real rule. The ERC-1271 lane cannot be enabled in this build, so only the secp256k1 lane is
+  exercised with a real publication.
 - **K-3** (`test/known/K3_AbortRestartsCooldown.t.sol`). Anyone can clear an expired pause, but the cooldown
   runs from the deadline, even on a limits change. Early controller aborts still count from the abort block.
 - **K-4** (`test/known/K4_LimitsAndGasPanics.t.sol`). A rule gas check below `kernelTail` now reports

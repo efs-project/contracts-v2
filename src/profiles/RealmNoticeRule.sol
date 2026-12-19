@@ -9,17 +9,24 @@ import {FilesProfile, E_FILES_REFUSED} from "./FilesProfile.sol";
 
 /// @title RealmNoticeRule — the mandatory rule of `realm-notice/1` (design §12.1, §8.10)
 /// @notice §12.1 row: "`realm-notice/1` | NATIVE | `abi.encode(kind, revision, note)` | none | `RealmNoticeRule`:
-///         `kind ∈ {frozen, successor, migration}`; `frozen`/`migration` require `ctx.principalId ==
+///         `kind ∈ {frozen, successor, migration, lane}`; `frozen`/`migration` require `ctx.principalId ==
 ///         Keys.contractPrincipal(realmOrigin(), controller())`, `successor` requires `ctx.principalId ==
-///         noticePrincipal() != 0` (all hot reads on `ctx.ledger`); the freeze canaries and the only successor
-///         evidence". The kinds are the closure constants `ClosureConstants.NOTICE_{FROZEN,SUCCESSOR,MIGRATION}`;
+///         noticePrincipal() != 0` (all hot reads on `ctx.ledger`); `lane` is open to every principal, with a
+///         revision that fits `uint32` and an empty note; the freeze canaries and the only successor evidence".
+///         The kinds are the closure constants `ClosureConstants.NOTICE_{FROZEN,SUCCESSOR,MIGRATION,LANE}`;
 ///         the body is the canonical ABI encoding of `(bytes32 kind, uint256 revision, bytes note)` — the exact
 ///         bytes `RealmController`'s freeze canary writes, `abi.encode(NOTICE_FROZEN, uint256(revision), bytes(""))`
 ///         — so one notice has one record id: the offset word is 0x60, the body ends at the note's 32-byte-padded
-///         end and the padding is zero. `revision` and `note` are otherwise unconstrained (the row constrains neither).
+///         end and the padding is zero. For `frozen`, `successor` and `migration` the `revision` and `note` are
+///         otherwise unconstrained (the row constrains neither).
+///         A `lane` notice is what a signed lane publishes at a freeze (design §8.10 step 7): it claims nothing,
+///         and anyone may publish one at any time. It therefore has exactly one body per revision,
+///         `abi.encode(NOTICE_LANE, uint256(revision), bytes(""))` with `revision <= type(uint32).max`, so its
+///         record id can be computed by anyone and the field stays a revision. A lane record alone proves neither a
+///         freeze nor a signed write: only the controller's `Frozen` event and the publications it names do.
 /// @dev Refusal codes (`E_FILES_REFUSED`): 1 refs present, 2 not the canonical encoding, 3 unknown kind,
 ///      4 frozen/migration not by the controller's contract principal, 5 successor with no notice principal or
-///      by another principal.
+///      by another principal, 6 lane with a revision above `type(uint32).max`, 7 lane with a note.
 contract RealmNoticeRule is IAcceptor {
     function accept(
         AcceptContext calldata ctx,
@@ -39,6 +46,10 @@ contract RealmNoticeRule is IAcceptor {
         } else if (kind == ClosureConstants.NOTICE_SUCCESSOR) {
             bytes32 notice = hot.noticePrincipal();
             if (notice == 0 || ctx.principalId != notice) revert E_FILES_REFUSED(5);
+        } else if (kind == ClosureConstants.NOTICE_LANE) {
+            if (uint256(bytes32(body[32:64])) > type(uint32).max) revert E_FILES_REFUSED(6);
+            // canonical and 128 bytes long: the note's length word is zero and nothing follows it
+            if (body.length != 128) revert E_FILES_REFUSED(7);
         } else {
             revert E_FILES_REFUSED(3);
         }

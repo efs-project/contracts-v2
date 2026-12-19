@@ -221,11 +221,18 @@ contract RealmController is IRealmController {
         uint64[] memory canaries = new uint64[](1 + laneCanaries.length);
         canaries[0] = _nativeCanary(hot, finalSet);
         uint256 n = 1;
-        if (lanes & Capability.SIGNED_SECP256K1 != 0) {
-            canaries[n++] = _signedCanary(laneCanaries[0], 1);
-        }
-        if (lanes & Capability.ERC1271 != 0) {
-            canaries[n] = _signedCanary(laneCanaries[laneCanaries.length - 1], 2);
+        if (lanes != 0) {
+            // the one record a signed lane publishes at this freeze: the lane notice of the terminal revision
+            bytes32 laneRecord = Keys.record(
+                NOTICE_TYPE,
+                abi.encode(ClosureConstants.NOTICE_LANE, uint256(finalSet.revision), bytes(""))
+            );
+            if (lanes & Capability.SIGNED_SECP256K1 != 0) {
+                canaries[n++] = _signedCanary(laneCanaries[0], 1, laneRecord);
+            }
+            if (lanes & Capability.ERC1271 != 0) {
+                canaries[n] = _signedCanary(laneCanaries[laneCanaries.length - 1], 2, laneRecord);
+            }
         }
         // 8–9. renounce everything
         ProxyAdmin(LEDGER_ADMIN).renounceOwnership();
@@ -276,23 +283,32 @@ contract RealmController is IRealmController {
         }
     }
 
-    /// A pre-signed `executeSigned` calldata for lane 1 (secp256k1) or 2 (ERC-1271).
-    function _signedCanary(bytes calldata canary, uint8 lane) private returns (uint64 publication) {
+    /// A pre-signed `executeSigned` calldata for lane 1 (secp256k1) or 2 (ERC-1271). It must be one action: a
+    /// PUBLISH of `laneRecord`, the `realm-notice/1` lane notice of the terminal revision with an empty note. That
+    /// notice claims nothing and any principal may publish it, so the author is not pinned: whoever pre-signed
+    /// proves the lane. `frozen` stays the native canary's alone.
+    function _signedCanary(bytes calldata canary, uint8 lane, bytes32 laneRecord)
+        private
+        returns (uint64 publication)
+    {
         if (canary.length < 4 || bytes4(canary[0:4]) != ILedger.executeSigned.selector) {
             revert E_CANARY(lane);
         }
         (bool ok, bytes memory ret) = LEDGER.call(canary);
         if (!ok || ret.length < 64) revert E_CANARY(lane);
         (publication,) = abi.decode(ret, (uint64, uint64));
-        // the publication must be the lane it claims (proof kind 2 secp256k1, 3 ERC-1271) and must have
-        // published a realm-notice record: a canary proves its own lane, not any lane
+        // the publication must be the lane it claims (proof kind 2 secp256k1, 3 ERC-1271) and must be exactly
+        // one admission: a canary proves its own lane, not any lane, and carries nothing else
         ILedgerHot hot = ILedgerHot(LEDGER);
-        (, uint8 proofKind,,,, uint48 first,) = Layout.unpackEvidenceCellWord0(
+        (, uint8 proofKind,,, uint8 leafCount, uint48 first,) = Layout.unpackEvidenceCellWord0(
             hot.extsload(bytes32(Layout.publicationsEvidenceSlot(publication)))
         );
-        if (proofKind != lane + 1) revert E_CANARY(lane);
-        bytes32 recordId = hot.extsload(bytes32(Layout.admissionsRowsSlot(first) + 1));
-        if (hot.extsload(bytes32(Layout.recordsCellsSlot(recordId))) != NOTICE_TYPE) {
+        if (proofKind != lane + 1 || leafCount != 1) revert E_CANARY(lane);
+        // that admission is a PUBLISH (a BIND or a REUSE names a record without publishing it) of the lane
+        // notice: one compare pins the Type, the notice kind, the terminal revision and the empty note
+        uint256 row = Layout.admissionsRowsSlot(first);
+        (uint8 kind,,,,,,,,,) = Layout.unpackAdmissionRowWord0(hot.extsload(bytes32(row)));
+        if (kind != ActionKind.PUBLISH || hot.extsload(bytes32(row + 1)) != laneRecord) {
             revert E_CANARY(lane);
         }
     }

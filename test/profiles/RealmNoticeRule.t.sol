@@ -148,6 +148,79 @@ contract RealmNoticeRuleTest is FilesUnitBase {
         _refuses(rule, _as(controllerPrincipal), body, _one(keccak256("x")), _noHeaders(), 1);
     }
 
+    /// A lane notice claims nothing: every principal may publish it, with a revision that fits uint32 and no note.
+    function test_lane_notice_is_open_and_says_nothing_else() public {
+        bytes memory lane = _notice(ClosureConstants.NOTICE_LANE, 3, "");
+        assertEq(lane.length, 128);
+        _accepts(rule, _as(keccak256("anyone")), lane, _none(), _noHeaders());
+        _accepts(rule, _as(0), lane, _none(), _noHeaders());
+        _accepts(rule, _as(NOTICE), lane, _none(), _noHeaders());
+        _accepts(rule, _as(controllerPrincipal), lane, _none(), _noHeaders());
+        // with no notice principal and another controller it is still open: it reads neither
+        stub.setRealm(ORIGIN, address(0xD00D), 0);
+        _accepts(rule, _as(keccak256("anyone")), lane, _none(), _noHeaders());
+        // the revision is a revision: zero and the largest uint32 pass, one more does not
+        bytes32 anyone = keccak256("anyone");
+        _accepts(
+            rule, _as(anyone), _notice(ClosureConstants.NOTICE_LANE, 0, ""), _none(), _noHeaders()
+        );
+        _accepts(
+            rule,
+            _as(anyone),
+            _notice(ClosureConstants.NOTICE_LANE, type(uint32).max, ""),
+            _none(),
+            _noHeaders()
+        );
+        _refuses(
+            rule,
+            _as(anyone),
+            _notice(ClosureConstants.NOTICE_LANE, uint256(type(uint32).max) + 1, ""),
+            _none(),
+            _noHeaders(),
+            6
+        );
+        _refuses(
+            rule,
+            _as(anyone),
+            _notice(ClosureConstants.NOTICE_LANE, type(uint256).max, ""),
+            _none(),
+            _noHeaders(),
+            6
+        );
+        // no note, of any length, from anyone: the controller included
+        _refuses(
+            rule,
+            _as(anyone),
+            _notice(ClosureConstants.NOTICE_LANE, 3, "x"),
+            _none(),
+            _noHeaders(),
+            7
+        );
+        _refuses(
+            rule,
+            _as(controllerPrincipal),
+            _notice(ClosureConstants.NOTICE_LANE, 3, new bytes(32)),
+            _none(),
+            _noHeaders(),
+            7
+        );
+        // the canonical encoding and the no-references rule come first, as for every kind
+        _refuses(rule, _as(anyone), bytes.concat(lane, hex"00"), _none(), _noHeaders(), 2);
+        _refuses(rule, _as(anyone), lane, _one(keccak256("x")), _noHeaders(), 1);
+    }
+
+    function testFuzz_lane_notice(bytes32 principal, uint256 revision, bytes memory note) public {
+        vm.assume(note.length < 512);
+        bytes memory body = _notice(ClosureConstants.NOTICE_LANE, revision, note);
+        if (revision > type(uint32).max) {
+            _refuses(rule, _as(principal), body, _none(), _noHeaders(), 6);
+        } else if (note.length != 0) {
+            _refuses(rule, _as(principal), body, _none(), _noHeaders(), 7);
+        } else {
+            _accepts(rule, _as(principal), body, _none(), _noHeaders());
+        }
+    }
+
     function testFuzz_notice_note_roundtrip(bytes memory note, uint256 revision) public {
         vm.assume(note.length < 4096);
         _accepts(
