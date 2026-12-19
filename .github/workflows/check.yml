@@ -38,6 +38,21 @@ jobs:
       - run: forge soldeer install
       - run: pnpm check
       - run: forge fmt --check
+      # The consumer call sites WITHOUT via-IR (foundry.toml, profile `callers`; issue 45): every EfsFolders entry point
+      # from a one-function caller, and the examples, at the pragma floor, at the release compiler, and at the floor
+      # for the shanghai EVM. The via-IR half of the guard is the ordinary build below, which compiles the same files
+      # (they are under test/). Both halves must pass: a shape that fits one code generator can fail the other.
+      - run: forge build
+        env:
+          FOUNDRY_PROFILE: callers
+      - run: forge build --force
+        env:
+          FOUNDRY_PROFILE: callers
+          FOUNDRY_SOLC_VERSION: "0.8.37"
+      - run: forge build --force
+        env:
+          FOUNDRY_PROFILE: callers
+          FOUNDRY_EVM_VERSION: shanghai
       # Sizes and runtime bytes are the same under both profiles (the ci profile changes outputs only); building
       # under ci here is what lets `forge test` below skip its compile.
       - run: forge build --sizes

@@ -89,6 +89,22 @@ skip = ["src/interfaces/internal/**"]
 out = "out/closure"
 cache_path = "cache/closure"
 
+# The consumer libraries' call sites without via-IR (issue 45): test/callers/ holds one one-function contract for each
+# entry point of `EfsFolders`, and the examples that are meant to build this way. A library's internal function is
+# compiled only where a contract calls it, so this is the only build that shows whether a consumer can leave via-IR
+# off. The same files are compiled WITH via-IR by every ordinary build (they are under test/), and both must pass:
+# neither code generator's result implies the other's. CI runs this profile at the pragma floor (here) and at the
+# release compiler (FOUNDRY_SOLC_VERSION). `script` points inside the directory because script/ pins the release
+# compiler and would not build at the floor. Its own out/ and cache/ keep the default artifacts intact.
+[profile.callers]
+solc_version = "0.8.27"
+via_ir = false
+src = "test/callers"
+test = "test/callers"
+script = "test/callers"
+out = "out/callers"
+cache_path = "cache/callers"
+
 [fmt]
 line_length = 100
 
