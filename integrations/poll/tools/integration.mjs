@@ -260,20 +260,39 @@ async function mainnetScenario(otherChainFolder) {
     await refused("BAD_KEY", { realMoney: true }, { EFS_DEPLOY_KEY: `0x${"11".repeat(32)}` });
     const snapshot = await rpc.call("evm_snapshot");
 
-    // 1. into the folder of a run on ANOTHER chain (the two-chain run's 5234), after another account created the gate:
-    //    nothing of the other chain's may be recorded
-    const other = { sent: JSON.parse(readFileSync(join(otherChainFolder, SENT_JOURNAL), "utf8")).sent.map((j) => j.hash), manifest: readFileSync(join(otherChainFolder, MANIFEST), "utf8") };
-    assert.equal(other.sent.length, 2);
+    // 1. into the folder of a run on ANOTHER chain with the same chain id (the two-chain run's 5234), after another
+    //    account created the gate. That folder's journal holds the other chain's receipts, and the tool cannot tell
+    //    two chains of one id apart: it refuses, sends nothing and writes nothing. First because this chain's head is
+    //    below the journal's last receipt (NODE_BEHIND); then, once the head has reached it, because the journal
+    //    records a deployment this chain does not show (WRONG_CODE)
+    const otherFiles = () => Object.fromEntries([SENT_JOURNAL, MANIFEST, REHEARSAL_RECORD_FILE].map((f) => [f, existsSync(join(otherChainFolder, f)) ? readFileSync(join(otherChainFolder, f), "utf8") : null]));
+    const otherBefore = otherFiles();
+    const otherSent = JSON.parse(otherBefore[SENT_JOURNAL]).sent;
+    assert.equal(otherSent.length, 2);
+    const other = { sent: otherSent.map((j) => j.hash), mark: Math.max(...otherSent.map((j) => j.blockNumber)) };
     const gate = dry.plan[0];
     await waitFor(rpc, await rpc.call("eth_sendTransaction", [{ from: bob, to: SAFE_FACTORY, data: gate.data }]));
-    const first = await deploy({ ...base, out: otherChainFolder, realMoney: true }, { env, log });
-    assert.deepEqual(first.sent, ["P1"], "the resume sent something other than the counter");
-    const rec1 = recordOf(JSON.parse(readFileSync(join(otherChainFolder, REHEARSAL_RECORD_FILE), "utf8")), 5234);
+    const nonce = await rpc.call("eth_getTransactionCount", [deployer, "latest"]);
+    const head = Number(await rpc.call("eth_blockNumber"));
+    assert.ok(head < other.mark, `this step needs this chain's head (${head}) below the other chain's last receipt (${other.mark})`);
+    await refused("NODE_BEHIND", { out: otherChainFolder, realMoney: true });
+    await rpc.call("anvil_mine", [`0x${(other.mark - head).toString(16)}`]);
+    assert.equal(Number(await rpc.call("eth_blockNumber")), other.mark);
+    await refused("WRONG_CODE", { out: otherChainFolder, realMoney: true });
+    assert.deepEqual(otherFiles(), otherBefore, "a refused run changed the other chain's folder");
+    assert.equal(await rpc.call("eth_getTransactionCount", [deployer, "latest"]), nonce, "a refused run sent a transaction");
+    //    the same chain state into a new folder: the gate was created by another account, so the tool sends only the
+    //    counter and has no transaction of its own to record for the gate; nothing of the other chain's is recorded
+    const fresh = mkdtempSync(join(tmpdir(), "efs-poll-5234-fresh-"));
+    const first = await deploy({ ...base, out: fresh, realMoney: true }, { env, log });
+    assert.deepEqual(first.sent, ["P1"], "the run sent something other than the counter");
+    const rec1 = recordOf(JSON.parse(readFileSync(join(fresh, REHEARSAL_RECORD_FILE), "utf8")), 5234);
     assert.equal(rec1.contracts.BiomapperGate.transaction, null, "the gate was created by another account: no transaction of this tool's to record");
     assert.ok(!other.sent.includes(rec1.contracts.GatedPoll.transaction.hash), "the record carries the other chain's transaction");
-    const m1 = JSON.parse(readFileSync(join(otherChainFolder, MANIFEST), "utf8"));
+    const m1 = JSON.parse(readFileSync(join(fresh, MANIFEST), "utf8"));
     for (const h of other.sent) assert.ok(!JSON.stringify(m1).includes(h.slice(2)) && !JSON.stringify(rec1).includes(h.slice(2)), `the other chain's ${h} was recorded`);
     assert.ok(lines.some((l) => /P3 {2}BiomapperGate no transaction recorded: this chain confirms none/.test(l)));
+    rmSync(fresh, { recursive: true, force: true });
 
     // 2. back to the chain before any of that; a run stops (the terminal closed) once the gate's transaction is mined
     assert.equal(await rpc.call("evm_revert", [snapshot]), true);
