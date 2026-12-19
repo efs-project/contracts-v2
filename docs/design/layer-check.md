@@ -192,6 +192,7 @@ prague (shanghai in brackets). `EfsRead` is the new read library (section 9).
 | Only the listed author is read | Yes (`test_an_author_outside_the_list_writing_the_same_name_changes_nothing`) | | Vital |
 | Check a name exists | Yes: `EfsRead.exists` (`test_a_contract_makes_lists_renames_moves_and_removes`) | GAS_EXISTS (S_EXISTS) | Vital |
 | List a folder page | Yes: `EfsRead.list`, same test | GAS_LIST (S_LIST) for 2 files | Vital |
+| List a folder page inside a gas budget, where an author the caller does not control can write | Yes: `EfsRead.listWithin` (`test/consumer/ListWithin.t.sol`, issue 32). A page may have no row and still go on; only `done` ends the folder. `EfsRead.list` keeps no gas back and can run out on such a folder | about 757,000 for an entry behind a hidden name with 64 authors listed, about 83,000 with 2 (Prague schedule, every account cold, one run) | Vital |
 | Make a folder | Yes: `EfsFiles.createFolder`, same test | GAS_MKDIR (S_MKDIR) | Vital |
 | Rename, move | Yes: `EfsFiles.move`, same test | GAS_RENAME (S_RENAME), GAS_MOVE (S_MOVE) | Vital |
 | Remove | Yes: `EfsFiles.remove`, same test | GAS_REMOVE (S_REMOVE) | Vital |
