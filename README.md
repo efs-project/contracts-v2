@@ -28,13 +28,16 @@ In this repository today:
 - **A release record pins the build.** [`release/release.json`](release/release.json) names every contract's
   code for two build targets: `prague`, the default, and `shanghai`, for chains whose EVM stops at the
   Shanghai upgrade. The SDK is built against it.
-- **The demo is a published build; main moves ahead of it.** This repository does not record the Testnet 5
-  deployment: the deployment documents under `release/` are samples from a local chain. The vote contracts
-  are a separate module, [`integrations/poll`](integrations/poll/README.md), outside the EFS release.
+- **The demo's file system is deployed on Humanode Testnet 5.** This repository carries the
+  [runbook](docs/HUMANODE-TESTNET5-RUNBOOK.md) and the [chain profile](chains/humanode-testnet5.json) for it,
+  but not that deployment's document: the deployment documents under `release/` are samples from a local
+  chain. The demo is a published build; main moves ahead of it.
+- **The poll contracts are in [`integrations/poll`](integrations/poll/README.md):** one account, one vote,
+  behind a gate, with their own build, outside the EFS release.
 
 ## Try it
 
-**In a browser:** open https://humanode.efs.eth.limo/. No wallet is needed to browse.
+**In a browser:** [Browse the public demo](https://humanode.efs.eth.limo/) without a wallet.
 
 **On your machine:** start a local chain with EFS on it. You need Node 24.21.0, pnpm 12.6.0 and Foundry
 1.8.3 (see [Build and test](#build-and-test)). Nothing is compiled; it takes a few seconds.
