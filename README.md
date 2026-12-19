@@ -134,7 +134,9 @@ FOUNDRY_PROFILE=ci forge test
 ```
 
 The build and the tests need Foundry alone; Node and pnpm run the policy check (`pnpm check`) and the
-tools. The first build compiles everything through the optimizer's IR pipeline and takes several minutes.
+tools. Both are slow the first time: the build compiles everything through the optimizer's IR pipeline,
+and the tests compile it again under the `ci` profile. On a recent laptop that took about 14 minutes and
+then about 19 minutes, measured once. After that only changed files are compiled.
 
 CI runs these on pull requests and on pushes to main, for both targets, with the release record checked
 against the build. A second workflow runs the whole suite under the `amsterdam` gas schedule
@@ -196,8 +198,8 @@ release, or when started by hand.
 **Community:** [X (@efs_project)](https://x.com/efs_project) · [Discord](https://discord.gg/yREVdeC5U5) ·
 [GitHub (efs-project)](https://github.com/efs-project)
 
-**Security:** see [SECURITY.md](SECURITY.md). Report a concern to the repository owner privately, and put
-no secret or key in a public issue.
+**Security:** see [SECURITY.md](SECURITY.md). To report a problem, use the **Report a vulnerability** button
+under this repository's Security tab, not a public issue.
 
 **License:** the original software is MIT-licensed ([LICENSE](LICENSE)). The license does not cover
 content that people store through EFS. Dependencies keep their own licenses; see the
