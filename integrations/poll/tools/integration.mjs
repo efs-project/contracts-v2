@@ -296,7 +296,9 @@ async function mainnetScenario(otherChainFolder) {
     // what the tool wrote: the rehearsal's artifact file (never to be committed), with the gate's transaction from the
     // journal, confirmed by this chain, and the manifest
     const written = JSON.parse(readFileSync(join(out, REHEARSAL_RECORD_FILE), "utf8"));
-    assert.equal(serialize(unrecorded(written)), readFileSync(join(HERE, "artifacts", "poll-artifacts.json"), "utf8"));
+    // with its record removed it is the committed file with its own record removed: the committed file may hold the
+    // record of a real deployment, the rehearsal's file holds the rehearsal's
+    assert.equal(serialize(unrecorded(written)), serialize(unrecorded(artifacts)));
     const rec = recordOf(written, 5234);
     assert.equal(rec.rehearsal, true);
     assert.equal(rec.contracts.BiomapperGate.transaction.hash, journal[0].hash, "the gate's transaction (in the journal) is not in the record");
