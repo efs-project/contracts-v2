@@ -76,8 +76,17 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 **The files page reader tests the reserve at every word; `BindingIds` is a consumer file (2026-12-19; issues 53 and
 54).** Against `6a49cf8`. Two contracts move on each target and nothing else: `FilesPageReader` (new code, new address,
-its listing in the reader directory) and `EfsWeb3Gateway` (same code; it takes the page reader's address when it is
-made, so its address and its deployed code hash move). No Type id, layout, kernel or index unit moves.
+its listing in the reader directory) and `EfsWeb3Gateway` (the same source and creation code; it holds the page
+reader's address as an immutable, so its deployed runtime code is not the same: its runtime code hash and its address
+both move). No Type id, layout, kernel or index unit moves. Deployed runtime code hashes and addresses, old to new:
+
+| Target | Contract | Address | Deployed runtime code hash |
+|---|---|---|---|
+| prague | `FilesPageReader` | `0xC2CA2Bfe6FD970697025AD06AAb0D27969aBf155` → `0xd1C8e8d6fF9f99Ed2b4ef9D5c3E84a4da2c52ff6` | `0x33f8a04d3cbdb811b7536c5a1d13f5f08a870367f850e9069b1270a98bac3cae` → `0x115e0070e28a4bd579e074c0d145a36b1350ecc766a1667a7609f5a667a40da6` |
+| prague | `EfsWeb3Gateway` | `0xa036D9947d9c0FEAc6c87E6D2Be79A69E504e682` → `0x86b990DFcDcC3a118207fD694893fdb705F438eF` | `0xe88f3de7ae6999c52122a09fe7ecd0fe1f11972bc1569e76f4d0a5a40ce1ac45` → `0x05524263ccff59f05e6c952c03eb8bc7d36aebca0d41dd6adb4389922a59e00a` |
+| shanghai | `FilesPageReader` | `0x362C15Ee9c7EfC2c486e74c836fe78800FFd75eB` → `0xe1E0aa207B8f36AdE0f6550E56a1b397Fa18D931` | `0x635855f20d2aa24991bacc34910d92fe57b7a9ccdba5417cc2b9e7fe9e9b36e0` → `0xab2ecf5485882bacf5e9846f5f2785f528e01e3d0949a714ebf755c73b5f93b7` |
+| shanghai | `EfsWeb3Gateway` | `0x5879Fa6cdE7e56CfD6cb5E74290a03D63b5b7EfB` → `0xe4f4Fe7Fc592b0150Dc21BbAbb1fF1A2a4324b63` | `0x15b668381cd60a7532e94ef0b4ab87d08f9c9ab7edc5bb9862b4e5a743d039fc` → `0xb434d66a447d90aabdbbbe8d9bee4447e94e8bc1888e41b44ec6d537e7a1a7ca` |
+
 - **The reader.** `listDirectory` tested the caller's `gasReserve` only at a live entry, so it walked a released
   stretch of a list whatever the reserve said. It now tests before every word of 256 places too. A page can stop at a
   word: `scanStatus` GAS, the continuation at the first unexamined place, `scanned` only what the page passed, no row.
