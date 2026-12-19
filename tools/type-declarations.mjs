@@ -32,7 +32,7 @@ export const RETAINED_FILE = "type-declarations.json";
  * tools/release.mjs refuses to write a release whose file has another digest: a change of the standard Types is then
  * a change of this line, seen in review.
  */
-export const RELEASE_DECLARATIONS_SHA256 = "0xbbecb2ec8c37319546b4d772245657cb8593fc3635dfe989bce1ba5954f12d65";
+export const RELEASE_DECLARATIONS_SHA256 = "0x6fdc7fdccdc792edbc5fc35dbf36bd6d3587b49f2b738543c1890dff247724fd";
 
 const FIELDS = ["schema", "declarationKey", "types"];
 const TYPE_FIELDS = ["type", "typeId", "refTypes", "ruleCodehash", "ruleInitcodeHash", "descriptor", "declarationSig"];

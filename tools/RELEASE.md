@@ -74,6 +74,43 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**The signed freeze canary is a `lane` notice (2026-12-18; issue 36, K-1).** Against `1795f13`. A Realm with a signed
+lane could not be frozen: the notice rule refused what the canary had to publish. `RealmNoticeRule` now admits a fourth
+kind, `lane` (`efs/notice/lane/1`), from any principal, with an empty note and a revision that fits `uint32`. A signed
+lane's canary is one action, a PUBLISH of the terminal revision's lane notice, and `RealmController` holds it to that
+exactly (K-1 below). The rule and the controller have new runtimes, so the `realm-notice/1` Type ID and the default
+addresses that follow from genesis move.
+
+- **Who must act.** Whoever pins the release, a default address, the `realm-notice/1` Type ID or
+  `release/type-declarations.json`: take the new documents together. An owner preparing a freeze with the secp256k1 lane
+  pre-signs one PUBLISH of `abi.encode(NOTICE_LANE, revision, "")` for the terminal revision, not a `frozen` notice.
+- **Who need not.** The other twelve Type IDs, every ABI, the storage layout (`layoutId` is the same; the layout
+  snapshot only follows the compiler's internal type numbers) and the gas model are the same. No read or write other
+  than the notice Type changes.
+- **Compatibility.** A Realm made from an earlier release keeps its old controller and its old notice rule, and its
+  pins still verify against its own release. It is not a freeze candidate while a signed lane is enabled (K-1 as it
+  was). Nothing here changes it.
+- **Nothing on any chain changes** until an owner deploys the new release.
+- **What a fresh genesis gives now** (for anyone comparing with the previous release):
+  - `realm-notice/1` is `0x6d1b78de1b642f7e89fcd3a557002d5f9c23fc8272f5b9000041432837ed25c2`, was
+    `0xc9efe343865f6f02915f75a1793e2a303b257cbe4bbd4a128ab936cc18cf5c24`. Its declaration is the one entry of the
+    thirteen that differs (Type ID, rule code hashes, descriptor, signature; same declaration key). The declarations
+    file's SHA-256 is `0x6fdc7fdc…24fd`, was `0xbbecb2ec…2d65`.
+  - `RealmNoticeRule` runtime is 1,509 bytes (was 1,389), code hash `0xc1e58cbc…1c97` (was `0x52b5a16a…ddcc`).
+    `RealmController` runtime is 17,185 bytes on prague (was 16,987) and 17,212 on shanghai (was 17,014).
+  - In the default configuration 17 of the 30 named addresses move on each target: the genesis contract, the
+    controller, both proxies and their admins, and everything that carries the ledger's address (the two stores, the
+    index and its reads, the five readers, the gateway and its content server). The 13 that stay: ingress, apply,
+    control, the two ledger facets, the descriptor store, the replay decoder, the reader directory, the final
+    validator, the refuse-all policy, both implementations and `KeysView`. The notice rule's own instance moves with
+    its code.
+- **Not covered: the ERC-1271 lane.** The kernel refuses to enable it in this build (`E_RESERVED(33)`), so the freeze has
+  run with a real signed publication on the secp256k1 lane only. A test pins that refusal and says what must be added
+  when the lane can be enabled.
+- **Cost.** A first deployment uses 69,150 gas more on Shanghai (122,856,485) and 492,356 more on Amsterdam
+  (732,837,601): 318 more bytes of code (the rule 120, the controller 198), one local rehearsal per target. Other rows
+  move by 12 to 36 with the addresses. Release digest `0xe80e299c…f851`, was `0x511fe22b…9d7f`.
+
 **`KeysView.postingKey` answers for all nineteen families (2026-12-18; issue 44).** Against `c706b17`. It reverted
 `E_RESERVED(20)` for six generation-1 families: place (6), place-below (7), scope-below (19), position-authors (20),
 role-places (21) and head-authors (22). `KeysView` has a new runtime, 2,079 bytes (was 1,515), so its address moves on
