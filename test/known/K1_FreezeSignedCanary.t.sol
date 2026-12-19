@@ -509,6 +509,57 @@ contract FreezeSignedCanaryRealRulePoC is Test {
         _refusedAndUntouched(finalSet, _one(_signed(finalSet, actions, bodies, profile)));
     }
 
+    /// A canary is a call that publishes now, on the signed lane, under the terminal set. A view that only names
+    /// an earlier signed publication of the same lane notice is not one: here the key published the terminal
+    /// revision's lane notice before the freeze, and `publicationAt` returns that publication's number in the
+    /// shape the ledger's own answer has. The controller refuses any call that is not `executeSigned`.
+    function test_a_view_that_names_an_earlier_lane_publication_is_refused() public {
+        ActivationSet memory live = _withLane(_set(2));
+        controller.activate(live);
+        ActivationSet memory finalSet = _withLane(_final(3));
+        (bool ok, bytes memory ret) = address(ledger).call(_signedNotice(live, _lane(3)));
+        assertTrue(ok, "the lane notice lands under the live set");
+        (uint64 earlier,) = abi.decode(ret, (uint64, uint64));
+        assertEq(_proofKind(earlier), 2, "on the secp256k1 lane");
+        assertEq(_evidence(earlier).leafCount, 1);
+        assertEq(_row(_evidence(earlier).firstAdmission).a, Keys.record(noticeType, _lane(3)));
+        (uint64 named,) = hot.publicationAt(Keys.principal(key), 0);
+        assertEq(named, earlier, "the view names it");
+        _refusedAndUntouched(
+            finalSet, _one(abi.encodeCall(ILedgerHot.publicationAt, (Keys.principal(key), 0)))
+        );
+    }
+
+    /// The publication must be recorded under its own lane's proof kind (2 for secp256k1). No lane in this build
+    /// can record another kind through `executeSigned`, so the controller's read of the evidence word is
+    /// answered here with the real word under another kind: 3, what the ERC-1271 lane would record, and 1, the
+    /// native lane. Both are refused; with the real word the same canary freezes the Realm.
+    function test_a_publication_recorded_under_another_proof_kind_is_refused() public {
+        ActivationSet memory finalSet = _laneRealm();
+        bytes[] memory canaries = _one(_signedNotice(finalSet, _lane(3)));
+        (,,, uint64 before) = hot.counts();
+        bytes32 slot = bytes32(Layout.publicationsEvidenceSlot(before + 2));
+        // what the kernel records for this canary: run the freeze, read the word, undo
+        uint256 snap = vm.snapshotState();
+        controller.freeze(finalSet, canaries);
+        bytes32 word = hot.extsload(slot);
+        vm.revertToState(snap);
+        assertEq(uint8(uint256(word) >> 160), 2, "recorded as secp256k1");
+        uint8[2] memory others = [uint8(3), 1];
+        for (uint256 i; i < 2; ++i) {
+            bytes32 other =
+                bytes32((uint256(word) & ~(uint256(0xff) << 160)) | (uint256(others[i]) << 160));
+            vm.mockCall(
+                address(ledger), abi.encodeCall(ILedgerHot.extsload, (slot)), abi.encode(other)
+            );
+            _refusedAndUntouched(finalSet, canaries);
+            vm.clearMockedCalls();
+        }
+        controller.freeze(finalSet, canaries);
+        assertTrue(controller.frozen());
+        assertEq(_proofKind(before + 2), 2);
+    }
+
     // ---- 7. a failed rehearsal leaves the Realm as it was, and the owner can still freeze it ------------------
 
     function test_a_failed_rehearsal_then_a_good_one() public {
