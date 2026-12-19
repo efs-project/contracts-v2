@@ -13,5 +13,6 @@ privileged-path register (§2.2) and the disclosed residuals that any deployment
 - **Log-only retention.** Under the default retention profile, read-set preimages and ERC-1271
   witness bytes live in logs; such rows are graded `UNKNOWN` for portability.
 
-For a security concern, contact the repository owner privately. Do not put secrets, private
-keys or sensitive reproduction data in a public issue.
+To report a security problem, use GitHub's private vulnerability reporting: the **Report a
+vulnerability** button under this repository's Security tab. Do not open a public issue, and put
+no secrets, private keys or sensitive reproduction data in one.
