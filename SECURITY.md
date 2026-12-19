@@ -1,8 +1,8 @@
 # Security status
 
-The contracts are under implementation from [docs/DESIGN.md](docs/DESIGN.md); there is no
-deployment to assess, and passing CI is not a security review. The design's privileged-path
-register (§2.2) and the disclosed residuals that any deployment must state are:
+EFS v2 is deployed on a public test network and is experimental and unaudited; passing CI is not
+a security review. The contracts are built from [docs/DESIGN.md](docs/DESIGN.md). The design's
+privileged-path register (§2.2) and the disclosed residuals that any deployment must state are:
 
 - **Administrator power before the freeze.** Until `freeze()` runs, the controller owner can
   install any implementation by activation (disclosed in `describe().controllerOwner`).
@@ -14,5 +14,4 @@ register (§2.2) and the disclosed residuals that any deployment must state are:
   witness bytes live in logs; such rows are graded `UNKNOWN` for portability.
 
 For a security concern, contact the repository owner privately. Do not put secrets, private
-keys or sensitive reproduction data in a public issue. A disclosure and response policy is
-reviewed before the first public deployment.
+keys or sensitive reproduction data in a public issue.
