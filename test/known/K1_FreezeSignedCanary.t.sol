@@ -41,7 +41,7 @@ import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {ILedgerCommitments} from "../../src/interfaces/ILedgerCommitments.sol";
 import {ActivationSet} from "../../src/interfaces/ILedgerControl.sol";
 import {TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
-import {E_CANARY, E_REJECTED} from "../../src/interfaces/Errors.sol";
+import {E_CANARY, E_INTENT, E_REJECTED} from "../../src/interfaces/Errors.sol";
 import {IRealmController} from "../../src/interfaces/IRealmController.sol";
 import {LedgerReads} from "../../src/readers/LedgerReads.sol";
 import {AdmissionRow, Evidence} from "../../src/interfaces/Views.sol";
@@ -507,6 +507,39 @@ contract FreezeSignedCanaryRealRulePoC is Test {
         assertEq(info.validationGas, 0, "the notice Type uses the default acceptor gas");
         // the first row is the right PUBLISH, so only the evidence count refuses this
         _refusedAndUntouched(finalSet, _one(_signed(finalSet, actions, bodies, profile)));
+    }
+
+    /// A pre-signed canary cannot be run early, by a stranger or by anyone: its intent names the terminal execution
+    /// set, which is live only inside the freeze. Submitted straight to the ledger before the freeze it is refused
+    /// (`E_INTENT(2)`), it lands nothing and it does not spend the signer's nonce; the freeze then passes with the
+    /// same bytes.
+    function test_a_canary_submitted_before_the_freeze_is_refused_and_the_freeze_still_passes()
+        public
+    {
+        ActivationSet memory finalSet = _laneRealm();
+        bytes memory canary = _signedNotice(finalSet, _lane(3));
+        assertTrue(
+            hot.executionSet() != finalSet.expectedExecutionSet, "the terminal set is not live yet"
+        );
+        (uint64 admissionsBefore,,, uint64 before) = hot.counts();
+        (uint64 nonceBefore,) = hot.nonceOf(Keys.principal(key));
+
+        vm.prank(STRANGER, STRANGER);
+        (bool ok, bytes memory ret) = address(ledger).call(canary);
+        assertFalse(ok, "the canary does not run before the freeze");
+        assertEq(keccak256(ret), keccak256(abi.encodeWithSelector(E_INTENT.selector, uint8(2))));
+        (uint64 admissions,,, uint64 publications) = hot.counts();
+        assertEq(publications, before, "nothing landed");
+        assertEq(admissions, admissionsBefore);
+        (uint64 nonce,) = hot.nonceOf(Keys.principal(key));
+        assertEq(nonce, nonceBefore, "the signer's nonce is not spent");
+        (, uint64 first,,,) = hot.recordHeader(Keys.record(noticeType, _lane(3)));
+        assertEq(first, 0, "the lane record does not exist");
+
+        controller.freeze(finalSet, _one(canary));
+        assertTrue(controller.frozen());
+        assertEq(_proofKind(before + 2), 2, "the same bytes are the lane canary");
+        assertEq(hot.executionSet(), finalSet.expectedExecutionSet);
     }
 
     /// A canary is a call that publishes now, on the signed lane, under the terminal set. A view that only names
