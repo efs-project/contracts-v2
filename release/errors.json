@@ -1633,7 +1633,7 @@
       ],
       "source": "src/interfaces/Errors.sol",
       "retryClass": "none",
-      "meaning": "field 32: limits.maxActions outside 1..64 (the replay ceiling); 33: a capability this build does not implement; 34: limits.maxRefs outside 1..8; 35: limits.witnessRetention not 1 or 2"
+      "meaning": "field 32: limits.maxActions outside 1..64 (the replay ceiling); 33: a capability this build does not implement; 34: limits.maxRefs outside 1..8; 35: limits.witnessRetention not 1 or 2; 36: a chain id that does not fit 64 bits, refused at genesis"
     },
     "0x322eb12b": {
       "name": "E_RETIRED",

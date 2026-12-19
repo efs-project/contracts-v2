@@ -74,6 +74,67 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**A custom Type survives a chain-id change, and genesis refuses a chain id over 64 bits (2026-12-18; issues 37, K-2,
+and 46).** Against `f5863fd`. A CUSTOM (grade 2) Type registered before a chain-id change was refused for good after
+the Realm accepted the new id. A binding now has two ids (`src/types/BindingIds.sol`, K-2 below): the creator signs
+the authorization id, which names the chain, as before; the registry stores a binding id that names no chain, and the
+wrapper recomputes that one. A first CUSTOM registration is taken only while `block.chainid` is the Realm's accepted
+chain id. Separately, genesis took the chain id through a 64-bit cast; it now refuses an id that does not fit
+(`E_RESERVED(36, id)`). `TypeRegistry`, `LedgerControl` and `DescribedTypeRule` have new runtimes.
+
+- **Who must act.** Whoever pins the release, a default address, the gas model or the `ITypeRegistry` ABI: take the
+  new documents together.
+  - `binding(typeId)` returns a fourth value, `authorizedChainId` (`uint64`): the chain id the creator's signature
+    named. Same selector (`0x3a49d747`), one more word of return data; a decoder written for three values must be
+    regenerated. No contract in this repository decodes it (the kernel reads `typeInfo`), and no tool does.
+  - `bindingDigest(bytes32)` is unchanged in bytes; its argument is now named `authorizationId`, and it must be given
+    `BindingIds.authorizationId(...)`, never the stored `binding(typeId).bindingId`.
+  - `BINDING_DOMAIN()` keeps its name, selector and value: the domain of the id a creator signs. The stored id's
+    domain (`efs/described-binding-id/1`) is `BindingIds.BINDING_ID_DOMAIN` and is in `test/vectors/bindings.json`.
+  - A first CUSTOM registration sent while the chain's id and the accepted id differ reverts `E_CHAIN(accepted,
+    actual)`. Retry after the controller accepts the chain id, with a signature that names it.
+- **Who need not.** All thirteen standard Type IDs and `release/type-declarations.json` are the same, checked against
+  the release before. The kernel's write path is the same code: of the committed artifacts only `TypeRegistry` and
+  `LedgerControl` differ, so ingress, apply, the ledger implementation, the index and the readers compile to the
+  same bytes (the addresses they hold move). `layoutId` is the same (the new field is registry storage; see below). No Type of grade 1 or 2 exists on any released deployment (no tool activates a wrapper), so no row and no
+  described Type ID is left behind by the wrapper's new code hash.
+- **Compatibility.** A Realm made from an earlier release keeps its registry and wrapper, and its pins still verify
+  against its own release. K-2 stands there as it was: no CUSTOM Type should be registered on it.
+- **Nothing on any chain changes** until an owner deploys the new release.
+- **What a fresh genesis gives now** (for anyone comparing with the previous release):
+  - `DescribedTypeRule` runtime code hash `0x9cfbfeaa8ef1336fb6706f24ccf9205c392d6c32a5c16d41a854cef1141c3ed0`, was
+    `0xdc7f51ecc1bcc69f0b6ced13a9f72b5567959641ca9c08bc041a897cb75a6e26`; the same bytes on both targets
+    (`compat/id-code.json`). It is the rule id inside every grade-1 and grade-2 Type ID, so those ids differ from any
+    computed against the old wrapper; `test/compat/DescribedIds.t.sol` pins the new ones.
+  - Registry storage: the binding row gains `authorizedChainId` (`uint64`, slot 0, offset 21, beside `custom` and
+    `customAbi`, in bytes that were reserved). `vectors/layout.json`, the layout probe snapshot and
+    `Layout.unpackBindingRowWord0` record it. `layoutId` covers the ledger's layout only and is unchanged.
+  - `TypeRegistry` runtime is 15,828 bytes on prague (was 15,489) and 15,860 on shanghai (was 15,521).
+    `LedgerControl` is 18,974 on prague (was 18,945) and 18,998 on shanghai (was 18,969).
+  - In the default configuration 20 of the 30 named addresses move on each target: control and both implementations,
+    and with them everything the previous release moved. The 10 that stay: ingress, apply, the two ledger facets, the
+    descriptor store, the replay decoder, the reader directory, the final validator, the refuse-all policy and
+    `KeysView`.
+- **Not covered: a chain id over 64 bits.** No test can put a contract on such a chain (the test EVM's chain id is
+  64 bits wide). The helper is tested at the bound and past it; that genesis and the registry's gate use it, or
+  compare at full width, is held by a source rule in `tools/checks.mjs`: under `src/`, `block.chainid` may be cast
+  only on a `revert` line.
+- **Cost.**
+  - **No writer pays.** The five registry calls the kernel makes on a write (`mutations`, `typeInfo`,
+    `roleExpectation`, `refTypes`, `activeRevision`) cost the same gas as on the release before, measured call by call
+    on both builds (10,019 / 11,641 / 10,961 / 10,928 / 10,683 gas, warm, one run each; the limiter is the registry's
+    selector dispatch, which is why the registry gained no public function: an earlier draft that added three made a
+    publish 22 gas dearer and a write's fixed part 88, and the gas model check caught it).
+  - `gas/model.json` is regenerated (`0x0cde652f…c395`, was `0x2d56b97b…cc93`) because the execution set's words are
+    calldata and their zero bytes changed with the new code hashes: every measured row moves by a whole number of
+    calldata bytes, 0, 12, 24 or 36 gas, up or down (prague: 118 of 186 validation rows unchanged, 50 up, 18 down;
+    shanghai: every row 12 to 36 down). State gas is unchanged on every row. The planning constants and every planned
+    size at the caps are the same; `test/vectors/floor-plan.json` follows the floor values.
+  - `binding(typeId)` itself costs 58 gas more to call (one more word returned); no write calls it.
+  - A first deployment uses 79,672 gas more on Shanghai (122,936,157) and 569,285 more on Amsterdam (733,406,886):
+    368 more bytes of code (the registry 339, control 29), one local rehearsal per target.
+  - Release digest `0x859dee53…ba3d`, was `0xe80e299c…f851`.
+
 **The signed freeze canary is a `lane` notice (2026-12-18; issue 36, K-1).** Against `1795f13`. A Realm with a signed
 lane could not be frozen: the notice rule refused what the canary had to publish. `RealmNoticeRule` now admits a fourth
 kind, `lane` (`efs/notice/lane/1`), from any principal, with an empty note and a revision that fits `uint32`. A signed
