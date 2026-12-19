@@ -1166,6 +1166,7 @@ G18  RealmGenesis.run():
        2. new TransparentUpgradeableProxy(registryImpl, controller, initialize(ledgerProxyPredicted, wrapper v1))   // nonce 2; OZ creates its ProxyAdmin owned by controller (§5.9 initialize)
        3. new TransparentUpgradeableProxy(ledgerImpl, controller, initialize(RealmInit{realmSalt, controller, registryProxy, readerDirectory, profile, limits}))   // nonce 3
           -> genesisChainId = acceptedChainId = block.chainid; coreAddress = address(this); realmOrigin, realmId derived; revision = 0; index = 0;
+             a chain id above type(uint64).max is refused here, E_RESERVED(36, block.chainid): a Realm keeps chain ids in 64 bits and never a truncated one
              transition := (target 1, deadline type(uint48).max, lastTarget 0, cooldownUntil 0) => WRITES DISABLED until the genesis activation
        4. asserts registry.ledger() == ledgerProxy, ledger.registry() == registryProxy, ledger.controller() == controller, both ProxyAdmin.owner() == controller;
           journals the three addresses; a second run() reverts
@@ -1287,7 +1288,7 @@ A new generation is deployed (together with any fresh stores, through `IndexDepl
 
 ### 8.9 Chain-acceptance change (an activation)
 
-`activate(set)` with `set.acceptedChainId != current` sets flag b2, recomputes the domain separator (old signed plans die by domain) and reopens writes after a fork or renumbering. `realmOrigin` keeps the genesis chain id forever. Refused after the freeze (a frozen Realm is read-only on a fork; James Q10).
+`activate(set)` with `set.acceptedChainId != current` sets flag b2, recomputes the domain separator (old signed plans die by domain) and reopens writes after a fork or renumbering. `realmOrigin` keeps the genesis chain id forever. Refused after the freeze (a frozen Realm is read-only on a fork; James Q10). A Realm's chain ids are 64 bits wide: `acceptedChainId` is `uint64` in every set, the kernel compares it with the whole `block.chainid` before every write, and genesis refuses a chain id that does not fit (`E_RESERVED(36)`), so no Realm holds a truncated id.
 
 ### 8.10 Freeze ceremony (one-way, one transaction)
 

@@ -82,7 +82,7 @@ error E_HOT_ABI(address unit); // none; unit = hook or previous ledger implement
 error E_CODE_SHAPE(address target, uint8 reason); // none: 1 no code 2 designator 3 forbidden opcode 4 trailer malformed 5 EIP-1167 proxy 6 codehash mismatch
 error E_CONTROLLER(uint8 field); // none: 1 controller 2 codehash 3 owner
 error E_FREEZE_PRECHECK(uint8 check); // none
-error E_RESERVED(uint8 field, uint256 value); // none: field 32: limits.maxActions outside 1..64 (the replay ceiling); 33: a capability this build does not implement; 34: limits.maxRefs outside 1..8; 35: limits.witnessRetention not 1 or 2
+error E_RESERVED(uint8 field, uint256 value); // none: field 32: limits.maxActions outside 1..64 (the replay ceiling); 33: a capability this build does not implement; 34: limits.maxRefs outside 1..8; 35: limits.witnessRetention not 1 or 2; 36: a chain id that does not fit 64 bits, refused at genesis
 error E_UNSUPPORTED_ROW(uint8 row); // none
 
 // ---- registry (design §9) ----------------------------------------------------------------------------------

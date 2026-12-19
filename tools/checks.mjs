@@ -166,6 +166,17 @@ for (const path of [...files("src"), ...files("compat")].filter((p) => /\.(?:sol
   assert.ok(!hit, `${path}: names a chain ("${hit?.[0]}"); chains live in chains/*.json`);
 }
 
+// A chain id is kept whole or not at all (issue 46): `block.chainid` is a full word and a Realm keeps 64 bits, so the
+// only cast allowed under src/ is on a revert line, where it fills an error word and nothing is kept. Anything that
+// keeps the id takes it through ChainIds.fit64. No test can run a genesis on a wider chain id (the test EVM's own is
+// 64 bits wide), so this rule is what fails when the cast comes back.
+for (const path of files("src").filter((p) => p.endsWith(".sol"))) {
+  const lines = stripComments(read(path)).split("\n");
+  lines.forEach((line, i) => {
+    if (/uint(?!256\b)\d+\s*\(\s*block\.chainid\s*\)/.test(line)) assert.ok(/\brevert\b/.test(line), `${path}:${i + 1}: block.chainid is cast and kept; take it through ChainIds.fit64 (a cast is allowed only on a revert line)`);
+  });
+}
+
 // Raw-slot reads are the proof-able floor for the two facets, the index, the decoder and the SDK — and
 // forbidden in profiles/ and in every other reader (design §5.3, decision 30).
 for (const path of files("src").filter((p) => p.endsWith(".sol"))) {

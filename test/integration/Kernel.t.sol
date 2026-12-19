@@ -143,6 +143,24 @@ contract KernelTest is Test {
         assertEq(hot.applyDelegate(), address(k.applyDelegate));
     }
 
+    /// A chain id that needs all 64 bits is kept whole, in the control row and in the origin (issue 46). One that
+    /// does not fit is refused at genesis; the test EVM's own chain id is 64 bits wide, so that refusal is held by
+    /// `test/unit/ChainIds.t.sol` on the helper genesis uses.
+    function testGenesisKeepsAWideChainIdWhole() public {
+        uint64 wide = type(uint64).max - 1;
+        vm.chainId(wide);
+        bytes32 salt = keccak256("salt/wide");
+        KernelDeploy.Kernel memory wideKernel =
+            KernelDeploy.deploy(address(this), address(registry), salt);
+        (uint64 genesisChain, uint64 accepted,,) = ILedgerHot(wideKernel.proxy).control();
+        assertEq(genesisChain, wide);
+        assertEq(accepted, wide);
+        assertEq(
+            ILedgerHot(wideKernel.proxy).realmOrigin(),
+            Keys.realmOrigin(wide, wideKernel.proxy, salt)
+        );
+    }
+
     function testWritesAreDisabledBeforeGenesisActivation() public {
         KernelDeploy.Kernel memory fresh =
             KernelDeploy.deploy(address(this), address(registry), keccak256("other"));

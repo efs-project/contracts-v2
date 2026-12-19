@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {LedgerStorage} from "./storage/LedgerStorage.sol";
 import {Layout} from "./layout/Layout.sol";
 import {Keys} from "../lib/Keys.sol";
+import {ChainIds} from "../lib/ChainIds.sol";
 import {CodePins} from "../lib/CodePins.sol";
 import {CodeScan} from "../lib/CodeScan.sol";
 import {Capability} from "../interfaces/Actions.sol";
@@ -105,9 +106,11 @@ contract LedgerControl is ILedgerControlDelegate, LedgerStorage {
         $.readerDirectory = init.readerDirectory;
         $.executionProfileId = init.executionProfileId;
         $.genesisExecutionProfileId = init.executionProfileId;
-        $.genesisChainId = uint64(block.chainid);
-        $.acceptedChainId = uint64(block.chainid);
-        $.realmOrigin = Keys.realmOrigin(uint64(block.chainid), address(this), init.realmSalt);
+        // the chain id is kept whole or genesis is refused: never truncated (issue 46)
+        uint64 chain = ChainIds.fit64(block.chainid);
+        $.genesisChainId = chain;
+        $.acceptedChainId = chain;
+        $.realmOrigin = Keys.realmOrigin(chain, address(this), init.realmSalt);
         $.realmId = Keys.realmId($.realmOrigin, init.executionProfileId);
         $.layoutId = LAYOUT_ID;
         _checkLimits(init.limits);
