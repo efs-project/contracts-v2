@@ -33,28 +33,28 @@
       "label": "probe_bindings",
       "offset": 0,
       "slot": "6",
-      "type": "t_struct(BindingsStorage)1045_storage"
+      "type": "t_struct(BindingsStorage)1047_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
       "label": "probe_wrappers",
       "offset": 0,
       "slot": "7",
-      "type": "t_struct(WrappersStorage)1074_storage"
+      "type": "t_struct(WrappersStorage)1076_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
       "label": "probe_catalog",
       "offset": 0,
       "slot": "8",
-      "type": "t_struct(CatalogStorage)1091_storage"
+      "type": "t_struct(CatalogStorage)1093_storage"
     },
     {
       "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
       "label": "probe_control",
       "offset": 0,
       "slot": "9",
-      "type": "t_struct(ControlStorage)1114_storage"
+      "type": "t_struct(ControlStorage)1116_storage"
     }
   ],
   "types": {
@@ -89,12 +89,12 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint256,t_struct(RoleRow)1006_storage)"
     },
-    "t_mapping(t_bytes32,t_struct(BindingRow)1038_storage)": {
+    "t_mapping(t_bytes32,t_struct(BindingRow)1040_storage)": {
       "encoding": "mapping",
       "key": "t_bytes32",
       "label": "mapping(bytes32 => struct RegistryStorage.BindingRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(BindingRow)1038_storage"
+      "value": "t_struct(BindingRow)1040_storage"
     },
     "t_mapping(t_bytes32,t_struct(DeclarationRow)950_storage)": {
       "encoding": "mapping",
@@ -138,14 +138,14 @@
       "numberOfBytes": "32",
       "value": "t_struct(RoleRow)1006_storage"
     },
-    "t_mapping(t_uint256,t_struct(WrapperRow)1067_storage)": {
+    "t_mapping(t_uint256,t_struct(WrapperRow)1069_storage)": {
       "encoding": "mapping",
       "key": "t_uint256",
       "label": "mapping(uint256 => struct RegistryStorage.WrapperRow)",
       "numberOfBytes": "32",
-      "value": "t_struct(WrapperRow)1067_storage"
+      "value": "t_struct(WrapperRow)1069_storage"
     },
-    "t_struct(BindingRow)1038_storage": {
+    "t_struct(BindingRow)1040_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.BindingRow",
       "numberOfBytes": "64",
@@ -169,6 +169,14 @@
         {
           "astId": 1037,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
+          "label": "authorizedChainId",
+          "offset": 21,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 1039,
+          "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "bindingId",
           "offset": 0,
           "slot": "1",
@@ -176,28 +184,28 @@
         }
       ]
     },
-    "t_struct(BindingsStorage)1045_storage": {
+    "t_struct(BindingsStorage)1047_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.BindingsStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 1044,
+          "astId": 1046,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "rows",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_bytes32,t_struct(BindingRow)1038_storage)"
+          "type": "t_mapping(t_bytes32,t_struct(BindingRow)1040_storage)"
         }
       ]
     },
-    "t_struct(CatalogStorage)1091_storage": {
+    "t_struct(CatalogStorage)1093_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.CatalogStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 1090,
+          "astId": 1092,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "typeAt",
           "offset": 0,
@@ -206,13 +214,13 @@
         }
       ]
     },
-    "t_struct(ControlStorage)1114_storage": {
+    "t_struct(ControlStorage)1116_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.ControlStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 1105,
+          "astId": 1107,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "ledger",
           "offset": 0,
@@ -220,7 +228,7 @@
           "type": "t_address"
         },
         {
-          "astId": 1107,
+          "astId": 1109,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "activeRevision",
           "offset": 20,
@@ -228,7 +236,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 1109,
+          "astId": 1111,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "wrapperCount",
           "offset": 24,
@@ -236,7 +244,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 1111,
+          "astId": 1113,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "mutations",
           "offset": 26,
@@ -244,7 +252,7 @@
           "type": "t_uint48"
         },
         {
-          "astId": 1113,
+          "astId": 1115,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "catalogCount",
           "offset": 0,
@@ -589,13 +597,13 @@
         }
       ]
     },
-    "t_struct(WrapperRow)1067_storage": {
+    "t_struct(WrapperRow)1069_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.WrapperRow",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 1058,
+          "astId": 1060,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "implementation",
           "offset": 0,
@@ -603,7 +611,7 @@
           "type": "t_address"
         },
         {
-          "astId": 1060,
+          "astId": 1062,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "codecVersion",
           "offset": 20,
@@ -611,7 +619,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 1062,
+          "astId": 1064,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "activatedAt",
           "offset": 21,
@@ -619,7 +627,7 @@
           "type": "t_uint40"
         },
         {
-          "astId": 1064,
+          "astId": 1066,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "codehash",
           "offset": 0,
@@ -627,7 +635,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 1066,
+          "astId": 1068,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "grammarProfile",
           "offset": 0,
@@ -636,18 +644,18 @@
         }
       ]
     },
-    "t_struct(WrappersStorage)1074_storage": {
+    "t_struct(WrappersStorage)1076_storage": {
       "encoding": "inplace",
       "label": "struct RegistryStorage.WrappersStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 1073,
+          "astId": 1075,
           "contract": "test/harness/LayoutProbe.sol:RegistryLayoutProbe",
           "label": "rows",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint256,t_struct(WrapperRow)1067_storage)"
+          "type": "t_mapping(t_uint256,t_struct(WrapperRow)1069_storage)"
         }
       ]
     },
@@ -680,6 +688,11 @@
       "encoding": "inplace",
       "label": "uint48",
       "numberOfBytes": "6"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
     },
     "t_uint8": {
       "encoding": "inplace",

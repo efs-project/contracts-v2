@@ -1651,6 +1651,13 @@
                 "type": "uint8"
               },
               {
+                "name": "authorizedChainId",
+                "slot": 0,
+                "offset": 21,
+                "bytes": 8,
+                "type": "uint64"
+              },
+              {
                 "name": "bindingId",
                 "slot": 1,
                 "offset": 0,

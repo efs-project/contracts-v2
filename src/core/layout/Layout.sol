@@ -761,15 +761,16 @@ library Layout {
         s = uint256(keccak256(abi.encode(k0, s)));
     }
 
-    // slot +0 of BindingRow: custom at bit 0 | customAbi at bit 160
+    // slot +0 of BindingRow: custom at bit 0 | customAbi at bit 160 | authorizedChainId at bit 168
     function unpackBindingRowWord0(bytes32 w)
         internal
         pure
-        returns (address custom, uint8 customAbi)
+        returns (address custom, uint8 customAbi, uint64 authorizedChainId)
     {
         uint256 x = uint256(w);
         custom = address(uint160(x));
         customAbi = uint8(x >> 160);
+        authorizedChainId = uint64(x >> 168);
     }
 
     // ---- efs.registry.wrappers — WrappersStorage, 1 slot(s)
