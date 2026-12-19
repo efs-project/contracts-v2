@@ -180,8 +180,9 @@ abstract contract DescribedRealm is Test {
         x.store.put(d, sig);
     }
 
-    /// The registry's binding preimage hash for `custom` in `x` (design §9.3).
-    function _bindingId(Realm memory x, bytes32 typeId, address custom)
+    /// What the creator signs to bind `custom` in `x` on `chainId` (design §9.3; `BindingIds.authorizationId`,
+    /// written out here so the suites do not lean on the library they test).
+    function _authorizationIdAt(Realm memory x, bytes32 typeId, address custom, uint256 chainId)
         internal
         view
         returns (bytes32)
@@ -190,7 +191,37 @@ abstract contract DescribedRealm is Test {
             abi.encode(
                 keccak256("efs/described-binding/1"),
                 address(rule).codehash,
-                block.chainid,
+                chainId,
+                address(x.registry),
+                typeId,
+                custom,
+                custom.codehash,
+                uint256(1),
+                key
+            )
+        );
+    }
+
+    /// The same on the chain the test is running on (`vm.getChainId`, not `block.chainid`: via-IR may read the
+    /// opcode once and keep it across a `vm.chainId`).
+    function _authorizationId(Realm memory x, bytes32 typeId, address custom)
+        internal
+        view
+        returns (bytes32)
+    {
+        return _authorizationIdAt(x, typeId, custom, vm.getChainId());
+    }
+
+    /// What the registry stores for that binding and the wrapper recomputes (`BindingIds.bindingId`): no chain id.
+    function _storedBindingId(Realm memory x, bytes32 typeId, address custom)
+        internal
+        view
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(
+                keccak256("efs/described-binding-id/1"),
+                address(rule).codehash,
                 address(x.registry),
                 typeId,
                 custom,
@@ -218,9 +249,14 @@ abstract contract DescribedRealm is Test {
     {
         bytes memory sig;
         (typeId, sig) = _declare(x, d);
-        bytes memory bindingSig = _sign(PK, x.registry.bindingDigest(_bindingId(x, typeId, custom)));
+        bytes memory bindingSig =
+            _sign(PK, x.registry.bindingDigest(_authorizationId(x, typeId, custom)));
         (bytes32 got,) = x.registry.registerDescribed(d, sig, custom, bindingSig);
         assertEq(got, typeId, "the registry derives the same id");
+        (,, bytes32 stored) = x.registry.binding(typeId);
+        assertEq(
+            stored, _storedBindingId(x, typeId, custom), "the stored binding id names no chain"
+        );
     }
 
     // ---- publication -------------------------------------------------------------------------------------

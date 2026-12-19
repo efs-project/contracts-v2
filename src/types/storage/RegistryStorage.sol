@@ -109,10 +109,14 @@ abstract contract RegistryStorage {
         }
     }
 
-    /// Grade 2 only. `customAbi`: 1 = the IAcceptor/2 nested-call shape.
+    /// Grade 2 only. `customAbi`: 1 = the IAcceptor/2 nested-call shape. `authorizedChainId` is the chain id the
+    /// creator's binding signature named, which is the Realm's accepted chain id at the Type's first registration:
+    /// with it anyone can rebuild the authorization id that was signed (`BindingIds.authorizationId`). `bindingId`
+    /// is the stored id, which names no chain (`BindingIds.bindingId`).
     struct BindingRow {
         address custom;
         uint8 customAbi;
+        uint64 authorizedChainId;
         bytes32 bindingId;
     }
 

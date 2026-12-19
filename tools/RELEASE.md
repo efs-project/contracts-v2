@@ -1326,22 +1326,7 @@ Newly done in the list release (items 49 to 59):
 registry; the index and readers; the gateway and tools). No finding lets an unprivileged author, relayer, Type owner
 or reader admit content as another principal, change an admitted row, leave partial state after a refusal, or stop a
 Realm. Each kernel finding below was written as a test by the auditor and run unmodified by an independent verifier;
-the tests are in `test/known/`, one file per finding. **K-2 still pins wrong behaviour: a pass there is not
-a passing gate, and its fix must invert its test in the same change.** K-1 and K-3 to K-5 now test the required
-behaviour.
-
-Gate (it blocks freezing a Realm; a one-way door, under joint design in issue 37):
-
-- **K-2. A CUSTOM (grade 2) Type registered before a chain-id change is dead after the Realm accepts the new id**
-  (`test/known/K2_CustomTypeAfterChainChange.t.sol`). `TypeRegistry._bindingId` folds `block.chainid` into a row
-  written once at registration; `DescribedTypeRule` recomputes it at every acceptance and refuses a difference
-  (`E_BINDING(10)`); `registerDescribed` returns early for an existing row, so a fresh binding signature repairs
-  nothing. After the supported chain-acceptance change (design §8.9) NATIVE and STRUCTURAL Types write again and
-  every grade-2 Type is refused for good. Two fixes: the registry rewrites the binding id of an existing grade-2 row
-  on a valid binding signature for the current chain id (moves the registry implementation only; each creator must
-  act, and a lost key leaves the Type dead); or the wrapper binds to the Realm's origin instead of the chain (moves
-  `DescribedTypeRule`'s code hash, which is the rule id inside every grade-1 and grade-2 Type id, so it must precede
-  the first persistent Realm).
+the tests are in `test/known/`, one file per finding. K-1 to K-5 now test the required behaviour.
 
 Corrected in the pre-genesis candidate:
 
@@ -1355,6 +1340,20 @@ Corrected in the pre-genesis candidate:
   changes nothing. A lane record alone proves neither a freeze nor a signed write. The controller's own suite now
   registers the real rule. The ERC-1271 lane cannot be enabled in this build, so only the secp256k1 lane is
   exercised with a real publication.
+- **K-2** (`test/known/K2_CustomTypeAfterChainChange.t.sol`; issue 37, corrected 2026-12-18). A CUSTOM (grade 2)
+  Type registered before a chain-id change was dead after the Realm accepted the new id: the registry stored a
+  binding id that held `block.chainid` and the wrapper recomputed it at every acceptance. A binding now has two ids
+  (`src/types/BindingIds.sol`, design §9.3, fixed vectors in `test/vectors/bindings.json`). The creator signs the
+  **authorization id**, which names the chain id and the registry, in the same encoding as before. The registry
+  stores the **binding id**, which names no chain, and the wrapper recomputes that one, so an inherited row keeps
+  publishing, reusing and refusing after the Realm accepts another chain id, with nothing from its creator. A first
+  CUSTOM registration is taken only while `block.chainid` is the accepted chain id (`E_CHAIN` otherwise), so in the
+  gap a signature for neither id registers; the other grades, declarations and the return of an existing row are
+  not gated. The row keeps the chain id the signature named (`bindingAuthorization(typeId)`), as evidence. A second
+  registration of an existing row checks no binding signature, so its success is not evidence of a new one. Two
+  registries at one address under ONE chain id are not told apart by the signature (issue 28). The stored id's
+  encoding and the wrapper's code hash are one-way doors; no Type of grade 1 or 2 exists on any released deployment
+  (no tool activates a wrapper), so no row is left behind.
 - **K-3** (`test/known/K3_AbortRestartsCooldown.t.sol`). Anyone can clear an expired pause, but the cooldown
   runs from the deadline, even on a limits change. Early controller aborts still count from the abort block.
 - **K-4** (`test/known/K4_LimitsAndGasPanics.t.sol`). A rule gas check below `kernelTail` now reports

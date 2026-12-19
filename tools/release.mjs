@@ -12,8 +12,9 @@
 // tools/deploy-plan.mjs. The parent joins the parts and writes release/release.json, release/errors.json (the error
 // catalog), release/type-declarations.json (the thirteen Type declarations; its digest is pinned in
 // tools/type-declarations.mjs), artifacts/<target>/<Unit>.json (ABI union, bytecode, immutables, method identifiers) and
-// artifacts/<target>/index.json, test/vectors/media.json, locators.json, numbers.json, topics.json, names.json (the
-// vectors of tools/{media,locator,number,topic,name}-vectors.mjs for the release Type ids and the seed) and
+// artifacts/<target>/index.json, test/vectors/media.json, locators.json, numbers.json, bindings.json, topics.json,
+// names.json (the vectors of tools/{media,locator,number,binding,topic,name}-vectors.mjs for the release Type ids
+// and the seed) and
 // test/vectors/floor-plan.json (tools/gas-plan.mjs on gas/model.json, keyed "<target>/<schedule>"), and cross-checks
 // the JS Files and Topics twin against the Solidity FilesTypes and TopicTypes through `forge script
 // script/Genesis.s.sol --sig "profile(address)"` under each target's Foundry profile.
@@ -45,6 +46,7 @@ import { keccak256, toFunctionSelector } from "viem";
 import { mediaVectors } from "./media-vectors.mjs";
 import { locatorVectors } from "./locator-vectors.mjs";
 import { numberVectors } from "./number-vectors.mjs";
+import { bindingVectors } from "./binding-vectors.mjs";
 import { topicVectors } from "./topic-vectors.mjs";
 import { nameVectors } from "./name-vectors.mjs";
 import { EMOJI_VECTORS, FOLD_DATA, NFC_VECTORS, emojiVectorsDocument, foldDataDocument, nfcVectorsDocument, unicodeRecord } from "./release-unicode.mjs";
@@ -60,7 +62,7 @@ const o = parseArgs(process.argv.slice(2), ["skip-script", "check", "target", "p
 const CHECK = !!o.check && o.check !== "0";
 const sha256 = (buf) => `0x${createHash("sha256").update(buf).digest("hex")}`;
 const git = (...args) => { try { return execFileSync("git", args, { cwd: root }).toString().trim(); } catch { return null; } };
-const SHARED_DOCS = ["release/errors.json", DECLARATIONS_FILE, "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/emoji.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
+const SHARED_DOCS = ["release/errors.json", DECLARATIONS_FILE, "test/vectors/media.json", "test/vectors/locators.json", "test/vectors/numbers.json", "test/vectors/bindings.json", "test/vectors/topics.json", "test/vectors/nfc.json", "test/vectors/fold.json", "test/vectors/emoji.json", "test/vectors/names.json", "test/vectors/floor-plan.json"];
 
 if (!o.part) await parent();
 
@@ -323,6 +325,8 @@ emit("test/vectors/media.json", toJSON(mediaVectors(plan)));
 emit("test/vectors/locators.json", toJSON(locatorVectors(plan)));
 // ---- test/vectors/numbers.json: the binding number's shape law, signed numbers and builder encodings ---------------
 emit("test/vectors/numbers.json", toJSON(numberVectors()));
+// ---- test/vectors/bindings.json: the signed and the stored id of a CUSTOM Type's binding (design §9.3) ------------
+emit("test/vectors/bindings.json", toJSON(bindingVectors()));
 // ---- test/vectors/topics.json: the Topics grammars, refused code points, path ids, property keys and builders -----
 emit("test/vectors/topics.json", toJSON(topicVectors(plan)));
 // ---- test/vectors/nfc.json: words that are and are not their own NFC (the word rule's code 14) -------------------

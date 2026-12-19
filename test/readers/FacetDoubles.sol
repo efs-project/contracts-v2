@@ -206,6 +206,10 @@ contract FacetRegistry is ITypeRegistry {
         revert MockUnsupported(ITypeRegistry.binding.selector);
     }
 
+    function bindingAuthorization(bytes32) external pure returns (uint64, bytes32) {
+        revert MockUnsupported(ITypeRegistry.bindingAuthorization.selector);
+    }
+
     function typeCommitment(bytes32) external pure returns (bytes32) {
         revert MockUnsupported(ITypeRegistry.typeCommitment.selector);
     }

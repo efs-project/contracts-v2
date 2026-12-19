@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {RegistryStorage} from "./storage/RegistryStorage.sol";
 import {DescribedCodec} from "./DescribedCodec.sol";
+import {BindingIds} from "./BindingIds.sol";
 import {Keys} from "../lib/Keys.sol";
 import {CodePins} from "../lib/CodePins.sol";
 import {CodeScan} from "../lib/CodeScan.sol";
@@ -16,6 +17,7 @@ import {IDescribedWrapper} from "../interfaces/internal/IDescribedWrapper.sol";
 import {
     E_BINDING,
     E_BLOB,
+    E_CHAIN,
     E_DECLARATION,
     E_FROZEN,
     E_INSTANCE,
@@ -50,8 +52,12 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
         )
     );
     bytes32 public constant DECLARATION_TYPEHASH = keccak256("TypeDeclaration(bytes32 typeId)");
+    /// The EIP-712 struct a creator signs to bind a custom predicate. Its one field carries the binding's
+    /// AUTHORIZATION id (`BindingIds.authorizationId`), which names the chain; the struct's text is unchanged.
     bytes32 public constant BINDING_TYPEHASH = keccak256("TypeBinding(bytes32 bindingId)");
-    bytes32 public constant BINDING_DOMAIN = keccak256("efs/described-binding/1");
+    /// The preimage domains of the two ids of a binding (`BindingIds`): what the creator signs, what is stored.
+    bytes32 public constant BINDING_AUTHORIZATION_DOMAIN = BindingIds.AUTHORIZATION_DOMAIN;
+    bytes32 public constant BINDING_ID_DOMAIN = BindingIds.BINDING_DOMAIN;
     uint8 private constant CUSTOM_ABI_NESTED = 1;
     uint256 private constant SECP256K1_HALF_ORDER =
         0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
@@ -241,13 +247,44 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
             } else {
                 CodePins.requireRealCode(nativeOrCustom);
                 if (nativeOrCustom.codehash != h.auxHash) revert E_BINDING(3);
-                bytes32 bindingId =
-                    _bindingId(w.codehash, typeId, nativeOrCustom, h.auxHash, h.declarationKey);
-                _verifyBinding(bindingId, h.declarationKey, bindingSig);
+                // A first CUSTOM registration chooses the Type's predicate for good, so it is taken only on the
+                // chain the Realm accepts (design §8.9, §9.3): while the chain's id and the accepted id differ,
+                // a signature for neither registers. Nothing else in the registry waits on this.
+                (, uint64 accepted,,) = ILedgerHot(_control().ledger).control();
+                if (block.chainid != uint256(accepted)) {
+                    // forge-lint: disable-next-line(unsafe-typecast)
+                    revert E_CHAIN(accepted, uint64(block.chainid)); // the second word is for the reader only
+                }
+                // the creator's consent, for this chain and this registry, checked once and never stored
+                _verifyBinding(
+                    BindingIds.authorizationId(
+                        w.codehash,
+                        block.chainid,
+                        address(this),
+                        typeId,
+                        nativeOrCustom,
+                        h.auxHash,
+                        CUSTOM_ABI_NESTED,
+                        h.declarationKey
+                    ),
+                    h.declarationKey,
+                    bindingSig
+                );
+                // what is stored names no chain: the wrapper recomputes it at every acceptance, and a Type
+                // must keep accepting after the Realm accepts another chain id
                 BindingRow storage b = _bindings().rows[typeId];
                 b.custom = nativeOrCustom;
                 b.customAbi = CUSTOM_ABI_NESTED;
-                b.bindingId = bindingId;
+                b.authorizedChainId = accepted; // kept as evidence: which chain the signature above named
+                b.bindingId = BindingIds.bindingId(
+                    w.codehash,
+                    address(this),
+                    typeId,
+                    nativeOrCustom,
+                    h.auxHash,
+                    CUSTOM_ABI_NESTED,
+                    h.declarationKey
+                );
             }
         }
         ControlStorage storage c = _control();
@@ -281,7 +318,9 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
         return (typeId, ordinal);
     }
 
-    /// An existing row is idempotent only under the identical binding; anything else is a divergence.
+    /// An existing row is idempotent only under the identical binding; anything else is a divergence. The
+    /// binding signature is NOT checked here, on any chain: the row was made by the one signature its first
+    /// registration verified, so a registration that returns an existing row is no evidence of a new signature.
     function _requireSameBinding(
         bytes32 typeId,
         TypeRow storage row,
@@ -309,28 +348,6 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
         );
     }
 
-    function _bindingId(
-        bytes32 wrapperCodehash,
-        bytes32 typeId,
-        address custom,
-        bytes32 customHash,
-        address key
-    ) private view returns (bytes32) {
-        return keccak256(
-            abi.encode(
-                BINDING_DOMAIN,
-                wrapperCodehash,
-                block.chainid,
-                address(this),
-                typeId,
-                custom,
-                customHash,
-                uint256(CUSTOM_ABI_NESTED),
-                key
-            )
-        );
-    }
-
     /// The EIP-712 digest a creator signs to declare a Type (chain-free: the same bytes verify on every chain).
     function declarationDigest(bytes32 typeId) public pure returns (bytes32) {
         return keccak256(
@@ -342,13 +359,14 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
         );
     }
 
-    /// The EIP-712 digest a creator signs to bind a custom predicate on this chain and registry.
-    function bindingDigest(bytes32 bindingId) public pure returns (bytes32) {
+    /// The EIP-712 digest a creator signs to bind a custom predicate on one chain and registry: its input is
+    /// the binding's AUTHORIZATION id (`BindingIds.authorizationId`), never the stored `binding(typeId).bindingId`.
+    function bindingDigest(bytes32 authorizationId) public pure returns (bytes32) {
         return keccak256(
             abi.encodePacked(
                 hex"1901",
                 DECLARATION_DOMAIN_SEPARATOR,
-                keccak256(abi.encode(BINDING_TYPEHASH, bindingId))
+                keccak256(abi.encode(BINDING_TYPEHASH, authorizationId))
             )
         );
     }
@@ -358,8 +376,8 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
         if (code != 0) revert E_DECLARATION(code);
     }
 
-    function _verifyBinding(bytes32 bindingId, address key, bytes calldata sig) private pure {
-        uint8 code = _recoverMismatch(bindingDigest(bindingId), key, sig);
+    function _verifyBinding(bytes32 authorizationId, address key, bytes calldata sig) private pure {
+        uint8 code = _recoverMismatch(bindingDigest(authorizationId), key, sig);
         if (code != 0) revert E_BINDING(code == 1 ? 7 : code == 2 ? 8 : code == 3 ? 9 : 5);
     }
 
@@ -567,6 +585,28 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
     {
         BindingRow storage b = _bindings().rows[typeId];
         return (b.custom, b.customAbi, b.bindingId);
+    }
+
+    /// @inheritdoc ITypeRegistry
+    function bindingAuthorization(bytes32 typeId)
+        external
+        view
+        returns (uint64 chainId, bytes32 authorizationId)
+    {
+        BindingRow storage b = _bindings().rows[typeId];
+        chainId = b.authorizedChainId;
+        if (chainId == 0) return (0, bytes32(0));
+        TypeRow storage row = _types().rows[typeId];
+        authorizationId = BindingIds.authorizationId(
+            row.ruleId,
+            chainId,
+            address(this),
+            typeId,
+            b.custom,
+            b.custom.codehash, // the descriptor's custom hash: registration required the two to be equal
+            b.customAbi,
+            _declarations().rows[typeId].key
+        );
     }
 
     /// @inheritdoc ITypeRegistry

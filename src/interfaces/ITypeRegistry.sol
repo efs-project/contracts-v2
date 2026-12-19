@@ -121,10 +121,21 @@ interface ITypeRegistry {
             bytes32 grammarProfile
         );
 
+    /// A CUSTOM Type's binding row. `bindingId` is the STORED id (`BindingIds.bindingId`): it names no chain, the
+    /// wrapper recomputes it at every acceptance, and it stays the same when the Realm accepts another chain id.
+    /// It is not what the creator signed (`bindingDigest` takes the authorization id) and proves no consent.
     function binding(bytes32 typeId)
         external
         view
         returns (address custom, uint8 customAbi, bytes32 bindingId);
+
+    /// What a CUSTOM Type's creator signed at its first registration: the chain id the signature named (the
+    /// Realm's accepted chain id then) and the authorization id rebuilt from the row (`bindingDigest` of it is
+    /// the signed digest). Evidence of where the binding was made; no acceptance reads it. Zero for any other Type.
+    function bindingAuthorization(bytes32 typeId)
+        external
+        view
+        returns (uint64 chainId, bytes32 authorizationId);
 
     /// keccak(typeId, mandatory, ruleId, policyRows, policyCodehash) for the SDK's per-Type pin.
     function typeCommitment(bytes32 typeId) external view returns (bytes32);
@@ -143,6 +154,8 @@ interface ITypeRegistry {
     /// The chain-free EIP-712 digest a creator signs to declare `typeId`.
     function declarationDigest(bytes32 typeId) external pure returns (bytes32);
 
-    /// The EIP-712 digest a creator signs to bind a custom predicate (the preimage binds chain and registry).
-    function bindingDigest(bytes32 bindingId) external pure returns (bytes32);
+    /// The EIP-712 digest a creator signs to bind a custom predicate. `authorizationId` is
+    /// `BindingIds.authorizationId` (it names the chain id and the registry); it is NOT the stored
+    /// `binding(typeId).bindingId`, which names no chain.
+    function bindingDigest(bytes32 authorizationId) external pure returns (bytes32);
 }

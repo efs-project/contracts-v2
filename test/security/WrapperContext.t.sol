@@ -94,9 +94,8 @@ contract WrapperContextTest is DescribedRealm {
     function _bindingIdFor(AcceptContext memory c, address custom) internal view returns (bytes32) {
         return keccak256(
             abi.encode(
-                keccak256("efs/described-binding/1"),
+                keccak256("efs/described-binding-id/1"),
                 address(rule).codehash,
-                block.chainid,
                 c.registry,
                 c.typeId,
                 custom,
@@ -235,9 +234,11 @@ contract WrapperContextTest is DescribedRealm {
         c = _ctxOf(a, t2);
         c.customPredicate = address(squat); // same code, not the bound instance
         _expectWrapper(c, BODY, none, noHeaders, refused);
-        uint256 chain = vm.getChainId(); // not `block.chainid`: via-IR may re-read it after `vm.chainId`
-        vm.chainId(chain + 1); // the binding commits to the chain (prototype case 19)
-        _expectWrapper(_ctxOf(a, t2), BODY, none, noHeaders, refused);
+        // the stored binding id names no chain (issue 37, K-2): the wrapper accepts the same row under another
+        // chain id. The chain is the kernel's gate on every write and the registry's on a first registration.
+        uint256 chain = vm.getChainId();
+        vm.chainId(chain + 1);
+        _expectWrapper(_ctxOf(a, t2), BODY, none, noHeaders, "");
         vm.chainId(chain);
         _expectWrapper(_ctxOf(a, t2), BODY, none, noHeaders, "");
     }

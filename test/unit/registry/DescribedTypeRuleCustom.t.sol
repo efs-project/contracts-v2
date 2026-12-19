@@ -52,7 +52,7 @@ contract DescribedTypeRuleCustomTest is DescribedRealm {
         assertEq(info.grade, 2);
         assertEq(info.mandatory, address(rule), "the wrapper is the mandatory rule");
         assertEq(info.custom, address(p));
-        assertEq(info.bindingId, _bindingId(a, t, address(p)));
+        assertEq(info.bindingId, _storedBindingId(a, t, address(p)));
         bytes32 id = _publish(t, BODY);
         _refuse(t, hex"00036869"); // the predicate would accept: the structure refuses
         registry().activatePolicy(t, address(new AcceptAll())); // a permissive policy changes nothing
@@ -76,10 +76,11 @@ contract DescribedTypeRuleCustomTest is DescribedRealm {
         assertEq(address(squat).codehash, address(p).codehash, "same code, other state");
         bytes memory d = _custom(address(p), _textFields(), 1);
         (bytes32 t, bytes memory sig) = _declare(a, d);
-        bytes memory auth = _sign(PK, registry().bindingDigest(_bindingId(a, t, address(p))));
+        bytes memory auth = _sign(PK, registry().bindingDigest(_authorizationId(a, t, address(p))));
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(5)));
         registry().registerDescribed(d, sig, address(squat), auth);
-        bytes memory stranger = _sign(0xB0B, registry().bindingDigest(_bindingId(a, t, address(p))));
+        bytes memory stranger =
+            _sign(0xB0B, registry().bindingDigest(_authorizationId(a, t, address(p))));
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(5))); // another signer
         registry().registerDescribed(d, sig, address(p), stranger);
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(3))); // the wrapper as predicate
@@ -90,7 +91,7 @@ contract DescribedTypeRuleCustomTest is DescribedRealm {
         registry().registerDescribed(d, sig, address(p), auth);
         // a fresh valid authorization cannot move an installed binding; the identical relay is idempotent
         bytes memory alternate =
-            _sign(PK, registry().bindingDigest(_bindingId(a, t, address(squat))));
+            _sign(PK, registry().bindingDigest(_authorizationId(a, t, address(squat))));
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(6)));
         registry().registerDescribed(d, sig, address(squat), alternate);
         (bytes32 again,) = registry().registerDescribed(d, sig, address(p), auth);
@@ -233,7 +234,7 @@ contract DescribedTypeRuleCustomTest is DescribedRealm {
             abi.encodeWithSelector(E_UNKNOWN_TYPE.selector, uint8(0), tc)
         );
         bytes memory sourceAuth =
-            _sign(PK, a.registry.bindingDigest(_bindingId(a, tc, address(pa))));
+            _sign(PK, a.registry.bindingDigest(_authorizationId(a, tc, address(pa))));
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(5)));
         b.registry.registerDescribed(dc, sig, address(pb), sourceAuth);
         assertEq(_registerCustom(b, dc, address(pb)), tc, "the custom Type id is portable");

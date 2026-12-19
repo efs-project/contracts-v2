@@ -53,6 +53,26 @@ contract WrapperBoundPredicate is IAcceptor {
     }
 }
 
+/// A predicate that is sensitive to chain state BY ITS OWN CHOICE: it remembers the chain id it was deployed on (in
+/// storage, as every predicate double here) and refuses on any other. Its refusal after a Realm accepts another
+/// chain id is the predicate's rule, reported as a rejection, and says nothing about the wrapper's binding compare.
+contract ChainBoundPredicate is IAcceptor {
+    uint256 public homeChainId;
+
+    constructor() {
+        homeChainId = block.chainid;
+    }
+
+    function accept(
+        AcceptContext calldata,
+        bytes calldata,
+        bytes32[] calldata,
+        RefHeader[] calldata
+    ) external view returns (bytes4) {
+        return block.chainid == homeChainId ? IAcceptor.accept.selector : ACCEPTOR_REFUSAL;
+    }
+}
+
 /// Burns its forward down to `KEEP` gas, then returns 64 KiB whose first word is the selector shape: the
 /// caller keeps only its 1/64 (plus its reserve and what comes back), too little to copy the reply — a caller
 /// that copies before bounding runs out of gas instead of refusing with its reason.

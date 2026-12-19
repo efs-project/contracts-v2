@@ -57,7 +57,8 @@ that storage slot, is the build target's choice: see STORAGE.md).
 | Id | Value | Where |
 | --- | --- | --- |
 | Type declaration domain | EIP-712 `(name = "EFS Type Declaration", version = "1")`, no chain id, no verifying contract; struct `TypeDeclaration(bytes32 typeId)` | `TypeRegistry.declarationDigest`; inside every relayed declaration |
-| Custom binding | struct `TypeBinding(bytes32 bindingId)` under the same domain; `bindingId = keccak(abi.encode("efs/described-binding/1", wrapperCodehash, chainid, registry, typeId, custom, customHash, customAbi = 1, key))` | `TypeRegistry.bindingDigest` |
+| Custom binding, signed | struct `TypeBinding(bytes32 bindingId)` under the same domain; its field is the **authorization id** `keccak(abi.encode(keccak("efs/described-binding/1"), wrapperCodehash, chainid, registry, typeId, custom, customHash, customAbi = 1, key))`. Checked once, at a first registration, while `block.chainid` is the accepted chain id | `TypeRegistry.bindingDigest`, `BindingIds.authorizationId` |
+| Custom binding, stored | the **binding id** `keccak(abi.encode(keccak("efs/described-binding-id/1"), wrapperCodehash, registry, typeId, custom, customHash, customAbi = 1, key))`: no chain id; recomputed by the wrapper at every acceptance. The row also keeps the chain id the signature named | `TypeRegistry.binding`, `BindingIds.bindingId`, `DescribedTypeRule` |
 | NATIVE instance | `CREATE2(0x4e59b44847b379578588920cA78FbF26c0B4956C, salt 0, header.ruleInitcodeHash)` | `TypeRegistry.predictInstance` |
 | Descriptor blob | runtime `0x00 ‖ descriptor ‖ declarationSig`, SSTORE2 prologue, salt 0 | `DescriptorStore.predict` |
 | Codec | `efs/described/1`: 134-byte header, 164-byte field rows, refTypes sentinels 0 ANY / 1 SELF / ≥ 2^16 exact | `DescribedCodec` |

@@ -20,6 +20,7 @@ import {ClosureConstants} from "../../../src/interfaces/Limits.sol";
 import {
     E_BINDING,
     E_BLOB,
+    E_CHAIN,
     E_CODEC,
     E_CODE_SHAPE,
     E_DECLARATION,
@@ -668,9 +669,9 @@ contract TypeRegistryTest is Test {
             Descriptors.defaults(2, key, address(w).codehash, marker.codehash);
         bytes memory d = p.encode();
         (bytes32 typeId, bytes memory sig) = _declare(d);
-        bytes32 bindingId = keccak256(
+        bytes32 authorizationId = keccak256(
             abi.encode(
-                registry.BINDING_DOMAIN(),
+                registry.BINDING_AUTHORIZATION_DOMAIN(),
                 address(w).codehash,
                 block.chainid,
                 proxy,
@@ -681,7 +682,7 @@ contract TypeRegistryTest is Test {
                 key
             )
         );
-        bytes memory bindingSig = _sign(PK, registry.bindingDigest(bindingId));
+        bytes memory bindingSig = _sign(PK, registry.bindingDigest(authorizationId));
         vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, marker, uint8(2)));
         registry.registerDescribed(d, sig, marker, bindingSig);
     }
@@ -694,9 +695,9 @@ contract TypeRegistryTest is Test {
             Descriptors.defaults(2, key, address(w).codehash, address(custom).codehash);
         bytes memory d = p.encode();
         (bytes32 typeId, bytes memory sig) = _declare(d);
-        bytes32 bindingId = keccak256(
+        bytes32 authorizationId = keccak256(
             abi.encode(
-                registry.BINDING_DOMAIN(),
+                registry.BINDING_AUTHORIZATION_DOMAIN(),
                 address(w).codehash,
                 block.chainid,
                 proxy,
@@ -707,7 +708,7 @@ contract TypeRegistryTest is Test {
                 key
             )
         );
-        bytes memory bindingSig = _sign(PK, registry.bindingDigest(bindingId));
+        bytes memory bindingSig = _sign(PK, registry.bindingDigest(authorizationId));
         // the wrong predicate
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(3)));
         registry.registerDescribed(d, sig, address(w), bindingSig);
@@ -715,24 +716,82 @@ contract TypeRegistryTest is Test {
         vm.expectRevert(abi.encodeWithSelector(E_CODE_SHAPE.selector, address(0xDEAD), uint8(1)));
         registry.registerDescribed(d, sig, address(0xDEAD), bindingSig);
         // the wrong binding signer
-        bytes memory badSig = _sign(0xB0B, registry.bindingDigest(bindingId));
+        bytes memory badSig = _sign(0xB0B, registry.bindingDigest(authorizationId));
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(5)));
         registry.registerDescribed(d, sig, address(custom), badSig);
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(7)));
         registry.registerDescribed(d, sig, address(custom), hex"00");
+        // a first CUSTOM registration is taken only on the chain the Realm accepts: while the two ids differ a
+        // good signature registers nothing, and nothing is left behind
+        ledger.setAccepted(uint64(block.chainid) + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                E_CHAIN.selector, uint64(block.chainid) + 1, uint64(block.chainid)
+            )
+        );
+        registry.registerDescribed(d, sig, address(custom), bindingSig);
+        assertEq(registry.typeInfo(typeId).grade, 0, "no row");
+        (address none,, bytes32 noId) = registry.binding(typeId);
+        assertEq(none, address(0));
+        assertEq(noId, bytes32(0));
+        ledger.setAccepted(0);
         (bytes32 got,) = registry.registerDescribed(d, sig, address(custom), bindingSig);
         assertEq(got, typeId);
+        // what is stored is the binding id, which names no chain; what was signed is the authorization id
+        bytes32 stored = keccak256(
+            abi.encode(
+                registry.BINDING_ID_DOMAIN(),
+                address(w).codehash,
+                proxy,
+                typeId,
+                address(custom),
+                address(custom).codehash,
+                uint256(1),
+                key
+            )
+        );
+        assertTrue(stored != authorizationId, "two ids, two domains");
+        assertEq(registry.BINDING_ID_DOMAIN(), keccak256("efs/described-binding-id/1"));
+        assertEq(registry.BINDING_AUTHORIZATION_DOMAIN(), keccak256("efs/described-binding/1"));
         TypeInfo memory info = registry.typeInfo(typeId);
         assertEq(info.grade, 2);
         assertEq(info.mandatory, address(w));
         assertEq(info.custom, address(custom));
-        assertEq(info.bindingId, bindingId);
+        assertEq(info.bindingId, stored);
+        // the row where the layout says it is (design §4.5): custom u160@0 | customAbi u8@160 |
+        // authorizedChainId u64@168 | reserved ; bindingId. The chain id kept is the accepted one, whole.
+        bytes32 rowSlot = keccak256(
+            abi.encode(typeId, 0x7f74cb4214d2027c0c0b9f1f324390fbcac1113b4ba0b4a3cf89779ed1dd0a00)
+        );
+        uint256 word0 = uint256(vm.load(proxy, rowSlot));
+        assertEq(address(uint160(word0)), address(custom), "custom @0");
+        assertEq(uint8(word0 >> 160), 1, "customAbi @160");
+        assertEq(uint64(word0 >> 168), uint64(block.chainid), "authorizedChainId @168");
+        assertEq(word0 >> 232, 0, "the rest of the word is still reserved");
+        assertEq(
+            vm.load(proxy, bytes32(uint256(rowSlot) + 1)), stored, "bindingId in the second word"
+        );
+        (uint64 authorizedOn, bytes32 signedId) = registry.bindingAuthorization(typeId);
+        assertEq(authorizedOn, uint64(block.chainid));
+        assertEq(signedId, authorizationId, "the view rebuilds what was signed");
+        (uint64 none64, bytes32 none32) = registry.bindingAuthorization(keccak256("no such type"));
+        assertEq(none64, 0);
+        assertEq(none32, bytes32(0));
         (address c, uint8 abi_, bytes32 b) = registry.binding(typeId);
         assertEq(c, address(custom));
         assertEq(abi_, 1);
-        assertEq(b, bindingId);
-        // idempotent under the same predicate, a divergence under another
+        assertEq(b, stored);
+        // idempotent under the same predicate, a divergence under another. The existing-row return checks no
+        // binding signature: it is the same with a signature by a stranger, with none, and while the chain's id
+        // and the accepted id differ. A successful retry is not evidence of a new signature.
         registry.registerDescribed(d, sig, address(custom), bindingSig);
+        registry.registerDescribed(d, sig, address(custom), badSig);
+        registry.registerDescribed(d, sig, address(custom), "");
+        ledger.setAccepted(uint64(block.chainid) + 1);
+        registry.registerDescribed(d, sig, address(custom), bindingSig);
+        ledger.setAccepted(0);
+        (,, bytes32 after_) = registry.binding(typeId);
+        assertEq(after_, stored, "no retry rewrites the row");
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(6)));
         registry.registerDescribed(d, sig, address(w), bindingSig);
         // the same descriptor registered as another grade is a divergence

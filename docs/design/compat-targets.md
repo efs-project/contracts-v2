@@ -123,9 +123,10 @@ h.ruleCodehash)`, and the descriptor carries `ruleCodehash` and `auxHash`):
 
 A record id is `Keys.record(typeId, body)`, so it follows the Type id and nothing else.
 
-Not in any chain-free id, by design: the binding id of a CUSTOM Type (`TypeRegistry._bindingId`
-takes `block.chainid` and the registry's address, so a CUSTOM Type needs one binding signature per
-chain and keeps one Type id), the Realm id, the execution set, the descriptor blob's address, and
+Not in any chain-free id, by design: what a CUSTOM Type's creator signs (`BindingIds.authorizationId`
+takes the chain id and the registry's address, so a CUSTOM Type needs one binding signature per
+chain id and keeps one Type id) and the binding id its registry stores (`BindingIds.bindingId` takes
+the registry's address and no chain id; DESIGN §9.3), the Realm id, the execution set, the descriptor blob's address, and
 every kernel and periphery unit.
 
 - **Measured (2026-12-09, the seam build):** the 13 rules and `DescribedTypeRule` have equal

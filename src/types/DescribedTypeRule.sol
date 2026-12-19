@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {DescribedCodec} from "./DescribedCodec.sol";
+import {BindingIds} from "./BindingIds.sol";
 import {Keys} from "../lib/Keys.sol";
 import {CodePins} from "../lib/CodePins.sol";
 import {ClosureConstants} from "../interfaces/Limits.sol";
@@ -43,8 +44,6 @@ import {
 contract DescribedTypeRule is IDescribedWrapper {
     /// The grammar profile this build implements (read once by `activateWrapper`).
     bytes32 internal constant GRAMMAR_PROFILE = keccak256("efs/described-grammar/1");
-    /// The registry's binding preimage domain (`TypeRegistry.BINDING_DOMAIN`, design §9.3).
-    bytes32 internal constant BINDING_DOMAIN = keccak256("efs/described-binding/1");
     /// `customAbi` 1: the predicate is an IAcceptor/2 called with the wrapper's context unchanged.
     uint256 internal constant CUSTOM_ABI_NESTED = 1;
     /// Gas kept back from every nested call, on top of the 1/64 the EVM keeps, to classify and reply.
@@ -127,18 +126,12 @@ contract DescribedTypeRule is IDescribedWrapper {
         if (h.grade == DescribedCodec.GRADE_CUSTOM) {
             CodePins.requireCodeNotDesignator(custom);
             if (custom.codehash != h.auxHash) revert E_BINDING(3);
-            bytes32 bindingId = keccak256(
-                abi.encode(
-                    BINDING_DOMAIN,
-                    self,
-                    block.chainid,
-                    ctx.registry,
-                    id,
-                    custom,
-                    h.auxHash,
-                    CUSTOM_ABI_NESTED,
-                    h.declarationKey
-                )
+            // The stored binding id (`BindingIds.bindingId`), which names no chain: the registry checked the
+            // creator's signature for a chain once, at registration, and the kernel holds every write to the
+            // accepted chain. This compare shows the row is the one this descriptor, predicate and key make;
+            // the wrapper is handed no signature and proves no consent.
+            bytes32 bindingId = BindingIds.bindingId(
+                self, ctx.registry, id, custom, h.auxHash, CUSTOM_ABI_NESTED, h.declarationKey
             );
             if (bindingId != ctx.bindingId) revert E_BINDING(10);
         } else if (custom != address(0) || ctx.bindingId != 0) {
