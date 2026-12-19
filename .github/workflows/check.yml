@@ -38,8 +38,8 @@ jobs:
       - run: forge soldeer install
       - run: pnpm check
       - run: forge fmt --check
-      # The consumer call sites WITHOUT via-IR (foundry.toml, profile `callers`; issue 45): every EfsFolders entry point
-      # from a one-function caller, and the examples, at the pragma floor, at the release compiler, and at the floor
+      # The consumer call sites WITHOUT via-IR (foundry.toml, profile `callers`; issues 45 and 54): every EfsFolders and
+      # BindingIds entry point from a one-function caller, and the examples, at the pragma floor, at the release compiler, and at the floor
       # for the shanghai EVM. The via-IR half of the guard is the ordinary build below, which compiles the same files
       # (they are under test/). Both halves must pass: a shape that fits one code generator can fail the other.
       - run: forge build
@@ -53,6 +53,11 @@ jobs:
         env:
           FOUNDRY_PROFILE: callers
           FOUNDRY_EVM_VERSION: shanghai
+      # The binding-id vectors through a consumer call, at the pragma floor without via-IR (issue 54). The ordinary
+      # test run below runs the same file with via-IR at the release compiler.
+      - run: forge test
+        env:
+          FOUNDRY_PROFILE: callers
       # The consumer closure at the pragma floor without via-IR (foundry.toml, profile `closure`): the build the release
       # manifest names under `consumer.tested`.
       - run: forge build

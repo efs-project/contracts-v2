@@ -4,7 +4,7 @@ pragma solidity 0.8.37;
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {RegistryStorage} from "./storage/RegistryStorage.sol";
 import {DescribedCodec} from "./DescribedCodec.sol";
-import {BindingIds} from "./BindingIds.sol";
+import {BindingIds} from "../lib/BindingIds.sol";
 import {Keys} from "../lib/Keys.sol";
 import {CodePins} from "../lib/CodePins.sol";
 import {CodeScan} from "../lib/CodeScan.sol";

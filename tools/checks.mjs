@@ -177,23 +177,24 @@ for (const path of files("src").filter((p) => p.endsWith(".sol"))) {
   });
 }
 
-// The call-site guard of issue 45: every entry point of EfsFolders (each `internal` function of the library) has one
-// contract in test/callers/EfsFoldersCallers.sol, named for it, whose one function makes the one call. Those
-// contracts are what CI compiles with and without via-IR, so an entry point missing here is an entry point nobody
-// has shown a consumer can call on both code generators.
-{
-  const library = stripComments(read("src/lib/EfsFolders.sol"));
+// The call-site guard (issues 45 and 54): every entry point of a consumer library held to it (each `internal`
+// function) has one contract in the library's file under test/callers/, named for it, whose one function makes the
+// one call. Those contracts are what CI compiles with and without via-IR, so an entry point missing here is an entry
+// point nobody has shown a consumer can call on both code generators.
+for (const [name, callersPath] of [["EfsFolders", "test/callers/EfsFoldersCallers.sol"], ["BindingIds", "test/callers/BindingIdsCallers.sol"]]) {
+  const library = stripComments(read(`src/lib/${name}.sol`));
   const entryPoints = [...library.matchAll(/\bfunction\s+(\w+)\s*\(([^)]*)\)([^{;]*)/g)].filter((m) => /\binternal\b/.test(m[3])).map((m) => m[1]);
-  assert.ok(entryPoints.length > 0, "src/lib/EfsFolders.sol: no internal function found");
-  const callers = stripComments(read("test/callers/EfsFoldersCallers.sol"));
+  assert.ok(entryPoints.length > 0, `src/lib/${name}.sol: no internal function found`);
+  const callers = stripComments(read(callersPath));
   const contracts = new Map([...callers.matchAll(/\bcontract\s+Calls_(\w+)\s*\{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2]]));
-  for (const name of entryPoints) {
-    const body = contracts.get(name);
-    assert.ok(body !== undefined, `test/callers/EfsFoldersCallers.sol: no contract Calls_${name} for EfsFolders.${name}`);
-    assert.equal((body.match(/\bfunction\b/g) ?? []).length, 1, `test/callers/EfsFoldersCallers.sol: Calls_${name} has one function, the one call`);
-    assert.deepEqual([...body.matchAll(/\bEfsFolders\.(\w+)\s*\(/g)].map((m) => m[1]), [name], `test/callers/EfsFoldersCallers.sol: Calls_${name} calls EfsFolders.${name} and nothing else of the library`);
+  const calls = new RegExp(`\\b${name}\\.(\\w+)\\s*\\(`, "g");
+  for (const entry of entryPoints) {
+    const body = contracts.get(entry);
+    assert.ok(body !== undefined, `${callersPath}: no contract Calls_${entry} for ${name}.${entry}`);
+    assert.equal((body.match(/\bfunction\b/g) ?? []).length, 1, `${callersPath}: Calls_${entry} has one function, the one call`);
+    assert.deepEqual([...body.matchAll(calls)].map((m) => m[1]), [entry], `${callersPath}: Calls_${entry} calls ${name}.${entry} and nothing else of the library`);
   }
-  for (const name of contracts.keys()) assert.ok(entryPoints.includes(name), `test/callers/EfsFoldersCallers.sol: Calls_${name} names no entry point of EfsFolders`);
+  for (const entry of contracts.keys()) assert.ok(entryPoints.includes(entry), `${callersPath}: Calls_${entry} names no entry point of ${name}`);
 }
 
 // Raw-slot reads are the proof-able floor for the two facets, the index, the decoder and the SDK — and

@@ -8,7 +8,7 @@ pragma solidity 0.8.37;
 // stored a binding id that held `block.chainid`, the wrapper recomputed it with `block.chainid` at every acceptance,
 // and a second registration returned the old row.
 //
-// The rule now (design §9.3, `src/types/BindingIds.sol`):
+// The rule now (design §9.3, `src/lib/BindingIds.sol`):
 //   - the creator SIGNS an authorization id that names the chain id and the registry, as before;
 //   - the registry checks that signature once, at the Type's first registration, and only while `block.chainid` is
 //     the Realm's accepted chain id; while the two differ, no CUSTOM Type registers under either id;

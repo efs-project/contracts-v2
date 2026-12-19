@@ -4,7 +4,7 @@
 // `TypeRegistry.bindingDigest(authorizationId)`); it names the chain id and the registry. `bindingId` is what the
 // registry stores and the wrapper recomputes; it names no chain. The two have different preimage domains and are
 // never interchangeable. Computed here in JS (viem's ABI encoder and keccak256; the encodings written from the
-// NatSpec of `src/types/BindingIds.sol` and `TypeRegistry`), never by Solidity. `tools/release.mjs` writes
+// NatSpec of `src/lib/BindingIds.sol` and `TypeRegistry`), never by Solidity. `tools/release.mjs` writes
 // test/vectors/bindings.json and `pnpm release:check` compares it byte for byte;
 // `test/unit/registry/BindingVectors.t.sol` asserts every vector against `BindingIds` and `TypeRegistry`.
 // Nothing here depends on the release build: the inputs are made-up words, so the file changes only when an
@@ -62,8 +62,8 @@ export function bindingVectors() {
   });
   return {
     schema: "efs/vectors/bindings/1",
-    generator: "tools/binding-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256; the encodings from src/types/BindingIds.sol)",
-    spec: "docs/DESIGN.md §9.3; BindingIds (src/types/BindingIds.sol); TypeRegistry.bindingDigest",
+    generator: "tools/binding-vectors.mjs via tools/release.mjs (viem encodeAbiParameters + keccak256; the encodings from src/lib/BindingIds.sol)",
+    spec: "docs/DESIGN.md §9.3; BindingIds (src/lib/BindingIds.sol); TypeRegistry.bindingDigest",
     law: {
       signed: "authorizationId = keccak256(abi.encode(authorizationDomain, wrapperCodehash, uint256 chainId, address registry, typeId, address custom, customHash, uint256 customAbi, address key)); the creator signs digest = keccak256(0x1901 ‖ declarationDomainSeparator ‖ keccak256(abi.encode(bindingTypehash, authorizationId)))",
       stored: "bindingId = keccak256(abi.encode(bindingIdDomain, wrapperCodehash, address registry, typeId, address custom, customHash, uint256 customAbi, address key)); no chain id",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.37;
+pragma solidity ^0.8.27;
 
 /// @title BindingIds — the two ids of a CUSTOM (grade 2) Type's binding (design §9.3)
 /// @notice A binding says which predicate instance serves a described Type in one registry. Two different ids
@@ -17,6 +17,8 @@ pragma solidity 0.8.37;
 ///           same Type, predicate and key, and only the signature that named the chain made each row.
 ///
 ///         The registry and the wrapper both derive the stored id here, so the two cannot drift.
+///         This file is in the consumer closure (`src/lib/`, the pragma floor): a consumer imports the same two
+///         functions, so nobody copies either encoding by hand.
 library BindingIds {
     /// The preimage domain of what a creator signs: the encoding of design §9.3, unchanged.
     bytes32 internal constant AUTHORIZATION_DOMAIN = keccak256("efs/described-binding/1");

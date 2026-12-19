@@ -37,7 +37,7 @@ import {Factory} from "../../harness/doubles/Factory.sol";
 import {Descriptors} from "../../harness/Descriptors.sol";
 import {WrapperDouble, WrapperDoubleB, Delegator} from "../../harness/doubles/WrapperDouble.sol";
 import {AcceptAll, RejectAll} from "../../harness/doubles/Acceptors.sol";
-import {BindingIds} from "../../../src/types/BindingIds.sol";
+import {BindingIds} from "../../../src/lib/BindingIds.sol";
 
 /// @notice The registry under design §9: codec-1 parsing and its refusals, declaration signatures, blob
 ///         pinning, grade 3 with the deterministic instance, grades 1–2 against activated wrappers, the

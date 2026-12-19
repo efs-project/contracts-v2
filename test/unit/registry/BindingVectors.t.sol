@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
-import {BindingIds} from "../../../src/types/BindingIds.sol";
+import {BindingIds} from "../../../src/lib/BindingIds.sol";
 import {TypeRegistry} from "../../../src/types/TypeRegistry.sol";
 
 /// @notice Asserts test/vectors/bindings.json (`efs/vectors/bindings/1`, written in JS by tools/binding-vectors.mjs)

@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {DescribedCodec} from "./DescribedCodec.sol";
-import {BindingIds} from "./BindingIds.sol";
+import {BindingIds} from "../lib/BindingIds.sol";
 import {Keys} from "../lib/Keys.sol";
 import {CodePins} from "../lib/CodePins.sol";
 import {ClosureConstants} from "../interfaces/Limits.sol";
