@@ -652,7 +652,7 @@
       ],
       "source": "src/lib/EfsRead.sol",
       "retryClass": "none",
-      "meaning": "A reader did not answer the question: it refused the call or could not vouch for its answer. `what`: 1 a name lookup, 2 a revision's header, 3 a revision's bytes, 4 a folder page, 5 a tag, 6 a list of marks, 7 a statement under any other word. `status` is the reader's own (UNKNOWN, INVALID for an empty list of authors or an entry that breaks a file law, LIMIT_EXCEEDED past 64 authors, UNSUPPORTED). Never an answer: nothing is returned in its place."
+      "meaning": "A reader did not answer the question: it refused the call or could not vouch for its answer. `what`: 1 a name lookup, 2 a revision's header, 3 a revision's bytes, 4 a folder page, 5 a tag, 6 a list of marks, 7 a statement under any other word. `status` is the reader's own (UNKNOWN, INVALID for an empty list of authors or an entry that breaks a file law, LIMIT_EXCEEDED past 64 authors, UNSUPPORTED), or LIMIT_EXCEEDED from `listWithin` for a page that could not examine one entry with the gas it had. Never an answer: nothing is returned in its place."
     },
     "0xdac1c5b0": {
       "name": "E_EFS_TOO_DEEP",

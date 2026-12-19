@@ -3,9 +3,9 @@
   "version": "0.0.0-s1b.3-local",
   "status": "local fixture release (not reviewed, not published)",
   "source": {
-    "commit": "f5863fd31c2c39c322193b03fe228e58fd621f08",
-    "tree": "38f21d1261734a6ce83bc3b6c78074549500925f",
-    "dirty": 1,
+    "commit": "6cd1b725be48a8c1df1f10a084e6bd0ed8354059",
+    "tree": "aaee3a0ffc6049b80c5c6560bce6271a2196629b",
+    "dirty": 0,
     "standardJsonInputHash": null
   },
   "machine": {
@@ -208,7 +208,7 @@
     },
     "errors": {
       "path": "release/errors.json",
-      "sha256": "0x638d267ebaf1af4aabd098f1d53e696e064b0039801a272547902f87c871c1f9",
+      "sha256": "0x677fa4137068b0d3601c362d19fbdeabbdca33a53852fdabe994b590afeb3a76",
       "count": 144
     },
     "statusVocabularyId": "0xd873af00e96f1b685c8cf256f1c6cdd79cc546a37704b0b913b514bfdb690f87",

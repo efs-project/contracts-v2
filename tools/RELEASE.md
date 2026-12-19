@@ -74,6 +74,17 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**A folder page for a caller with a gas budget (2026-12-18; issue 32).** Against `6cd1b72`. Library only: no
+contract, address, Type id, layout, artifact or gas file moves. `EfsRead.listWithin(r, place, authors, continuation,
+maxRows, gasReserve)` is `EfsRead.list` with the caller's gas reserve handed to the reader: one page and `done`.
+A page that is not `done` may have no rows and still move on (the reader passed places that give no row and ran short
+of gas), so only `done` ends the folder; a page with no row that passed no place reverts
+`E_EFS_READ(WHAT_FOLDER, LIMIT_EXCEEDED)`. `list` is unchanged and its comment now says it keeps no gas back: on a
+folder an author the caller does not control can write to, one row can cost a walk over many entries that give none
+(measured in `test/consumer/ListWithin.t.sol`, Prague schedule, cold, one run: 24,983,767 gas with 64 authors listed
+against 2,750,262 with 2). The release digest moves for one reason: the error catalog's text for `E_EFS_READ`
+(`release/errors.json`) names the new case.
+
 **A custom Type survives a chain-id change, and genesis refuses a chain id over 64 bits (2026-12-18; issues 37, K-2,
 and 46).** Against `f5863fd`. A CUSTOM (grade 2) Type registered before a chain-id change was refused for good after
 the Realm accepted the new id. A binding now has two ids (`src/types/BindingIds.sol`, K-2 below): the creator signs

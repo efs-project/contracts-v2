@@ -1,6 +1,6 @@
 {
   "schema": "efs-deploy-gas/1",
-  "releaseDigest": "0x859dee53cffd2c12b876a303a64b3d850476e56c54ef3d069d0fa4dbcdfbba3d",
+  "releaseDigest": "0x4886a5a5b6317dc53aebe5a8e2805de64a5f9e8f6d9520b0455236ae5dfae5c9",
   "chainId": 14853,
   "planHash": "0x68692d716307427fb55b7a8dd1088dd991946a88d88040f382f4278601000949",
   "factory": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
@@ -31,7 +31,7 @@
     "note": "costAtFeeWei = gasUsed × feePerGasWei, the fee read when the first run started (base fee + tip, the fixed base fee, or the gas price); paidWei = gasUsed × each receipt's effectiveGasPrice"
   },
   "runs": 1,
-  "wallMs": 5079,
+  "wallMs": 5256,
   "totals": {
     "steps": 78,
     "done": 78,
