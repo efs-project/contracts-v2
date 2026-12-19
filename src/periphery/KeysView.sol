@@ -61,22 +61,30 @@ contract KeysView is IKeysView {
         return Keys.typeId(shape, refTypes, ruleId);
     }
 
-    /// The §10.2 kind number of a family id: the first eight bytes of each id (test/vectors/ids.json), packed
-    /// in declaration order, and the matching kinds; reverts for an unknown family.
-    bytes private constant FAMILY_PREFIXES =
-        hex"6e9951606fbc96e1560952b497304e115de43022a254f3877bd99cbefd8ad976785d20da3fabd294e01d4c32df6ffe58f0fdfb2a411a0a6c88058113d0725ef394f3e0f72302096c34e61531e3e8c02e3f6c616797d01274930992982a761794fa1f2b56a78c1724";
-    bytes private constant FAMILY_KINDS = hex"010405080a0b0c0d0e0f101112";
-
+    /// The §10.2 kind number of a family id (`FamilyEntry.kind`, as `IndexReads` declares it), by the family's whole
+    /// id; reverts for any other id. One line per family and no table to count: `test/periphery/KeysView.t.sol`
+    /// holds this to every family of `test/vectors/ids.json` and to the kinds a real `IndexReads` declares.
     function _kindOf(FamilyId family) private pure returns (uint8) {
-        bytes8 head = bytes8(FamilyId.unwrap(family));
-        bytes memory prefixes = FAMILY_PREFIXES;
-        for (uint256 i; i < 13; ++i) {
-            bytes8 candidate;
-            assembly ("memory-safe") {
-                candidate := mload(add(add(prefixes, 32), mul(i, 8)))
-            }
-            if (candidate == head) return uint8(FAMILY_KINDS[i]);
-        }
-        revert E_RESERVED(20, uint256(FamilyId.unwrap(family)));
+        bytes32 id = FamilyId.unwrap(family);
+        if (id == keccak256("efs/family/by-type/1")) return 1;
+        if (id == keccak256("efs/family/by-author/1")) return 4;
+        if (id == keccak256("efs/family/backlink/1")) return 5;
+        if (id == keccak256("efs/family/place/1")) return 6;
+        if (id == keccak256("efs/family/place-below/1")) return 7;
+        if (id == keccak256("efs/family/history/1")) return 8;
+        if (id == keccak256("efs/family/scope/1")) return 10;
+        if (id == keccak256("efs/family/reference-position/1")) return 11;
+        if (id == keccak256("efs/family/by-record/1")) return 12;
+        if (id == keccak256("efs/family/unique-by-type/1")) return 13;
+        if (id == keccak256("efs/family/scalar/1")) return 14;
+        if (id == keccak256("efs/family/digest/1")) return 15;
+        if (id == keccak256("efs/family/role-scope/1")) return 16;
+        if (id == keccak256("efs/family/roster/1")) return 17;
+        if (id == keccak256("efs/family/live-scope/1")) return 18;
+        if (id == keccak256("efs/family/scope-below/1")) return 19;
+        if (id == keccak256("efs/family/position-authors/1")) return 20;
+        if (id == keccak256("efs/family/role-places/1")) return 21;
+        if (id == keccak256("efs/family/head-authors/1")) return 22;
+        revert E_RESERVED(20, uint256(id));
     }
 }
