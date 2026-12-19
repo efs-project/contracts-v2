@@ -20,6 +20,9 @@ import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 ///         so the reader can stop at a word at A 0, 256, 512 and B 0, 256, and at a live entry at A 100, 600 and
 ///         B 260. The tests do not depend on gas figures: they sweep the reserve downward in small steps under a fixed
 ///         gas, which visits every stop in order, and check each page they meet.
+///
+///         A page that holds `limit` rows may answer LIMIT, GAS or EXHAUSTED; only LIMIT promises a full page
+///         (issue 56, the last two tests before the sweep).
 contract FilesPageWordReserveTest is TopicReadersBase {
     uint256 internal constant A_COUNT = 700;
     uint256 internal constant B_COUNT = 270;
@@ -151,6 +154,93 @@ contract FilesPageWordReserveTest is TopicReadersBase {
         assertTrue(_page(page.next, 0).q.status == Status.BASIS_STALE);
     }
 
+    // ---- a full page (issue 56) ------------------------------------------------------------------------------
+
+    /// A page that holds `limit` rows is not always a LIMIT page. The reserve is tested before the next word,
+    /// ahead of the live entry that would answer LIMIT, so a full page can answer GAS; LIMIT still means exactly
+    /// `limit` rows. With `limit` 1 the stops from the start are, in order: before word 0 and before the entry at
+    /// 100 (GAS, no row), before words 1 and 2 (GAS with the one row: a full page), then the entry at 600 (LIMIT).
+    /// The resume of each, without a limit or a reserve, returns the rest and ends.
+    function test_a_full_page_can_answer_gas() public view {
+        IFilesPageReader.DirectoryPage memory tail = _page("", 0);
+        assertEq(tail.rows.length, 3);
+        uint256[5] memory wantKey = [uint256(0), 100, 256, 512, 600];
+        uint8[5] memory wantStatus = [SCAN_GAS, SCAN_GAS, SCAN_GAS, SCAN_GAS, SCAN_LIMIT];
+        uint256[5] memory wantRows = [uint256(0), 0, 1, 1, 1];
+        uint256 n;
+        uint256 lastKey = type(uint256).max;
+        for (uint256 reserve = CALL_GAS;; reserve -= STEP) {
+            IFilesPageReader.DirectoryPage memory page = _limited(l, "", 1, reserve);
+            assertTrue(page.q.status == Status.PRESENT);
+            Place memory c = _place(page.next);
+            uint256 key = c.lensIndex * 1000 + c.entryIndex;
+            if (key != lastKey) {
+                lastKey = key;
+                assertLt(n, 5, "one stop more than the rule has");
+                assertEq(key, wantKey[n], "stops, in scan order");
+                assertEq(page.scanStatus, wantStatus[n], "the answer at this stop");
+                assertEq(page.rows.length, wantRows[n], "rows at this stop");
+                assertEq(page.scanned, key, "scanned is what the page passed");
+                assertEq(page.selectedSoFar, wantRows[n]);
+                if (wantRows[n] == 1) assertEq(page.rows[0].name, tail.rows[0].name);
+                IFilesPageReader.DirectoryPage memory rest = _page(page.next, 0);
+                assertEq(rest.scanStatus, SCAN_EXHAUSTED, "the resume ends the listing");
+                assertEq(rest.next.length, 0);
+                assertEq(page.rows.length + rest.rows.length, 3, "the rest of the rows");
+                assertEq(rest.rows[rest.rows.length - 1].name, tail.rows[2].name);
+                assertEq(page.scanned + rest.scanned, tail.scanned, "scanned sums to the whole");
+                assertEq(rest.selectedSoFar, 3);
+                ++n;
+            }
+            if (page.scanStatus == SCAN_LIMIT) break;
+        }
+        assertEq(n, 5, "every stop was met");
+    }
+
+    /// The third answer of a full page: the end. One author with a live entry at 10 and then only released ones,
+    /// past a word boundary (300 entries). With `limit` 1 the page that stops before the last word is full and
+    /// answers GAS; its resume passes the released tail, returns no row and ends. With gas to spare the one page
+    /// is full and answers EXHAUSTED. LIMIT is never the answer here: no live entry is left to stop at.
+    function test_a_full_page_before_a_released_tail_ends_exhausted() public {
+        address c3 = makeAddr("word-c");
+        _fill(c3, "c", 300, 10, 10);
+        bytes32[] memory only = _lens1(c3);
+        uint256[3] memory wantKey = [uint256(0), 10, 256];
+        uint256[3] memory wantRows = [uint256(0), 0, 1];
+        uint256 n;
+        uint256 lastKey = type(uint256).max;
+        for (uint256 reserve = CALL_GAS;; reserve -= STEP) {
+            IFilesPageReader.DirectoryPage memory page = _limited(only, "", 1, reserve);
+            assertTrue(page.q.status == Status.PRESENT);
+            if (page.scanStatus == SCAN_EXHAUSTED) {
+                assertEq(page.rows.length, 1, "a full page that is the end");
+                assertEq(page.scanned, 300);
+                assertEq(page.next.length, 0);
+                assertEq(page.selectedSoFar, 1);
+                break;
+            }
+            assertEq(page.scanStatus, SCAN_GAS, "never LIMIT");
+            uint256 key = _place(page.next).entryIndex;
+            if (key == lastKey) continue;
+            lastKey = key;
+            assertLt(n, 3, "one stop more than the rule has");
+            assertEq(key, wantKey[n], "stops, in scan order");
+            assertEq(page.rows.length, wantRows[n], "rows at this stop");
+            assertEq(page.scanned, key);
+            // the resume, with the same limit and without one: the rest, and the end
+            for (uint32 limit; limit < 2; ++limit) {
+                IFilesPageReader.DirectoryPage memory rest = _limited(only, page.next, limit, 0);
+                assertEq(rest.scanStatus, SCAN_EXHAUSTED, "the resume ends the listing");
+                assertEq(rest.rows.length, 1 - wantRows[n], "no new row after a full page");
+                assertEq(rest.scanned, 300 - key, "the released tail is passed");
+                assertEq(rest.next.length, 0);
+                assertEq(rest.selectedSoFar, 1);
+            }
+            ++n;
+        }
+        assertEq(n, 3, "every stop was met");
+    }
+
     // ---- the sweep -------------------------------------------------------------------------------------------
 
     /// Pages from `from` under `CALL_GAS`, the reserve lowered by `STEP` each time until the listing ends. Returns
@@ -230,9 +320,18 @@ contract FilesPageWordReserveTest is TopicReadersBase {
         view
         returns (IFilesPageReader.DirectoryPage memory)
     {
+        return _limited(authors, from, 0, reserve);
+    }
+
+    /// The same page with a row limit (0 = none).
+    function _limited(bytes32[] memory authors, bytes memory from, uint32 limit, uint256 reserve)
+        internal
+        view
+        returns (IFilesPageReader.DirectoryPage memory)
+    {
         BasisCommit memory unpinned;
         return files.listDirectory{gas: CALL_GAS}(
-            folder, authors, IFilesPageReader.Query(7, 0, 3), unpinned, from, 0, reserve
+            folder, authors, IFilesPageReader.Query(7, 0, 3), unpinned, from, limit, reserve
         );
     }
 
