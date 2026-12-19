@@ -34,7 +34,7 @@ import {TypeInfo} from "../../src/interfaces/ITypeRegistry.sol";
 import {Action, Native} from "../../src/interfaces/Actions.sol";
 import {ILedger} from "../../src/interfaces/ILedger.sol";
 import {Keys} from "../../src/lib/Keys.sol";
-import {E_BINDING, E_CHAIN} from "../../src/interfaces/Errors.sol";
+import {E_BINDING, E_CHAIN, E_FROZEN} from "../../src/interfaces/Errors.sol";
 
 contract CustomTypeAcrossAChainChange is DescribedRealm {
     bytes internal constant HI = hex"00026869"; // one TEXT_LF field: u16 length 2, "hi"
@@ -266,6 +266,56 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
         assertTrue(x.authorizationId != y.authorizationId, "two signed messages");
     }
 
+    // ---- a frozen Realm -----------------------------------------------------------------------------------------
+
+    /// A frozen Realm cannot accept another chain id, so after the chain's id changes it never takes a first
+    /// CUSTOM registration again: the gate has no later. The row registered before keeps its ids and its reads.
+    /// The registry's own activation is refused first (it needs an unfrozen Realm); the kernel's would be too.
+    function test_a_frozen_realm_never_accepts_another_chain_id() public {
+        WrapperBoundPredicate fresh = new WrapperBoundPredicate(address(rule).codehash, a.k.proxy);
+        bytes memory d = _custom(address(fresh), _textFields(), 1);
+        (bytes32 t, bytes memory declarationSig) = _declare(a, d);
+        bytes memory forX =
+            _sign(PK, a.registry.bindingDigest(_authorizationIdAt(a, t, address(fresh), chainX)));
+        bytes memory forY =
+            _sign(PK, a.registry.bindingDigest(_authorizationIdAt(a, t, address(fresh), chainY)));
+        Side memory before = _side(custom);
+
+        // freeze on X: the terminal set of revision 2
+        a.registry.activate(2);
+        ActivationSet memory terminal = _setFor(a, chainX, 2);
+        terminal.dependencyRoot = keccak256("frozen/dependencies");
+        terminal.expectedExecutionSet = ExecutionSets.executionSet(terminal, a.k.proxy);
+        ILedgerControl(a.k.proxy).freeze(terminal);
+        (,,, bool frozen) = hot().control();
+        assertTrue(frozen);
+
+        vm.chainId(chainY);
+        // the Realm cannot follow: neither the registry nor the kernel activates again
+        vm.expectRevert(E_FROZEN.selector);
+        a.registry.activate(3);
+        ActivationSet memory next = _setFor(a, chainY, 3);
+        next.expectedExecutionSet = ExecutionSets.executionSet(next, a.k.proxy);
+        vm.expectRevert(E_FROZEN.selector);
+        ILedgerControl(a.k.proxy).activate(next);
+        (, uint64 accepted,,) = hot().control();
+        assertEq(accepted, chainX, "still accepts X");
+
+        // so a first CUSTOM registration is refused for good, whichever chain id was signed
+        bytes32 untouched = _registryState(a, t);
+        bytes memory wrongChain = abi.encodeWithSelector(E_CHAIN.selector, chainX, chainY);
+        vm.expectRevert(wrongChain);
+        a.registry.registerDescribed(d, declarationSig, address(fresh), forX);
+        vm.expectRevert(wrongChain);
+        a.registry.registerDescribed(d, declarationSig, address(fresh), forY);
+        assertEq(_registryState(a, t), untouched);
+
+        // the row made before the freeze is as it was, and no write lands under the old domain
+        Side memory after_ = _side(custom);
+        assertEq(keccak256(abi.encode(after_)), keccak256(abi.encode(before)));
+        _refusedByChain(custom, OK, chainX, chainY);
+    }
+
     // ---- helpers -----------------------------------------------------------------------------------------------
 
     function _side(bytes32 t) internal view returns (Side memory s) {
@@ -298,13 +348,21 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
     }
 
     /// The controller accepts `chainId` at `revision` (design §8.9): the registry and the kernel move together.
-    function _acceptChain(Realm memory x, uint64 chainId, uint32 revision) internal {
-        x.registry.activate(revision);
-        ActivationSet memory set = KernelDeploy.genesisSet(
+    function _setFor(Realm memory x, uint64 chainId, uint32 revision)
+        internal
+        view
+        returns (ActivationSet memory set)
+    {
+        set = KernelDeploy.genesisSet(
             x.k, address(this), address(x.impl), address(x.g.index), x.g.index.manifestHash()
         );
         set.revision = revision;
         set.acceptedChainId = chainId;
+    }
+
+    function _acceptChain(Realm memory x, uint64 chainId, uint32 revision) internal {
+        x.registry.activate(revision);
+        ActivationSet memory set = _setFor(x, chainId, revision);
         set.expectedExecutionSet = ExecutionSets.executionSet(set, x.k.proxy);
         ILedgerControl(x.k.proxy).activate(set);
         (, uint64 accepted,,) = hot().control();
