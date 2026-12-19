@@ -1,33 +1,40 @@
 # EFS contracts (v2)
 
-The smart contracts and the data model of EFS v2: the ledger every write goes through, the rules that
-check each kind of record, and the on-chain readers that list folders and serve files.
+The smart contracts of EFS v2. They record files, folders and tags on chain, check each write against its
+rules, and let anyone list a folder or read a file back.
 
 ## What EFS is
 
-EFS, the Ethereum File System, is a shared file system on a blockchain. People publish files, folders and
-tags under their own address, in named places anyone can use. Nobody overwrites anybody else: each reader
-chooses whose entries count, and a file's contents are checked against the chain before they are shown.
+EFS, the Ethereum File System, is a shared file system and a way for people and smart contracts to publish
+and connect data. Two people can each publish a different `guide.md` in `/ethereum/` without overwriting
+each other. You choose whose entries to see. Apps can follow links between files, tags and other records to
+build different views of the same data.
+
+You can check a file's contents against a fingerprint recorded on-chain, even when the file itself is stored
+elsewhere.
 
 ## Status
 
-**Status, December 2026:** EFS v2 works end to end on a public test network. Try it at
-https://humanode.efs.eth.limo. Nothing is final yet: it is not audited and not on mainnet, and contracts,
-ids and APIs can still change.
+**Status, December 2026:** [Browse the public demo](https://humanode.efs.eth.limo/) without a wallet. The
+EFS v2 file system runs on Humanode Testnet 5. The demo's community votes run separately on Humanode mainnet
+and cost real network fees. EFS v2 is experimental and unaudited. Contracts, identifiers and APIs can change,
+and testnet data may be reset.
 
 In this repository today:
 
-- **The contracts are built and tested.** The ledger, the Type registry, the index, the readers, a
-  `web3://` gateway, and the Solidity libraries another contract uses to write and read EFS.
+- **The contracts are built and tested:** the ledger that records every write, the rules for files, folders,
+  names, tags and text, the on-chain lists and readers that make a folder readable straight from the chain, a
+  `web3://` gateway, and Solidity libraries for a contract that wants to write and read EFS itself.
 - **A release record pins the build.** [`release/release.json`](release/release.json) names every contract's
   code for two build targets: `prague`, the default, and `shanghai`, for chains whose EVM stops at the
   Shanghai upgrade. The SDK is built against it.
-- **The live deployment is not recorded here.** The demo site reads a deployment on a public test network;
-  the deployment documents under `release/` are samples from a local chain.
+- **The demo is a published build; main moves ahead of it.** This repository does not record the Testnet 5
+  deployment: the deployment documents under `release/` are samples from a local chain. The vote contracts
+  are a separate module, [`integrations/poll`](integrations/poll/README.md), outside the EFS release.
 
 ## Try it
 
-**In a browser:** open https://humanode.efs.eth.limo.
+**In a browser:** open https://humanode.efs.eth.limo/. No wallet is needed to browse.
 
 **On your machine:** start a local chain with EFS on it. You need Node 24.21.0, pnpm 12.6.0 and Foundry
 1.8.3 (see [Build and test](#build-and-test)). Nothing is compiled; it takes a few seconds.
@@ -63,7 +70,7 @@ pnpm fixture:down -- --name demo
 | `src/core` | **The ledger** (the kernel). Every write goes through it: `LedgerCore` behind a proxy, with `LedgerIngress`, `LedgerApply` and `LedgerControl`. |
 | `src/types` | **The Type registry.** Which kinds of record exist, and the rule that checks each one: `TypeRegistry`, `DescriptorStore`, `DescribedTypeRule`. |
 | `src/profiles` | **The standard rules:** files, folders, names, topics (tags) and text. |
-| `src/index` | **The index.** The on-chain lists that let a contract or a client find records without a server: `RealmIndex`, `PostingStore`, `BitmapStore`. |
+| `src/index` | **The index.** The on-chain lists that let a contract or a client find records without an indexing service: `RealmIndex`, `PostingStore`, `BitmapStore`. |
 | `src/control` | **The control plane.** How a deployment is created, upgraded and frozen: `RealmGenesis`, `RealmController`, `IndexDeployer`. |
 | `src/readers` | **The readers.** Read-only contracts that answer "what is in this folder, according to these authors?": `LensReader`, `FilesPageReader`, three topic readers, `LedgerReads`, `LedgerViews`. |
 | `src/periphery` | **The `web3://` gateway**, which serves a file or a folder listing from a URL (`EfsWeb3Gateway`, `EfsWeb3Content`), with `KeysView` and `ReaderDirectory`. |
@@ -71,7 +78,7 @@ pnpm fixture:down -- --name demo
 | `examples/` | Four small contracts that use EFS (below). |
 | `release/`, `artifacts/`, `deploy/` | **The release record** and what it names, for each target: the compiled contracts and the deployment plan. [tools/RELEASE.md](tools/RELEASE.md) describes them. |
 | `chains/` | One profile for each chain the tools know: its build target, gas rules and limits. |
-| `integrations/poll` | A one-account-one-vote poll with its own build, outside the EFS release. [Its readme](integrations/poll/README.md). |
+| `integrations/poll` | The demo's vote: a one-account-one-vote counter with its own build, outside the EFS release. [Its readme](integrations/poll/README.md) says how it is kept apart from EFS. |
 | `test/`, `tools/`, `schemas/` | The test suites, the Node tooling ([tools/README.md](tools/README.md)) and the formats of the release documents. |
 
 No sibling checkout is needed to build or test.
