@@ -14,10 +14,17 @@ import { concat, encodeAbiParameters, getAddress, getContractAddress, keccak256,
 import { privateKeyToAccount } from "viem/accounts";
 import { FACTORY_RUNTIME, FIXTURE_KEY } from "../../../tools/deploy-plan.mjs";
 import { ARTIFACTS, COMMITTED_LIMITS, PollDeployError, REAL_MONEY, REAL_MONEY_FLAG, SAFE_ROUTE, SENT_JOURNAL, checkRealMoneyRoute, deploy, parseCli, planOf, refuseTestGate } from "../deploy.mjs";
-import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, carryRecords, recordDeployment, recordOf, serialize, unrecorded } from "../tools/build-artifacts.mjs";
+import { PROXY_RUNTIME_CODEHASH, SAFE_FACTORY, buildDigest, carryRecords, recordDeployment, recordOf, serialize, unrecorded } from "../tools/build-artifacts.mjs";
 
 const artifacts = JSON.parse(readFileSync(ARTIFACTS, "utf8"));
 const ROUTE = artifacts.safeFactory.byChain[5234];
+// the committed file records the 5234 deployment; PLAIN is the same file as the build writes it, with nothing recorded
+const PLAIN = unrecorded(artifacts);
+// the transactions the owner's run sent on 5234, as the committed file records them
+const RECORDED = {
+  BiomapperGate: { hash: "0x693d035b9214186ac703e49f1ae97b0fcc39bcd878d88cee973495fd85682d4a", block: 21114275 },
+  GatedPoll: { hash: "0x03647698c5f644e12e84ba02f0a2b8d146444b438e20aef57421fe222bf69f54", block: 21114280 },
+};
 const LOG = getAddress(ROUTE.contracts.BiomapperGate.biomapperLog);
 // the real BiomapperLog's runtime on Humanode mainnet, read with eth_getCode (public chain data)
 const LOG_CODE = readFileSync(new URL("./fixtures/biomapperlog-5234.runtime.hex", import.meta.url), "utf8").trim();
@@ -93,7 +100,7 @@ const mining = ({ lose = null } = {}) => ({
   },
 });
 
-test("the 5234 entry: the Safe factory pinned, both addresses predicted today, nothing recorded", () => {
+test("the 5234 entry: the Safe factory pinned, both addresses the predicted ones, the deployment recorded", () => {
   assert.equal(REAL_MONEY[5234], "Humanode mainnet");
   assert.equal(SAFE_ROUTE[5234].realMoney, true);
   assert.equal(artifacts.safeFactory.factory.address, "0x914d7Fec6aaC8cd542e72Bca78B30650d45643d7");
@@ -103,12 +110,20 @@ test("the 5234 entry: the Safe factory pinned, both addresses predicted today, n
   for (const name of ["BiomapperGate", "GatedPoll"]) {
     const c = ROUTE.contracts[name];
     assert.equal(c.address, AT[name], `${name}: not CREATE2(Safe factory, salt, init code)`);
-    assert.equal(c.predicted, true);
-    assert.equal(c.transaction, null);
+    assert.equal(c.predicted, false);
+    assert.deepEqual(c.transaction, RECORDED[name]);
+    // before the record the build wrote the same address, as a prediction
+    assert.equal(PLAIN.safeFactory.byChain[5234].contracts[name].address, AT[name]);
+    assert.equal(PLAIN.safeFactory.byChain[5234].contracts[name].predicted, true);
+    assert.equal(PLAIN.safeFactory.byChain[5234].contracts[name].transaction, null);
   }
   assert.equal(ROUTE.contracts.BiomapperGate.initcodeHash, keccak256(GATE_INIT));
   assert.equal(ROUTE.contracts.GatedPoll.initcodeHash, keccak256(artifacts.contracts.GatedPoll.creation));
-  assert.equal(recordOf(artifacts, 5234), null);
+  assert.deepEqual(recordOf(artifacts, 5234), { rehearsal: false, contracts: { BiomapperGate: { address: AT.BiomapperGate, transaction: RECORDED.BiomapperGate }, GatedPoll: { address: AT.GatedPoll, transaction: RECORDED.GatedPoll } } });
+  assert.equal(recordOf(PLAIN, 5234), null);
+  // the committed file is the build plus that record and nothing else: the build digest is the one the runbook quotes
+  assert.equal(buildDigest(artifacts), "f4c5baa2a9212947b57cc9397344ef0241ee6ea1da51899d9eaf088a25d8a1f6");
+  assert.equal(serialize(carryRecords(PLAIN, artifacts)), readFileSync(ARTIFACTS, "utf8"), "the committed file is not the build with its own record carried");
   assert.ok(!("TestGate" in ROUTE.contracts));
   // the review's cross-check values
   assert.equal(ROUTE.contracts.GatedPoll.runtimeCodeHash, "0x762ca740fd15bd78ebc75ef66de3c3f440cd33ef61f8e33242c5c5c8246571c9");
@@ -351,26 +366,29 @@ test("verify-only proves the deployment from state alone, before any read of the
   assert.deepEqual(node.raw, []);
 });
 
-test("the record: transactions only, the predicted addresses or nothing, and removing it gives back the committed file", () => {
+test("the record: transactions only, the predicted addresses or nothing, and removing it gives back the build's file", () => {
   const rec = { rehearsal: false, contracts: { BiomapperGate: { address: AT.BiomapperGate, transaction: { hash: `0x${"02".repeat(32)}`, block: 6 } }, GatedPoll: { address: AT.GatedPoll, transaction: { hash: `0x${"03".repeat(32)}`, block: 7 } } } };
-  const doc = recordDeployment(artifacts, 5234, rec);
+  const doc = recordDeployment(PLAIN, 5234, rec);
   assert.equal(doc.safeFactory.byChain[5234].contracts.GatedPoll.predicted, false);
   assert.deepEqual(doc.safeFactory.byChain[5234].contracts.BiomapperGate.transaction, { hash: `0x${"02".repeat(32)}`, block: 6 });
   assert.deepEqual(doc.pins, artifacts.pins, "a record changed a pin");
   assert.deepEqual(recordOf(doc, 5234), rec);
-  assert.equal(serialize(unrecorded(doc)), readFileSync(ARTIFACTS, "utf8"), "removing the record does not give back the committed file");
+  assert.equal(serialize(unrecorded(doc)), serialize(PLAIN), "removing the record does not give back the build's file");
+  assert.equal(serialize(unrecorded(JSON.parse(readFileSync(ARTIFACTS, "utf8")))), serialize(PLAIN));
   // carried forward by the build when committed
   assert.equal(serialize(carryRecords(unrecorded(doc), doc)), serialize(doc));
-  assert.throws(() => recordDeployment(artifacts, 5234, { ...rec, contracts: { ...rec.contracts, GatedPoll: { address: AT.BiomapperGate, transaction: null } } }), /is not CREATE2/);
+  assert.throws(() => recordDeployment(PLAIN, 5234, { ...rec, contracts: { ...rec.contracts, GatedPoll: { address: AT.BiomapperGate, transaction: null } } }), /is not CREATE2/);
   assert.throws(() => recordDeployment(doc, 5234, rec), /already has a recorded deployment/);
-  assert.throws(() => recordDeployment(artifacts, 14853, rec), /not a Safe-factory chain/);
+  // the committed file holds a record, so a second one is refused
+  assert.throws(() => recordDeployment(artifacts, 5234, rec), /already has a recorded deployment/);
+  assert.throws(() => recordDeployment(PLAIN, 14853, rec), /not a Safe-factory chain/);
 });
 
 test("a rehearsal's record can never be committed: the build refuses it", () => {
   const rec = { rehearsal: true, contracts: { BiomapperGate: { address: AT.BiomapperGate, transaction: null }, GatedPoll: { address: AT.GatedPoll, transaction: null } } };
-  const doc = recordDeployment(artifacts, 5234, rec);
+  const doc = recordDeployment(PLAIN, 5234, rec);
   assert.equal(doc.safeFactory.byChain[5234].rehearsal, true);
   assert.throws(() => carryRecords(unrecorded(doc), doc), /REHEARSAL's; it must never be committed/);
   // the real one is carried
-  assert.doesNotThrow(() => carryRecords(unrecorded(doc), recordDeployment(artifacts, 5234, { ...rec, rehearsal: false })));
+  assert.doesNotThrow(() => carryRecords(unrecorded(doc), recordDeployment(PLAIN, 5234, { ...rec, rehearsal: false })));
 });
