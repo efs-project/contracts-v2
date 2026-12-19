@@ -74,6 +74,24 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**`KeysView.postingKey` answers for all nineteen families (2026-12-18; issue 44).** Against `c706b17`. It reverted
+`E_RESERVED(20)` for six generation-1 families: place (6), place-below (7), scope-below (19), position-authors (20),
+role-places (21) and head-authors (22). `KeysView` has a new runtime, 2,079 bytes (was 1,515), so its address moves on
+both targets: `0xCE3A9D04C5d19029cC74C5D942C58943627816A4`, was `0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F`; runtime code
+hash `0x3a0f1edb…5000`, was `0xaede6581…1ab3`. Nothing else moved: plan step R0 only, and no other contract holds its
+address or calls it.
+
+- **Who must act.** Whoever pins the release, the plan or `KeysView`'s address: take the new documents together. A
+  contract or tool that asked the old `KeysView` for one of the six keys got a revert, never a wrong key.
+- **Who need not.** Every other address, every Type ID, Record ID, signature, ABI (`IKeysView` included), the storage
+  layout, the gas model and every read and write are the same. The SDK derives posting keys itself and does not call
+  `KeysView`.
+- **Nothing on any chain changes.** A deployed `KeysView` keeps reverting for the six families. It holds no state and no
+  authority, so the corrected one can be created beside it at the new address without touching a Realm.
+- **Cost.** A first deployment uses 122,100 gas more on Shanghai (122,787,335) and 872,322 more on Amsterdam
+  (732,345,245): 564 more bytes of code in step R0, one local rehearsal per target. Release digest `0x511fe22b…9d7f`, was
+  `0xf1f9e390…6efd`.
+
 **Code checks refuse any code that starts `0xef` (2026-12-17; issue 42).** Against `64704ce`. `CodePins.requireRealCode` and
 `CodeScan` refuse every account marker, not only EIP-7702's `0xef0100`; the reason code stays 2. `LedgerControl`,
 `RealmController`, `TypeRegistry` and `ReaderDirectory` have new runtimes, 18 to 27 bytes smaller, so default-configuration

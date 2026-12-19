@@ -98,7 +98,7 @@
     "topicMineReader": "0x5614f22D22B51E0e9eAa44057780d2acD000DA8A",
     "topicEveryoneReader": "0xBF0824Da3aCE2b8624e6DF30313d502eAEE5aAc1",
     "topicLookupReader": "0xc9DEb232eF7dEbf284C2e2aD3102C810BdDf9B9c",
-    "keysView": "0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F",
+    "keysView": "0xCE3A9D04C5d19029cC74C5D942C58943627816A4",
     "web3Gateway": "0xF8441d839d6F6400B5730A996947D6990Bd336D7",
     "web3Content": "0x67c7D870A233bbBcD7c6a353746B7f042b9da602"
   },
@@ -1876,15 +1876,15 @@
       "kind": "CREATE2",
       "contract": "KeysView",
       "source": "src/periphery/KeysView.sol",
-      "address": "0x50dE57E374C6a44B18b28Cdc5092EeC45e74757F",
+      "address": "0xCE3A9D04C5d19029cC74C5D942C58943627816A4",
       "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
-      "initcodeHash": "0x5d8ab2b187f6b82bc79bd546045df19b3433dc09a81aaf37a80f9d35e1b69f94",
-      "initcodeBytes": 1541,
+      "initcodeHash": "0x61702bfe2c9a9de602ec7e59479e5fc95c6c597841b17e1d4508392dc10a7846",
+      "initcodeBytes": 2105,
       "args": [],
-      "runtimeCodehash": "0xaede6581bd6c30cad13acfdab4ccf0792e45c4e1686c453545d4559831201ab3",
-      "runtimeBytes": 1515,
+      "runtimeCodehash": "0x3a0f1edb94420990696ae187915354f38712bed89e0322de81316f20550f5000",
+      "runtimeBytes": 2079,
       "postCheck": "extcodehash(address) == runtimeCodehash",
-      "calldataHash": "0xc242bd1c350d26ad5165cf3738b454b65a09285798b601eade32616a7c3aa5b2"
+      "calldataHash": "0x6e3f1b88d68bd94039222b75b2ccb36a138740c03fdf0268ea4c6aabe87d5ee7"
     },
     {
       "id": "R1",
@@ -2722,5 +2722,5 @@
       "postCheck": "head(HEAD kite.txt) → form-1 root naming the files-external/1 record with the bzz:// locator"
     }
   ],
-  "planHash": "0xb2afbd01c0f287b1ab555e6f90ea1a38328cf78ee7f43aaf1b445800f0315b81"
+  "planHash": "0xff59778139acc9046348d1a6d6682d3d9977eb215d70668cb008c70ebd9708fb"
 }
