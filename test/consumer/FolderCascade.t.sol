@@ -585,7 +585,7 @@ contract FolderCascadeTest is OnchainFoldersBase {
         assertLt(usedMany, used * 4, "with the square it was nine times");
     }
 
-    /// Measured on prague: 2,192,673 (the same call was 3,320,536 when every counted action looked back through
+    /// Measured on prague: 2,186,010 (the same call was 3,320,536 when every counted action looked back through
     /// all the earlier ones). Of it about 1,410,000 is the three counts read at each of the eight levels.
     uint256 internal constant CASCADE_CEILING = 2_600_000;
 
