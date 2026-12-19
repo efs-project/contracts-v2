@@ -63,7 +63,8 @@ error E_FILES_STATUS(uint8 status); // none
 ///         tag query, LIMIT_EXCEEDED past 64 principals, INVALID for an empty lens or a malformed continuation.
 ///         A refused page carries no rows, `listingCoverage` UNKNOWN and `scanStatus` 0 (no scan ran).
 ///         `scanStatus` 1 EXHAUSTED, 2 LIMIT (`limit` rows; 0 = no row limit), 3 GAS (`gasleft() < gasReserve`
-///         before the next candidate; `gasReserve` must cover one row and the return encoding). `listingCoverage`
+///         before the next candidate or the next word of a scope's live bitmap; `gasReserve` is a stop threshold
+///         that must cover that one read, the rest of the scan's step and the return encoding). `listingCoverage`
 ///         is the listing's: COMPLETE only when `completeFromOrigin` (origin-started, exhausted, every scope's
 ///         live-scope coverage COMPLETE); a page from a continuation is at most PARTIAL; UNKNOWN when any scope's
 ///         coverage is. `scopesComplete` says on every served page, a continued one included, whether every scope's
@@ -399,7 +400,10 @@ contract FilesPageReader is IFilesPageReader {
     // The scan
     // =============================================================================================
 
-    /// Walks the scopes from the cursor; leaves the cursor at the first unexamined candidate.
+    /// Walks the scopes from the cursor; leaves the cursor at the first unexamined position: a live candidate
+    /// (the row limit, the row capacity or the reserve) or the start of a bitmap word not yet read (the reserve).
+    /// A finished scope is closed, its consistency check included, before the next scope's first word is tested,
+    /// and after the last scope nothing is tested: the end is the end whatever gas is left.
     function _scan(
         Run memory r,
         Scope[] memory scopes,
@@ -416,6 +420,18 @@ contract FilesPageReader is IFilesPageReader {
             uint256 start = e;
             uint256 last = 0; // the last ordinal examined in this scope (strictly increasing)
             while (e < s.count) {
+                // The reserve is tested before every word of the live bitmap is read, the first and a resumed
+                // partial word included (issue 53): a released stretch has no live entry to stop at, and without
+                // this a list's author could make a page walk it whatever the caller's reserve. The cursor stays
+                // at `e`, the first unexamined position (not rounded to a word), and only what this page passed
+                // in this scope is counted: a word not read is not, and nothing is selected.
+                if (gasleft() < gasReserve) {
+                    r.lensIndex = i;
+                    r.entryIndex = e;
+                    r.liveSeen = seen;
+                    r.scanned += e - start;
+                    return SCAN_GAS;
+                }
                 uint256 wordIndex = e / 256;
                 uint256 end = (wordIndex + 1) * 256;
                 if (end > s.count) end = s.count;

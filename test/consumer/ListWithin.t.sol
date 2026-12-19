@@ -307,24 +307,19 @@ contract ListWithinTest is TopicReadersBase {
         assertTrue(done);
     }
 
-    /// No progress: a reserve the reader can never have left stops it before the first entry. The page would hand
-    /// back the place it started from, so it is refused, at the start of the folder and from a continuation.
+    /// No progress: a reserve the reader can never have left stops it before the first thing it would read. The page
+    /// would hand back the place it started from, so it is refused, at the start of the folder and from a
+    /// continuation. (Before issue 53 the reader tested the reserve only at a live entry, so from the start it
+    /// first passed the first author's 32 places, which hold no entry, and came back with an empty page that had
+    /// moved. It now tests before every word of a list, and stops at once.)
     function test_no_progress_is_refused() public {
         EfsRead.Realm memory rm = _realm();
         bytes memory stuck =
             abi.encodeWithSelector(E_EFS_READ.selector, EfsRead.WHAT_FOLDER, Status.LIMIT_EXCEEDED);
-        // from the start of the folder the reader first passes the first author's list, where no entry is live
-        // (a hidden name is not an entry of its author's list): that is 32 places passed for good and a page with
-        // no row. From there the next entry is one it cannot afford, and the page is refused.
-        (IFilesPageReader.Row[] memory rows, bytes memory hop,, bool hopDone) =
-            probe.listWithin(rm, folder, l, "", 1, type(uint256).max);
-        assertEq(rows.length, 0);
-        assertFalse(hopDone);
         vm.expectRevert(stuck);
-        probe.listWithin(rm, folder, l, hop, 1, type(uint256).max);
+        probe.listWithin(rm, folder, l, "", 1, type(uint256).max);
 
         bytes memory next = _firstPage(rm);
-        assertTrue(keccak256(next) != keccak256(hop), "a first page with gas goes further");
         vm.expectRevert(stuck);
         probe.listWithin(rm, folder, l, next, 1, type(uint256).max);
         // the same continuation with a reserve the call can meet goes on
@@ -465,21 +460,23 @@ contract ListWithinTest is TopicReadersBase {
         probe.listWithin(rm, folder, l, "", 0, 777);
     }
 
-    // ---- A released stretch (issue 32, still open) ------------------------------------------------------------
+    // ---- A released stretch (issues 32 and 53) ----------------------------------------------------------------
 
     uint256 internal constant RELEASED = 1024; // four words of the list's live bitmap
-    /// Measured on prague: 6,245 gas a word averaged over these four (the first word boundary costs 7,852, each
-    /// further word 5,710). The ceiling is loose on purpose.
+    /// Measured on prague: 6,269 gas a word averaged over these four (the first word boundary costs about 7,900,
+    /// each further word about 5,730, of which 24 is the reserve test). The ceiling is loose on purpose.
     uint256 internal constant EMPTY_WORD_CEILING = 12_000;
+    uint256 internal constant STRETCH_GAS = 2_000_000;
 
     /// The sparse control. One author states 1,024 files and releases them, then keeps one. The reader passes the
-    /// released places a word of 256 at a time and checks the caller's reserve only at a live entry, so:
-    ///   - the walk costs by the released entries (5,710 gas for each further word, 22 an entry), and
-    ///   - with a reserve far above the gas the call was given, the reader still passes all 1,024 places before it
-    ///     stops. The reserve is a threshold before a live entry, not a floor on the gas left.
-    /// When the reader checks the reserve at each empty word (the open question on issue 32), the second half of
-    /// this test changes: the page will stop sooner than the live entry.
-    function test_a_released_stretch_is_passed_below_the_reserve() public {
+    /// released places a word of 256 at a time and tests the caller's reserve before each word, so:
+    ///   - the walk costs by the released entries (about 5,730 gas for each further word, 22 an entry);
+    ///   - a reserve the call can never meet stops the reader before the first word: nothing passed, refused;
+    ///   - a reserve it meets for a while stops it INSIDE the stretch, at a word, with an empty page that moved on,
+    ///     and the pages after it reach the live file. No page walks the whole stretch on a reserve it has not got.
+    /// Before issue 53 the reader tested the reserve only at a live entry: the second case passed all 1,024 places
+    /// and the third could not happen.
+    function test_a_released_stretch_stops_at_the_reserve() public {
         EfsRead.Realm memory rm = _realm();
         (bytes32 dense, bytes32[] memory denseAuthor) = _stretch("dense", 0);
         (bytes32 sparse, bytes32[] memory sparseAuthor) = _stretch("sparse", RELEASED);
@@ -494,31 +491,85 @@ contract ListWithinTest is TopicReadersBase {
         assertGt(with_, without, "a released stretch is not free to pass");
         assertLt(perWord, EMPTY_WORD_CEILING);
 
-        // the reserve is never met (50,000,000 against a call given 2,000,000), and the reader still passes every
-        // released place: it stops only where it stands at the live entry
-        _coolAll();
-        BasisCommit memory unpinned;
-        IFilesPageReader.DirectoryPage memory page = files.listDirectory{gas: 2_000_000}(
-            sparse, sparseAuthor, IFilesPageReader.Query(7, 0, 3), unpinned, "", 1, 50_000_000
-        );
+        // a reserve never met (50,000,000 against a call given 2,000,000): the reader passes nothing
+        IFilesPageReader.DirectoryPage memory page = _stretchPage(sparse, sparseAuthor, 50_000_000);
         assertEq(page.scanStatus, SCAN_GAS);
         assertEq(page.rows.length, 0);
-        assertEq(
-            page.scanned, RELEASED, "all 1,024 places passed with less gas left than the reserve"
-        );
-
-        // through the library that is an empty page that moves on, not the no-progress refusal...
+        assertEq(page.scanned, 0, "stopped before the first word of the stretch");
         _coolAll();
-        (IFilesPageReader.Row[] memory rows, bytes memory next, uint256 skipped, bool done) =
-            probe.listWithin{gas: 2_000_000}(rm, sparse, sparseAuthor, "", 1, 50_000_000);
-        assertEq(rows.length, 0);
-        assertEq(skipped, 0);
-        assertFalse(done);
+        vm.expectRevert(
+            abi.encodeWithSelector(E_EFS_READ.selector, EfsRead.WHAT_FOLDER, Status.LIMIT_EXCEEDED)
+        );
+        probe.listWithin{gas: STRETCH_GAS}(rm, sparse, sparseAuthor, "", 1, 50_000_000);
+
+        // lower the reserve until a page moves: it stops inside the stretch, at a word, and has no row
+        uint256 reserve = STRETCH_GAS;
+        do {
+            reserve -= 2_000;
+            page = _stretchPage(sparse, sparseAuthor, reserve);
+        } while (page.scanned == 0);
+        assertEq(page.scanStatus, SCAN_GAS);
+        assertEq(page.rows.length, 0);
+        assertLt(page.scanned, RELEASED, "the page stopped inside the stretch");
+        assertEq(page.scanned % 256, 0, "at a word");
+        emit log_named_uint("places passed by the first page that moves", page.scanned);
+
+        // the same through the library (it spends some gas before the reader starts, so its threshold is lower):
+        // lower the reserve until the first page is not refused. That page is empty and has moved on.
+        bytes memory next;
+        IFilesPageReader.Row[] memory rows;
+        bool done;
+        bool moved;
+        while (!moved) {
+            reserve -= 2_000;
+            _coolAll();
+            try probe.listWithin{gas: STRETCH_GAS}(
+                rm, sparse, sparseAuthor, "", 1, reserve
+            ) returns (
+                IFilesPageReader.Row[] memory r0, bytes memory n0, uint256, bool d0
+            ) {
+                (rows, next, done, moved) = (r0, n0, d0, true);
+            } catch (bytes memory why) {
+                assertEq(
+                    why,
+                    abi.encodeWithSelector(
+                        E_EFS_READ.selector, EfsRead.WHAT_FOLDER, Status.LIMIT_EXCEEDED
+                    )
+                );
+            }
+        }
+        assertEq(rows.length, 0, "an empty page");
+        assertFalse(done, "that is not the end");
         assertGt(next.length, 0);
-        // ...and the next page, given gas, is the live file
-        (rows,,,) = probe.listWithin(rm, sparse, sparseAuthor, next, 1, 1_000_000);
-        assertEq(rows.length, 1);
-        assertEq(rows[0].name, bytes("live.txt"));
+        // the pages after it, with room for a few more words each, reach the live file
+        reserve -= 20_000;
+        uint256 pages = 1;
+        uint256 found;
+        while (!done) {
+            assertLt(pages, 12);
+            _coolAll();
+            (rows, next,, done) =
+                probe.listWithin{gas: STRETCH_GAS}(rm, sparse, sparseAuthor, next, 1, reserve);
+            ++pages;
+            for (uint256 i; i < rows.length; ++i) {
+                assertEq(rows[i].name, bytes("live.txt"));
+                ++found;
+            }
+        }
+        assertEq(found, 1, "the one live file, once");
+        emit log_named_uint("pages to cross the stretch and finish", pages);
+    }
+
+    /// One page of the reader over `home`, every account cold, under `STRETCH_GAS`.
+    function _stretchPage(bytes32 home, bytes32[] memory author, uint256 reserve)
+        internal
+        returns (IFilesPageReader.DirectoryPage memory)
+    {
+        _coolAll();
+        BasisCommit memory unpinned;
+        return files.listDirectory{gas: STRETCH_GAS}(
+            home, author, IFilesPageReader.Query(7, 0, 3), unpinned, "", 1, reserve
+        );
     }
 
     /// One author's own folder: `released` files stated and released, then one live file. Returns the folder and

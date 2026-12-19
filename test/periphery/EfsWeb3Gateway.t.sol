@@ -8,6 +8,7 @@ import {EfsWeb3Content} from "../../src/periphery/EfsWeb3Content.sol";
 import {EfsFiles} from "../../src/lib/EfsFiles.sol";
 import {Keys} from "../../src/lib/Keys.sol";
 import {Action, ActionKind, FamilyId, Purpose, TypeId} from "../../src/interfaces/Actions.sol";
+import {IIndexReads} from "../../src/interfaces/IIndexReads.sol";
 import {ILedgerHot} from "../../src/interfaces/ILedgerHot.sol";
 import {IFilesPageReader} from "../../src/interfaces/Readers.sol";
 import {KeyValue} from "../../src/interfaces/IWeb3Gateway.sol";
@@ -864,6 +865,71 @@ contract EfsWeb3GatewayTest is Web3GatewayHarness {
         Res memory res = _status(_u(P, "/many"), 200);
         _headerEq(res, "x-efs-listing", "partial");
         assertEq(_count(res.body, '"kind":"file"'), 64, "one page of LISTING_LIMIT rows");
+    }
+
+    /// A released stretch (issue 53). A folder where 2,048 files were stated and released and one is kept: the page
+    /// reader has eight words of nothing to pass before the one entry. The gateway asks for one page with its
+    /// 300,000 reserve. Given too little gas to cross the stretch on that reserve, the reader now stops before the
+    /// word it cannot afford and the answer is a short listing that says so: 200, `x-efs-listing: partial`, and
+    /// JSON with `"complete":false`. Before issue 53 the reader tested the reserve only at a live entry, walked
+    /// into the stretch, ran out of gas, and the same request was `500 listing failed`.
+    ///
+    /// Measured, every account cold, Prague schedule, one run: the complete listing costs about 348,000 gas; the partial
+    /// answer starts at 185,000 gas (it started at 235,000 before, and at 375,000 for a stretch four times as long,
+    /// where it now starts at 185,000 too). The request here is given 60% of the complete listing's cost, which sat
+    /// inside the old failing band.
+    function test_a_listing_across_a_released_stretch_is_partial_not_a_failure() public {
+        uint256 released = 2048;
+        bytes32 folder = _folder(rootDir, "stretch");
+        for (uint256 i; i < released; ++i) {
+            _file(address(this), folder, string.concat("s", vm.toString(i)), "", true);
+        }
+        _file(address(this), folder, "live.txt", "", true);
+        for (uint256 from; from < released; from += 32) {
+            Action[] memory release = new Action[](32);
+            for (uint256 i; i < 32; ++i) {
+                (Action[] memory one,) =
+                    EfsFiles.remove(folder, bytes(string.concat("s", vm.toString(from + i))), 1);
+                release[i] = one[0];
+            }
+            _exec(release, new bytes[](32));
+        }
+        (string[] memory resource, KeyValue[] memory params) =
+            _parseUrl(string.concat("/~efs/o/", vm.toString(folder)));
+
+        // with gas to spare: the whole folder, which is the one file
+        _coolListing();
+        uint256 before = gasleft();
+        (uint16 status, string memory body, KeyValue[] memory headers) =
+            gw.request(resource, params);
+        uint256 whole = before - gasleft();
+        Res memory res = Res(status, bytes(body), headers);
+        assertEq(res.status, 200);
+        _headerEq(res, "x-efs-listing", "complete");
+        assertEq(_count(res.body, '"kind":"file"'), 1);
+        emit log_named_uint("web3 gas: a listing across 2,048 released entries, complete", whole);
+
+        // with 60% of that: a partial listing, not a failure
+        _coolListing();
+        (status, body, headers) = gw.request{gas: whole * 60 / 100}(resource, params);
+        res = Res(status, bytes(body), headers);
+        assertEq(res.status, 200, "an answer, not 500 listing failed");
+        _headerEq(res, "x-efs-listing", "partial");
+        _headerEq(res, "Content-Type", "application/json");
+        assertEq(string(res.body), '{"entries":[],"complete":false}');
+    }
+
+    /// Every account a listing reads, cooled, so a request pays what a fresh `eth_call` pays.
+    function _coolListing() internal {
+        address index = ILedgerHot(address(r.ledger)).index();
+        vm.cool(address(r.ledger));
+        vm.cool(index);
+        vm.cool(IIndexReads(index).bitmapStore());
+        vm.cool(address(reader));
+        vm.cool(address(gw));
+        vm.cool(address(content));
+        vm.cool(address(reads));
+        vm.cool(address(views));
     }
 
     function test_a_listing_the_pager_refuses_is_500_listing_refused() public {
