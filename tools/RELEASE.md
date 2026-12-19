@@ -74,6 +74,27 @@ tooling tests; pass options after `--`, e.g. `pnpm fixture:up -- --name mine --j
 
 ## What changes for a consumer in this release
 
+**The files page reader tests the reserve at every word; `BindingIds` is a consumer file (2026-12-19; issues 53 and
+54).** Against `6a49cf8`. Two contracts move on each target and nothing else: `FilesPageReader` (new code, new address,
+its listing in the reader directory) and `EfsWeb3Gateway` (same code; it takes the page reader's address when it is
+made, so its address and its deployed code hash move). No Type id, layout, kernel or index unit moves.
+- **The reader.** `listDirectory` tested the caller's `gasReserve` only at a live entry, so it walked a released
+  stretch of a list whatever the reserve said. It now tests before every word of 256 places too. A page can stop at a
+  word: `scanStatus` GAS, the continuation at the first unexamined place, `scanned` only what the page passed, no row.
+  The continuation format and version are the same, and a continuation of the reader before this release resumes on
+  this one and the reverse. A reserve of 0 walks as before. Cost: 24 gas for each word (Prague, cold, one run: 512
+  live entries 87,743,148 to 87,743,196 gas; 2,048 released then one live 296,730 to 296,946).
+- **`EfsRead.listWithin`** has the same code. With this reader it bounds a page across a released stretch; its comment
+  says what the reserve must cover (one word or one entry, the scan's step, the return, the caller's own work) and
+  that a page reader deployed before this release still walks a whole stretch.
+- **The gateway.** A folder listing is one page with a 300,000 reserve. Across a long released stretch a request given
+  too little gas to cross it was `500 listing failed`; it is now `200` with `x-efs-listing: partial`.
+- **`BindingIds`** moved from `src/types/` to `src/lib/BindingIds.sol` at `pragma solidity ^0.8.27`: the registry, the
+  wrapper and a consumer import the one file, so nobody copies either binding id's encoding. No deployed byte moved
+  for it (checked on its own commit, `0e54056`: 42 of 42 units identical on both targets). A package that vendors the
+  consumer files must name this file. `test/vectors/bindings.json` changes in two text fields that name the path; the
+  nine vectors are the same.
+
 **A folder page for a caller with a gas budget (2026-12-18; issue 32).** Against `6cd1b72`. Library only: no
 contract, address, Type id, layout, artifact or gas file moves. `EfsRead.listWithin(r, place, authors, continuation,
 maxRows, gasReserve)` is `EfsRead.list` with the caller's gas reserve handed to the reader: one page and `done`.
