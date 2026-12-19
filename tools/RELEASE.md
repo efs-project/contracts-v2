@@ -128,7 +128,10 @@ chain id. Separately, genesis took the chain id through a 64-bit cast; it now re
   - `gas/model.json` is regenerated (`0x0cde652f…c395`, was `0x2d56b97b…cc93`) because the execution set's words are
     calldata and their zero bytes changed with the new code hashes: every measured row moves by a whole number of
     calldata bytes, 0, 12, 24 or 36 gas, up or down (prague: 118 of 186 validation rows unchanged, 50 up, 18 down;
-    shanghai: every row 12 to 36 down). State gas is unchanged on every row. The planning constants and every planned
+    shanghai: every row 12 to 36 down). State gas is unchanged on every row. Checked directly: with forge's isolation
+    off, so that no intrinsic cost or calldata is in the number, the report's suite (`FilesRecipes.t.sol`) gives the
+    same gas and the same frame gas on this build and on the build before issue 36 for 37 of its 38 measurements;
+    the one that differs is the `frozen` notice recipe, 10 gas dearer since issue 36's notice rule. The planning constants and every planned
     size at the caps are the same; `test/vectors/floor-plan.json` follows the floor values.
   - `binding(typeId)` itself costs 58 gas more to call (one more word returned); no write calls it.
   - A first deployment uses 79,672 gas more on Shanghai (122,936,157) and 569,285 more on Amsterdam (733,406,886):
