@@ -53,6 +53,11 @@ jobs:
         env:
           FOUNDRY_PROFILE: callers
           FOUNDRY_EVM_VERSION: shanghai
+      # The consumer closure at the pragma floor without via-IR (foundry.toml, profile `closure`): the build the release
+      # manifest names under `consumer.tested`.
+      - run: forge build
+        env:
+          FOUNDRY_PROFILE: closure
       # Sizes and runtime bytes are the same under both profiles (the ci profile changes outputs only); building
       # under ci here is what lets `forge test` below skip its compile.
       - run: forge build --sizes

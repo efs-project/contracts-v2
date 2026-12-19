@@ -85,6 +85,9 @@ solc_version = "0.8.27"
 via_ir = false
 src = "src/interfaces"
 test = "test/closure"
+# script/ pins the release compiler and does not build at the floor; without this line the profile's own
+# `forge build` fails on it (found with issue 45, when CI first built this profile)
+script = "test/closure"
 skip = ["src/interfaces/internal/**"]
 out = "out/closure"
 cache_path = "cache/closure"
