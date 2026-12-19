@@ -253,7 +253,7 @@ abstract contract DescribedRealm is Test {
             _sign(PK, x.registry.bindingDigest(_authorizationId(x, typeId, custom)));
         (bytes32 got,) = x.registry.registerDescribed(d, sig, custom, bindingSig);
         assertEq(got, typeId, "the registry derives the same id");
-        (,, bytes32 stored) = x.registry.binding(typeId);
+        (,, bytes32 stored,) = x.registry.binding(typeId);
         assertEq(
             stored, _storedBindingId(x, typeId, custom), "the stored binding id names no chain"
         );

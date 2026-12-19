@@ -21,7 +21,7 @@ library BindingIds {
     /// The preimage domain of what a creator signs: the encoding of design §9.3, unchanged.
     bytes32 internal constant AUTHORIZATION_DOMAIN = keccak256("efs/described-binding/1");
     /// The preimage domain of the stored id: distinct, so neither id can stand in for the other.
-    bytes32 internal constant BINDING_DOMAIN = keccak256("efs/described-binding-id/1");
+    bytes32 internal constant BINDING_ID_DOMAIN = keccak256("efs/described-binding-id/1");
 
     /// What the creator signs for `chainId` and `registry` (through `TypeRegistry.bindingDigest`).
     function authorizationId(
@@ -61,7 +61,7 @@ library BindingIds {
     ) internal pure returns (bytes32) {
         return keccak256(
             abi.encode(
-                BINDING_DOMAIN,
+                BINDING_ID_DOMAIN,
                 wrapperCodehash,
                 registry,
                 typeId,

@@ -55,9 +55,13 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
     /// The EIP-712 struct a creator signs to bind a custom predicate. Its one field carries the binding's
     /// AUTHORIZATION id (`BindingIds.authorizationId`), which names the chain; the struct's text is unchanged.
     bytes32 public constant BINDING_TYPEHASH = keccak256("TypeBinding(bytes32 bindingId)");
-    /// The preimage domains of the two ids of a binding (`BindingIds`): what the creator signs, what is stored.
-    bytes32 public constant BINDING_AUTHORIZATION_DOMAIN = BindingIds.AUTHORIZATION_DOMAIN;
-    bytes32 public constant BINDING_ID_DOMAIN = BindingIds.BINDING_DOMAIN;
+    /// The domain inside the AUTHORIZATION id, the id a creator signs: its name and its value are as before,
+    /// because what a creator signs is as before. The stored binding id has its own domain
+    /// (`BindingIds.BINDING_ID_DOMAIN`), which has no getter here, on purpose: this contract's dispatch compares
+    /// selectors in order, so a public function that sorts ahead of one the kernel calls on a write (`mutations`,
+    /// `typeInfo`, `roleExpectation`, `refTypes`, `activeRevision`) costs every writer 22 gas a call. Measured
+    /// 2026-12-18 (issue 37): three more functions here made a publish 22 gas dearer and a write's fixed part 88.
+    bytes32 public constant BINDING_DOMAIN = BindingIds.AUTHORIZATION_DOMAIN;
     uint8 private constant CUSTOM_ABI_NESTED = 1;
     uint256 private constant SECP256K1_HALF_ORDER =
         0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
@@ -581,32 +585,10 @@ contract TypeRegistry is ITypeRegistry, Initializable, RegistryStorage {
     function binding(bytes32 typeId)
         external
         view
-        returns (address custom, uint8 customAbi, bytes32 bindingId)
+        returns (address custom, uint8 customAbi, bytes32 bindingId, uint64 authorizedChainId)
     {
         BindingRow storage b = _bindings().rows[typeId];
-        return (b.custom, b.customAbi, b.bindingId);
-    }
-
-    /// @inheritdoc ITypeRegistry
-    function bindingAuthorization(bytes32 typeId)
-        external
-        view
-        returns (uint64 chainId, bytes32 authorizationId)
-    {
-        BindingRow storage b = _bindings().rows[typeId];
-        chainId = b.authorizedChainId;
-        if (chainId == 0) return (0, bytes32(0));
-        TypeRow storage row = _types().rows[typeId];
-        authorizationId = BindingIds.authorizationId(
-            row.ruleId,
-            chainId,
-            address(this),
-            typeId,
-            b.custom,
-            b.custom.codehash, // the descriptor's custom hash: registration required the two to be equal
-            b.customAbi,
-            _declarations().rows[typeId].key
-        );
+        return (b.custom, b.customAbi, b.bindingId, b.authorizedChainId);
     }
 
     /// @inheritdoc ITypeRegistry

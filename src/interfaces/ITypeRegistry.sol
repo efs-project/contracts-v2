@@ -124,18 +124,14 @@ interface ITypeRegistry {
     /// A CUSTOM Type's binding row. `bindingId` is the STORED id (`BindingIds.bindingId`): it names no chain, the
     /// wrapper recomputes it at every acceptance, and it stays the same when the Realm accepts another chain id.
     /// It is not what the creator signed (`bindingDigest` takes the authorization id) and proves no consent.
+    /// `authorizedChainId` is the chain id the creator's signature named at the first registration (the Realm's
+    /// accepted chain id then): evidence of where the binding was made, read by no acceptance. With it a reader
+    /// rebuilds what was signed (`BindingIds.authorizationId`; `bindingDigest` of that is the signed digest).
+    /// All four are zero for any other Type.
     function binding(bytes32 typeId)
         external
         view
-        returns (address custom, uint8 customAbi, bytes32 bindingId);
-
-    /// What a CUSTOM Type's creator signed at its first registration: the chain id the signature named (the
-    /// Realm's accepted chain id then) and the authorization id rebuilt from the row (`bindingDigest` of it is
-    /// the signed digest). Evidence of where the binding was made; no acceptance reads it. Zero for any other Type.
-    function bindingAuthorization(bytes32 typeId)
-        external
-        view
-        returns (uint64 chainId, bytes32 authorizationId);
+        returns (address custom, uint8 customAbi, bytes32 bindingId, uint64 authorizedChainId);
 
     /// keccak(typeId, mandatory, ruleId, policyRows, policyCodehash) for the SDK's per-Type pin.
     function typeCommitment(bytes32 typeId) external view returns (bytes32);

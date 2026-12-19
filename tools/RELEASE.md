@@ -1349,7 +1349,7 @@ Corrected in the pre-genesis candidate:
   publishing, reusing and refusing after the Realm accepts another chain id, with nothing from its creator. A first
   CUSTOM registration is taken only while `block.chainid` is the accepted chain id (`E_CHAIN` otherwise), so in the
   gap a signature for neither id registers; the other grades, declarations and the return of an existing row are
-  not gated. The row keeps the chain id the signature named (`bindingAuthorization(typeId)`), as evidence. A second
+  not gated. The row keeps the chain id the signature named (the fourth value of `binding(typeId)`), as evidence. A second
   registration of an existing row checks no binding signature, so its success is not evidence of a new one. Two
   registries at one address under ONE chain id are not told apart by the signature (issue 28). The stored id's
   encoding and the wrapper's code hash are one-way doors; no Type of grade 1 or 2 exists on any released deployment

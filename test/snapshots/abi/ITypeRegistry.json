@@ -10,7 +10,6 @@
     "0x514bc5f9": "activateWrapper(uint8,address)",
     "0xfa803ee5": "activeRevision()",
     "0x3a49d747": "binding(bytes32)",
-    "0x119ea55f": "bindingAuthorization(bytes32)",
     "0xb7d74a44": "bindingDigest(bytes32)",
     "0xb9d00e79": "catalog(uint64)",
     "0x2e37a775": "catalogCount()",
@@ -250,30 +249,11 @@
           "name": "bindingId",
           "type": "bytes32",
           "internalType": "bytes32"
-        }
-      ],
-      "stateMutability": "view"
-    },
-    {
-      "type": "function",
-      "name": "bindingAuthorization",
-      "inputs": [
-        {
-          "name": "typeId",
-          "type": "bytes32",
-          "internalType": "bytes32"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "chainId",
-          "type": "uint64",
-          "internalType": "uint64"
         },
         {
-          "name": "authorizationId",
-          "type": "bytes32",
-          "internalType": "bytes32"
+          "name": "authorizedChainId",
+          "type": "uint64",
+          "internalType": "uint64"
         }
       ],
       "stateMutability": "view"

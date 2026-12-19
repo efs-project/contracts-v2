@@ -28,9 +28,9 @@ contract BindingVectorsTest is Test {
         bytes32 authorization = vm.parseJsonBytes32(json, ".domains.authorization.id");
         bytes32 stored = vm.parseJsonBytes32(json, ".domains.bindingId.id");
         assertEq(authorization, BindingIds.AUTHORIZATION_DOMAIN);
-        assertEq(stored, BindingIds.BINDING_DOMAIN);
-        assertEq(authorization, registry.BINDING_AUTHORIZATION_DOMAIN());
-        assertEq(stored, registry.BINDING_ID_DOMAIN());
+        assertEq(stored, BindingIds.BINDING_ID_DOMAIN);
+        // the registry's one getter is the domain of what a creator signs, under its old name
+        assertEq(authorization, registry.BINDING_DOMAIN());
         assertEq(
             authorization,
             keccak256(bytes(vm.parseJsonString(json, ".domains.authorization.preimage")))

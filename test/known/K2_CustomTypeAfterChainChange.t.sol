@@ -14,7 +14,7 @@ pragma solidity 0.8.37;
 //     the Realm's accepted chain id; while the two differ, no CUSTOM Type registers under either id;
 //   - the registry STORES a binding id with no chain id in it, and the wrapper recomputes that one, so an inherited
 //     row keeps accepting after the Realm accepts another chain id, with nothing from the creator;
-//   - the row keeps the chain id the signature named (`bindingAuthorization`), as evidence only.
+//   - the row keeps the chain id the signature named (`binding(typeId)`, fourth value), as evidence only.
 //
 // Continuity is tested WITHOUT calling registration again. A second registration of an existing row checks no binding
 // signature (it returns the row), so its success is not evidence of a new signature; one test below shows exactly that.
@@ -81,8 +81,8 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
         public
     {
         TypeInfo memory before = a.registry.typeInfo(custom);
-        (address c0, uint8 abi0, bytes32 id0) = a.registry.binding(custom);
-        (uint64 on0, bytes32 auth0) = a.registry.bindingAuthorization(custom);
+        (address c0, uint8 abi0, bytes32 id0, uint64 on0) = a.registry.binding(custom);
+        bytes32 auth0 = _authorizationIdAt(a, custom, c0, on0); // what a reader rebuilds from the row
         assertEq(
             id0, _storedBindingId(a, custom, address(predicate)), "the stored id names no chain"
         );
@@ -109,13 +109,11 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
         // nothing in the registry moved: same ids, same reads, no new row, no creator
         TypeInfo memory afterwards = a.registry.typeInfo(custom);
         assertEq(keccak256(abi.encode(afterwards)), keccak256(abi.encode(before)), "typeInfo");
-        (address c1, uint8 abi1, bytes32 id1) = a.registry.binding(custom);
+        (address c1, uint8 abi1, bytes32 id1, uint64 on1) = a.registry.binding(custom);
         assertEq(c1, c0);
         assertEq(abi1, abi0);
         assertEq(id1, id0, "the stored binding id");
-        (uint64 on1, bytes32 auth1) = a.registry.bindingAuthorization(custom);
         assertEq(on1, chainX, "still says it was authorized on X");
-        assertEq(auth1, auth0);
         assertEq(a.registry.catalogCount(), catalog);
         assertEq(a.registry.mutations(), mutations + 1, "only activate(2) moved the registry");
 
@@ -190,10 +188,8 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
         assertEq(_registryState(a, t), untouched, "the signature for X registers nothing on Y");
         (bytes32 got,) = a.registry.registerDescribed(d, declarationSig, address(fresh), forY);
         assertEq(got, t);
-        (uint64 on, bytes32 auth) = a.registry.bindingAuthorization(t);
+        (,, bytes32 stored, uint64 on) = a.registry.binding(t);
         assertEq(on, chainY, "authorized on Y");
-        assertEq(auth, _authorizationIdAt(a, t, address(fresh), chainY));
-        (,, bytes32 stored) = a.registry.binding(t);
         assertEq(stored, _storedBindingId(a, t, address(fresh)));
         _publish(t, HI);
     }
@@ -220,7 +216,7 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
             assertEq(got, custom, "the idempotent return");
             assertEq(_registryState(a, custom), untouched, "and nothing was written");
         }
-        (uint64 on,) = a.registry.bindingAuthorization(custom);
+        (,,, uint64 on) = a.registry.binding(custom);
         assertEq(on, chainX, "the row was authorized on X, once");
     }
 
@@ -321,14 +317,16 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
     function _side(bytes32 t) internal view returns (Side memory s) {
         s.registry = address(a.registry);
         s.typeId = t;
-        (s.custom,, s.storedBindingId) = a.registry.binding(t);
-        (s.authorizedChainId, s.authorizationId) = a.registry.bindingAuthorization(t);
+        (s.custom,, s.storedBindingId, s.authorizedChainId) = a.registry.binding(t);
+        // what a reader rebuilds from the row: the id this side's creator signed
+        s.authorizationId = s.authorizedChainId == 0
+            ? bytes32(0)
+            : _authorizationIdAt(a, t, s.custom, s.authorizedChainId);
     }
 
     /// Everything the registry holds that a registration of `t` could move.
     function _registryState(Realm memory x, bytes32 t) internal view returns (bytes32) {
-        (address c, uint8 abi_, bytes32 id) = x.registry.binding(t);
-        (uint64 on, bytes32 auth) = x.registry.bindingAuthorization(t);
+        (address c, uint8 abi_, bytes32 id, uint64 on) = x.registry.binding(t);
         (address dk, bool installed, bytes32 dsig) = x.registry.declaration(t);
         return keccak256(
             abi.encode(
@@ -337,7 +335,6 @@ contract CustomTypeAcrossAChainChange is DescribedRealm {
                 abi_,
                 id,
                 on,
-                auth,
                 dk,
                 installed,
                 dsig,

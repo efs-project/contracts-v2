@@ -37,6 +37,7 @@ import {Factory} from "../../harness/doubles/Factory.sol";
 import {Descriptors} from "../../harness/Descriptors.sol";
 import {WrapperDouble, WrapperDoubleB, Delegator} from "../../harness/doubles/WrapperDouble.sol";
 import {AcceptAll, RejectAll} from "../../harness/doubles/Acceptors.sol";
+import {BindingIds} from "../../../src/types/BindingIds.sol";
 
 /// @notice The registry under design §9: codec-1 parsing and its refusals, declaration signatures, blob
 ///         pinning, grade 3 with the deterministic instance, grades 1–2 against activated wrappers, the
@@ -671,7 +672,7 @@ contract TypeRegistryTest is Test {
         (bytes32 typeId, bytes memory sig) = _declare(d);
         bytes32 authorizationId = keccak256(
             abi.encode(
-                registry.BINDING_AUTHORIZATION_DOMAIN(),
+                registry.BINDING_DOMAIN(),
                 address(w).codehash,
                 block.chainid,
                 proxy,
@@ -697,7 +698,7 @@ contract TypeRegistryTest is Test {
         (bytes32 typeId, bytes memory sig) = _declare(d);
         bytes32 authorizationId = keccak256(
             abi.encode(
-                registry.BINDING_AUTHORIZATION_DOMAIN(),
+                registry.BINDING_DOMAIN(),
                 address(w).codehash,
                 block.chainid,
                 proxy,
@@ -731,7 +732,7 @@ contract TypeRegistryTest is Test {
         );
         registry.registerDescribed(d, sig, address(custom), bindingSig);
         assertEq(registry.typeInfo(typeId).grade, 0, "no row");
-        (address none,, bytes32 noId) = registry.binding(typeId);
+        (address none,, bytes32 noId,) = registry.binding(typeId);
         assertEq(none, address(0));
         assertEq(noId, bytes32(0));
         ledger.setAccepted(0);
@@ -740,7 +741,7 @@ contract TypeRegistryTest is Test {
         // what is stored is the binding id, which names no chain; what was signed is the authorization id
         bytes32 stored = keccak256(
             abi.encode(
-                registry.BINDING_ID_DOMAIN(),
+                BindingIds.BINDING_ID_DOMAIN,
                 address(w).codehash,
                 proxy,
                 typeId,
@@ -751,8 +752,9 @@ contract TypeRegistryTest is Test {
             )
         );
         assertTrue(stored != authorizationId, "two ids, two domains");
-        assertEq(registry.BINDING_ID_DOMAIN(), keccak256("efs/described-binding-id/1"));
-        assertEq(registry.BINDING_AUTHORIZATION_DOMAIN(), keccak256("efs/described-binding/1"));
+        assertEq(BindingIds.BINDING_ID_DOMAIN, keccak256("efs/described-binding-id/1"));
+        assertEq(registry.BINDING_DOMAIN(), keccak256("efs/described-binding/1"));
+        assertEq(registry.BINDING_DOMAIN(), BindingIds.AUTHORIZATION_DOMAIN);
         TypeInfo memory info = registry.typeInfo(typeId);
         assertEq(info.grade, 2);
         assertEq(info.mandatory, address(w));
@@ -771,13 +773,13 @@ contract TypeRegistryTest is Test {
         assertEq(
             vm.load(proxy, bytes32(uint256(rowSlot) + 1)), stored, "bindingId in the second word"
         );
-        (uint64 authorizedOn, bytes32 signedId) = registry.bindingAuthorization(typeId);
-        assertEq(authorizedOn, uint64(block.chainid));
-        assertEq(signedId, authorizationId, "the view rebuilds what was signed");
-        (uint64 none64, bytes32 none32) = registry.bindingAuthorization(keccak256("no such type"));
-        assertEq(none64, 0);
+        (address c, uint8 abi_, bytes32 b, uint64 authorizedOn) = registry.binding(typeId);
+        assertEq(authorizedOn, uint64(block.chainid), "the chain id the signature named");
+        (address none160,, bytes32 none32, uint64 none64) =
+            registry.binding(keccak256("no such type"));
+        assertEq(none160, address(0));
         assertEq(none32, bytes32(0));
-        (address c, uint8 abi_, bytes32 b) = registry.binding(typeId);
+        assertEq(none64, 0);
         assertEq(c, address(custom));
         assertEq(abi_, 1);
         assertEq(b, stored);
@@ -790,7 +792,7 @@ contract TypeRegistryTest is Test {
         ledger.setAccepted(uint64(block.chainid) + 1);
         registry.registerDescribed(d, sig, address(custom), bindingSig);
         ledger.setAccepted(0);
-        (,, bytes32 after_) = registry.binding(typeId);
+        (,, bytes32 after_,) = registry.binding(typeId);
         assertEq(after_, stored, "no retry rewrites the row");
         vm.expectRevert(abi.encodeWithSelector(E_BINDING.selector, uint8(6)));
         registry.registerDescribed(d, sig, address(w), bindingSig);

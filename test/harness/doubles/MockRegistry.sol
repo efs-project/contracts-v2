@@ -212,12 +212,8 @@ contract MockRegistry is ITypeRegistry {
         revert MockUnsupported(ITypeRegistry.wrapper.selector);
     }
 
-    function binding(bytes32) external pure returns (address, uint8, bytes32) {
+    function binding(bytes32) external pure returns (address, uint8, bytes32, uint64) {
         revert MockUnsupported(ITypeRegistry.binding.selector);
-    }
-
-    function bindingAuthorization(bytes32) external pure returns (uint64, bytes32) {
-        revert MockUnsupported(ITypeRegistry.bindingAuthorization.selector);
     }
 
     function typeCommitment(bytes32) external pure returns (bytes32) {
