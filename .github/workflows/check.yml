@@ -260,7 +260,9 @@ jobs:
   # a change touches integrations/poll/ or the stand-in it builds against (integrations/biomapper/), or the chain
   # profiles its deploy tool reads (chains/), the repository tools that tool imports (tools/: efs-deploy.mjs,
   # deploy-plan.mjs, chains.mjs) or the runbooks its documents test reads (docs/): the poll's own forge suite, its
-  # committed artifacts against that build, and its node tests (fake nodes, local Anvil and documents). Include
+  # committed artifacts against that build, its node tests (fake nodes, local Anvil and documents), and its integration
+  # run (tools/integration.mjs: the whole flow on local anvils; without --write it changes no file and fails when
+  # gas.json's committed limits are not what the rehearsal measures; it takes free loopback ports). Include
   # PollEffect's Ledger imports and file type pins, tools/targets.mjs's input, and the job's build/dependency files.
   poll:
     runs-on: ubuntu-24.04
@@ -306,3 +308,5 @@ jobs:
         run: node integrations/poll/tools/build-artifacts.mjs --check
       - if: steps.changed.outputs.run == 'true'
         run: node --test "integrations/poll/test/*.test.mjs"
+      - if: steps.changed.outputs.run == 'true'
+        run: node integrations/poll/tools/integration.mjs
