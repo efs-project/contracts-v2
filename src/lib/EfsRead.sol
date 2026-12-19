@@ -431,7 +431,10 @@ library EfsRead {
     ///
     /// What comes back is one page and never the rest of the walk; there is no loop here. Read it this way:
     ///   - `done` true: the reader passed the last entry of the last author's list. `next` is empty. Only now do the
-    ///     pages together say what the folder holds; an empty `rows` on every page then means an empty folder.
+    ///     pages together say what the folder holds. The folder is empty only when every page had no row AND
+    ///     `skipped` was 0 on every page: a row this function skips (one the reader marks as breaking a file law)
+    ///     is counted in `skipped` and is not in `rows`, and it can be the only row a folder has. So add `skipped`
+    ///     up across the pages before saying "empty".
     ///   - `done` false: there is more. `next` is not empty; pass it back as `continuation`, in this transaction or
     ///     a later one. `rows` MAY BE EMPTY on such a page: the reader moved past places that give no row (entries
     ///     behind another author's hidden name, places of a list that hold no entry any more, rows this function
@@ -452,6 +455,16 @@ library EfsRead {
     ///   2. returning the page: the reader ABI-encodes every row found so far and its continuation, and this function
     ///      decodes them and copies the kept rows (memory for a row is about ten words plus its name, three times);
     ///   3. whatever the caller does after this call returns, plus the 1/64 the EVM keeps back at each call.
+    ///
+    /// WHAT THE RESERVE DOES NOT BOUND (issue 32, still open). The reader checks the reserve only where it stands at
+    /// a live entry. Between two live entries it passes the released places of a list one word of 256 at a time
+    /// with no check, so a long released stretch is walked whatever the reserve says: about 5,700 gas for each
+    /// word after the first, 22 gas a released entry (the same test file, Prague schedule, cold, one run). Anyone in `authors` can make such
+    /// a stretch, by stating entries and releasing them (a list only grows), at two statements an entry. So this
+    /// function bounds a page's gas for lists without long released stretches, not for every history: a page that
+    /// crosses one can come back with less gas left than `gasReserve`, or run out as `list` does. A reserve that
+    /// must hold against a list an untrusted author can write to adds that author's whole list at this rate.
+    ///
     /// `test/consumer/ListWithin.t.sol` measures item 1 on one folder, every account cold, on the Prague gas
     /// schedule, one run: an entry behind a hidden name cost about 83,000 gas with one author listed before its
     /// own and about 757,000 with 63, which is about 11,000 for each author in between. Take it as the size of the

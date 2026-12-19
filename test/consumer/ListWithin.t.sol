@@ -386,6 +386,16 @@ contract ListWithinTest is TopicReadersBase {
         assertTrue(done);
         assertEq(next.length, 0);
 
+        // the folder's only row is one the library skips: done, no rows, and NOT an empty folder
+        p.rows = new IFilesPageReader.Row[](1);
+        (p.rows[0].name, p.rows[0].rowKind) = (bytes("broken"), 4);
+        p.scanned = 1;
+        canned.set(p);
+        (rows, next, skipped, done) = probe.listWithin(rm, folder, l, "", 0, 777);
+        assertEq(rows.length, 0);
+        assertTrue(done);
+        assertEq(skipped, 1, "a caller that reads rows alone would call this folder empty");
+
         // a page of nothing but a skipped row that stopped for gas: no rows, one skipped, not done
         p.rows = new IFilesPageReader.Row[](1);
         (p.rows[0].name, p.rows[0].rowKind) = (bytes("broken"), 4);
@@ -453,6 +463,98 @@ contract ListWithinTest is TopicReadersBase {
         canned.set(p);
         vm.expectRevert(abi.encodeWithSelector(E_EFS_NOT_WHOLE.selector, folder));
         probe.listWithin(rm, folder, l, "", 0, 777);
+    }
+
+    // ---- A released stretch (issue 32, still open) ------------------------------------------------------------
+
+    uint256 internal constant RELEASED = 1024; // four words of the list's live bitmap
+    /// Measured on prague: 6,245 gas a word averaged over these four (the first word boundary costs 7,852, each
+    /// further word 5,710). The ceiling is loose on purpose.
+    uint256 internal constant EMPTY_WORD_CEILING = 12_000;
+
+    /// The sparse control. One author states 1,024 files and releases them, then keeps one. The reader passes the
+    /// released places a word of 256 at a time and checks the caller's reserve only at a live entry, so:
+    ///   - the walk costs by the released entries (5,710 gas for each further word, 22 an entry), and
+    ///   - with a reserve far above the gas the call was given, the reader still passes all 1,024 places before it
+    ///     stops. The reserve is a threshold before a live entry, not a floor on the gas left.
+    /// When the reader checks the reserve at each empty word (the open question on issue 32), the second half of
+    /// this test changes: the page will stop sooner than the live entry.
+    function test_a_released_stretch_is_passed_below_the_reserve() public {
+        EfsRead.Realm memory rm = _realm();
+        (bytes32 dense, bytes32[] memory denseAuthor) = _stretch("dense", 0);
+        (bytes32 sparse, bytes32[] memory sparseAuthor) = _stretch("sparse", RELEASED);
+
+        // what the stretch costs: the same one row, with and without 1,024 released places before it
+        uint256 without = _oneRow(rm, dense, denseAuthor);
+        uint256 with_ = _oneRow(rm, sparse, sparseAuthor);
+        uint256 perWord = (with_ - without) / (RELEASED / 256);
+        emit log_named_uint("list, one row, nothing released before it (gas)", without);
+        emit log_named_uint("list, one row, 1,024 released before it (gas)", with_);
+        emit log_named_uint("  for each empty word of 256 released entries (gas)", perWord);
+        assertGt(with_, without, "a released stretch is not free to pass");
+        assertLt(perWord, EMPTY_WORD_CEILING);
+
+        // the reserve is never met (50,000,000 against a call given 2,000,000), and the reader still passes every
+        // released place: it stops only where it stands at the live entry
+        _coolAll();
+        BasisCommit memory unpinned;
+        IFilesPageReader.DirectoryPage memory page = files.listDirectory{gas: 2_000_000}(
+            sparse, sparseAuthor, IFilesPageReader.Query(7, 0, 3), unpinned, "", 1, 50_000_000
+        );
+        assertEq(page.scanStatus, SCAN_GAS);
+        assertEq(page.rows.length, 0);
+        assertEq(
+            page.scanned, RELEASED, "all 1,024 places passed with less gas left than the reserve"
+        );
+
+        // through the library that is an empty page that moves on, not the no-progress refusal...
+        _coolAll();
+        (IFilesPageReader.Row[] memory rows, bytes memory next, uint256 skipped, bool done) =
+            probe.listWithin{gas: 2_000_000}(rm, sparse, sparseAuthor, "", 1, 50_000_000);
+        assertEq(rows.length, 0);
+        assertEq(skipped, 0);
+        assertFalse(done);
+        assertGt(next.length, 0);
+        // ...and the next page, given gas, is the live file
+        (rows,,,) = probe.listWithin(rm, sparse, sparseAuthor, next, 1, 1_000_000);
+        assertEq(rows.length, 1);
+        assertEq(rows[0].name, bytes("live.txt"));
+    }
+
+    /// One author's own folder: `released` files stated and released, then one live file. Returns the folder and
+    /// the author as a list of one.
+    function _stretch(string memory label, uint256 released)
+        internal
+        returns (bytes32 home, bytes32[] memory author)
+    {
+        address a = makeAddr(string.concat("stretch-", label));
+        home = bytes32(uint256(uint160(a)));
+        for (uint256 i; i < released; ++i) {
+            _attach(a, home, _name(i));
+        }
+        _attach(a, home, "live.txt");
+        for (uint256 at; at < released; at += 32) {
+            Action[] memory release = new Action[](32);
+            for (uint256 i; i < 32; ++i) {
+                (Action[] memory one,) = EfsFiles.remove(home, _name(at + i), 1);
+                release[i] = one[0];
+            }
+            _execAs(a, release, new bytes[](32));
+        }
+        author = _lens1(a);
+    }
+
+    /// The gas of `list` for one row, every account cold; the row is the live file.
+    function _oneRow(EfsRead.Realm memory rm, bytes32 home, bytes32[] memory author)
+        internal
+        returns (uint256 used)
+    {
+        _coolAll();
+        uint256 g = gasleft();
+        (IFilesPageReader.Row[] memory rows,,) = probe.list(rm, home, author, "", 1);
+        used = g - gasleft();
+        assertEq(rows.length, 1);
+        assertEq(rows[0].name, bytes("live.txt"));
     }
 
     // ---- helpers -----------------------------------------------------------------------------------------------
